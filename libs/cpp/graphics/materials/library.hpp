@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -18,7 +17,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -59,7 +57,6 @@ struct Record_definition {
     std::deque<std::vector<std::byte>> records{};
     std::deque<std::vector<material_entry>> entries{};
     std::vector<material_parameter> parameters{};
-    std::vector<std::string> enumerations{};
     std::vector<material_preset> presets{};
     std::vector<material_member> members{};
 
@@ -156,7 +153,7 @@ struct Baked_maps {
 }
 
 struct material_library {
-    std::shared_ptr<graphics::materials::Library> state;
+    std::shared_ptr<const graphics::materials::Library> state;
 };
 
 namespace graphics::materials {
@@ -166,18 +163,13 @@ namespace graphics::materials {
 // --- [RECORDS]
 
 template <typename Visit>
-constexpr auto with_scalar(material_scalar scalar, Visit visit) -> std::invoke_result_t<Visit, float> {
+constexpr auto with_scalar(material_scalar scalar, Visit visit) {
     switch (scalar) {
-    case material_scalar_float32:
-        return std::invoke(visit, float{});
-    case material_scalar_uint32:
-        return std::invoke(visit, std::uint32_t{});
-    case material_scalar_int32:
-        return std::invoke(visit, std::int32_t{});
-    case material_scalar_uint16:
-        return std::invoke(visit, std::uint16_t{});
-    case material_scalar_uint8:
-        return std::invoke(visit, std::uint8_t{});
+#define MATERIAL_VISIT(name, type) \
+    case material_scalar_##name: \
+        return visit.template operator()<type>();
+        MATERIAL_SCALARS(MATERIAL_VISIT)
+#undef MATERIAL_VISIT
     }
     __builtin_verbose_trap("material_scalar", "the scalar is no enumerator");
 }
@@ -185,9 +177,8 @@ constexpr auto with_scalar(material_scalar scalar, Visit visit) -> std::invoke_r
 inline auto end_of(const auto& control) -> std::size_t { return control.offset + std::size_t{control.lanes} * material_scalar_size(control.scalar); }
 
 constexpr auto limits_of(material_scalar scalar) -> Scalar_limits {
-    return with_scalar(scalar, [](auto number) static {
-        return Scalar_limits{.least = static_cast<double>(std::numeric_limits<decltype(number)>::lowest()), .most = static_cast<double>(std::numeric_limits<decltype(number)>::max())};
-    });
+    return with_scalar(scalar,
+        []<typename Number> static { return Scalar_limits{.least = static_cast<double>(std::numeric_limits<Number>::lowest()), .most = static_cast<double>(std::numeric_limits<Number>::max())}; });
 }
 
 auto named(std::span<const material_entry> entries) -> std::map<std::string, std::string>;
@@ -227,9 +218,9 @@ inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::
 
 // --- [PROGRAMS]
 
-auto library_of(const material_program& program) -> Library&;
+auto library_of(const material_program& program [[clang::lifetimebound]]) -> const Library&;
 
-auto compile_program(Library& library, std::vector<Node> nodes, std::size_t formed)
+auto compile_program(const Library& library, std::vector<Node> nodes, std::size_t formed, id _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, graphics::scheduling::Failure>;
 
 auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;

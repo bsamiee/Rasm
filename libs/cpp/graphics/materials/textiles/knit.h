@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -60,11 +60,9 @@ typedef struct ROLE(substance, 0.05F) material_knit {
 // --- [STITCH_LATTICE]
 
 struct Knit_coordinates {
-    float2 at;
-    float lift = 0.0F;
-    float cover = 1.0F;
-    metal::float2x2 deformation = metal::float2x2(1.0F);
-    float2 grade = 0.0F;
+    Dual_vector<2, 2> at;
+    Dual<2> lift = 0.0F;
+    Dual<2> cover = 1.0F;
 };
 
 struct Knit_lattice {
@@ -79,79 +77,114 @@ struct Knit_lattice {
     auto face(const uint purls, const float wale) const -> float { return marked(purls, wale) != (knit.reverse != 0U) ? -1.0F : 1.0F; }
 
     template <typename Rows>
-    auto share(const Rows rows, const float2 at, const float width) const -> float {
-        const float2 cell = metal::floor(at - 0.5F);
-        const float reach = 0.5F * metal::min(width, 1.0F);
-        const float2 part = metal::smoothstep(0.5F - reach, 0.5F + reach, at - 0.5F - cell);
-        const float2 weights[2] = {1.0F - part, part};
-        const float here = fold(Steps<4U>(), 0.0F, [&](const uint index, const float sum) {
-            const uint2 corner(index & 1U, index >> 1U);
-            return sum + weights[corner.x].x * weights[corner.y].y * float(marked(rows[row(cell.y + float(corner.y))], cell.x + float(corner.x)));
-        });
-        const uint count =
-            fold(Steps<material_chart_side>(repeat.y), 0U, [&](const uint index, const uint sum) { return sum + metal::popcount(metal::extract_bits(rows[index], 0U, uint(repeat.x))); });
+    auto share(const Rows rows, const float2 at, const float width) const -> Dual<2> {
+        const auto local = [&]() -> Dual<2> {
+            const float2 cell = metal::floor(at - 0.5F);
+            const float span = metal::clamp(width, FLT_EPSILON, 1.0F);
+            const float2 t = metal::saturate(0.5F + (at - cell - 1.0F) / span);
+            const float2 part = t * t * (3.0F - 2.0F * t);
+            const float2 rate = 6.0F * t * (1.0F - t) / span;
+            const auto line = [&](const float course) {
+                const uint bits = rows[row(course)];
+                return float2(marked(bits, cell.x), marked(bits, cell.x + 1.0F));
+            };
+            const float2 first = line(cell.y);
+            const float2 second = line(cell.y + 1.0F);
+            const float2 columns = metal::mix(first, second, part.y);
+            const float2 courses = metal::mix(float2(first.x, second.x), float2(first.y, second.y), part.x);
+            return {metal::mix(columns.x, columns.y, part.x), rate * float2(columns.y - columns.x, courses.y - courses.x)};
+        };
+        const auto whole = [&] {
+            const uint count =
+                fold(Steps<material_chart_side>(repeat.y), 0U, [&](const uint index, const uint sum) { return sum + metal::popcount(metal::extract_bits(rows[index], 0U, uint(repeat.x))); });
+            return float(count) / (repeat.x * repeat.y);
+        };
         const float2 lost = metal::smoothstep(0.25F * repeat, repeat, float2(width));
-        return metal::mix(here, float(count) / (repeat.x * repeat.y), metal::max(lost.x, lost.y));
+        const float far = metal::max(lost.x, lost.y);
+        return far >= 1.0F ? Dual<2>(whole()) : far > 0.0F ? mix(local(), whole(), far) : local();
     }
 
-    auto loop(const float at, const uint purls, const float course) const -> float4 {
+    auto loop(const Dual<2> at, const uint purls, const float course) const -> Yarn_crest {
         constexpr float deviation = 3.4641F;
-        const float whole = metal::floor(at);
-        const float turn = at - whole - 0.5F;
-        const float2 swing = bearing(math_tau * turn);
-        const float side = metal::mix(face(purls, whole), face(purls, whole + (turn < 0.0F ? -1.0F : 1.0F)), 0.5F * metal::smoothstep(0.32F, 0.5F, metal::abs(turn)));
-        const float3 stray = deviation * knit.loop.unevenness * (0.5F + 0.5F * swing.x) * (unit_draws(stitches.key(float2(whole, course), knit.seed, 3U)).xyz - 0.5F);
-        const float contact = knit.loop.tension * metal::saturate(knit.yarn.diameter / stitches.pitch.x) * swing.y * swing.y;
-        const float2 place(at + (2.0F - contact) * knit.loop.bulge * swing.x * swing.y + stray.x, course + 0.5F + knit.loop.height * (swing.x + stray.z) + stray.y);
-        return float4(place * stitches.pitch,
-            knit.yarn.diameter * side * (knit.loop.depth * (1.0F - 2.0F * swing.x * swing.x) + 0.5F * knit.ribbing + 0.25F * contact),
-            0.5F * knit.yarn.diameter * (1.0F - 0.25F * contact));
+        const float whole = metal::floor(at.value);
+        const Dual<2> turn = at - whole - 0.5F;
+        const Dual<2> angle = math_tau * turn;
+        const float2 swing = bearing(angle.value);
+        const Dual<2> cosine = angle.mapped(swing.x, -swing.y, -swing.x);
+        const Dual<2> sine = angle.mapped(swing.y, swing.x, -swing.y);
+        constexpr float crossing = 0.5F - 0.32F;
+        const float front = face(purls, whole);
+        const float change = 0.5F * (face(purls, whole + (turn.value < 0.0F ? -1.0F : 1.0F)) - front);
+        const Dual<2> passed = saturate((abs(turn) - 0.32F) / crossing);
+        const Dual<2> side = front + change * smoothstep(0.0F, 1.0F, passed);
+        const Dual<2> turning = (6.0F * change * metal::sign(turn.value) / crossing) * passed * (1.0F - passed);
+        const float3 stray = deviation * knit.loop.unevenness * (unit_draws(stitches.key(float2(whole, course), knit.seed, 3U)).xyz - 0.5F);
+        const Dual<2> weight = 0.5F + 0.5F * cosine;
+        const float tension = knit.loop.tension * metal::saturate(knit.yarn.diameter / stitches.pitch.x);
+        const Dual<2> contact = tension * squared(sine);
+        const Dual<2> rate = 2.0F * math_tau * tension * sine * cosine;
+        const Dual<2> width = (2.0F - contact) * knit.loop.bulge;
+        const Dual<2> x = at + width * cosine * sine + weight * stray.x;
+        const float height = knit.loop.height * stray.z + stray.y;
+        const Dual<2> y = course + 0.5F + knit.loop.height * cosine + weight * height;
+        const Dual<2> dx = 1.0F + math_tau * (width * (squared(cosine) - squared(sine)) - 2.0F * knit.loop.bulge * contact * squared(cosine) - 0.5F * stray.x * sine);
+        const Dual<2> dy = -math_tau * (knit.loop.height + 0.5F * height) * sine;
+        const Dual<2> relief = knit.loop.depth * (1.0F - 2.0F * squared(cosine)) + 0.5F * knit.ribbing + 0.25F * contact;
+        const Dual<2> rise = 4.0F * math_tau * knit.loop.depth * sine * cosine + 0.25F * rate;
+        return {
+            x * stitches.pitch.x,
+            y * stitches.pitch.y,
+            knit.yarn.diameter * side * relief,
+            0.5F * knit.yarn.diameter * (1.0F - 0.25F * contact),
+            dx * stitches.pitch.x,
+            dy * stitches.pitch.y,
+            knit.yarn.diameter * (turning * relief + side * rise),
+            -0.125F * knit.yarn.diameter * rate
+        };
     }
 
-    auto opened(const float2 at, const float pixel) const -> Knit_coordinates {
-        const float2 first = metal::floor(at - 0.5F);
+    auto opened(const Dual_vector<2, 2> at, const float pixel) const -> Knit_coordinates {
+        const float2 first = metal::floor(at.value() - 0.5F);
+        const float neck = 0.25F / knit.opening;
         const float3 hole = fold(Steps<4U>(), float3(0.0F, 0.0F, INFINITY), [&](const uint index, const float3 held) {
             const float2 cell = first + float2(float(index & 1U), float(index >> 1U));
-            const float2 offset = at - cell - 0.5F;
-            const float neck = safe_div(0.25F, knit.opening);
+            const float2 offset = at.value() - cell - 0.5F;
             const float taper = 1.0F + neck * offset.y;
             const float reach = metal::length(float2(offset.x * taper, offset.y));
-            return marked(knit.chart.eyelets[row(cell.y)], cell.x) && reach < held.z ? float3(offset, reach) : held;
+            return marked(knit.chart.eyelets[row(cell.y)], cell.x) && reach < held.z ? float3(cell, reach) : held;
         });
         const float edge = metal::max(pixel / metal::min(stitches.pitch.x, stitches.pitch.y), 0x1p-12F);
-        const float visible = metal::smoothstep(knit.opening - edge, knit.opening + edge, hole.z);
-        const auto pulled = [&]() -> Knit_coordinates {
-            const float neck = 0.25F / knit.opening;
-            const float taper = 1.0F + neck * hole.y;
-            const float eased = knit.opening * knit.easing;
-            const float travel = metal::max(hole.z, knit.opening);
-            const float fall = metal::saturate(1.0F - (travel - knit.opening) / eased);
-            const float draw = knit.opening * fall * fall / travel;
-            const float2 slope = float2(hole.x * taper * taper, hole.y + neck * taper * hole.x * hole.x) / travel;
-            const float2 drawing = knit.opening * fall * (2.0F / eased + fall / travel) * slope / travel;
-            const auto deformation = (1.0F - draw) * metal::float2x2(1.0F) + Dual<2>::outer(hole.xy, drawing);
-            return {at - draw * hole.xy, 0.0F, visible, deformation};
+        const float eased = knit.opening * knit.easing;
+        const auto nearby = [&]() -> Knit_coordinates {
+            const auto offset = at - (hole.xy + 0.5F);
+            const Dual<2> reach = length(offset[0] * (1.0F + neck * offset[1]), offset[1]);
+            const Dual<2> visible = smoothstep(knit.opening - edge, knit.opening + edge, reach);
+            const auto pulled = [&]() -> Knit_coordinates {
+                const Dual<2> travel = max(reach, knit.opening);
+                const Dual<2> fall = saturate(1.0F - (travel - knit.opening) / eased);
+                const Dual<2> draw = knit.opening * squared(fall) / travel;
+                return {at - offset * draw, 0.0F, visible};
+            };
+            return eased > 0.0F && visible.value > 0.0F ? pulled() : Knit_coordinates{at, 0.0F, visible};
         };
-        return knit.easing > 0.0F && visible > 0.0F && hole.z < (1.0F + knit.easing) * knit.opening ? pulled() : Knit_coordinates{at, 0.0F, visible};
+        return hole.z < knit.opening + metal::max(eased, edge) ? nearby() : Knit_coordinates{at};
     }
 
-    auto crossed(const float2 at, const float strand, const float pixel) const -> Knit_coordinates {
+    auto crossed(const Dual_vector<2, 2> at, const float strand, const float pixel) const -> Knit_coordinates {
         const float width = float(knit.cable.wales);
-        const float inside = at.x - float(knit.cable.first);
-        const float local = inside - repeat.x * metal::floor(inside / repeat.x);
-        const float frequency = M_PI_F / knit.cable.courses;
-        const float2 phase = bearing(frequency * at.y + M_PI_F * strand);
-        const float across = local - width * (1.0F + 0.5F * phase.x);
-        const float bank = metal::clamp(2.0F * across / width, -1.0F, 1.0F);
-        const float slope = 0.5F * width * frequency * phase.y;
-        const float2 cross(1.0F, slope);
+        const Dual<2> inside = at[0] - float(knit.cable.first);
+        const Dual<2> local = inside - repeat.x * metal::floor(inside.value / repeat.x);
+        const Dual<2> angle = (M_PI_F / knit.cable.courses) * at[1] + M_PI_F * strand;
+        const float2 phase = bearing(angle.value);
+        const Dual<2> across = local - width * (1.0F + 0.5F * angle.mapped(phase.x, -phase.y, -phase.x));
+        const Dual<2> bank = min(max(2.0F * across / width, -1.0F), 1.0F);
         const float edge = metal::max(0.5F * pixel / stitches.pitch.x, 0x1p-12F);
-        const float border = metal::min3(0.5F * width - metal::abs(across), local, 2.0F * width - local);
-        const float cover = metal::smoothstep(-edge, edge, border);
+        const Dual<2> border = min(0.5F * width - abs(across), min(local, 2.0F * width - local));
+        const Dual<2> cover = smoothstep(-edge, edge, border);
         const float crossing = knit.reverse != 0U ? -knit.cable.lift : knit.cable.lift;
-        const float lift = knit.yarn.diameter * (crossing * phase.y + 1.0F - bank * bank * bank * bank);
-        const float2 grade = knit.yarn.diameter * (float2(0.0F, crossing * phase.x * frequency) - 8.0F * bank * bank * bank / width * cross);
-        return {float2(at.x - local + width * (1.5F - strand) + across, at.y), lift, cover, metal::float2x2(1.0F, 0.0F, slope, 1.0F), grade};
+        const Dual<2> lift = knit.yarn.diameter * (crossing * angle.mapped(phase.y, phase.x, -phase.y) + 1.0F - squared(squared(bank)));
+        const Dual_vector<2, 2> moved{{{at[0] - local + width * (1.5F - strand) + across, at[1]}}};
+        return {moved, lift, cover};
     }
 };
 
@@ -166,84 +199,102 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
     const float loop_length = metal::length(float2(gauge.x, 4.0F * gauge.y * loop.height));
     const float radius = 0.5F * yarn.diameter * (1.0F + yarn.looseness) * metal::rsqrt(flatness);
     const metal::float2x2 skewed(1.0F, 0.0F, loop.skew, 1.0F);
-    const auto stitch_coordinates = [&](const float2 point) { return float2(point.x + loop.skew * point.y, point.y) / gauge; };
+    const metal::float2x2 lattice = Dual<2>::diagonal(1.0F / gauge) * skewed;
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto looped = [&](const Knit_coordinates place) {
-            const float start = metal::floor(place.at.y) - float(neighbors / 2U);
-            const metal::float2x2 deformation = Dual<2>::diagonal(gauge) * place.deformation * Dual<2>::diagonal(1.0F / gauge) * skewed;
-            const metal::float2x2 local = deformation * footprint;
+            const float start = metal::floor(place.at[1].value) - float(neighbors / 2U);
+            const auto local = place.at * gauge;
             const auto traced = [&](const uint index) {
                 const float course = start + float(index);
                 const uint purls = chart.purls[fabric.row(course)];
-                const float search = 0.5F + loop.bulge + radius / gauge.x;
+                const float search = metal::max(1.0F, 0.5F + loop.bulge + radius / gauge.x);
+                const float column = metal::round(place.at[0].value * 8.0F / search) * (0.125F * search);
                 const auto found = [&] {
-                    const Yarn_path path = sample_yarn_crest<12U>([&](const float t) { return fabric.loop(t, purls, course); },
-                        place.at * gauge,
-                        place.at.x + search * float2(-1.0F, 1.0F),
+                    const Yarn_path path = sample_yarn_crest<16U>([&](const Dual<2> t) { return fabric.loop(t, purls, course); },
+                        local[0],
+                        local[1],
+                        column - search,
+                        2.0F * search,
                         loop_length,
                         flatness,
+                        footprint,
                         fabric.stitches.key(float2(0.0F, course), seed, 0U).x);
-                    const Yarn_section section = yarn_section(yarn, path, local);
-                    return with<&Yarn_section::height, &Yarn_section::cover>(section, section.height + place.lift, section.cover * place.cover);
+                    return yarn_section(yarn, with<&Yarn_path::lift>(path, path.lift + place.lift), footprint);
                 };
                 const float span = loop.height * (1.0F + 2.0F * loop.unevenness) + (radius + pixel) / gauge.y;
-                return metal::abs(place.at.y - course - 0.5F) <= span ? found() : Yarn_section{};
+                return metal::abs(place.at[1].value - course - 0.5F) <= span ? found() : Yarn_section{};
             };
             const auto sections = collected(traced, metal::make_integer_sequence<uint, neighbors>{});
-            const float2 grade = metal::transpose(skewed) * (place.grade / gauge);
-            return composite_yarn_sections(sections, [&](const uint index) {
-                const Yarn_section section = sections[index];
-                const float course = start + float(index);
-                const bool second = fabric.marked(chart.motif[fabric.row(course)], metal::floor(section.path.along / loop_length));
-                const float depth = metal::max(loop.depth * yarn.diameter + place.lift - section.height, 0.0F);
-                const auto seen = shade_yarn_section(yarn, section, second ? float3(contrast) : float3(yarn.color), local);
-                return with<&Cloth_sample::open>(seen.warped(deformation, grade), 1.0F - fiber_horizon(depth, gauge.y));
-            });
+            return composite_yarn_sections(
+                sections,
+                [&](const uint index) {
+                    const Yarn_section section = sections[index];
+                    const float course = start + float(index);
+                    const bool second = fabric.marked(chart.motif[fabric.row(course)], metal::floor(section.along / loop_length));
+                    const float depth = metal::max(loop.depth * yarn.diameter + place.lift.value - section.height.value, 0.0F);
+                    const auto seen = shade_yarn_section(yarn, section, second ? float3(contrast) : float3(yarn.color), footprint);
+                    return with<&Cloth_sample::open>(seen, 1.0F - fiber_horizon(depth, gauge.y));
+                },
+                footprint,
+                place.cover);
         };
-        const float2 at = stitch_coordinates(point);
-        const auto yarn_at = [&](const Knit_coordinates place) { return place.cover > 0.0F ? looped(place) : Cloth_sample{}; };
+        const auto at = lattice * Dual_vector<2, 2>::variables(point);
+        const auto yarn_at = [&](const Knit_coordinates place) { return place.cover.value > 0.0F ? looped(place) : Cloth_sample{}; };
         const auto plain = [&] { return yarn_at(opening > 0.0F ? fabric.opened(at, pixel) : Knit_coordinates{at}); };
         const auto cabled = [&] {
             const Knit_coordinates first = fabric.crossed(at, 0.0F, pixel);
             const Knit_coordinates second = fabric.crossed(at, 1.0F, pixel);
             const Cloth_sample front = yarn_at(first);
             const Cloth_sample back = yarn_at(second);
-            const Cloth_sample covered = front.height * back.cover >= back.height * front.cover ? front + back * (1.0F - front.cover) : back + front * (1.0F - back.cover);
-            const float outside = 1.0F - metal::max(first.cover, second.cover);
-            return outside > 0.0F ? covered + plain() * outside : covered;
+            const Cloth_sample covered = front.height * back.cover >= back.height * front.cover ? front + back * (1.0F - front.area()) : back + front * (1.0F - back.area());
+            const Dual<2> outside = 1.0F - max(first.cover, second.cover);
+            return outside.value > 0.0F ? covered + plain() * outside : covered;
         };
         return cable.wales > 0U ? cabled() : plain();
     };
     const auto far = [&](const float width) {
-        const float2 at = stitch_coordinates(held.stock.point.xy);
+        const float2 at = lattice * held.stock.point.xy;
         const float reach = width / metal::min(gauge.x, gauge.y);
-        const float3 dyed = metal::mix(float3(yarn.color), float3(contrast), fabric.share(chart.motif, at, reach));
-        const float hole = metal::min(M_PI_F * opening * opening, 1.0F) * fabric.share(chart.eyelets, at, reach);
+        const float3 dyed = metal::mix(float3(yarn.color), float3(contrast), fabric.share(chart.motif, at, reach).value);
+        const Dual<2> hole = opening > 0.0F ? metal::min(M_PI_F * opening * opening, 1.0F) * fabric.share(chart.eyelets, at, reach) : Dual<2>();
         const float course = metal::floor(at.y);
         const float wale = metal::floor(at.x);
-        const float purl = fabric.share(chart.purls, at, reach);
-        const float rib = 0.5F * ribbing * yarn.diameter * (1.0F - 2.0F * (reverse != 0U ? 1.0F - purl : purl));
+        const Dual<2> purl = ribbing > 0.0F ? fabric.share(chart.purls, at, reach) : Dual<2>();
+        const Dual<2> rib = 0.5F * ribbing * yarn.diameter * (1.0F - 2.0F * (reverse != 0U ? 1.0F - purl : purl));
         const auto cable_raised = [&] {
-            const Knit_coordinates first = fabric.crossed(at, 0.0F, width);
-            const Knit_coordinates second = fabric.crossed(at, 1.0F, width);
-            return first.lift * first.cover >= second.lift * second.cover ? first : second;
+            const auto local = Dual_vector<2, 2>::variables(at);
+            const Knit_coordinates first = fabric.crossed(local, 0.0F, width);
+            const Knit_coordinates second = fabric.crossed(local, 1.0F, width);
+            return max(first.lift * first.cover, second.lift * second.cover);
         };
-        const Knit_coordinates raised = cable.wales > 0U ? cable_raised() : Knit_coordinates{at, 0.0F, 0.0F};
-        const float rise = rib + raised.lift * raised.cover;
-        const Cloth_sample mean = fold(Steps<8U>(), Cloth_sample{}, [&](const uint index, const Cloth_sample sum) {
-            const auto curve = [&](const float t) { return fabric.loop(t, chart.purls[fabric.row(course)], course).xyz; };
-            const float t = wale + (float(index) + 0.5F) / 8.0F;
-            const float3 way = (curve(t + 0.0625F) - curve(t - 0.0625F)) * 8.0F;
+        const Dual<2> rise = (rib + (cable.wales > 0U ? cable_raised() : Dual<2>())).pulled_back(lattice);
+        const Cloth_sample average = average_yarn_appearance(yarn, dyed, float2(1.0F, 0.0F), 0.0F, loop.compression);
+        const float projected = average_yarn_width(yarn) * metal::rsqrt(flatness) / (gauge.x * gauge.y);
+        const uint purls = chart.purls[fabric.row(course)];
+        constexpr uint segments = 8U;
+        const auto curve = [&](const uint index) {
+            const Yarn_crest center = fabric.loop(wale + float(index) / float(segments), purls, course);
+            return float3(center.x.value, center.y.value, center.lift.value);
+        };
+        struct Loop {
+            Cloth_sample cloth;
+            float3 point;
+        };
+        const Cloth_sample mean = fold(Steps<segments>(), Loop{{}, curve(0U)}, [&](const uint index, const Loop sum) {
+            const float3 point = curve(index + 1U);
+            const float3 way = point - sum.point;
             const float run = metal::max(metal::length(way.xy), FLT_MIN);
-            const float covered = run * yarn.diameter * metal::rsqrt(flatness) / (gauge.x * gauge.y);
-            const auto level = average_yarn_appearance(yarn, dyed, way.xy / run, way.z / run, loop.compression).warped(skewed, raised.grade / gauge * raised.cover);
-            return sum + with<&Cloth_sample::height>(level, rise) * (0.125F * covered);
-        });
+            const float covered = run * projected;
+            const float climb = way.z / run;
+            const auto level = with<&Cloth_sample::height, &Cloth_sample::power>(average, rise.value, average.power + float3(climb * climb, 0.0F, 0.0F));
+            return Loop{sum.cloth + level.warped(metal::transpose(rotation(way.xy / run)) * skewed, rise.slope) * covered, point};
+        }).cloth;
         const float contact = yarn.diameter / metal::min(gauge.x, gauge.y);
-        const float area = metal::min(mean.cover, 1.0F) / (1.0F + 0.25F * metal::saturate(contact) * metal::min(mean.cover, 1.0F));
-        return mean.resolved() * (area * (1.0F - hole));
+        const float filled = metal::min(mean.cover, 1.0F);
+        const float area = filled / (1.0F + 0.25F * metal::saturate(contact) * filled);
+        return mean.resolved() * (area * (1.0F - hole.pulled_back(lattice)));
     };
     return hairs(sample_filtered_cloth<3U>(held.stock, metal::min(metal::min(gauge.x, gauge.y), yarn.diameter), near, far).over(held, yarn.diameter * (loop.depth + 0.5F * ribbing + 0.5F)));
 }

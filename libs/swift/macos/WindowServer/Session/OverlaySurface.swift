@@ -118,7 +118,7 @@ extension CALayer {
         switch OverlaySurface.capabilities.contains(.layerRim) ? self : nil {
         case let layer?:
             layer.cornerRadii = CACornerRadii(
-                topLeft: corner(radii.topLeading), topRight: corner(radii.topTrailing), bottomRight: corner(radii.bottomTrailing), bottomLeft: corner(radii.bottomLeading))
+                top_left: corner(radii.topLeading), top_right: corner(radii.topTrailing), bottom_right: corner(radii.bottomTrailing), bottom_left: corner(radii.bottomLeading))
             (layer.rimColor, layer.rimWidth, layer.rimOpacity) = (color, width, opacity)
             (layer.responds(to: #selector(setter: Self.softRim)) ? layer : nil)?.softRim = softRim
             return true

@@ -29,20 +29,26 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
 
 [[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
     const auto mean = [t = share.value](const float a, const float b) { return metal::mix(a, b, t); };
-    const thread Surface_state& seen = share.value > 0.5F ? second : first;
+    const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
     const float density = mean(first.glint_density, second.glint_density);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
     const auto& b = second.surroundings;
-    const auto around =
-        with<&Surface_surroundings::sky, &Surface_surroundings::runoff, &Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn, &Surface_surroundings::washed>(
-            seen.surroundings,
-            metal::mix(a.sky, b.sky, share.value),
-            metal::mix(a.runoff, b.runoff, share.value),
-            mix(a.loose, b.loose, share),
-            mix(a.water, b.water, share),
-            mix(a.worn, b.worn, share),
-            mean(a.washed, b.washed));
+    const auto blended_field = [&](const Differential x, const Differential y) { return Differential(mix(x.field(), y.field(), share)); };
+    const auto around = with<&Surface_surroundings::sky,
+        &Surface_surroundings::visibility,
+        &Surface_surroundings::runoff,
+        &Surface_surroundings::loose,
+        &Surface_surroundings::water,
+        &Surface_surroundings::worn,
+        &Surface_surroundings::washed>(seen.surroundings,
+        metal::mix(a.sky, b.sky, share.value),
+        blended_field(a.visibility, b.visibility),
+        metal::array<Differential, 2>{{blended_field(a.runoff[0], b.runoff[0]), blended_field(a.runoff[1], b.runoff[1])}},
+        mix(a.loose, b.loose, share),
+        mix(a.water, b.water, share),
+        mix(a.worn, b.worn, share),
+        mean(a.washed, b.washed));
     return seen.with<&Surface_state::surface,
         &Surface_state::surroundings,
         &Surface_state::height,
@@ -58,8 +64,8 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         around,
         mix(first.height, second.height, share),
         mix(first.coat, second.coat, share, carried),
-        mean(first.pores, second.pores),
-        mean(first.moisture, second.moisture),
+        mix(first.pores, second.pores, share),
+        blended_field(first.moisture, second.moisture),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),

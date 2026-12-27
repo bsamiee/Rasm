@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../coatings/dye.h"
 #include "../coatings/films.h"
 #include "../stage.h"
 #include "../textiles/stitching.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "hide.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ typedef struct ROLE(substance, 0.1F) material_leather {
 // --- [FINISH]
 
 inline auto material_leather_finish::operator()(const Surface_state held) const -> Surface_state {
-    const float dome = 1.0F - held.pores;
+    const float dome = 1.0F - held.pores.value;
     const float crest = metal::saturate(held.wear + dome * dome);
     const Surface_state rubbed = rubbing > 0.0F ? redyed(held, [&](const float3 dye) { return dye * (1.0F - rubbing * crest); }) : held;
     const auto filled = load > 0.0F ? wetted(rubbed.surface, load, 1.0F - pull * held.wear, ior) : rubbed.surface;
@@ -71,7 +71,7 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         const Row_element hole = rows.nearest(sheet.mapped(held.site, 0U), 0.0F, 0U);
         const Dual<2> outside = length(hole.along, hole.across) - radius;
         const float seen = noise_visibility(0.5F * held.site.footprint() / radius);
-        const float crowd = M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
+        const float crowd = rows.parts(1.0F) * M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
         const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), coverage(outside), seen);
         const Dual<2> bent = lip > 0.0F ? exp(max(outside, 0.0F) * (-1.0F / lip)) * (-lip * seen) + held.site.hidden(crowd * lip, seen) : Dual<2>();
         const auto cloth = with<&metal_surface_properties::opacity>(dielectric_surface(float3(lining), lining_roughness), backing);
@@ -80,13 +80,7 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         const float visible = held.local_visibility * (1.0F - backing * open.value * fiber_horizon(thickness, radius));
         return held
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::pores, &Surface_state::local_visibility>(
-                phase_mixed(held.surface, cloth, open.value),
-                held.constituent + uint(open.value > 0.5F),
-                height,
-                coat,
-                max(held.edge, -outside),
-                metal::mix(held.pores, 1.0F - backing, open.value),
-                visible);
+                phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside), mix(held.pores, 1.0F - backing, open), visible);
     };
     return radius > 0.0F && rows.laid() ? punched() : held;
 }
@@ -95,12 +89,14 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
 
 inline auto material_leather::operator()(const Surface_state held) const -> Surface_state {
     const bool filmed = finish.film.thickness > 0.0F;
-    const auto embossed = [&](const Surface_state raw) { return raw >> hide >> emboss; };
-    const Leveled_substrate under = leveled(held, filmed ? finish.film.leveling : 0.0F, embossed(held), embossed);
-    return quilting.over(under.substrate, [&](const Surface_state strained) {
-        const Surface_state dressed = strained >> dye >> dressing;
-        return (filmed ? finish.over(dressed, under.smoothed_height, dressed) : dressed) >> perforation;
-    });
+    const auto coated = [&](const Surface_state pressed, const Dual<2> wear) {
+        const Leveled_substrate under = leveled(held, filmed ? finish.film.leveling : 0.0F, pressed, [&](const Surface_state raw) { return raw >> hide >> emboss; });
+        return quilting.over(under.substrate, [&](const Surface_state strained) {
+            const Surface_state dressed = strained >> dye >> dressing;
+            return (filmed ? finish.over(dressed, under.smoothed_height, max(wear, dressed.wear)) : dressed) >> perforation;
+        });
+    };
+    return hide.over(held, [&](const Surface_state tanned, const Dual<2> wear) { return emboss.over(tanned, wear, coated); });
 }
 
 #endif

@@ -1,4 +1,5 @@
 {
+    "material_medium": { "interlayer": { "absorption": [2.0, 2.0, 4.0], "scattering": [3.3, 3.3, 3.3], "ior": 1.485, "dispersion": 0.0156 } },
     "material_wires": { "georgian": { "color": [0.56, 0.54, 0.52], "roughness": 0.32, "spacing": [0.0127, 0.0127], "diameter": 0.00048, "anisotropy": 0.6, "depth": 0.5, "stray": 0.0012 } },
     "material_glass_coating": {
         "silver": { "color": [0.955, 0.945, 0.91], "opacity": 1.0, "metalness": 1.0, "roughness": 0.02, "behind": 1.0 },
@@ -37,6 +38,7 @@
                 "thickness": 0.004
             }
         },
+        "raindrop": { "base": "rain", "sheet": { "faces": [{ "base": "wavy", "roughness": 0.45 }, { "base": "rolled" }] }, "ribs": { "spacing": 0.024, "width": 0.0012, "height": 0.0005, "wander": 0.0008, "reach": 0.04, "drop": 0.006, "drop_height": 0.0014, "drop_spacing": 0.07 } },
         "cathedral": {
             "sheet": {
                 "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 },
@@ -53,15 +55,20 @@
         "tempered_broken": {
             "sheet": {
                 "matrix": "clear_glass",
-                "clefts": [{ "name": "dice", "base": "quenched", "cracks": { "across": 0.05, "along": 0.055, "down": 0.0, "turn": 0.9, "healing": 1.0, "divisions": 6, "aperture": 0.00018, "aperture_spread": 0.3, "scaling": 0.05 } }],
+                "clefts": [{ "name": "dice", "base": "quenched", "cracks": { "network": { "across": 0.05, "along": 0.055, "down": 0.0, "turn": 0.9, "healing": 1.0, "divisions": 6, "aperture": 0.00018, "aperture_spread": 0.3, "scaling": 0.05 } } }],
                 "faces": [{ "base": "floated" }, { "base": "floated" }],
                 "thickness": 0.006
             }
         },
         "crackle": { "sheet": { "matrix": "clear_glass", "clefts": [{ "name": "quenched", "base": "quenched" }], "faces": [{ "base": "wavy" }, { "base": "wavy" }], "thickness": 0.006 } },
         "wired": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "rolled" }, { "base": "rolled" }], "thickness": 0.006 }, "wires": "georgian" },
-        "laminated": { "sheet": { "matrix": "clear_glass", "zoning": { "second": { "absorption": [2.0, 2.0, 4.0], "scattering": [3.3, 3.3, 3.3], "ior": 1.485, "dispersion": 0.0156 }, "share": 0.119 }, "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.0135 } },
+        "laminated": { "sheet": { "matrix": "clear_glass", "zoning": { "second": "interlayer", "share": 0.119 }, "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.0135 } },
         "laminated_opal": { "base": "laminated", "sheet": { "zoning": { "second": { "scattering": [380.0, 380.0, 380.0] } } } },
+        "fractured_laminate": {
+            "base": "laminated",
+            "sheet": { "clefts": [{ "base": "quenched", "cracks": { "network": { "down": 0.006, "aperture": 0.0003, "sheets": 2, "ratio": 0.5, "taper": 0.5, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "motion": { "slip": 0.5, "rotation": 0.008 } }, "depth": 0.006 }] }
+        },
+        "cased_opal": { "base": "low_iron", "sheet": { "zoning": { "second": { "base": "low_iron_glass", "scattering": [380.0, 380.0, 380.0] }, "share": 1.0, "skin": 0.002, "onset": 0.0005, "closing": 0.5 } } },
         "acid_etched": {
             "sheet": {
                 "matrix": "low_iron_glass",

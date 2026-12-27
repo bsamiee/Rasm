@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -946,6 +947,12 @@ Grips::Grips(const ON_UUID& product, std::stop_token closing)
         slot_->m_grips_id = product;
         slot_->registered = RhinoApp().FindGripsEnabler(product) == slot_.get() || RhinoApp().RegisterGripsEnabler(slot_.get());
     });
+}
+
+auto Grips::reserve_owner() -> void {
+    auto& owners = slot_->owners;
+    const auto needed = owners.size() + 1UZ;
+    owners.reserve(needed <= owners.capacity() ? needed : std::max(needed, std::min(owners.max_size(), std::saturating_mul(owners.capacity(), 2UZ))));
 }
 
 auto Grips::add(Grip_owner owner) -> void {

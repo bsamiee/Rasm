@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/gradient_noise.h"
-#include "../../shading/pigment.h"
 #include "../structure/solids.h"
 #include "crumpling.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/pigment.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

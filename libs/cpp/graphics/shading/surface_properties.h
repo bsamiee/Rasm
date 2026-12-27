@@ -75,6 +75,10 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 
 constexpr constant float least_lobe_distance = 0x1p-16F;
 
+static inline auto surface_color(const float4 base, const float4 conductor, const float weight) -> float3 { return metal::mix(base.rgb * base.a, conductor.rgb * weight, conductor.a); }
+
+static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 { return surface_color(surface.base, surface.conductor, surface.conductor_weight); }
+
 static inline auto normal_reflectance(const float index) -> float {
     const float amplitude = (index - 1.0F) / (index + 1.0F);
     return amplitude * amplitude;
@@ -101,8 +105,10 @@ struct Highlight {
         const float2 split(1.0F - share, share);
         const auto shares = [&](const auto light) {
             const float2 received = split * float2(first.opacity * light(first), second.opacity * light(second));
-            const float later = safe_div(received.y, received.x + received.y, share);
-            return float2(1.0F - later, later);
+            const bool earlier = received.x < received.y;
+            const float lesser = safe_div(metal::min(received.x, received.y), received.x + received.y, earlier ? split.x : split.y);
+            const float2 weights(lesser, 1.0F - lesser);
+            return earlier ? weights : weights.yx;
         };
         const auto mean = [](const float2 by, const auto a, const auto b) { return by.x * a + by.y * b; };
         const auto tint = [&](const float2 weighed, const float2 reached, const float4 a, const float4 b) { return float4(mean(weighed, a.rgb, b.rgb), mean(reached, a.a, b.a)); };

@@ -44,6 +44,7 @@
             "thinning": 0.3,
             "ior": 1.3098,
             "roughness": 0.4
-        }
+        },
+        "masonry_hoar": { "base": "hoar", "growth": { "preference": "damp_masonry" } }
     }
 }

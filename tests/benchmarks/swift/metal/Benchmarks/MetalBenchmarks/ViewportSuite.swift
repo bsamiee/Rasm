@@ -59,30 +59,30 @@ private struct NamedPass<Frame>: Sendable {
 private let visibilityPasses: [NamedPass<VisibilityFrame>] =
     [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "4"]) { view, target throws(RenderingError) in
-            let occlusion = Occlusion.standard.with { record in
+            let occlusion = shader_occlusion.standard.with { record in
                 record.occlusion.slices = 3
                 record.occlusion.steps = 4
                 record.occlusion.frame = view.sequence
             }
             return try occlusion.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
-        }, NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in [try EyeDome.standard.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)] },
+        }, NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in [try shader_eye_dome.standard.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)] },
         NamedPass(name: "contactShadow", tags: ["steps": "8"]) { view, target throws(RenderingError) in
-            let shadow = ContactShadow.standard.with { record in
+            let shadow = shader_contact_shadow.standard.with { record in
                 record.contact.steps = 8
                 record.seed = view.sequence
             }
             return [try shadow.pass(view.surface, camera: view.camera, into: target)]
         },
         NamedPass(name: "occludedGhost") { view, target throws(RenderingError) in
-            [try OccludedGhost.standard.with { $0.outline = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+            [try shader_occluded_ghost.standard.with { $0.outline = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
         }
     ]
     + [8, 32].map { steps in
         NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"]) { view, target throws(RenderingError) in
-            let reflection = GroundReflection.standard.with { record in
+            let reflection = shader_ground_reflection.standard.with { record in
                 record.steps = Float(steps)
                 record.reflectance = 0.75
-                record.planeTolerance = 0.35
+                record.plane_tolerance = 0.35
             }
             return [try reflection.pass(view.surface, on: view.ground, depth: view.depthPyramid, color: view.colorPyramid, camera: view.camera, into: target)]
         }
@@ -109,25 +109,27 @@ private func angleMap(_ name: String, _ measure: AngleMap.Measure) -> NamedPass<
 
 private let stylePasses: [NamedPass<StyleFrame>] = [
     NamedPass(name: "printSurface", tags: ["style": "hatch"]) { view, target throws(RenderingError) in
-        [try SurfaceMarkParameters.standard.with { $0.crossThreshold = 0.45 }.pass(view.surface, shade: view.shade, into: target)]
+        [try metal_surface_marks.standard.with { $0.cross_threshold = 0.45 }.pass(view.surface, shade: view.shade, into: target)]
     },
     NamedPass(name: "printSurface", tags: ["style": "dots"]) { view, target throws(RenderingError) in
-        [try SurfaceMarkParameters.standard.with { $0.contrast = 1.1 }.pass(view.surface, shade: view.shade, as: .dots, into: target)]
+        [try metal_surface_marks.standard.with { $0.contrast = 1.1 }.pass(view.surface, shade: view.shade, as: .dots, into: target)]
     },
     NamedPass(name: "referenceGrid") { view, target throws(RenderingError) in
-        [try ReferenceGrid.standard.with { $0.reach = 30 }.pass(on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+        [try shader_reference_grid.standard.with { $0.reach = 30 }.pass(on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "off"]) { view, target throws(RenderingError) in
-        [try IsolineBand.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, into: target)]
+        [try shader_isoline_band.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "on"]) { view, target throws(RenderingError) in
-        [try IsolineBand.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, labels: view.labels, into: target)]
+        [try shader_isoline_band.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, labels: view.labels, into: target)]
     },
     NamedPass(name: "materialCapture") { view, target throws(RenderingError) in
-        [try MaterialCapture.standard.with { $0.rotation = view.rotation }.pass(view.surface, sphere: view.sphere, tint: view.shade, camera: view.camera, into: target)]
+        [try shader_material_capture.standard.with { $0.rotation = view.rotation }.pass(view.surface, sphere: view.sphere, tint: view.shade, camera: view.camera, into: target)]
     }, angleMap("slope", .slope), angleMap("aspect", .aspect(north: SIMD3(0, 0, -1))), angleMap("draft", .draft),
-    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try CoolWarm.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
-    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in [try ReflectionLines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)] }
+    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try shader_cool_warm.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
+    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in
+        [try shader_reflection_lines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)]
+    }
 ]
 
 private let reflectionLevels = 5
@@ -154,7 +156,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: shader_ray_tracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight
@@ -174,7 +176,7 @@ internal enum ViewportSuite {
                 let palette = try makeRampTexture(device: device)
                 let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
+                let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: shader_ray_tracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
                 let paths = [sunPath(from: SIMD3(0.5, 0.4, 0.7), samples: samples), sunPath(from: SIMD3(-0.5, 0.4, 0.7), samples: samples)]
                 return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, trackedAllocations: [positions, normals, accumulation, palette, output] + scene.dependencies) {
                     frame, graph throws(RenderingError) in
@@ -194,7 +196,7 @@ internal enum ViewportSuite {
             let normals = try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
             let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
             let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
-            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: RayTracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
+            let daylight = ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: shader_ray_tracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
             return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [positions, normals, output] + scene.dependencies) {
                 frame, graph throws(RenderingError) in
                 var sampled = daylight

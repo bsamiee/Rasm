@@ -84,14 +84,14 @@ internal static class MaterialDelivery {
 
     private static IO<MaterialMaps> Baked(RhinoDoc doc, MaterialFinish finish, int texels, TextureProfile profile)
         => from design in MetalMaterial.Resolve(finish.Design, doc)
-           from library in MaterialLibrary.Default
+           from library in IO.lift(design.Library)
            from maps in MaterialBake.InBackground(library.Baked(design, profile, texels, width: design.Width))
            select maps with { Span = finish.Width };
 
     internal static IO<Unit> Archive(RhinoDoc doc, MaterialFinish finish, int texels)
         => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
            from design in MetalMaterial.Resolve(finish.Design, doc)
-           from library in MaterialLibrary.Default
+           from library in IO.lift(design.Library)
            from saved in MaterialBake.InBackground(FilePublication.Write(file,
                stream => library.Archive(design, stream, texels, span: finish.Width, width: design.Width), durability: Durability.Atomic))
            select unit;

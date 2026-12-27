@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "transfers.h"
 
 #ifdef __METAL_VERSION__

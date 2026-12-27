@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/color.h"
+#include "graphics/shading/color.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,10 +28,10 @@ typedef enum Lower_segment_code : uint32_t { lower_segment_code_logarithmic, low
 typedef struct Log_curve_parameters {
     packed_float3 log2_slope;
     packed_float3 log_side_offset;
-    packed_float3 lin_side_slope;
-    packed_float3 lin_side_offset;
+    packed_float3 linear_side_slope;
+    packed_float3 linear_side_offset;
     uint32_t has_camera;
-    packed_float3 lin_side_break;
+    packed_float3 linear_side_break;
     packed_float3 linear_slope;
 } Log_curve_parameters;
 
@@ -48,7 +48,7 @@ typedef struct Log_parameters {
 typedef struct Exponent_parameters {
     uint32_t mon_curve;
     uint32_t mirror;
-    uint32_t pass_thru;
+    uint32_t passthrough;
     uint32_t forward;
     packed_float3 power;
     packed_float3 offset;
@@ -79,7 +79,7 @@ typedef struct Transfer_hlg_parameters {
 typedef struct Transfer_log_parameters {
     Transfer_parameters transfer;
     Log_curve_parameters curve;
-    uint32_t has_lower;
+    uint32_t has_lower_segment;
     Lower_segment_code lower;
     float joint;
     Log_curve_parameters below;
@@ -104,14 +104,14 @@ static_assert(sizeof(Transfer_log_parameters) == 180U && alignof(Transfer_log_pa
 // --- [LOGARITHMIC_AND_POWER]
 
 inline auto log_curve_applied(const Log_curve_parameters curve, const float3 value, const bool inverse) -> float3 {
-    const float3 linear_scale(curve.lin_side_slope);
-    const float3 linear_offset(curve.lin_side_offset);
+    const float3 linear_scale(curve.linear_side_slope);
+    const float3 linear_offset(curve.linear_side_offset);
     const float3 log_scale(curve.log2_slope);
     const float3 log_offset(curve.log_side_offset);
     const auto encode = [&](const float3 linear) { return metal::fma(log_scale, metal::log2(metal::max(metal::fma(linear_scale, linear, linear_offset), FLT_MIN)), log_offset); };
     const auto logarithmic = [&](const float3 sample) { return inverse ? (metal::exp2((sample - log_offset) / log_scale) - linear_offset) / linear_scale : encode(sample); };
     const auto camera = [&] {
-        const float3 knee = float3(curve.lin_side_break);
+        const float3 knee = float3(curve.linear_side_break);
         const float3 joint = encode(knee);
         const float3 slope = float3(curve.linear_slope);
         const float3 cut = inverse ? joint : knee;
@@ -128,10 +128,10 @@ inline auto log_applied(const float3 color, const Log_parameters parameters) -> 
 inline auto exponent_applied(const float3 color, const Exponent_parameters parameters) -> float3 {
     const bool forward = parameters.forward != 0U;
     const float3 power = float3(parameters.power);
-    const float3 magnitude = parameters.mirror != 0U || parameters.pass_thru != 0U ? metal::abs(color) : color;
+    const float3 magnitude = parameters.mirror != 0U || parameters.passthrough != 0U ? metal::abs(color) : color;
     const float3 curved =
         parameters.mon_curve != 0U ? power_curve_with_toe(magnitude, power, float3(parameters.offset), forward) : metal::fast::powr(metal::max(magnitude, 0.0F), forward ? power : 1.0F / power);
-    return parameters.mirror != 0U ? metal::copysign(curved, color) : parameters.pass_thru != 0U ? metal::select(curved, color, color < 0.0F) : curved;
+    return parameters.mirror != 0U ? metal::copysign(curved, color) : parameters.passthrough != 0U ? metal::select(curved, color, color < 0.0F) : curved;
 }
 
 inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_parameters parameters) -> float3 {
@@ -214,7 +214,8 @@ inline auto transfer_aces_cc_applied(const float3 color, const Transfer_paramete
         const Log_curve_parameters curve = parameters.curve;
         const float3 knee(parameters.joint);
         const float3 joint = inverse ? log_curve_applied(curve, knee, false) : knee;
-        const float3 slope = metal::select(float3(curve.log2_slope) * float3(curve.lin_side_slope), float3(curve.linear_slope), bool3(curve.has_camera != 0U) && knee <= float3(curve.lin_side_break));
+        const float3 slope =
+            metal::select(float3(curve.log2_slope) * float3(curve.linear_side_slope), float3(curve.linear_slope), bool3(curve.has_camera != 0U) && knee <= float3(curve.linear_side_break));
         const bool3 rising = slope > 0.0F;
         const bool3 below = metal::select(color<joint, color> joint, bool3(inverse) && !rising);
         const auto lower = [&]() -> float3 {
@@ -224,6 +225,6 @@ inline auto transfer_aces_cc_applied(const float3 color, const Transfer_paramete
         };
         return metal::all(below) ? lower() : metal::any(below) ? metal::select(segment(parameters.curve), lower(), below) : segment(parameters.curve);
     };
-    return parameters.has_lower != 0U ? joined() : segment(parameters.curve);
+    return parameters.has_lower_segment != 0U ? joined() : segment(parameters.curve);
 }
 #endif

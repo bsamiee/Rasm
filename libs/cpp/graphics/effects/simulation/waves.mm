@@ -80,13 +80,16 @@ auto simulation_waves_advance(simulation_waves* waves,
                 return schedule.run(Pass{.kernel = {.name = kernel}, .grid = cells, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(divided)}}});
             };
             const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
-            return (blank ? schedule.run(cleared(state)) : std::expected<void, Failure>{})
-                .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : std::expected<void, Failure>{}; })
-                .and_then([&] {
-                    return each(std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<>(forcing), borrowed<>(depth)}); });
+            return schedule
+                .finish([&] {
+                    return (blank ? schedule.run(cleared(state)) : std::expected<void, Failure>{})
+                        .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : std::expected<void, Failure>{}; })
+                        .and_then([&] {
+                            return each(
+                                std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<>(forcing), borrowed<>(depth)}); });
+                        })
+                        .and_then([&] { return run("wave_slopes", {surface_draft, after(steps), open, borrowed<>(depth)}); });
                 })
-                .and_then([&] { return run("wave_slopes", {surface_draft, after(steps), open, borrowed<>(depth)}); })
-                .and_then([&] { return schedule.finish(); })
                 .transform([&] {
                     std::swap(state, drafts[(steps - 1U) % drafts.size()]);
                     std::swap(surface, surface_draft);

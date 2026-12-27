@@ -2,6 +2,7 @@
 
 #import <IOSurface/IOSurfaceObjC.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -48,22 +49,6 @@ struct Resource_storage {
 }
 
 struct Machine::Command_slot {
-    struct Workload {
-        std::vector<double> dispatches{};
-
-        auto estimate(Cost cost) const -> double {
-            return std::ranges::fold_left(dispatches, 0.0, [&](double sum, double work) { return sum + cost.estimate(work); });
-        }
-
-        auto measured(Cost prior, double elapsed, double budget) const -> Cost {
-            const auto largest = std::ranges::max(dispatches);
-            const auto rate = elapsed / std::ranges::fold_left(dispatches, 0.0, std::plus{});
-            const auto average = elapsed / static_cast<double>(dispatches.size());
-            const bool overhead = largest < prior.measured && rate > prior.seconds && average <= budget;
-            return {.seconds = overhead ? prior.seconds : rate, .measured = std::max(prior.measured, largest), .minimum = overhead ? average : std::min(prior.minimum, average)};
-        }
-    };
-
     id<MTL4CommandAllocator> allocator;
     id<MTL4CommandBuffer> commands;
     id<MTLResidencySet> resident;
@@ -76,15 +61,17 @@ struct Machine::Command_slot {
     std::vector<Resource_storage> touched{};
     NSMutableSet<id<MTLAllocation>>* resources{[NSMutableSet new]};
     std::vector<std::function<void()>> encodings{};
-    std::map<Pipeline::Timing*, Workload> pipeline_workloads{};
+    std::map<std::shared_ptr<Timing>, std::optional<double>> workloads{};
     double predicted_duration{};
     std::shared_ptr<std::expected<void, Failure>> completion_result{};
     id<MTL4CommandQueue> _Nullable queue{};
+    id _Nullable backing{};
     std::chrono::steady_clock::time_point submitted{};
     std::chrono::steady_clock::time_point completed{};
     std::optional<double> seconds{};
     NSError* _Nullable error{};
     std::expected<void, Failure> commit_result{};
+    std::uint64_t allocated{};
     scheduling_pace pace{};
     bool timed_out{};
 
@@ -92,6 +79,7 @@ struct Machine::Command_slot {
 
     auto retain_resident(id<MTLAllocation> allocation) const -> void;
 
+    auto retire() -> void;
     auto clear() -> void;
 
     auto store(std::span<const std::byte> bytes) -> std::expected<MTLGPUAddress, Failure>;
@@ -266,7 +254,10 @@ auto load(const Pipelines& pipelines, std::span<const Pass> passes, scheduling_p
     auto seconds = passes | std::views::filter(nonempty) | std::views::transform([&](const Pass& pass) {
         const auto estimate = [&](const Pipeline& pipeline) {
             return threadgroup_size(pass, pipeline)
-                .transform([&](simd_ulong3 group) { return pipeline.cost().estimate(dispatch_work(pipeline.state(), group, grid_dimensions(pass.grid), pass.weight)); })
+                .transform([&](simd_ulong3 group) {
+                    const auto cost = pass.timing_for(pipeline)->read();
+                    return cost.isolate ? std::numeric_limits<double>::infinity() : cost.estimate(dispatch_work(pipeline.state(), group, grid_dimensions(pass.grid), pass.weight));
+                })
                 .value_or(std::numeric_limits<double>::infinity());
         };
         return pipelines.known(pass.kernel).transform(estimate).value_or(std::numeric_limits<double>::infinity());
@@ -274,30 +265,44 @@ auto load(const Pipelines& pipelines, std::span<const Pass> passes, scheduling_p
     return std::ranges::fold_left(seconds, 0.0, std::plus{}) / static_cast<double>(normalized_pace(pace).command);
 }
 
-auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure> {
+auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained) -> std::expected<void, Failure> {
+    const auto keep = [&](id<MTLAllocation> _Nullable resource) { std::ranges::for_each(filled(resource), [&](id<MTLAllocation> allocation) { [retained addObject:allocation]; }); };
     const auto dispatched = [&](const Pass& pass, const Pipeline& pipeline, simd_ulong3 group) {
         const auto origin = grid_dimensions(pass.origin);
         const auto position = simd_uint(origin);
         [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+        keep(pipeline.state());
         [encoder setComputePipelineState:pipeline.state()];
         [encoder setBytes:&position length:sizeof position atIndex:grid_origin_slot];
-        std::ranges::for_each(pass.reached, [&](id<MTLAllocation> resource) { [encoder useResource:static_cast<id<MTLResource>>(resource) usage:MTLResourceUsageRead]; });
+        std::ranges::for_each(pass.reached, [&](id<MTLAllocation> resource) {
+            keep(resource);
+            [encoder useResource:static_cast<id<MTLResource>>(resource) usage:MTLResourceUsageRead];
+        });
         return bind_arguments(
             pass,
             pipeline,
             origin,
             grid_dimensions(pass.grid),
-            [&](std::size_t slot, id<MTLTexture> _Nullable texture) { [encoder setTexture:texture atIndex:slot]; },
-            [&](std::size_t slot, id<MTLBuffer> _Nullable resource, std::size_t offset) { [encoder setBuffer:resource offset:offset atIndex:slot]; },
+            [&](std::size_t slot, id<MTLTexture> _Nullable texture) {
+                keep(texture);
+                [encoder setTexture:texture atIndex:slot];
+            },
+            [&](std::size_t slot, id<MTLBuffer> _Nullable resource, std::size_t offset) {
+                keep(resource);
+                [encoder setBuffer:resource offset:offset atIndex:slot];
+            },
             [&](std::size_t slot, std::span<const std::byte> inlined) {
                 const auto copied = [&] -> std::expected<void, Failure> {
                     [encoder setBytes:inlined.data() length:inlined.size() atIndex:slot];
                     return {};
                 };
-                return !inlined.empty() && inlined.size() < inline_limit ? copied()
-                                                                         : buffer(encoder.device, inlined).transform([&](id<MTLBuffer> held) { [encoder setBuffer:held offset:0U atIndex:slot]; });
+                return !inlined.empty() && inlined.size() < inline_limit ? copied() : buffer(encoder.device, inlined).transform([&](id<MTLBuffer> held) {
+                    keep(held);
+                    [encoder setBuffer:held offset:0U atIndex:slot];
+                });
             },
             [&](std::size_t slot, id<MTLAccelerationStructure> structure) -> std::expected<void, Failure> {
+                keep(structure);
                 [encoder setAccelerationStructure:structure atBufferIndex:slot];
                 return {};
             })
@@ -316,14 +321,13 @@ auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCo
 // --- [COMMAND_BUFFER_ENCODING]
 
 auto Machine::Command_slot::update_timing(double elapsed) const -> void {
-    const bool mixed = pipeline_workloads.size() > 1U;
-    const auto forecast = [](double sum, const auto& share) static { return sum + share.second.estimate(share.first->read()); };
-    const auto predicted = mixed ? std::ranges::fold_left(pipeline_workloads, 0.0, forecast) : 0.0;
-    std::ranges::for_each(pipeline_workloads, [&](const auto& share) {
+    const bool mixed = workloads.size() > 1U;
+    const bool overrun = elapsed > static_cast<double>(pace.command);
+    std::ranges::for_each(workloads, [&](const auto& share) {
         const auto& [timing, work] = share;
         timing->update([&](Cost prior) {
-            const auto duration = mixed ? elapsed * (work.estimate(prior) / predicted) : elapsed;
-            return work.measured(prior, duration, static_cast<double>(pace.command));
+            prior.isolate = prior.isolate || overrun;
+            return mixed || !work ? prior : prior.observed(*work, elapsed);
         });
     });
 }
@@ -333,17 +337,21 @@ auto Machine::Command_slot::retain_resident(id<MTLAllocation> allocation) const 
     [resources addObject:allocation];
 }
 
-auto Machine::Command_slot::clear() -> void {
+auto Machine::Command_slot::retire() -> void {
     encoder = nil;
     [resident removeAllAllocations];
     [resident commit];
     [resources removeAllObjects];
     encodings.clear();
     touched.clear();
-    pipeline_workloads.clear();
+    backing = nil;
+    queue = nil;
+}
+
+auto Machine::Command_slot::clear() -> void {
+    workloads.clear();
     predicted_duration = 0.0;
     completion_result.reset();
-    queue = nil;
     error = nil;
     seconds.reset();
     commit_result = {};
@@ -463,8 +471,8 @@ auto Machine::usage() const -> Usage {
 
 // --- [SCHEDULE_LIFETIME]
 
-Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace, Timeline timeline)
-    : machine_{machine}, queue_{queue}, timeline_{std::move(timeline)}, pace_{normalized_pace(pace)} {}
+Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace, id _Nullable backing, Timeline timeline)
+    : machine_{machine}, queue_{queue}, backing_{backing}, timeline_{std::move(timeline)}, pace_{normalized_pace(pace)} {}
 
 Schedule::~Schedule() { abandon(); }
 
@@ -480,12 +488,35 @@ auto Schedule::abandon() -> void {
     std::ranges::for_each(target_of(std::to_address(frame_)), [](Machine::Command_slot& frame) static {
         [frame.encoder endEncoding];
         [frame.commands endCommandBuffer];
+        frame.retire();
         frame.clear();
     });
     frame_.reset();
 }
 
 // --- [PASS_ENCODING]
+
+struct Schedule::Partition {
+    double minimum{};
+    double rejected{std::numeric_limits<double>::infinity()};
+
+    auto exceeds(Cost prior, double work, double budget) const -> bool {
+        const auto forecast = prior.seconds + prior.rate * (work - prior.measured);
+        const bool saturated = prior.seconds > budget && prior.seconds <= minimum;
+        const auto limit = saturated ? std::min(prior.seconds + budget, 2.0 * budget) : budget;
+        return work >= rejected || work > 2.0 * prior.measured || forecast > limit;
+    }
+
+    auto observed(Cost prior, Cost current, double budget, bool divisible) -> void {
+        const bool irreducible = !divisible && prior.same_size(current.measured) && std::min(prior.seconds, current.seconds) > budget;
+        const auto range = std::abs(current.seconds - prior.seconds);
+        const auto upper = std::min(std::max(current.seconds, prior.seconds) + range, 2.0 * budget);
+        const bool raised = irreducible && upper > minimum;
+        minimum = raised ? upper : minimum;
+        const bool overrun = divisible && current.seconds > std::max(budget, minimum);
+        rejected = raised ? std::numeric_limits<double>::infinity() : overrun ? std::min(rejected, current.measured) : rejected;
+    }
+};
 
 auto Schedule::run(const Pass& pass) -> std::expected<void, Failure> { return run(std::span{&pass, 1UZ}); }
 
@@ -498,7 +529,10 @@ auto Schedule::run(std::span<const Pass> passes) -> std::expected<void, Failure>
         return (ready ? std::expected<void, Failure>{} : prepared()).and_then([&] {
             return each(filled, [&](const Pass& pass) {
                 const auto& pipeline = *pipelines.known(pass.kernel);
-                return threadgroup_size(pass, pipeline).and_then([&](simd_ulong3 group) { return encode_partition(pass, pipeline, group, grid_dimensions(pass.origin), grid_dimensions(pass.grid)); });
+                Partition partition{};
+                return threadgroup_size(pass, pipeline).and_then([&](simd_ulong3 group) {
+                    return encode_partition(partition, pass, pipeline, group, grid_dimensions(pass.origin), grid_dimensions(pass.grid));
+                });
             });
         });
     });
@@ -510,7 +544,8 @@ auto Schedule::run(const Command& command) -> std::expected<void, Failure> {
         frame_->encodings.emplace_back(std::bind_front(command.encode, frame_->encoder))();
         return {};
     };
-    return record([&] { return command.bytes == 0U ? encode_in_separate_buffer(encode) : encode_with_budget(machine_.transfer_cost_, static_cast<double>(command.bytes), encode); });
+    Partition partition{};
+    return record([&] { return command.bytes == 0U ? encode_in_separate_buffer(encode) : encode_with_budget(partition, machine_.transfer_cost_, static_cast<double>(command.bytes), encode); });
 }
 
 auto Schedule::run(const Framework& framework) -> std::expected<void, Failure> {
@@ -535,16 +570,15 @@ auto Schedule::fill(Range range, std::uint8_t value) -> std::expected<void, Fail
     return length == 0U ? std::expected<void, Failure>{} : run(Command{.touched = {{.resource = range.buffer, .written = true}}, .encode = encode, .bytes = length});
 }
 
-auto Schedule::finish() -> std::expected<void, Failure> {
+auto Schedule::finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure> {
     return record([&] {
-        const auto outcome = frame_ != nullptr ? submit(true) : claim().and_then([&] { return release(0UZ); });
-        return outcome.transform([&] { machine_.pipelines().save(); });
+        return std::move(recorded).and_then([&] { return frame_ != nullptr ? submit(true) : claim().and_then([&] { return release(0UZ); }); }).transform([&] { machine_.pipelines().save(); });
     });
 }
 
 // --- [DISPATCH_PARTITIONING]
 
-auto Schedule::encode_partition(const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure> {
+auto Schedule::encode_partition(Partition& partition, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure> {
     const auto work = dispatch_work(pipeline.state(), group, extent, pass.weight);
     const auto axes = pass.partition.visit<unsigned>(Overloaded{
         [&](Axes tiles) { return pipeline.uses_buffer(grid_origin_slot) ? std::to_underlying(tiles) : 0U; },
@@ -554,7 +588,8 @@ auto Schedule::encode_partition(const Pass& pass, const Pipeline& pipeline, simd
     const auto permitted = [&](std::size_t side) { return ((axes >> side) & 1U) != 0U; };
     const bool chosen = pass.group || pipeline.needs_scratch() || simd_all(grid_dimensions(pipeline.state().requiredThreadsPerThreadgroup) > 0U);
     const bool multiple = std::ranges::any_of(std::views::indices(3UZ), [&](std::size_t side) { return permitted(side) && extent[side] > group[side]; });
-    const auto grain = chosen || multiple ? group : simd_ulong3{pipeline.state().threadExecutionWidth, 1U, 1U};
+    const auto& timing = pass.timing_for(pipeline);
+    const auto grain = chosen || multiple || timing->read().measured == 0.0 ? group : simd_ulong3{pipeline.state().threadExecutionWidth, 1U, 1U};
     const simd_ulong3 cuts = (extent - 1U) / grain;
     const auto cut_count = [&](std::size_t side) { return permitted(side) ? cuts[side] : 0U; };
     const auto axis = std::ranges::max(std::views::indices(3UZ), {}, cut_count);
@@ -563,26 +598,29 @@ auto Schedule::encode_partition(const Pass& pass, const Pipeline& pipeline, simd
         first[axis] = (cuts[axis] + 1U) / 2U * grain[axis];
         auto near = extent;
         near[axis] = first[axis];
-        return encode_partition(pass, pipeline, group, origin, near).and_then([&] { return encode_partition(pass, pipeline, group, origin + first, extent - first); });
+        return encode_partition(partition, pass, pipeline, group, origin, near).and_then([&] { return encode_partition(partition, pass, pipeline, group, origin + first, extent - first); });
     };
     const auto encode = [&] { return frame_->dispatch(pass, pipeline, group, origin, extent); };
-    return cut_count(axis) > 0U ? encode_with_budget(pipeline.timing_, work, encode, std::cref(split)) : encode_with_budget(pipeline.timing_, work, encode);
+    return cut_count(axis) > 0U ? encode_with_budget(partition, timing, work, encode, std::cref(split)) : encode_with_budget(partition, timing, work, encode);
 }
 
-auto Schedule::encode_with_budget(Pipeline::Timing& timing, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split) -> std::expected<void, Failure> {
+auto Schedule::encode_with_budget(Partition& partition, const std::shared_ptr<Timing>& timing, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split)
+    -> std::expected<void, Failure> {
     return begin().and_then([&] {
-        const auto cost = timing.read();
+        const auto cost = timing->read();
         const auto predicted = cost.estimate(work);
         const auto budget = static_cast<double>(pace_.command);
-        const bool probing = work > cost.measured;
-        const bool full = !frame_->pipeline_workloads.empty() && (probing || frame_->predicted_duration + predicted > budget);
-        const auto next = [&] { return encode_with_budget(timing, work, encode, std::move(split)); };
+        const bool probing = work > cost.measured || cost.isolate || predicted > budget;
+        const bool full = !frame_->workloads.empty() && (probing || frame_->predicted_duration + predicted > budget);
+        const auto next = [&] { return encode_with_budget(partition, timing, work, encode, std::move(split)); };
         const auto account = [&] {
-            frame_->pipeline_workloads[&timing].dispatches.push_back(work);
+            const auto [slot, first] = frame_->workloads.try_emplace(timing);
+            slot->second = first ? std::optional{work} : std::nullopt;
             frame_->predicted_duration += predicted;
-            return probing || predicted > budget ? submit(probing) : std::expected<void, Failure>{};
+            const auto measure = [&] { return submit(true).transform([&] { partition.observed(cost, timing->read(), budget, split != nullptr); }); };
+            return probing ? measure() : std::expected<void, Failure>{};
         };
-        return predicted > budget && split ? split() : full ? submit().and_then(next) : encode().and_then(account);
+        return split && partition.exceeds(cost, work, budget) ? split() : full ? submit().and_then(next) : encode().and_then(account);
     });
 }
 
@@ -600,7 +638,8 @@ auto Schedule::record(std::invocable auto operation) -> std::expected<void, Fail
             const bool pending = completion_result_.use_count() > 1 && result.error().cause != Cause::endless;
             const auto completion = pending ? claim().and_then([&] { return release(0UZ); }) : std::expected<void, Failure>{};
             turn_.reset();
-            return drained(result, completion);
+            const bool outstanding = !completion && completion_result_.use_count() > 1;
+            return drained(result, outstanding ? failure(Cause::endless, completion.error().message) : completion);
         };
         return !result && (turn_ || completion_result_.use_count() > 1) ? failed() : std::move(result);
     };
@@ -639,6 +678,7 @@ auto Schedule::begin() -> std::expected<void, Failure> {
         frame_->completion_result = completion_result_;
         frame_->pace = pace_;
         frame_->queue = queue_;
+        frame_->backing = backing_;
         frame_->constant_offset = 0U;
         [frame_->allocator reset];
         [frame_->commands beginCommandBufferWithAllocator:frame_->allocator];
@@ -651,8 +691,7 @@ auto Schedule::begin() -> std::expected<void, Failure> {
     };
     const auto prior = [&] {
         const bool pending = machine_.submitted_count_ != machine_.completed_count_;
-        const bool ordered = pending && !machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()]->timed_out
-                             && machine_.command_slots_[(machine_.submitted_count_ - 1U) % machine_.command_slots_.size()]->queue == queue_;
+        const bool ordered = pending && !machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()]->timed_out && machine_.last_queue_ == queue_;
         return settle(ordered ? Machine::max_pending_buffers : 0UZ);
     };
     const auto available = [&] {
@@ -683,11 +722,16 @@ auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
             const auto wall = std::chrono::duration<double>(frame->completed - frame->submitted).count();
             frame->seconds = start > 0.0 && elapsed > 0.0 && elapsed <= wall ? std::optional{elapsed} : std::nullopt;
             frame->error = feedback.error;
-            dispatch_semaphore_signal(frame->gpu_completed);
+            dispatch_group_notify(frame->commit_returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                frame->retire();
+                dispatch_semaphore_signal(frame->gpu_completed);
+            });
         }];
+        const bool overlap = !settled && frame->encoder != nil && pace_.share >= most_pace.share;
         [frame->encoder barrierAfterStages:work_stages beforeQueueStages:MTLStageAll visibilityOptions:every_write];
         [frame->encoder endEncoding];
         [frame->resident commit];
+        frame->allocated = frame->resident.allocatedSize;
         [commands useResidencySet:frame->resident];
         [commands endCommandBuffer];
         frame_ = nullptr;
@@ -697,13 +741,17 @@ auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
                 const id<MTL4CommandBuffer> recorded = frame->commands;
                 [frame->queue commit:&recorded count:1U options:options];
                 return {};
+            }).transform_error([&](Failure cause) {
+                frame->retire();
+                return cause;
             });
         });
+        machine_.last_queue_ = queue_;
         ++machine_.submitted_count_;
         const bool accepted = dispatch_group_wait(frame->commit_returned, deadline_after(static_cast<double>(pace_.patience))) == 0 && frame->commit_result;
-        return release(!accepted || settled || frame->encoder == nil || pace_.share < most_pace.share ? 0UZ : Machine::max_pending_buffers);
+        return release(accepted && overlap ? Machine::max_pending_buffers : 0UZ);
     };
-    return frame_ == nullptr ? std::expected<void, Failure>{} : completion_result_->and_then(send);
+    return frame_ == nullptr ? std::expected<void, Failure>{} : settle(Machine::max_pending_buffers).and_then(send);
 }
 
 auto Schedule::release(std::size_t remaining) -> std::expected<void, Failure> {
@@ -716,15 +764,16 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
     const auto land = [&](Machine::Command_slot& frame) {
         const auto took = frame.seconds.value_or(0.0);
         const auto outcome = frame.error != nil ? failure(frame.error, "the GPU stopped") : frame.commit_result;
-        *frame.completion_result = drained(*frame.completion_result, outcome.transform([&] { std::ranges::for_each(frame.seconds, [&](double elapsed) { frame.update_timing(elapsed); }); }));
-        machine_.submissions_revoked_ = machine_.submissions_revoked_ || fault_of(frame.error) == Fault::submissions_refused;
         const auto oldest = std::max(frame.submitted, machine_.last_completion_);
         const auto occupied = frame.seconds.value_or(std::max(0.0, std::chrono::duration<double>(frame.completed - oldest).count()));
+        const auto observation = frame.seconds.or_else([&] { return frame.workloads.size() == 1U && occupied > 0.0 ? std::optional{occupied} : std::nullopt; });
+        *frame.completion_result = drained(*frame.completion_result, outcome.transform([&] { std::ranges::for_each(observation, [&](double elapsed) { frame.update_timing(elapsed); }); }));
+        machine_.submissions_revoked_ = machine_.submissions_revoked_ || fault_of(frame.error) == Fault::submissions_refused;
         const auto rest = occupied * (1.0 / static_cast<double>(frame.pace.share) - 1.0);
         machine_.last_completion_ = std::max(machine_.last_completion_, frame.commit_result ? frame.completed : timeline_.now());
         machine_.resume_after_ = std::max(machine_.resume_after_, machine_.last_completion_ + steady_duration(rest));
         ++machine_.completed_count_;
-        const auto allocated = frame.resident.allocatedSize;
+        const auto allocated = frame.allocated;
         {
             const std::unique_lock counting{machine_.state_mutex_};
             const auto& [longest, seconds, peak] = machine_.usage_;
@@ -734,14 +783,17 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
         return std::expected<void, Failure>{};
     };
     const auto pending = machine_.submitted_count_ - machine_.completed_count_;
-    const auto landed = each(std::views::indices(pending - std::min(pending, remaining)), [&](std::size_t) -> std::expected<void, Failure> {
+    const auto landed = each(std::views::indices(pending), [&](std::size_t index) -> std::expected<void, Failure> {
         auto& frame = *machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()];
         const auto deadline = std::max(frame.submitted, machine_.last_completion_) + steady_duration(patience);
         const auto left = std::chrono::duration<double>(deadline - timeline_.now()).count();
-        const auto until = deadline_after(std::max(0.0, left));
+        const bool wait = pending - index > remaining;
+        const auto until = wait && left > 0.0 ? deadline_after(left) : DISPATCH_TIME_NOW;
         const bool completed = dispatch_group_wait(frame.commit_returned, until) == 0 && (!frame.commit_result || dispatch_semaphore_wait(frame.gpu_completed, until) == 0);
-        frame.timed_out = !completed;
-        return completed ? land(frame) : failure(Cause::endless, std::format("a command has remained the oldest outstanding GPU work for {} s", pace_.patience));
+        frame.timed_out = !completed && (wait || left <= 0.0);
+        return frame.timed_out ? failure(Cause::endless, std::format("a command has remained the oldest outstanding GPU work for {} s", pace_.patience))
+               : completed     ? land(frame)
+                               : std::expected<void, Failure>{};
     }).and_then([&] { return machine_.submissions_revoked_ ? failure(Cause::endless, "the system takes no more GPU work from this process after repeated faults") : std::expected<void, Failure>{}; });
     return drained(*completion_result_, landed);
 }

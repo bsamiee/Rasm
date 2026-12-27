@@ -73,7 +73,7 @@ internal static class Contours {
                        new Outlines_parameters {
                            alignment = stroke.Alignment, first = state.IsNone.Flag, pixels = stroke.Width.Pixels.Parameters(plane => bind(plane)),
                            has_taper = stroke.Width.Taper.IsSome.Flag, near = (float)stroke.Width.Taper.Map(static near => near.Near).IfNone(0d),
-                           has_world = stroke.Width.World.IsSome.Flag,
+                           has_world_width = stroke.Width.World.IsSome.Flag,
                            wobble = stroke.Wobble, breaks = stroke.Breaks, spacing = stroke.Spacing, seed = stroke.Seed,
                        },
                        static (parameters, world) => parameters with { meters = (float)world.Meters, camera = world.Camera.Parameters() }))

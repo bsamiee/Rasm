@@ -1,17 +1,17 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/spectra.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/spectra.h"
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
-#include "../../shading/dual.h"
-#include "../../shading/gradient_noise.h"
-#include "../../shading/perceptual.h"
-#include "../../shading/sampling.h"
-#include "../../shading/strewing.h"
 #include "../color/steps.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/perceptual.h"
+#include "graphics/shading/sampling.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

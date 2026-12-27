@@ -182,10 +182,10 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
         .encoding = {
             .log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
             .log_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
-            .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-            .lin_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .linear_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .linear_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
             .has_camera = 0U,
-            .lin_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .linear_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
             .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
         }
     };

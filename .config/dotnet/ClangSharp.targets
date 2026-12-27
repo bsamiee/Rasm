@@ -17,7 +17,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" Layout="false" Bodies="false" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Presets="true" Layout="false" Bodies="false" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -50,7 +50,7 @@
         <_BindingNumericType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
     </ItemGroup>
 
-    <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithMetadataValue(`Bundled`, `true`))' != ''">
+    <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">
         <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" />
         <Using Include="System;System.IO" />
     </ItemGroup>
@@ -75,7 +75,7 @@
 
     <Target Name="ListBindingSets">
         <ItemGroup>
-            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;Bundled;Bodies" KeepDuplicates="false" />
+            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;LibraryScope;Bodies" KeepDuplicates="false" />
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
             <_BindingSource Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs');@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs')" KeepMetadata="MethodClassName" />
             <_InterfaceDigestSource Include="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" />
@@ -122,7 +122,7 @@
             <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=%(_BindingSet.Identity)/headers" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate=helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
             <_BindingArgument Include="@(_BindingSet->WithMetadataValue('Namespace', '$(_BindingLibraryNamespace)')->'--generate=disable-runtime-marshalling')" KeepMetadata="MethodClassName" />
-            <_BindingArgument Include="@(_BindingLibrary->'--library-path=%(LibraryPath)');@(_BindingLibrary->'# $(_InterfaceDigestCommand) %(DigestEntry) %(Bundled) $(MACOSX_DEPLOYMENT_TARGET)')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingLibrary->'--library-path=%(LibraryPath)');@(_BindingLibrary->'# $(_InterfaceDigestCommand) %(DigestEntry) %(LibraryScope) $(MACOSX_DEPLOYMENT_TARGET)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory=%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file=%(FullPath)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingConstant Include="%(BindingHeader.FoldedConstants)" MethodClassName="%(BindingHeader.MethodClassName)" />
@@ -238,18 +238,20 @@
             <_DigestClass>@(_BindingLibrary)</_DigestClass>
             <_DigestLibrary>@(_BindingLibrary->'%(LibraryPath)')</_DigestLibrary>
             <_DigestEntry>@(_BindingLibrary->'%(DigestEntry)')</_DigestEntry>
+            <_DigestScope>@(_BindingLibrary->'%(LibraryScope)')</_DigestScope>
+            <_DigestShared Condition="'$(_DigestScope)' == 'Process'">, shared: true</_DigestShared>
         </PropertyGroup>
         <ReadLinesFromFile File="@(_BuiltDigestFile)" Condition="'@(_BuiltDigestFile)' != ''">
             <Output TaskParameter="Lines" PropertyName="_BuiltDigest" />
         </ReadLinesFromFile>
         <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BuiltDigestFile->'%(RootDir)%(Directory)%(Filename)') was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BuiltDigestFile->'%(NxImplicitDependency)') writes the newer one" />
         <ItemGroup>
-            <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'@(_BindingLibrary->'%(Bundled)')' == 'true'" />
+            <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'$(_DigestScope)' != 'System'" />
             <_DigestLine Include="@(_BindingLibrary->'namespace %(Namespace)%3B')" />
             <_DigestLine Include="static partial class $(_DigestClass) {" />
             <_DigestLine Include="    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B" />
             <_DigestLine Include="    static $(_DigestClass)() {" />
-            <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;)%3B" Condition="'@(_BindingLibrary->'%(Bundled)')' == 'true'" />
+            <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;$(_DigestShared))%3B" Condition="'$(_DigestScope)' != 'System'" />
             <_DigestLine Include="        _ = $(_DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException($&quot;$(_DigestClass) headers 0x{InterfaceDigest:X16} differ from $(_DigestLibrary): {refused}&quot;) }%3B" Condition="'$(_DigestEntry)' != ''" />
             <_DigestLine Include="    }" />
             <_DigestLine Include="}" />

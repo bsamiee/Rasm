@@ -82,7 +82,7 @@ auto drawable(ON_2iSize size) -> bool {
 }
 
 auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size) -> std::expected<void, values::Rhino_error> {
-    return values::read_dib_pixels(image, [&](const rhino_pixels& block) {
+    return values::read_dib_pixels(image, std::nullopt, [&](const rhino_pixels& block) {
         return values::require(!size || (block.region.width == size->cx && block.region.height == size->cy), values::Rhino_error::mismatched).transform([&] {
             values::deliver(receiver, std::views::single(block));
         });

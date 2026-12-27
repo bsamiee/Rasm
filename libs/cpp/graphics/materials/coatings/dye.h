@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,10 +40,10 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/pigment.h"
-#include "../../shading/strewing.h"
 #include "../structure/relief.h"
 #include "../weathering/handling.h"
+#include "graphics/shading/pigment.h"
+#include "graphics/shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,14 +56,14 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 }
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
-    const float taken = depth * metal::mix(1.0F, 2.0F * held.pores, absorption) * uneven(held.stock.point, reach, brownian, mottling, held.stock.footprint(), seed);
+    const float taken = depth * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock.point, reach, brownian, mottling, held.stock.footprint(), seed);
     const float3 bath = taken * absorption_ratio(color);
     return depth > 0.0F ? redyed(held, [&](const float3 own) { return own + bath; }) : held;
 }
 
 inline auto material_fading::operator()(const Surface_state held) const -> Surface_state {
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
-    const float dose = uneven(held.stock.point, reach, brownian, unevenness, held.stock.footprint(), seed) * (exposure * held.surroundings.sky.w + rubbing * crown);
+    const float dose = uneven(held.stock.point, reach, brownian, unevenness, held.stock.footprint(), seed) * (exposure * held.surroundings.visibility.value + rubbing * crown);
     const float3 bare = absorption_ratio(undyed);
     return redyed(held, [&](const float3 own) { return bare + (own - bare) * metal::exp(-dose); });
 }

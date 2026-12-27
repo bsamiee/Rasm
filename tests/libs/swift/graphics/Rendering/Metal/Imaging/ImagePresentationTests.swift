@@ -35,7 +35,7 @@ internal import Testing
         let renderer = try Renderer.shared(for: device)
         let source = try device.texture(.rgba8, 4, 2) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
         let output = try device.output(.rgba8, source.width, source.height)
-        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).passes(source, into: output)
+        let present = try ImagePresentation(halfPlane: Present_half_plane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).passes(source, into: output)
         _ = try await renderer.run(present)
         expectNoDifference(try output.raster(.rgba8)[0, 0], SIMD4<UInt8>(0, 0, 0, 0))
         expectNoDifference(try output.raster(.rgba8)[3, 1], SIMD4<UInt8>(255, 0, 0, 255))
@@ -56,14 +56,14 @@ internal import Testing
         let side = 8
         let color = SIMD4<UInt8>(0, 255, 0, 255)
         let picture = try device.texture(.rgba8, 2, 2) { _, _ in color }
-        let lens = ProjectionParameters(
-            kind: .orthographic, upright: 0, width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, center: .zero, size: SIMD2(4, 4), hasDistortion: 0,
-            distortion: LensDistortionParameters(), sweep: 0, focalRatio: 0, panini: .zero, alpha: 0)
-        let identity = PackedFloat4x4(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
-        var projection = ProjectedPresentationUniforms()
-        projection.worldToClip = PackedFloat4x4(rows: (SIMD4(0.5, 0, 0, 0), SIMD4(0, 0.5, 0, 0), SIMD4(0, 0, 0.25, 0), SIMD4(0, 0, 0.5, 1)))
-        projection.camera = CameraParameters(viewToWorld: identity, lens: lens)
-        projection.sheetDepth = 1
+        let lens = metal_projection_parameters(
+            kind: .orthographic, upright: 0, width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, center: .zero, size: SIMD2(4, 4), has_distortion: 0,
+            distortion: metal_lens_distortion_parameters(), sweep: 0, focal_ratio: 0, panini: .zero, alpha: 0)
+        let identity = metal_packed_float4x4(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
+        var projection = Present_projected_uniforms()
+        projection.world_to_clip = metal_packed_float4x4(rows: (SIMD4(0.5, 0, 0, 0), SIMD4(0, 0.5, 0, 0), SIMD4(0, 0, 0.25, 0), SIMD4(0, 0, 0.5, 1)))
+        projection.camera = metal_camera_parameters(view_to_world: identity, lens: lens)
+        projection.sheet_depth = 1
         let output = try device.output(.rgba8, side, side)
         let passes = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
         _ = try await Renderer.shared(for: device).run(passes)

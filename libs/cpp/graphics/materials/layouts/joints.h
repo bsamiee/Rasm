@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "../composition.h"
 #include "../structure/relief.h"
@@ -45,13 +45,13 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
 // --- [JOINT_PROFILE]
 
 inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
-    const float2 normal = planar_normal(unit.site, unit.edge);
-    const float facing = metal::dot(normal, bearing(shed));
+    const Dual<2> facing = dot(unit_normal(unit.site, unit.edge), bearing(shed));
     const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
     const float profile = metal::max(fullness, 0.1F);
-    const Dual<2> hollowed = swept([&](const float share) { return -hollow * (1.0F - metal::powr(1.0F - metal::saturate(share), profile)); }, across);
-    const float gradient = metal::length_squared(unit.edge.slope);
-    const float seen = metal::sqrt(safe_div(gradient, gradient + metal::max(unit.edge.slope_variance(), 0.0F), 1.0F));
+    const Dual<2> hollowed = -hollow * power_cap(1.0F - across, profile, false);
+    const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
+    const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
+    const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
     const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
     const Dual<2> level = unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
     return unit.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::element, &Surface_state::part>(
@@ -68,7 +68,7 @@ static inline auto pointed(const Surface_state unit, const Surface_state filling
     const Surface_state rim = rimmed(unit);
     const Dual<2> open = unit_coverage(-rim.edge);
     const Dual<2> below = rim.coat - filling.coat;
-    const Dual<2> over = below.value < 0.5F * metal::length(below.slope) ? coverage(below) : Dual<2>();
+    const Dual<2> over = coverage(below, metal::sqrt(12.0F * below.variance));
     return covered(rim, filling, max(open, over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
 }
 
@@ -87,15 +87,17 @@ inline auto material_pointing::operator()(const Surface_state held) const -> Sur
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
         const Surface_state recessed = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-hole);
         const Dual<2> pressure = (1.0F - saturate(hole * safe_div(1.0F, cavity))) * tooling;
-        const material_matrix paste = with<&material_matrix::porosity, &material_matrix::relief>(mortar, mortar.porosity * (1.0F - pressure.value), mortar.relief * (1.0F - pressure.value));
         const auto tooled = [&] {
-            const Surface_location path{float3(held.site.point.xy, held.edge.value), float3(held.site.dx.xy, held.edge.slope.x), float3(held.site.dy.xy, held.edge.slope.y)};
             const float grain = mortar.sand.size;
-            const float run = metal::max(grain, held.gap.value);
-            return undulation(path, float3(run, run, grain), branch(seed, 3U)) * pressure * (grain * mortar.sand.share * mortar.sand.relief);
+            const float width = metal::max(grain, finest_relief);
+            const Dual<2> run = max(width, held.gap);
+            const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / run;
+            const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / run;
+            const Place<3, 2, true> path{.at = {{{x, y, held.edge / width}}}, .pixel = metal::float2x2(1.0F)};
+            return gradient_noise(branch(seed, 3U))(path) * pressure * (grain * mortar.sand.share * mortar.sand.relief / noise_deviation);
         };
         const Dual<2> drag = pressure.value * mortar.sand.size * mortar.sand.share > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = (recessed >> paste).raised(drag);
+        const Surface_state filling = mortar.formed(recessed, recessed.wear, 1.0F - pressure).raised(drag);
         const auto smeared = [&] {
             const Dual<2> thickness = max(ruggedness(held.site, 2.0F * reach, raggedness, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach), 0.0F);
             const Dual<2> share = 1.0F - exp(thickness * -farthest_deviation);

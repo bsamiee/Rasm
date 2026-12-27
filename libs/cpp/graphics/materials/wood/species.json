@@ -1,5 +1,10 @@
 {
-    "material_log": { "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 } },
+    "material_log": {
+        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+        "knotty_oak": { "base": "oak", "stem": "limby" },
+        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 },
+        "sapele_burl": { "wood": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl", "trees": 12 }
+    },
     "material_log_anatomy": {
         "oak": {
             "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017",
@@ -494,7 +499,7 @@
         "oak": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": "oak", "tooling": "brushed", "oiling": "hardwax", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
         "oak_quarter": { "base": "oak", "sawing": "quarter", "tooling": "planed" },
         "oak_rift": { "base": "oak", "sawing": "rift", "tooling": "planed" },
-        "oak_scraped": { "base": "oak", "wood": { "stem": "limby" }, "tooling": "scraped", "oiling": "linseed" },
+        "oak_scraped": { "base": "oak", "wood": "knotty_oak", "tooling": "scraped", "oiling": "linseed" },
         "oak_carved": { "sawing": "plain", "wood": "oak", "tooling": "carved", "oiling": "linseed" },
         "oak_limed": { "base": "oak", "oiling": "limed" },
         "oak_herringbone": { "base": "oak", "boards": "herringbone", "tooling": "planed" },
@@ -522,8 +527,8 @@
         "ebony": { "base": "oak", "wood": { "wood": "ebony", "stem": "tropical" }, "tooling": "sanded", "oiling": "linseed" },
         "rosewood": { "base": "ash", "wood": { "wood": "rosewood", "stem": "tropical" }, "oiling": "linseed" },
         "zebrawood": { "base": "oak", "sawing": "quarter", "wood": { "wood": "zebrawood", "stem": "tropical" }, "tooling": "sanded" },
-        "pine": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "planed", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "pine_end": { "sawing": "end", "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "sanded" },
+        "pine": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": "pine", "tooling": "planed", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
+        "pine_end": { "sawing": "end", "wood": "pine", "tooling": "sanded" },
         "spruce": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "bandsawn", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
         "larch": { "boards": "cladding", "profile": "cladding", "sawing": "plain", "wood": { "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "bandsawn", "greying": "fresh", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
         "larch_silvered": { "base": "larch", "greying": "silver" },
@@ -532,10 +537,10 @@
         "cedar_charred": { "base": "larch_charred", "wood": { "wood": "cedar" }, "tooling": "planed", "charring": "alligator" },
         "oak_book": { "base": "oak_carved", "sawing": "crown_book", "tooling": "sanded" },
         "oak_honey": { "base": "oak", "oiling": "honey" },
-        "oak_brown": { "base": "oak", "wood": { "stem": "limby" }, "oiling": "brown" },
+        "oak_brown": { "base": "oak", "wood": "knotty_oak", "oiling": "brown" },
         "oak_strips": { "base": "oak", "boards": "strips", "tooling": "sanded", "oiling": "golden" },
         "oak_chevron_smoked": { "base": "oak", "boards": "chevron", "oiling": "smoked" },
-        "oak_chevron_rustic": { "base": "oak", "boards": "chevron", "wood": { "stem": "limby" }, "tooling": "bandsawn", "greying": "fresh", "oiling": "brown" },
+        "oak_chevron_rustic": { "base": "oak", "boards": "chevron", "wood": "knotty_oak", "tooling": "bandsawn", "greying": "fresh", "oiling": "brown" },
         "oak_herringbone_smoked": { "base": "oak", "boards": "herringbone", "oiling": "smoked" },
         "oak_hammered": { "base": "oak_carved", "tooling": "hammered", "oiling": "golden" },
         "ash_red": { "base": "ash", "oiling": "red_brown" },

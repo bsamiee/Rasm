@@ -24,12 +24,13 @@ typedef struct ROLE(substance, 2.0F) material_rubble {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_rubble::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state block = held >> units;
+    const Laid_unit laid = units.laid(held);
+    const Surface_state block = laid.state;
     const float tone = lognormal(variety, normal_quantile(unit_draws(pcg(uint4(block.element, rind.seed, 1U, 0U))).x));
     const Surface_state split = block >> stone >> rind;
     const Surface_state faced =
         split.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(retoned(split.surface, tone), block.element, block.edge, 0U);
-    return faced >> pointing;
+    return laid.clipped(faced >> pointing);
 }
 
 #endif

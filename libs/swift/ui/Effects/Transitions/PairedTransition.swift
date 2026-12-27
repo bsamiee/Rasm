@@ -24,7 +24,7 @@ internal protocol TransitionRecord: Sendable {
     static var name: String { get }
 
     var bytes: Data { get }
-    var frame: EffectsLayout.TransitionFrame { get set }
+    var frame: EffectsLayout.shader_transition_frame { get set }
     var reversed: Self { get }
     var delayGrid: CGSize? { get }
 
@@ -68,7 +68,7 @@ public struct TransitionStage: Sendable {
 
     internal func ink(_ color: Color?, drawnBy side: Share) -> SIMD4<Float> { color.flatMap { color in share == .whole || share == side ? context.resolveLinearSRGB(color) : nil } ?? .zero }
 
-    internal func record(of map: ImageTransition.Map) -> OrderUniforms { readsField && map.shape?.readsPicture != true ? .sampled : map.record(at: context.time) }
+    internal func record(of map: ImageTransition.Map) -> shader_order { readsField && map.shape?.readsPicture != true ? .sampled : map.record(at: context.time) }
 
     internal var side: Float { Float(min(extent.x, extent.y)) }
 
@@ -158,7 +158,7 @@ extension PairedTransition {
 
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil,
-        pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+        pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
     ) throws(RenderingError) {
         let fades = budget.prefersTransitionCrossfade
         let field = fades ? nil : field
@@ -173,7 +173,7 @@ extension PairedTransition {
             case (nil, let grid?): try grid.texture(on: output.device)
             case (nil, nil): nil
             }
-        let frame = EffectsLayout.TransitionFrame(pixels, progress: Float(stage.progress), from: source, to: destination, into: output)
+        let frame = EffectsLayout.shader_transition_frame(pixels, progress: Float(stage.progress), from: source, to: destination, into: output)
         try encodePair(draw.record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (map, nil, nil), filtering: draw.footprint)
     }
 }
@@ -207,7 +207,7 @@ extension TransitionRecord {
 }
 extension TransitionRecord where Self: BitwiseCopyable { var bytes: Data { Data(elements: [self]) } }
 
-extension OrderTransition: TransitionRecord {
+extension shader_order_transition: TransitionRecord {
     static var name: String { TransitionFunction.order.rawValue }
 
     var reversed: Self {
@@ -216,10 +216,10 @@ extension OrderTransition: TransitionRecord {
         return turned
     }
 }
-extension CameraTransition: TransitionRecord { static var name: String { TransitionFunction.camera.rawValue } }
-extension ContainerTransition: TransitionRecord { static var name: String { TransitionFunction.container.rawValue } }
-extension GenieTransition: TransitionRecord { static var name: String { TransitionFunction.genie.rawValue } }
-extension PrismTransition: TransitionRecord {
+extension shader_camera_transition: TransitionRecord { static var name: String { TransitionFunction.camera.rawValue } }
+extension shader_container_transition: TransitionRecord { static var name: String { TransitionFunction.container.rawValue } }
+extension shader_genie_transition: TransitionRecord { static var name: String { TransitionFunction.genie.rawValue } }
+extension shader_prism_transition: TransitionRecord {
     static var name: String { TransitionFunction.prism.rawValue }
 
     var delayGrid: CGSize? { stagger > 0 && order.coverage.kind != .light ? CGSize(width: CGFloat(count.x), height: CGFloat(count.y)) : nil }
@@ -243,22 +243,22 @@ extension PrismTransition: TransitionRecord {
         }
     }
 }
-extension PanelTransition: TransitionRecord { static var name: String { TransitionFunction.panel.rawValue } }
-extension PageTransition: TransitionRecord { static var name: String { TransitionFunction.page.rawValue } }
-extension MorphTransition: TransitionRecord { static var name: String { "morph" } }
-extension ParallaxTransition: TransitionRecord { static var name: String { "parallax" } }
+extension shader_panel_transition: TransitionRecord { static var name: String { TransitionFunction.panel.rawValue } }
+extension shader_page_transition: TransitionRecord { static var name: String { TransitionFunction.page.rawValue } }
+extension shader_morph_transition: TransitionRecord { static var name: String { "morph" } }
+extension shader_parallax_transition: TransitionRecord { static var name: String { "parallax" } }
 
 // --- [PAIRS]
 
-extension EffectsLayout.TransitionFrame {
+extension EffectsLayout.shader_transition_frame {
     internal init(
-        _ pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?,
+        _ pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?,
         into output: any MTLTexture
     ) {
-        func resolve(_ encoding: PixelEncoding?, _ format: MTLPixelFormat) -> PixelEncoding {
+        func resolve(_ encoding: metal_pixel_encoding?, _ format: MTLPixelFormat) -> metal_pixel_encoding {
             switch (encoding, format) {
             case (let value?, _): value.stored(in: format)
-            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linearSRGB, alpha: .premultiplied)
+            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linear_srgb, alpha: .premultiplied)
             case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
             case (nil, .bgr10a2Unorm): .init(space: .displayP3)
             default: .init(space: .extendedLinearDisplayP3)
@@ -267,27 +267,27 @@ extension EffectsLayout.TransitionFrame {
         self.init()
         self.progress = progress
         self.source = resolve(pixels.source, source.pixelFormat)
-        self.destination = destination.map { image in resolve(pixels.destination, image.pixelFormat) } ?? PixelEncoding()
+        self.destination = destination.map { image in resolve(pixels.destination, image.pixelFormat) } ?? metal_pixel_encoding()
         self.output = resolve(pixels.output, output.pixelFormat)
         taps = 1
         shutter.interval = 1
     }
 }
 
-extension PixelEncoding {
+extension metal_pixel_encoding {
     fileprivate var filtersLinearly: Bool {
         switch (encoding, alpha) {
-        case (.displayP3, _), (.srgb, _), (_, .straight): false
-        case (.linearSRGB, _), (.linearDisplayP3, _), (.linearBT2020, _): true
+        case (.display_p3, _), (.srgb, _), (_, .straight): false
+        case (.linear_srgb, _), (.linear_display_p3, _), (.linear_bt2020, _): true
         }
     }
 }
 
 internal func encodePair(
-    _ stated: some TransitionRecord, frame: EffectsLayout.TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
+    _ stated: some TransitionRecord, frame: EffectsLayout.shader_transition_frame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
     maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil
 ) throws(RenderingError) {
-    let filterable = { (image: any MTLTexture, pixels: PixelEncoding, graph: inout PassGraph) throws(RenderingError) in
+    let filterable = { (image: any MTLTexture, pixels: metal_pixel_encoding, graph: inout PassGraph) throws(RenderingError) in
         switch radius {
         case let radius? where frame.progress > 0 && frame.progress < 1: try filterablePyramid(image, pixels: pixels, radius: radius, graph: &graph)
         default: (texture: image, pixels: pixels)
@@ -306,7 +306,9 @@ internal func transitionPass(_ name: String, from inputs: [(any MTLTexture)?], i
     EffectLibrary.pass("transition_\(name)", textures: [output] + inputs, buffers: buffers, constants: [0: .bool(!output.device.supports32BitFloatFiltering)], grid: grid)
 }
 
-private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, radius: CGFloat, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: PixelEncoding) {
+private func filterablePyramid(
+    _ source: any MTLTexture, pixels: metal_pixel_encoding, radius: CGFloat, graph: inout PassGraph
+) throws(RenderingError) -> (texture: any MTLTexture, pixels: metal_pixel_encoding) {
     let footprint = min(max(1, radius), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
     let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
@@ -316,16 +318,16 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
     default:
         let format = linearize ? PixelContract.sdr.pixelFormat(for: .working) : source.pixelFormat
         let pyramid = try MipPyramid(width: source.width, height: source.height, pixelFormat: format, levels: levels, in: &graph)
-        var origin = OrderTransition()
+        var origin = shader_order_transition()
         (origin.frame.source, origin.frame.taps, origin.frame.shutter.interval) = (pixels, 1, 1)
         let passes = try pyramid.passes { base throws(RenderingError) in
             switch (linearize, source.makeTextureView(pixelFormat: source.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1)) {
-            case (true, _): transitionPass(OrderTransition.name, from: [source, nil, nil, nil, nil], into: base, buffers: [.value(origin)])
+            case (true, _): transitionPass(shader_order_transition.name, from: [source, nil, nil, nil, nil], into: base, buffers: [.value(origin)])
             case (false, let first?): Pass.copy(from: first, to: base)
             case (false, nil): throw .unavailable(.texture(width: source.width, height: source.height))
             }
         }
         try EffectLibrary.encode(passes, into: &graph)
-        return (pyramid.texture, linearize ? PixelEncoding() : pixels)
+        return (pyramid.texture, linearize ? metal_pixel_encoding() : pixels)
     }
 }

@@ -6,12 +6,12 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/aperture.h"
-#include "../shading/color.h"
-#include "../shading/motion_blur.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
 #include "coverage.h"
+#include "graphics/shading/aperture.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/motion_blur.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

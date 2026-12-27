@@ -56,10 +56,10 @@ public enum FinishingEffect: Sendable {
             }
         }
 
-        private func record(weight: Float) -> GainMapDecodingParameters {
-            let lanes: (SIMD3<Float>) -> PackedFloat3 = { value in channels == .rgb ? .init(x: value.x, y: value.y, z: value.z) : .init(x: value.x, y: value.x, z: value.x) }
-            return GainMapDecodingParameters(
-                minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standardOffset: lanes(standardOffset), alternateOffset: lanes(hdrOffset), weight: weight,
+        private func record(weight: Float) -> Gain_decode {
+            let lanes: (SIMD3<Float>) -> packed_float3 = { value in channels == .rgb ? .init(x: value.x, y: value.y, z: value.z) : .init(x: value.x, y: value.x, z: value.x) }
+            return Gain_decode(
+                minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset), weight: weight,
                 channels: channels == .rgb ? 3 : 1)
         }
 
@@ -89,8 +89,8 @@ public enum FinishingEffect: Sendable {
             try gain.requireExtent(of: [standard, hdr])
             let map = record(weight: 0)
             let weights = channels == .rgb ? .zero : Gamut.sRGB.luminanceWeights
-            let settings = GainMapEncodingParameters(
-                minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standardOffset: map.standardOffset, alternateOffset: map.alternateOffset,
+            let settings = Gain_encode(
+                minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standard_offset: map.standard_offset, alternate_offset: map.alternate_offset,
                 luminance: .init(x: weights.x, y: weights.y, z: weights.z))
             try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .rendering)], into: &graph)
         }
@@ -124,10 +124,10 @@ public enum FinishingEffect: Sendable {
         public var drivers: EffectDriver { rate > 0 && drift > 0 && strength > 0 && openings > 0 ? .clock : [] }
         public var authoredColors: Set<Color> { [color] }
 
-        private func record(in context: EffectContext, color light: SIMD3<Float>) -> LightLeakParameters {
+        private func record(in context: EffectContext, color light: SIMD3<Float>) -> Light_leak {
             let envelope = cutProgress.map { progress in sin(.pi * min(max(progress, 0), 1)) } ?? 1
             let turn = (context.time * max(rate, 0)).truncatingRemainder(dividingBy: 2 * .pi)
-            return LightLeakParameters(
+            return Light_leak(
                 color: .init(x: light.x, y: light.y, z: light.z), exposure: strength.held(from: 0, or: 0) * Float(envelope).held(from: 0, or: 1), peak: peak.held(from: 0, or: 2),
                 transmission: min(transmission.held(from: 0, or: 0.29), 1), angle: angle.turned, place: place.held(from: -4, or: 0), scatter: scatter.held(from: 0, or: 1),
                 width: width.held(from: 0, or: 0.35), distance: distance.held(from: 0.0001, or: 0.05), reach: reach.held(from: 0.0001, or: 0.3), variation: min(variation.held(from: 0, or: 0.6), 1),
@@ -154,9 +154,9 @@ public enum FinishingEffect: Sendable {
         public var threshold: Float = 2 / 255
         public var dither: Float = 1
 
-        internal func kernel(in size: CGSize) -> DebandParameters {
+        internal func kernel(in size: CGSize) -> ImagingLayout.Deband {
             let side = Float(max(1, min(size.width, size.height)))
-            return DebandParameters(
+            return ImagingLayout.Deband(
                 radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
         }
 
@@ -171,9 +171,9 @@ public enum FinishingEffect: Sendable {
         public var searchLength: UInt8 = 12
         public var protection: Image? = nil
 
-        private func record(budget: EffectBudget, encoded: Bool) -> AntialiasParameters {
+        private func record(budget: EffectBudget, encoded: Bool) -> Antialias {
             let weights = Gamut.sRGB.luminanceWeights
-            return AntialiasParameters(
+            return Antialias(
                 luminance: .init(x: weights.x, y: weights.y, z: weights.z), threshold: min(threshold.held(from: 0, or: 0.06), 1), search: UInt32(max(1, Double(searchLength) * budget.sampleScale)),
                 encoded: encoded ? 1 : 0)
         }
@@ -209,8 +209,8 @@ public enum FinishingEffect: Sendable {
         }
 
         public var spacing: Float
-        public var first: EngravedLines = .first
-        public var crossing: EngravedLines = .crossing
+        public var first: Engraved_lines = .first
+        public var crossing: Engraved_lines = .crossing
         public var bend: Float
         public var ink: Color
         public var paper: Color
@@ -225,14 +225,14 @@ public enum FinishingEffect: Sendable {
             EffectDraw(FinishingFunction.engraving, record(isBent: isBent), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)], images: [map])
         }
 
-        private func record(isBent: Bool) -> EngravingParameters {
+        private func record(isBent: Bool) -> Engraving {
             let kind: UInt32 =
                 switch (isBent, relief) {
                 case (false, _): 0
                 case (true, .height): 1
                 case (true, .encodedNormal): 2
                 }
-            return EngravingParameters(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
+            return Engraving(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
         }
 
         public func encode(
@@ -251,7 +251,7 @@ public enum FinishingEffect: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EngravedLines { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Engraved_lines { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }
 

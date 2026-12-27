@@ -10,8 +10,9 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [ABI]
 
+file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
 add_library(rasm-rhino-abi INTERFACE)
-target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp)
+target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers} FILE_SET cpp_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp errors.hpp)
 target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles)
 
 # --- [SDK]
@@ -20,8 +21,7 @@ add_library(rasm-rhino-values OBJECT callbacks.mm pixels.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
     rasm-rhino-values
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES buffers.h errors.h events.h geometry.h identities.h pixels.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
 )
 target_link_libraries(
     rasm-rhino-values

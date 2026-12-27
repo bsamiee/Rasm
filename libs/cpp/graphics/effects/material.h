@@ -9,7 +9,7 @@
 #endif
 #endif
 
-#include "../shading/primitives.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

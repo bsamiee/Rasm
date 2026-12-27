@@ -1,12 +1,12 @@
 [
-    { "name": "ambientcg-onyx-015", "title": "Onyx 015_ambientCG", "formed": [{ "stage": "banded_stone", "base": "onyx" }] },
+    { "name": "ambientcg-onyx-015", "title": "Onyx 015_ambientCG", "formed": [{ "stage": "material_banded_stone", "base": "onyx" }] },
     {
         "name": "emerald-green",
         "title": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
         "width": 2.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "cipollino",
                 "rock": {
                     "minerals": [
@@ -23,14 +23,14 @@
             }
         ]
     },
-    { "name": "red-amber", "title": "Onyx Polished Stone, Red Amber_13160_Poliigon", "width": 2.5, "formed": [{ "stage": "banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } }] },
+    { "name": "red-amber", "title": "Onyx Polished Stone, Red Amber_13160_Poliigon", "width": 2.5, "formed": [{ "stage": "material_banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } }] },
     {
         "name": "red-swirl",
         "title": "Polished Red Onyx Stone, Amber_13161_Poliigon",
         "width": 2.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "onyx_amber",
                 "slabs": { "turn": 0.9 },
                 "rock": {
@@ -42,7 +42,7 @@
                     ],
                     "layering": { "folds": { "major": { "amplitude": 0.01, "wavelength": 0.05 }, "minor": { "amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15 } } }
                 },
-                "cracks": { "aperture": 0 }
+                "cracks": { "network": { "aperture": 0 } }
             }
         ]
     },
@@ -52,7 +52,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "palissandro",
                 "rock": {
                     "minerals": [
@@ -68,9 +68,9 @@
                     "inclusions": [{ "spacing": 0.3, "elongation": 1.9, "size": 0.6, "occupancy": 0.16, "gathering": 2, "cluster": 6, "raggedness": 0.7, "draping": 1, "rim": 0.004, "concentration": 0.95, "scales": 3, "mineral": 0 }]
                 },
                 "slabs": { "turn": 0.5 },
-                "cracks": { "aperture": 0 }
+                "cracks": { "network": { "aperture": 0 } }
             }
         ]
     },
-    { "name": "quartzite-honed-banded", "title": "Quartzite Honed Banded Stone_13184_Poliigon", "width": 0.3, "formed": [{ "stage": "banded", "base": "quartzite" }] }
+    { "name": "quartzite-honed-banded", "title": "Quartzite Honed Banded Stone_13184_Poliigon", "width": 0.3, "formed": [{ "stage": "material_banded", "base": "quartzite" }] }
 ]

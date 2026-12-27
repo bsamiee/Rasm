@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../../shading/medium.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/projections.h"
 #include "../environment/clouds.h"
 #include "../environment/sky.h"
 #include "../environment/volumes.h"
+#include "graphics/shading/medium.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

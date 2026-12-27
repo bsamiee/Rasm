@@ -120,7 +120,7 @@ INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_par
             const float2 across = behind == paired ? offsets.xy : offsets.zw;
             const float2 center = float2(site) + 0.5F;
             const float pixels = varied(parameters.pixels, center / float2(texture_extent(output)));
-            const float depth = parameters.has_world != 0U || parameters.has_taper != 0U ? claims.read(uint2(site)).z : 0.0F;
+            const float depth = parameters.has_world_width != 0U || parameters.has_taper != 0U ? claims.read(uint2(site)).z : 0.0F;
             const auto projected_width = [&] {
                 const auto lens = parameters.camera.lens;
                 const float2 half_pixel = 0.5F * (metal::any(across != 0.0F) ? metal::normalize(across) : float2(1.0F, 0.0F));
@@ -128,7 +128,7 @@ INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_par
                 return present(span) && span > 0.0F ? metal::min(parameters.meters / span, pixels) : pixels;
             };
             const float tapered = parameters.has_taper != 0U ? channel_range(ramp_sample(taper, 0U, taper.get_width(), 0.0F, surface_depth(depth) ? parameters.near / depth : 0.0F).rgb).y : 1.0F;
-            const float width = tapered * (parameters.has_world != 0U && surface_depth(depth) ? projected_width() : pixels);
+            const float width = tapered * (parameters.has_world_width != 0U && surface_depth(depth) ? projected_width() : pixels);
             const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * parameters.alignment * width;
             const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
             const auto unbroken = [&] {

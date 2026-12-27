@@ -5,7 +5,7 @@
         "width": 0.1,
         "formed": [
             {
-                "stage": "translucent",
+                "stage": "material_translucent",
                 "base": "soap",
                 "body": {
                     "matrix": { "absorption": [1.0, 1.2, 1.6], "scattering": [4000, 4000, 4000], "ior": 1.53 },
@@ -32,7 +32,7 @@
         "width": 0.1,
         "formed": [
             {
-                "stage": "translucent",
+                "stage": "material_translucent",
                 "base": "soap",
                 "body": {
                     "matrix": { "absorption": [1.0, 1.2, 1.6], "scattering": [4000, 4000, 4000], "ior": 1.53 },

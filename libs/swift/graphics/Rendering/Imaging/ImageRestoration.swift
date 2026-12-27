@@ -10,9 +10,9 @@ public enum ImageExtremum: Equatable, Sendable {
     case square(radius: Float)
     case octagon(radius: Float)
 
-    private var lines: [ExtremumParameters] {
-        func line(_ radius: Float, _ across: Int32, _ down: Int32) -> ExtremumParameters { ExtremumParameters(radius: radius, across: across, down: down) }
-        func eightSided(_ radius: Float, slant: Float) -> [ExtremumParameters] { [line(radius - 2 * slant, 1, 0), line(radius - 2 * slant, 0, 1), line(slant, 1, 1), line(slant, -1, 1)] }
+    private var lines: [Extremum] {
+        func line(_ radius: Float, _ across: Int32, _ down: Int32) -> Extremum { Extremum(radius: radius, across: across, down: down) }
+        func eightSided(_ radius: Float, slant: Float) -> [Extremum] { [line(radius - 2 * slant, 1, 0), line(radius - 2 * slant, 0, 1), line(slant, 1, 1), line(slant, -1, 1)] }
         return switch self {
         case .row(let radius): [line(radius, 1, 0)]
         case .column(let radius): [line(radius, 0, 1)]
@@ -23,7 +23,7 @@ public enum ImageExtremum: Equatable, Sendable {
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try Self.passes(lines, from: source, into: target) }
 
-    fileprivate static func passes(_ lines: [ExtremumParameters], from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    fileprivate static func passes(_ lines: [Extremum], from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         try RenderingError.require(lines.allSatisfy { $0.radius.isFinite && abs($0.radius) <= Float(max(target.width, target.height)) }, .parameters)
         let reaching = lines.filter { $0.radius != 0 }
@@ -47,7 +47,7 @@ public enum ImageExtremum: Equatable, Sendable {
     public var luminance: Float = 1
     public var chroma: Float = 1
     public var levels: Int = 5
-    public var profile: NoiseProfile? = nil
+    public var profile: Noise_profile? = nil
     public var smoothShare: Float = 0.1
     public var clipping: Float = 0.95
 
@@ -58,8 +58,8 @@ public enum ImageExtremum: Equatable, Sendable {
         try RenderingError.require(
             luminance.isFinite && luminance >= 0 && chroma.isFinite && chroma >= 0 && (1...12).contains(levels) && smoothShare > 0 && smoothShare < 1 && clipping.isFinite
                 && (profile.map { $0.shot > 0 && $0.read >= 0 } ?? true), .parameters)
-        let record = NoiseReductionParameters(noise: profile ?? .init(), measured: profile == nil ? 1 : 0, luminance: luminance, chroma: chroma)
-        let measurement = NoiseMeasurement(share: smoothShare, clipping: clipping)
+        let record = Noise_reduction(noise: profile ?? .init(), measured: profile == nil ? 1 : 0, luminance: luminance, chroma: chroma)
+        let measurement = Noise_measurement(share: smoothShare, clipping: clipping)
         let measured = try ImageGPU.surface(source, width: 1, height: 1)
         let measuring = profile == nil ? [ImageGPU.kernel("noise_measurement", into: measured, reading: [source], buffers: [.value(measurement)], grid: Self.cells)] : []
         let noisy = try ImageGPU.surface(source)
@@ -69,9 +69,7 @@ public enum ImageExtremum: Equatable, Sendable {
         ]
     }
 
-    private func quieted(
-        _ noisy: any MTLTexture, _ levels: Int, _ record: NoiseReductionParameters, _ measurement: NoiseMeasurement
-    ) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+    private func quieted(_ noisy: any MTLTexture, _ levels: Int, _ record: Noise_reduction, _ measurement: Noise_measurement) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let deviations = try ImageGPU.surface(noisy, width: 2, height: 1)
         let filtered = try ImageGPU.surface(noisy)
         let passes = [
@@ -101,7 +99,7 @@ public enum ImageExtremum: Equatable, Sendable {
     }
 
     public var bounds: Bounds
-    public var parameters: DefectRepairParameters
+    public var parameters: Defect_repair
     public var growth: Float = 1
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -119,7 +117,7 @@ public enum ImageExtremum: Equatable, Sendable {
         case .small(let radius):
             try ImageGPU.match([source], target)
             let still = try ImageGPU.surface(source)
-            let opened = [radius, -2 * radius, radius].flatMap { [ExtremumParameters(radius: $0, across: 1, down: 0), ExtremumParameters(radius: $0, across: 0, down: 1)] }
+            let opened = [radius, -2 * radius, radius].flatMap { [Extremum(radius: $0, across: 1, down: 0), Extremum(radius: $0, across: 0, down: 1)] }
             return try ImageExtremum.passes(opened, from: source, into: still) + marked(still, still) + ImageHoles.filled(in: source, marked: grown, into: target)
         }
     }
@@ -162,7 +160,7 @@ public enum ImageHoles: Sendable {
         let estimates = zip([(front: source, back: source)] + planes, planes).enumerated().map { index, pair in
             ImageGPU.kernel(
                 "foreground_estimate", into: pair.1.front, alsoWriting: [pair.1.back], reading: [source, matte, pair.0.front, pair.0.back],
-                buffers: [.value(ForegroundParameters(smoothness: smoothness, edgeWeight: edgeWeight, refined: index > 0 ? 1 : 0))])
+                buffers: [.value(Foreground_estimate(smoothness: smoothness, edge_weight: edgeWeight, refined: index > 0 ? 1 : 0))])
         }
         return estimates + [ImageGPU.kernel("foreground_matted", into: target, reading: [planes[planes.count - 1].front, matte])]
     }
@@ -170,7 +168,7 @@ public enum ImageHoles: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FringeRemovalParameters: SingleImageKernel {
+extension Fringe_removal: SingleImageKernel {
     public static let function = "fringes_removed"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
@@ -178,7 +176,7 @@ extension FringeRemovalParameters: SingleImageKernel {
     }
 }
 
-extension FlickerRemovalParameters: ImageKernel {
+extension Flicker_removal: ImageKernel {
     public static let function = "flicker_removed"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((0...1).contains(amount) && limit.isFinite && limit >= 0, .parameters) }

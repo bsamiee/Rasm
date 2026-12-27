@@ -1,5 +1,6 @@
 {
     "material_winding": {
+        "indigo_twine": { "yarn": { "base": "indigo_slub", "diameter": 0.0011, "plies": 3, "ply_twist": -145.0, "twist": 240.0 }, "hairs": { "base": "brushed_cotton", "strands": { "orientation": 0.52, "density": 0.08 }, "fuzz": 0.11 }, "pitch": 0.00123, "compression": 0.12, "layers": 0.44, "seed": 4 },
         "manila_rope": {
             "yarn": {
                 "fiber": { "diameter": 0.00018, "roughness": 0.45, "ior": 1.55, "disorder": 0.14, "mottle": 0.14, "relief": 0.25, "clumping": 0.85, "tuft": 3.0, "run": 150.0, "roundness": 0.7 },

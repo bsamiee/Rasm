@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,14 +23,14 @@ typedef struct ROLE(substance, 0.1F) material_mail {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
-#include "../../shading/hash.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_mail::operator()(const Surface_state held) const -> Surface_state {
     struct Ring_hit {
-        Dual<2> height = -INFINITY;
+        Dual<2> height;
         Dual<2> outside = INFINITY;
         Dual<2> along;
         Dual<2> across;
@@ -48,7 +48,8 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
         const Dual<2> across = plane_axis(held.stock, float2(-heading.y, heading.x));
         const float home = metal::floor(across.value / step.y);
         const float seen = noise_visibility(held.stock.footprint() / gauge);
-        const Ring_hit found = fold(Steps<reached * reached>(seen > 0.0F ? reached * reached : 0U), Ring_hit{}, [&](const uint index, const Ring_hit before) {
+        const float bottom = -radius * metal::sin(lean) - half_gauge;
+        const Ring_hit found = fold(Steps<reached * reached>(seen > 0.0F ? reached * reached : 0U), Ring_hit{.height = bottom}, [&](const uint index, const Ring_hit before) {
             const float line = home + float(index / reached) - float(reached / 2U);
             const float shift = metal::fract(0.5F * line);
             const float place = metal::floor(along.value / step.x - shift) + float(index % reached) - float(reached / 2U);
@@ -72,18 +73,19 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
             const Dual<2> outside = min(wire, min(plate, pin));
             const Dual<2> axis = y * (radius * metal::sin(turned)) / max(distance, half_gauge);
             const Dual<2> edge = min(before.outside, outside);
+            const Dual<2> portion = coverage(outside);
             const auto standing = [&]() -> Ring_hit {
                 const Dual<2> cap = sqrt(max(half_gauge * half_gauge - squared(beside), 0.0F));
                 const Dual<2> flattened = fastened ? coverage(min(plate, pin)) : Dual<2>();
                 const Dual<2> head = pin.value < 0.0F ? sqrt(max(-pin * (pin + 2.0F * rivet * gauge), 0.0F)) : Dual<2>();
-                const Dual<2> height = axis + mix(cap, 0.6F * half_gauge, flattened) + head;
+                const Dual<2> height = mix(bottom, axis + mix(cap, 0.6F * half_gauge, flattened) + head, portion);
                 const auto upper = [&] {
                     const Dual<2> around = turn(-radial, -tangent) * (math_tau * radius) + coil * draws.w;
                     return Ring_hit{height, edge, around, beside, before.ridge, words.w};
                 };
                 return height.value > before.height.value ? upper() : with<&Ring_hit::outside>(before, edge);
             };
-            return outside.value < 0.0F ? standing() : with<&Ring_hit::outside, &Ring_hit::ridge>(before, edge, metal::max(before.ridge, axis.value - outside.value));
+            return portion.value > 0.0F ? standing() : with<&Ring_hit::outside, &Ring_hit::ridge>(before, edge, metal::max(before.ridge, axis.value - outside.value));
         });
         const float metal_area = (math_tau * radius + 0.25F * lap * gauge) * metal::cos(lean) * gauge;
         const float covered = shading::removed_share(metal_area / (step.x * step.y));
@@ -95,8 +97,7 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
         };
         const float gap = met ? metal::max(found.ridge - found.height.value, 0.0F) : 0.0F;
         const float visibility = held.local_visibility * (1.0F - 0.5F * seen * gap * gap / (gap * gap + gauge * gauge));
-        const Dual<2> relief = met ? found.height : Dual<2>(-radius * metal::sin(lean) - half_gauge);
-        return held.raised(relief * seen + held.stock.hidden(wall, seen))
+        return held.raised(found.height * seen + held.stock.hidden(wall, seen))
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::local_visibility>(
                 with<&metal_surface_properties::opacity>(held.surface, opacity),
                 seen > 0.0F ? max(held.edge, found.outside) : held.edge,

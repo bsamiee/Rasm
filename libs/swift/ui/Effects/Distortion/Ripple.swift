@@ -38,7 +38,7 @@ extension WarpEffect {
             let live = waves.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(Int(shader_ripple_most_waves))
             let records = live.map { wave in wave.record(at: context.time) }
             let reach: CGFloat = records.reduce(0) { total, wave in total + CGFloat(abs(wave.amplitude)) }
-            let record = EffectsLayout.Ripple(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
+            let record = EffectsLayout.shader_ripple(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
             return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripple, record, payload: Data(elements: records), reach: CGSize(width: reach, height: reach))
         }
     }
@@ -59,12 +59,12 @@ extension WarpEffect.Ripple.Wave {
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func record(at time: Double) -> RippleWaveUniforms {
+    internal func record(at time: Double) -> shader_ripple_wave {
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))
         let crest = Float(min(max(style.highlight, 0), 1)) * attenuation
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
-        return RippleWaveUniforms(
+        return shader_ripple_wave(
             origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * attenuation, frequency: Float(turn),
             speed: Float(max(style.speed, 0)), decay: Float(decay))
     }

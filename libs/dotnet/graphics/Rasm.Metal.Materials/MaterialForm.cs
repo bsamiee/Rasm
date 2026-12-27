@@ -17,8 +17,8 @@ namespace Rasm.Metal.Materials;
 
 public static class MaterialForm {
     public static Group<MaterialDesign> Steps { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Bind(design => design.Read.Map(held =>
-            Seq("formed", "weathered").Map<Row<MaterialDesign>>(place => Chain(design, held.Library, place, Titled(place)))
+        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Bind(design => design.Library.ToOption().Map(library =>
+            Seq("formed", "weathered").Map<Row<MaterialDesign>>(place => Chain(design, library, place, Titled(place)))
                 .Add(Authored("fields", "Named fields")))).IfNone([]),
     };
 
@@ -39,7 +39,7 @@ public static class MaterialForm {
             .. Presets(place, $"{place}.base", step.Stage, "Preset").ToSeq(),
             .. Rows(library, step, ""),
         ]) {
-            Name = step.Name.Map(name => $"{Titled(step.Stage.Name)} · {name}").IfNone(() => Titled(step.Stage.Name)),
+            Name = step.Name.Map(name => $"{step.Stage.Name} · {name}").IfNone(step.Stage.Name),
             Key = new Key.Named(place), Actions = [Row.Change<MaterialDesign>("Remove", state => state.Edit(place, value: null))],
         };
 
@@ -72,8 +72,8 @@ public static class MaterialForm {
             (design, choice) => design.Edit(string.Create(CultureInfo.InvariantCulture, $"{place}[{design.Chain(place).Count}]"),
                 MaterialDesign.Declared(choice.Stage, choice.Second))) with {
             Key = new Key.Named($"{place}[]"),
-            Face = static (_, choice) => new Item<(MaterialStage, Option<MaterialStage>)>(Titled(choice.Second.IfNone(choice.Stage).Name)) {
-                Section = choice.Second.Map(_ => Titled(choice.Stage.Name)).IfNone(() => Titled(choice.Stage.Role.ToString())),
+            Face = static (_, choice) => new Item<(MaterialStage, Option<MaterialStage>)>(choice.Second.IfNone(choice.Stage).Name) {
+                Section = choice.Second.Map(_ => choice.Stage.Name).IfNone(() => Titled(choice.Stage.Role.ToString())),
             },
         };
 
@@ -105,11 +105,11 @@ public static class MaterialForm {
         double factor = Factor(parameter.Unit);
         Seq<int> indices = toSeq(Enumerable.Range(0, parameter.Lanes));
         Seq<Field<MaterialDesign>> rows = parameter switch {
-            { Color: true } => Held("", name, MaterialParameter.ReadColor, (_, color) => parameter.ColorLanes(color), new Domain<Unicolour>.Any())
+            { Color: true } => Held("", name, static lanes => Some(MaterialParameter.ReadColor(lanes)),
+                (_, color) => parameter.Encode(parameter.ColorLanes(color)), new Domain<Unicolour>.Any())
                 .Cons(toSeq(Enumerable.Range(3, parameter.Lanes - 3)).Map(lane => Number(lane, Indexed(lane), parameter.Meaning))),
-            { Cases: { IsEmpty: false } cases } => [Held("", name, static lanes => (int)lanes[0], static (_, value) => [value], new Domain<int>.Offered(toSeq(cases).Map(static held => (int)held.Value))) with {
-                Face = (_, value) => toSeq(cases).Find(held => held.Value == value).Map(held => new Item<int>(Titled(parameter.Named(held)))).IfNone(() => Item.Of(value)),
-            }],
+            { Cases: { IsEmpty: false } cases } => [Held("", name, lanes => parameter.Choice(lanes[0]),
+                (_, choice) => parameter.Encode(choice), new Domain<string>.Offered(toSeq(cases).Map(static held => held.Name)))],
             { Lanes: 1 } => [Number(0, "", name)],
             _ => indices.Map(lane => Number(lane, Indexed(lane), Title(lane))),
         };
@@ -133,18 +133,21 @@ public static class MaterialForm {
         }
 
         Field<MaterialDesign> Number(int lane, string suffix, string title)
-            => Held(suffix, title, lanes => lanes[lane] * factor, (lanes, shown) => lanes.SetItem(lane, shown / factor), new Domain<double>.Measured(Scaled(parameter)));
+            => Held(suffix, title, lanes => Some(lanes[lane] * factor),
+                (design, shown) => parameter.Encode(Current(design).IfNone(() => design.Standard(step, parameter)).SetItem(lane, shown / factor)),
+                new Domain<double>.Measured(Scaled(parameter)));
 
-        Field<MaterialDesign, T> Held<T>(string suffix, string title, Func<Arr<double>, T> read, Func<Arr<double>, T, Arr<double>> write, Domain<T> domain) where T : notnull
-            => new(Edited(string.Concat(place, suffix), title, design => Now(design).Bind(held => held.Lanes(parameter)).Map(read),
-                (design, next) => parameter.Encode(write(Now(design).Bind(held => held.Lanes(parameter)).IfNone(() => design.Standard(step, parameter)), next))
-                    .Bind(value => design.Edit(place, value)), domain).Member with {
-                Default = Some<Func<MaterialDesign, Option<T>>>(design => Some(read(design.Standard(step, parameter)))),
+        Field<MaterialDesign, T> Held<T>(string suffix, string title, Func<Arr<double>, Option<T>> read, Func<MaterialDesign, T, Fin<JsonNode>> write, Domain<T> domain) where T : notnull
+            => new(Edited(string.Concat(place, suffix), title, design => Current(design).Bind(read),
+                (design, next) => write(design, next).Bind(value => design.Edit(place, value)), domain).Member with {
+                Default = Some<Func<MaterialDesign, Option<T>>>(design => read(design.Standard(step, parameter))),
             }) { Help = Some(parameter.Meaning) };
 
         static string Indexed(int lane) => string.Create(CultureInfo.InvariantCulture, $"[{lane}]");
 
         Option<MaterialStep> Now(MaterialDesign design) => design.Step(step.Place);
+
+        Option<Arr<double>> Current(MaterialDesign design) => Now(design).Bind(held => held.Lanes(parameter));
     }
 
     private static Field<MaterialDesign, string> Authored(string place, string name)
@@ -189,6 +192,6 @@ public static class MaterialForm {
     // --- [NAMES]
 
     public static string Titled(string name)
-        => string.Join(' ', name.Split(['_', '[', ']'], StringSplitOptions.RemoveEmptyEntries).Where(static word => word is not "material")
+        => string.Join(' ', name.Split(['_', '[', ']'], StringSplitOptions.RemoveEmptyEntries)
             .Select(static (word, index) => int.TryParse(word, CultureInfo.InvariantCulture, out int place) ? (place + 1).ToString(CultureInfo.InvariantCulture) : index is 0 ? $"{char.ToUpperInvariant(word[0])}{word[1..]}" : word));
 }

@@ -128,7 +128,7 @@ public enum ParticleLayers: Sendable {
 
     fileprivate struct ImageLattice: Sendable {
         let pixels: SIMD2<Float>
-        let bounds: ImagePlacement
+        let bounds: shader_image_placement
         let grids: SIMD4<UInt32>
         let count: UInt64
 
@@ -141,7 +141,7 @@ public enum ParticleLayers: Sendable {
                 let origin = (pixels - placed) * 0.5
                 return SIMD4(origin.x, origin.y, placed.x, placed.y)
             }
-            self.bounds = ImagePlacement(source: bounds[0], target: bounds[1])
+            self.bounds = shader_image_placement(source: bounds[0], target: bounds[1])
             let grids = bounds.map { frame in
                 let width = aligned ? extent.x : min(extent.x, Int(frame.z.rounded(.up)))
                 let height = aligned ? extent.y : min(extent.y, Int(frame.w.rounded(.up)))
@@ -240,7 +240,7 @@ public enum ParticleLayers: Sendable {
             case .covered: ImageKeys(count: layout.count, buffer: try graph.buffer(of: UInt8.self, count: ImageKeys.length(for: layout.count), label: "ImageParticles.Order"))
             case .aligned, .preparedCoverage, .authored: nil
             }
-        let pairing: (count: Int, mode: ImagePairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
+        let pairing: (count: Int, mode: shader_image_pairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
             switch correspondence {
             case .aligned:
                 try { () throws(RenderingError) in
@@ -279,8 +279,8 @@ public enum ParticleLayers: Sendable {
         case 0: try draw(functions, destination: destination, vertices: imageParticleVertices, instances: 0, buffers: [], into: &graph)
         default:
             let particles = try graph.buffer(of: SIMD4<Float>.self, count: 2 * pairing.count, label: "ImageParticles.Points")
-            let motion = ImageParticleMotion(
-                progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulenceScale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
+            let motion = shader_image_particle_motion(
+                progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulence_scale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
             let function = "image_particles"
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
             let grid = MTLSize(width: pairing.count, height: 1, depth: 1)
@@ -380,7 +380,7 @@ public enum ParticleLayers: Sendable {
         case 0: ()
         default:
             let encoding = startGuide.map { context.destination.stored(in: $0.pixelFormat) } ?? context.destination
-            let integration = RibbonDomain(minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, interval), viewport: pixels, encoding: encoding.displayEncoding)
+            let integration = shader_ribbon_domain(minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, interval), viewport: pixels, encoding: encoding.displayEncoding)
             let bindings = Pass.bindings(flowTextures, buffers: [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(integration), .value(starts.record(at: context.time))])
             let advance = Pass(
                 "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
@@ -388,7 +388,7 @@ public enum ParticleLayers: Sendable {
             let turn = EffectLibrary.pass("curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], constants: constants, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
             try EffectLibrary.encode([advance, turn], into: &graph)
         }
-        let style = RibbonStyle(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
+        let style = shader_ribbon_style(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
         let view = try domain.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.view(of: destination)) }
         let buffers: [Pass.Argument?] = [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(style), view]
         let shader = Pass.RenderShader.mesh("curl_ribbons", fragment: "curl_ribbons_ink", library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: [.additive])

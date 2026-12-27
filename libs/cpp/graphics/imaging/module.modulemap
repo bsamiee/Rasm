@@ -1,10 +1,5 @@
 module ImagingLayout {
     use ShadingLayout
-
-    // --- [HEADERS] ---------------------------------------------------------------------
-
-    // --- [ANALYSIS]
-
     header "analysis/lighting.h"
     header "analysis/optical_flow.h"
     header "analysis/pyramids.h"
@@ -13,9 +8,6 @@ module ImagingLayout {
     header "analysis/sky_segmentation.h"
     header "analysis/sorting.h"
     header "analysis/statistics.h"
-
-    // --- [COLOR]
-
     header "color/aces.h"
     header "color/blue_noise.h"
     header "color/channels.h"
@@ -33,14 +25,8 @@ module ImagingLayout {
     header "color/steps.h"
     header "color/tone.h"
     header "color/transfers.h"
-
-    // --- [DEPTH]
-
     header "depth/reprojection.h"
     header "depth/visibility.h"
-
-    // --- [FILTERS]
-
     header "filters/affine_grid.h"
     header "filters/antialiasing.h"
     header "filters/cleaning.h"
@@ -56,9 +42,6 @@ module ImagingLayout {
     header "filters/morphology.h"
     header "filters/outlines.h"
     header "filters/neural_network.h"
-
-    // --- [LENS]
-
     header "lens/bloom.h"
     header "lens/defocus.h"
     header "lens/flares.h"
@@ -66,9 +49,6 @@ module ImagingLayout {
     header "lens/light_leaks.h"
     header "lens/point_spread.h"
     header "lens/vignetting.h"
-
-    // --- [MEDIA]
-
     header "media/codecs.h"
     header "media/displays.h"
     header "media/jpeg.h"
@@ -82,24 +62,12 @@ module ImagingLayout {
     header "media/grain.h"
     header "media/sensors.h"
     header "media/video_signals.h"
-
-    // --- [PIXEL_FORMATS]
-
     header "pixel_format.h"
-
-    // --- [PRESENTATION]
-
     header "present/present.h"
-
-    // --- [PAINTING]
-
     header "painting/hatching.h"
     header "painting/region_mask.h"
     header "painting/stippling.h"
     header "painting/watercolor.h"
-
-    // --- [PRINT]
-
     header "print/drafting.h"
     header "print/engraving.h"
     header "print/inks.h"
@@ -107,9 +75,6 @@ module ImagingLayout {
     header "print/scanning.h"
     header "print/screens.h"
     header "print/spot_colors.h"
-
-    // --- [PROCEDURAL]
-
     header "procedural/atmosphere.h"
     header "procedural/cells.h"
     header "procedural/clouds.h"
@@ -118,9 +83,6 @@ module ImagingLayout {
     header "procedural/patterns.h"
     header "procedural/relief.h"
     header "procedural/shapes.h"
-
-    // --- [RELIEF]
-
     header "relief/conversion.h"
     header "relief/domain.h"
     header "relief/exposure.h"
@@ -128,13 +90,7 @@ module ImagingLayout {
     header "relief/regions.h"
     header "relief/transport.h"
     header "relief/weathering.h"
-
-    // --- [WARPING]
-
     header "warping/coordinate_maps.h"
     header "warping/displacements.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

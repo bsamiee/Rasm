@@ -97,10 +97,10 @@ public enum PathVisualization: Sendable {
             self.treatment = treatment
         }
 
-        fileprivate func record(over span: SIMD2<UInt32>) -> StrokeTrack {
+        fileprivate func record(over span: SIMD2<UInt32>) -> shader_stroke_track {
             let bounds = geometry.bounds
-            var track = StrokeTrack()
-            (track.vertices, track.progress, track.spacing, track.arrowApex) = (span, 1, 1, 0)
+            var track = shader_stroke_track()
+            (track.vertices, track.progress, track.spacing, track.arrow_apex) = (span, 1, 1, 0)
             func grown(by extent: Float) { (track.origin, track.size) = (bounds.lowHalf - extent, bounds.highHalf + 2 * extent) }
             switch treatment {
             case .reveal(let progress, let color):
@@ -109,17 +109,17 @@ public enum PathVisualization: Sendable {
             case .pigment(let medium, let radius, let tilt, let progress):
                 grown(by: 1)
                 (track.color, track.medium, track.tilt) = (medium.color, medium.uniforms, tilt)
-                (track.pressureRadius, track.progress) = (max(0.001, radius), RasterVisualization.unit(progress))
+                (track.pressure_radius, track.progress) = (max(0.001, radius), RasterVisualization.unit(progress))
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced, let feather, let apex):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
                 let travel = Double(speed) * Double(time)
                 let tip = arrow.x.isFinite && arrow.y.isFinite ? simd_max(arrow, .zero) : .zero
                 let cut: Float = apex.isFinite ? min(max(apex, -1), 1) : 0
                 grown(by: simd_length(SIMD2(2 * tip.x, (1 + abs(cut)) * tip.y)) + 1)
-                (track.color, track.highlight, track.arrow, track.arrowApex) = (color, highlight, tip, cut)
-                (track.spacing, track.pulseLength) = (repeatLength, reduced ? 0 : min(max(pulseLength, 0), repeatLength))
-                track.pulsePhase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
-                track.pulseFeather = feather.isFinite ? max(0, feather) : 1
+                (track.color, track.highlight, track.arrow, track.arrow_apex) = (color, highlight, tip, cut)
+                (track.spacing, track.pulse_length) = (repeatLength, reduced ? 0 : min(max(pulseLength, 0), repeatLength))
+                track.pulse_phase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
+                track.pulse_feather = feather.isFinite ? max(0, feather) : 1
             }
             return track
         }
@@ -135,11 +135,11 @@ public enum PathVisualization: Sendable {
         let points = active.map(\.geometry.vertices)
         let spans = try RasterVisualization.spans(points)
         let layout = zip(active, spans).map { track, span in track.record(over: span) }
-        let pieces = spans.enumerated().flatMap { index, span -> [StrokePiece] in
+        let pieces = spans.enumerated().flatMap { index, span -> [shader_stroke_piece] in
             let path = UInt32(index)
-            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in StrokePiece(track: path, vertexIndex: vertex) } + [StrokePiece(track: path, vertexIndex: .max)]
+            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in shader_stroke_piece(track: path, vertex_index: vertex) } + [shader_stroke_piece(track: path, vertex_index: .max)]
         }
-        let marked = points.joined().map { point in StrokeVertex(at: point.lowHalf, radius: point.z, along: point.w) }
+        let marked = points.joined().map { point in shader_stroke_vertex(at: point.lowHalf, radius: point.z, along: point.w) }
         let paths = Pass.Argument.buffer(try target.device.buffer(copying: layout.span, label: "StrokeStyles"))
         let vertices = Pass.Argument.buffer(try target.device.buffer(copying: marked.span, label: "StrokeVertices"))
         let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: target.width, height: target.height, mipmapped: false)

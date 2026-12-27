@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../shading/color.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
 #include <simd/common.h>

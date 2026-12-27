@@ -1,7 +1,8 @@
 {
     "material_spangle": {
         "large": {
-            "habit": { "share": 1.0, "size": 0.02, "spread": 0.4, "nucleation": 0.8, "width": 1.0, "thickness": 1.0, "raggedness": 0.1, "arms": 6.0, "lag": 1.1 },
+            "habit": { "size": 0.02, "spread": 0.4, "nucleation": 0.8, "width": 1.0, "thickness": 1.0, "raggedness": 0.1, "arms": 6.0, "lag": 1.1 },
+            "population": { "share": 1.0 },
             "growth": { "confluent": 1, "seed": 3 },
             "dendrite": { "ridge": 0.00035, "relief": 0.03, "terrace": 0.16, "groove": 8e-6, "groove_width": 0.00012, "wander": 0.5 },
             "conductor": [0.8078, 0.8441, 0.8647],
@@ -16,7 +17,8 @@
             "ripple_pitch": 0.03
         },
         "regular": {
-            "habit": { "share": 1.0, "size": 0.0075, "spread": 0.45, "nucleation": 0.8, "width": 1.0, "thickness": 1.0, "raggedness": 0.16, "arms": 6.0, "lag": 0.9 },
+            "habit": { "size": 0.0075, "spread": 0.45, "nucleation": 0.8, "width": 1.0, "thickness": 1.0, "raggedness": 0.16, "arms": 6.0, "lag": 0.9 },
+            "population": { "share": 1.0 },
             "growth": { "confluent": 1, "seed": 5 },
             "dendrite": { "ridge": 0.0002, "relief": 0.03, "terrace": 0.16, "groove": 6e-6, "groove_width": 8e-5, "wander": 0.5 },
             "conductor": [0.8078, 0.8441, 0.8647],
@@ -30,8 +32,18 @@
             "ripple": 1e-5,
             "ripple_pitch": 0.025
         },
+        "feathered": {
+            "base": "regular",
+            "habit": { "raggedness": 0.24, "branching": 0.1, "alignment": 0.55 },
+            "population": { "affinity": 0.6 },
+            "growth": { "inclination": 0.55, "azimuth": 0.35, "domain": 0.035, "clustering": 0.45, "swing": 0.65, "seed": 6 },
+            "dendrite": { "relief": 0.02, "terrace": 0.08, "groove": 3e-6 },
+            "dulled": 0.7,
+            "oxide": [0.3, 0.31, 0.32]
+        },
         "minimized": {
-            "habit": { "share": 1.0, "size": 0.0006, "spread": 0.35, "nucleation": 0.5, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 },
+            "habit": { "size": 0.0006, "spread": 0.35, "nucleation": 0.5, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 },
+            "population": { "share": 1.0 },
             "growth": { "confluent": 1, "seed": 7 },
             "dendrite": { "ridge": 4e-5, "relief": 0.02, "terrace": 0.1, "groove": 2e-6, "groove_width": 4e-5 },
             "conductor": [0.8078, 0.8441, 0.8647],

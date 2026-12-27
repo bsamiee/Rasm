@@ -1,8 +1,9 @@
 {
+    "material_yarns": { "honeycomb": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125, "shade": 0.07 }, "sett": { "dyes": [0, 1, 0], "counts": [2, 7, 1], "runs": 3 }, "pitch": 0.00143, "count_spread": 0.14, "crimp": 0.5, "compression": 0.58, "squeeze": 0.16, "bloom": 0.2 } },
     "material_weave": {
         "hessian": {
-            "warp": { "yarn": "jute", "pitch": 0.00156, "crimp": 0.57, "compression": 0.6, "squeeze": 0.075 },
-            "weft": { "yarn": { "base": "jute", "diameter": 0.00076, "twist": 78.0 }, "pitch": 0.00143, "crimp": 0.43, "compression": 0.61, "squeeze": 0.04 },
+            "warp": { "yarn": "jute", "pitch": 0.00156, "count_spread": 0.1, "crimp": 0.57, "compression": 0.6, "squeeze": 0.075 },
+            "weft": { "yarn": { "base": "jute", "diameter": 0.00076, "twist": 78.0 }, "pitch": 0.00143, "count_spread": 0.14, "crimp": 0.43, "compression": 0.61, "squeeze": 0.04 },
             "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "hairs": "jute",
             "distortion": 0.00024,
@@ -63,33 +64,7 @@
             "seed": 1
         },
         "denim": {
-            "warp": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.019, 0.027, 0.047],
-                    "blend": [0.03, 0.042, 0.072],
-                    "blend_share": 0.12,
-                    "core": [0.34, 0.36, 0.37],
-                    "core_share": 0.03,
-                    "dye_depth": 4e-5,
-                    "diameter": 0.0004,
-                    "twist": 477.0,
-                    "unevenness": 0.13,
-                    "reach": 0.018,
-                    "drift": 5.3,
-                    "slubs": 3.0,
-                    "slub_length": 0.03,
-                    "slub_swell": 0.25,
-                    "looseness": 0.3,
-                    "shade": 0.1,
-                    "wander": 0.06
-                },
-                "pitch": 0.000368,
-                "crimp": 0.8,
-                "compression": 0.45,
-                "squeeze": 0.2,
-                "bloom": 0.2
-            },
+            "warp": { "yarn": "indigo", "pitch": 0.000368, "crimp": 0.8, "compression": 0.45, "squeeze": 0.2, "bloom": 0.2 },
             "weft": {
                 "yarn": { "fiber": "cotton", "color": [0.075, 0.08, 0.09], "diameter": 0.00033, "twist": 433.0, "unevenness": 0.18, "reach": 0.006, "drift": 5.3, "looseness": 0.3, "shade": 0.4, "wander": 0.12, "blend": [0.46, 0.46, 0.44], "blend_share": 0.16 },
                 "pitch": 0.000508,
@@ -250,14 +225,20 @@
             "rise": 0.1,
             "seed": 1
         },
-        "waffle": {
-            "warp": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143, "crimp": 0.5, "compression": 0.3 },
-            "weft": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143, "crimp": 0.5, "compression": 0.3 },
-            "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 },
-            "hairs": "cotton",
-            "rise": 0.32,
-            "seed": 1
+        "lined_brocade": {
+            "base": "damask",
+            "source": "Furnishing brocade with a figured silk warp, brushed indigo cotton filling and a flax lining",
+            "warp": { "yarn": { "color": [0.06, 0.058, 0.095], "diameter": 0.0002 }, "figure_sett": { "dyes": [2, 1, 3], "counts": [2, 5, 1], "runs": 3, "mirrored": 1 }, "pitch": 0.00036, "compression": 0.45, "bloom": 0.25 },
+            "weft": { "yarn": "indigo_slub", "pitch": 0.00086, "squeeze": 0.12 },
+            "hairs": { "base": "brushed_cotton", "color": [0.29, 0.34, 0.4] },
+            "backing": 1.0,
+            "lining": [0.46, 0.39, 0.28],
+            "lining_roughness": 0.74,
+            "dyes": [0.62, 0.4, 0.1, 0.28, 0.15, 0.06, 0.72, 0.53, 0.2],
+            "rise": 0.14,
+            "reverse": 1
         },
+        "waffle": { "warp": "honeycomb", "weft": "honeycomb", "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 }, "hairs": { "base": "cotton", "strands": { "density": 0.05 } }, "dyes": [0.08, 0.034, 0.009], "rise": 0.32, "distortion": 0.00042, "distortion_reach": 0.018, "seed": 1 },
         "basket": {
             "warp": { "yarn": { "fiber": "polyester", "color": [0.6, 0.55, 0.48], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
             "weft": { "yarn": { "fiber": "polyester", "color": [0.1, 0.1, 0.105], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },

@@ -1,16 +1,23 @@
 {
     "material_pattern_weld": {
         "random": {
-            "billet": {
-                "folds": [{ "name": "major", "amplitude": 0.004, "wavelength": 0.03, "hinge": 0.035, "persistence": 0.02, "roughness": 0.45, "octaves": 3 }],
-                "beds": { "thickness": 0.0005, "variation": 0.35, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "doublings": 4, "seed": 1 },
-                "laminae": { "thickness": 1.0, "extent": 1.0 },
-                "seed": 1
-            },
+            "billet": { "folds": [{ "name": "major", "amplitude": 0.004, "wavelength": 0.03, "hinge": 0.035, "persistence": 0.02, "roughness": 0.45, "octaves": 3 }], "beds": { "thickness": 0.0005, "variation": 0.35, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "doublings": 4, "seed": 1 }, "seed": 1 },
             "darkened": [0.13, 0.13, 0.14, 1.0],
             "etch": 1.5e-5,
             "undercut": 3e-5,
             "roughness": 0.45
+        },
+        "stacked": {
+            "base": "random",
+            "billet": {
+                "beds": { "thickness": 0.0035, "variation": 0.2, "correlation": 0.3, "extent": 24.0, "pinching": 0.3, "gradation": 0.03, "fading": -0.2, "doublings": 3, "seed": 3 },
+                "laminae": { "thickness": 0.0005, "variation": 0.25, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "gradation": 0.1, "fading": 0.2, "doublings": 4, "seed": 4 },
+                "inclination": 0.9,
+                "foreset": 0.35,
+                "tangency": 0.25,
+                "wander": 0.6,
+                "seed": 3
+            }
         },
         "raindrop": {
             "billet": {
@@ -19,7 +26,6 @@
                     { "name": "minor", "amplitude": 0.0015, "wavelength": 0.03, "hinge": 0.03, "persistence": 0.02, "roughness": 0.5, "octaves": 2 }
                 ],
                 "beds": { "thickness": 0.00035, "variation": 0.25, "correlation": 0.2, "extent": 80.0, "pinching": 0.3, "doublings": 4, "seed": 2 },
-                "laminae": { "thickness": 1.0, "extent": 1.0 },
                 "seed": 2
             },
             "darkened": [0.13, 0.13, 0.14, 1.0],

@@ -4,9 +4,9 @@
         "title": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_classico",
                 "rock": {
                     "minerals": [
@@ -23,7 +23,7 @@
                 "slabs": { "turn": 1.5708 },
                 "finish": { "roughness": 0.4 }
             },
-            { "stage": "unit_variety", "base": "slight" }
+            { "stage": "material_unit_variety", "base": "slight" }
         ]
     },
     {
@@ -32,7 +32,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_noce",
                 "finish": { "roughness": 0.06 },
                 "rock": {
@@ -50,7 +50,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_giallo",
                 "finish": { "roughness": 0.06 },
                 "rock": {
@@ -67,7 +67,7 @@
         "title": "Travertine 009_ambientCG",
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_navona",
                 "rock": {
                     "minerals": [
@@ -92,7 +92,7 @@
         "width": 1.5,
         "formed": [
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_classico",
                 "rock": {
                     "inclusions": [
@@ -109,9 +109,9 @@
         "title": "Vein Cut Travertine Stone Facade_13028_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
+            { "stage": "material_units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_classico",
                 "rock": {
                     "inclusions": [
@@ -128,9 +128,9 @@
         "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "breaks": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "breaks": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
             {
-                "stage": "banded_stone",
+                "stage": "material_banded_stone",
                 "base": "travertine_classico",
                 "rock": {
                     "minerals": [
@@ -148,8 +148,8 @@
                 "slabs": { "dip": 1.3 },
                 "finish": { "roughness": 0.7, "relief": 1 }
             },
-            { "stage": "pointing", "base": "cement", "mortar": { "color": [0.13, 0.12, 0.11] }, "joint": { "recess": 0.002 } },
-            { "stage": "unit_variety", "base": "slight", "density": [0.18, 0.2, 0.24] }
+            { "stage": "material_pointing", "base": "cement", "mortar": { "color": [0.13, 0.12, 0.11] }, "joint": { "recess": 0.002 } },
+            { "stage": "material_unit_variety", "base": "slight", "density": [0.18, 0.2, 0.24] }
         ]
     }
 ]

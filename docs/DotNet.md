@@ -441,7 +441,8 @@ Rhino plug-ins:
 - Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
-- Plug-ins in one Rhino for Mac map one image of a native library, as bindings take the image dyld holds under its install name first
+- Bindings load the library beside their assembly or from the component’s runtime assets. `LibraryScope="System"` leaves resolution to the runtime
+- Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
 - `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items

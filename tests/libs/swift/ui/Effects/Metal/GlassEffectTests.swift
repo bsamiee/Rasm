@@ -14,13 +14,13 @@ import Testing
 @Suite(.gpu) struct GlassEffectTests {
     private static let clear = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
-    private static func glass(index: Float = 0, spread: Float = 0) -> LensGlass { LensGlass(curve: dielectric_n_bk7.index, index: index, spread: spread) }
+    private static func glass(index: Float = 0, spread: Float = 0) -> metal_lens_glass { metal_lens_glass(curve: dielectric_n_bk7.index, index: index, spread: spread) }
 
     private static func pane(radius: Float = 0, refraction: GlassEffect.Refraction = .dome(glass: Self.glass())) -> GlassEffect.Clear {
         .init(cornerRadii: SIMD4(repeating: radius), tintOpacity: 0, rimOpacity: 0, refraction: refraction, frost: 0, specularStrength: 0, transmission: Self.clear)
     }
 
-    private static func lens(radius: CGFloat, glass: LensGlass = Self.glass()) -> GlassEffect.Lens {
+    private static func lens(radius: CGFloat, glass: metal_lens_glass = Self.glass()) -> GlassEffect.Lens {
         .init(cornerRadius: radius, thickness: 10, glass: glass, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
     }
 

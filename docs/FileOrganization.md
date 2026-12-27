@@ -155,6 +155,7 @@ Open every populated section with a full divider. Use the language's comment mar
 - Preserve literal whitespace. Place a divider before a block it covers in full. Put dividers inside a block that spans roles
 - Place a divider for a whole document before its opening marker. Prefer a boundary that preserves both gaps. Keep spacing a native formatter requires
 - Include closing delimiters in the width. CSS uses `/* --- [LABEL] … */`. XML uses `<!-- [LABEL] ─── -->` and `<!-- [GROUP] -->`
+- Let a short declaration stand on its own. A module declaration groups its headers and exports. In API Notes the YAML keys already group the declarations
 - Use native structure in formats without comments. Keep generated files, patches, snapshots and literal inputs in their producer's format
 
 ## [11]-[PUBLIC_NAMES]

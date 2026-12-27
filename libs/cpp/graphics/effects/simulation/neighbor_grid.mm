@@ -74,20 +74,21 @@ auto simulation_neighbors_index(simulation_library* library, void* points, uint3
                 const auto pass = [&](const char* kernel, std::vector<Argument> arguments) {
                     return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {.width = count, .height = 1U, .depth = 1U}, .arguments = std::move(arguments)});
                 };
-                return schedule.fill(Range{.buffer = starts})
-                    .and_then([&] {
-                        return pass("neighbor_grid_count",
-                            {{.slot = 0U, .value = Range{.buffer = placed}},
-                                {.slot = 1U, .value = Range{.buffer = starts}},
-                                {.slot = 2U, .value = Range{.buffer = slots}},
-                                {.slot = 3U, .value = bytes(*grid)}});
-                    })
-                    .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })
-                    .and_then([&] {
-                        return pass(
-                            "neighbor_grid_scatter", {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}});
-                    })
-                    .and_then([&] { return schedule.finish(); });
+                return schedule.finish([&] {
+                    return schedule.fill(Range{.buffer = starts})
+                        .and_then([&] {
+                            return pass("neighbor_grid_count",
+                                {{.slot = 0U, .value = Range{.buffer = placed}},
+                                    {.slot = 1U, .value = Range{.buffer = starts}},
+                                    {.slot = 2U, .value = Range{.buffer = slots}},
+                                    {.slot = 3U, .value = bytes(*grid)}});
+                        })
+                        .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })
+                        .and_then([&] {
+                            return pass("neighbor_grid_scatter",
+                                {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}});
+                        });
+                });
             });
     });
 }

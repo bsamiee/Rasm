@@ -178,7 +178,7 @@ def baked_material(
     **options: Unpack[MaterialBake],
 ) -> Outcome[bpy.types.Material]:
     """Bakes and installs the receiving slot or builds a repeating material without a receiver."""
-    title = name or bpy.path.display_name(surface.substance.key)
+    title = name or bpy.path.display_name(surface.substance.name)
     return (
         (atlas or Atlas())
         .bake(context, surface, receiver, **options)

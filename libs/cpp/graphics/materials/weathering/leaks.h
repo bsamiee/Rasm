@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "fronts.h"
 #include "growth.h"
@@ -39,6 +38,8 @@ static_assert(sizeof(material_leaks) == 232U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/primitives.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RUNOFF]
@@ -48,19 +49,19 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
     constexpr int columns = 3;
     const Dual<2> exposure = (years * ground.rate).without_unresolved_variance();
     const float2 direction = bearing(fall);
-    const float2 runoff = held.surroundings.runoff;
-    const float2 course = runoff + direction * held.surroundings.water.value;
-    const float2 heading = safe_div(course, float2(metal::length(course)), direction) * rotation(ground.axis);
-    const float2 rate = heading / ground.cell;
-    const int lane = int(metal::abs(rate.y) > metal::abs(rate.x));
-    const float row_pitch = 1.0F / metal::abs(rate[lane]);
-    const float2 step = rate * row_pitch;
+    const auto& runoff = held.surroundings.runoff;
+    const auto course = Dual_vector<2, 2>{{{runoff[0].field() + held.surroundings.water * direction.x, runoff[1].field() + held.surroundings.water * direction.y}}};
+    const Dual<2> flow = ::length(course);
+    const auto heading = metal::transpose(rotation(ground.axis)) * Dual_vector<2, 2>::made([&](const int axis) { return safe_div(course[axis], flow, direction[axis]); });
+    const auto rate = heading * (1.0F / ground.cell);
+    const int lane = int(metal::abs(rate[1].value) > metal::abs(rate[0].value));
+    const Dual<2> row_pitch = 1.0F / abs(rate[lane]);
+    const float2 step = rate.value() * row_pitch.value;
     const float mean_speed = ground.sites.speed * ground.sites.speed_moment(1.0F);
     const float longest = length * metal::sqrt(safe_div(ground.sites.speed * metal::exp2(ground.sites.speed_spread), mean_speed, 1.0F));
-    const Steps<material_leak_rows> rows(2.0F + metal::ceil(faded * longest / row_pitch));
-    const float2 gradient = ground.across.slope * heading.x - ground.along.slope * heading.y;
-    const float pixel = metal::max(metal::length(ground.along.slope) / ground.cell.x, metal::length(ground.across.slope) / ground.cell.y);
-    const auto drainage_age = [&](const float pace) { return exposure - safe_div(retention, pace, retention > 0.0F ? INFINITY : 0.0F); };
+    const Steps<material_leak_rows> rows(2.0F + metal::ceil(faded * longest / row_pitch.value));
+    const Dual<2> pixel = ground.footprint();
+    const auto drainage_age = [&](const float pace) { return exposure - safe_div(retention, pace); };
     const auto average_load = [&](const float pace) {
         const Dual<2> elapsed = max(drainage_age(pace), 0.0F);
         const auto empty = [&](const float time) { return time > 0.0F ? exp(elapsed * (-1.0F / time)) : Dual<2>(); };
@@ -70,27 +71,30 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
         const Dual<2> delayed = metal::abs(interval) > 0.01F * ground.sites.delay ? (waiting - empty(filling)) * safe_div(filling, interval) : simultaneous;
         return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * (metal::sqrt(M_PI_F) * width * length / (ground.cell.x * ground.cell.y)) : Dual<2>();
     };
-    return fold(Steps<material_front_generations>(metal::max(ground.sites.generations, 1U)), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
+    const uint generations = retention == 0.0F || ground.sites.speed > 0.0F ? metal::max(ground.sites.generations, 1U) : 0U;
+    return fold(Steps<material_front_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
         const float size = metal::ldexp(1.0F, -int(generation));
         const Dual<2> mean = average_load(size * mean_speed);
-        const float visible = noise_visibility(pixel / size);
+        const Dual<2> visible = noise_visibility(pixel / size);
         const float2 place = ground.place(int(generation));
         const auto resolved = [&] {
-            return fold(rows, mean * metal::exp(-(float(rows.count) - 2.0F) * row_pitch / length), [&](const uint row, const Dual<2> summed) {
+            const Dual<2> outline = ground.strayed(int(generation));
+            return fold(rows, mean * exp(-(float(rows.count) - 2.0F) * row_pitch / length), [&](const uint row, const Dual<2> summed) {
                 const int2 center = int2(metal::floor(place - (float(row) - 1.0F) * step));
                 const auto beside = [&](const int column) -> Dual<2> {
                     const int across = column - columns / 2;
                     const Colony spring = ground.colony(int3(center + int2(lane == 1 ? across : 0, lane == 1 ? 0 : across), int(generation)));
                     const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
                     const float source = width * scale;
-                    const float start = metal::sqrt(source * source + metal::length_squared(gradient) / 6.0F);
-                    const float drain = metal::mix(spring.outlet, float(heading.x > 0.0F), metal::abs(heading.x));
-                    const float outlet = spring.origin.x + metal::mix(-spring.cut.x, spring.cut.y, drain);
-                    const Dual<2> x = ground.along - outlet;
+                    const Dual<2> drain = spring.outlet + abs(heading[0]) * (float(heading[0].value > 0.0F) - spring.outlet);
+                    const Dual<2> along = ground.along - spring.origin.x;
+                    const Dual<2> x = along + spring.cut.x - (spring.cut.x + spring.cut.y) * drain;
                     const Dual<2> y = ground.across - spring.origin.y;
-                    const Dual<2> grown = max(exposure - spring.wait, 0.0F) * (spring.pace * metal::max(1.0F + heading.x * ground.carry, 0.0F));
-                    const Dual<2> down = x * heading.x + y * heading.y - saturating_growth(grown, row_pitch * size);
-                    const Dual<2> aside = y * heading.x - x * heading.y;
+                    const Dual<2> grown = max(exposure - spring.wait, 0.0F) * (spring.pace * max(1.0F + heading[0] * ground.carry, 0.0F));
+                    const Dual<2> radius = ground.sites.raggedness > 0.0F && grown.value > 0.0F ? Front_outline(along, y, ground.cell * size, outline).radius(grown) : grown;
+                    const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
+                    const Dual<2> aside = y * heading[0] - x * heading[1];
+                    const Dual<2> start = sqrt(source * source + length_squared(gradient(aside.without_unresolved_variance())) / 6.0F);
                     const Dual<2> fallen = max(down, 0.0F);
                     const Dual<2> reach = fallen * spreading + start;
                     const Dual<2> above = min(down, 0.0F);
@@ -101,7 +105,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
                 return summed + beside(0) + beside(1) + beside(2);
             });
         };
-        return whole + (visible > 0.0F ? mix(mean, resolved(), visible) : mean);
+        return whole + (visible.value > 0.0F ? mix(mean, resolved(), visible) : mean);
     });
 }
 
@@ -118,11 +122,10 @@ inline auto material_leaks::over(const Surface_state held, const Surface_state s
         const Dual<2> fresh = spilt(opened, years) * (1.0F - held.oxide);
         const Dual<2> load = prior + fresh + transported;
         const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
-        const Deposit layer{max(load * thickness - held.surroundings.worn, 0.0F), elapsed, {}, 0.0F};
-        const float hidden = layer.hiding(matter);
-        return held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent)
-            .raised(layer.depth)
-            .with<&Surface_state::deposit, &Surface_state::glint_density>(held.deposit + (1.0F - held.deposit) * hidden, held.glint_density * (1.0F - hidden));
+        const Dual<2> depth = max(load * thickness - held.surroundings.worn, 0.0F);
+        const Deposit layer{depth, elapsed, {}, depth.value};
+        const Surface_state coated = held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent);
+        return layer.laid(coated, matter, 1.0F);
     };
     return metal::min(exposure, thickness) > 0.0F ? left() : held;
 }

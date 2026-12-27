@@ -40,16 +40,13 @@ struct Extent {
 
 auto opened(const std::filesystem::path& folder, std::string_view map) -> std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> {
     const auto holds = [map](const std::filesystem::directory_entry& entry) { return entry.path().stem() == map; };
-    const auto files = std::filesystem::directory_iterator{folder}
-                       | std::views::filter(holds)
-                       | std::views::transform(&std::filesystem::directory_entry::path)
-                       | std::ranges::to<std::vector<std::filesystem::path>>();
+    const auto file = std::ranges::find_if(std::filesystem::directory_iterator{folder}, holds);
     const auto decoded = [&] {
         const std::unique_ptr<std::remove_pointer_t<CGImageSourceRef>, std::constant_wrapper<CFRelease>> source{CGImageSourceCreateWithURL(
-            (__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(files.front().native())], nullptr)};
+            (__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(file->path().native())], nullptr)};
         return std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, nullptr) : nullptr};
     };
-    return files.empty() ? std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{} : decoded();
+    return file == std::filesystem::directory_iterator{} ? std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{} : decoded();
 }
 
 auto sampled(CGImageRef image, bool encoded, float size, Extent extent) -> std::vector<std::array<float, 4>> {
@@ -93,14 +90,14 @@ auto photographed(const std::filesystem::path& folder) -> std::expected<Photogra
         };
         const auto stated = number(@"width_m").or_else([&] { return number(@"size_m"); });
         const float size = stated.value_or(1.0F);
-        const auto color = opened(folder, "BaseColor");
+        const auto color = opened(folder, "Base Color");
         const auto roughness = opened(folder, "Roughness");
-        const auto height = opened(folder, "Displacement");
-        const auto relief = number(@"relief_m");
+        const auto height = opened(folder, "Height");
+        const auto relief = number(@"height_scale_m");
         const auto windows = [&] {
             const float native = stated ? size / static_cast<float>(CGImageGetWidth(color.get())) : std::numeric_limits<float>::infinity();
             const float shorter = size * std::min(1.0F, static_cast<float>(CGImageGetHeight(color.get())) / static_cast<float>(CGImageGetWidth(color.get())));
-            const float depth = height ? relief.value_or(0.01F * size) / std::max(range_of(height.get()), 1.0e-6F) : 0.0F;
+            const float depth = height && !relief ? 0.01F * size / std::max(range_of(height.get()), 1.0e-6F) : relief.value_or(0.0F);
             return std::array{-12, -9} | std::views::transform([&](int texel) {
                 const auto fitting = std::floor(std::log2(shorter / std::exp2(static_cast<float>(texel))));
                 const Extent extent{.texel = texel, .side = std::size_t{1U} << static_cast<unsigned>(std::clamp(fitting, 5.0F, 10.0F))};
@@ -112,7 +109,7 @@ auto photographed(const std::filesystem::path& folder) -> std::expected<Photogra
                 return window;
             }) | std::ranges::to<std::vector>();
         };
-        return color ? std::expected<Photographed, std::string>{Photographed{.windows = windows(), .metric = relief ? 1.0F : 0.0F}}
+        return color ? std::expected<Photographed, std::string>{Photographed{.windows = windows(), .metric = height && relief ? 1.0F : 0.0F}}
                      : std::unexpected{std::format("{} holds no base color", folder.string())};
     }
 }

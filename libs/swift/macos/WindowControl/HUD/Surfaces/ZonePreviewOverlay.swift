@@ -90,7 +90,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public init() {}
 
     fileprivate func footprintPadding(morphing: Bool, pointsPerPixel: CGFloat) -> CGFloat {
-        let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(standardFalloffExtent)
+        let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(overlay_standard_falloff_extent)
         return max(padding, reach + (morphing ? CGFloat(mergeDistance) : 0) + 2 * pointsPerPixel)
     }
 
@@ -204,7 +204,7 @@ struct ZonePreviewOverlayView: View {
 
     var body: some View {
         let (zone, timing): (CGRect, Motion.Timing) = entered == entrance.id ? (snapshot.target, .custom(configuration.curve.animation)) : (entrance.frame, .instant)
-        let motion: OverlayFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
+        let motion: overlay_flags = motionPolicy.permitsMotion ? [] : .reduce_motion
         ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
             timing, value: zone, fallback: .fade
         ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
@@ -218,12 +218,12 @@ struct ZonePreviewOverlayView: View {
     let configuration: ZonePreviewConfiguration
     let cursor: CGPoint?
     let accent: AdaptiveColor?
-    let motion: OverlayFlags
+    let motion: overlay_flags
 
     var body: some View {
         HUDMetalCanvas(accent: accent) { _, context, _ in
             let theme = context.theme
-            let flags: OverlayFlags = [configuration.continuousCorners ? .continuousCorners : [], motion, context.reduceTransparency ? .reduceTransparency : []]
+            let flags: overlay_flags = [configuration.continuousCorners ? .continuous_corners : [], motion, context.reduceTransparency ? .reduce_transparency : []]
             let target = snapshot.target
             let width = target.width > 0 ? zone.width / target.width : 1
             let height = target.height > 0 ? zone.height / target.height : 1
@@ -232,21 +232,21 @@ struct ZonePreviewOverlayView: View {
             let morphing = snapshot.spannedIndices.count > 1
             let padding = configuration.footprintPadding(morphing: morphing, pointsPerPixel: context.pixelLength)
             let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -padding, dy: -padding)
-            let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
+            let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> overlay_zone_instance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)
                 let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-                let (fill, border, glow, state): (SIMD4<Float>, SIMD4<Float>, Float, OverlayFlags) =
+                let (fill, border, glow, state): (SIMD4<Float>, SIMD4<Float>, Float, overlay_flags) =
                     active ? (theme.selection, theme.accent, configuration.glowRadius, .active) : (theme.panel, theme.border, 0, [])
                 return bounds.isFiniteNonEmpty && bounds.intersects(visible)
-                    ? ZoneInstance(
+                    ? overlay_zone_instance(
                         bounds: bounds, fillColor: fill, accentColor: theme.accent, borderColor: border, cornerRadii: radii, borderWidth: configuration.borderWidth, glowRadius: glow,
                         flags: flags.union(state).union(spanned ? .spanned : [])) : nil
             }
-            let input = { (zones: [ZoneInstance]) in
+            let input = { (zones: [overlay_zone_instance]) in
                 ZonePassInput(glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, configuration: configuration, flags: flags)
             }
-            let guides: [TilingGuideInstance] =
+            let guides: [overlay_tiling_guide_instance] =
                 snapshot.guide.map { guide in
                     let bounds = guide.bounds.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                     let point = cursor.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) } ?? CGPoint(x: bounds.midX, y: bounds.midY)
@@ -259,10 +259,10 @@ struct ZonePreviewOverlayView: View {
                         case .split(.left): 4
                         }
                     return [
-                        TilingGuideInstance(
-                            bounds: bounds.overlayBounds, primaryColor: theme.accent, secondaryColor: theme.border * SIMD4(1, 1, 1, 0.45), pointer: SIMD2(Float(point.x), Float(point.y)),
-                            lineWidth: configuration.borderWidth, centerRatio: Float(guide.centerHalfFraction), cornerRadius: Float(radii.topLeading), grip: 3 * configuration.borderWidth, progress: 1,
-                            kind: .dropZone, activeSector: sector)
+                        overlay_tiling_guide_instance(
+                            bounds: bounds.overlayBounds, primary_color: theme.accent, secondary_color: theme.border * SIMD4(1, 1, 1, 0.45), pointer: SIMD2(Float(point.x), Float(point.y)),
+                            line_width: configuration.borderWidth, center_ratio: Float(guide.centerHalfFraction), corner_radius: Float(radii.topLeading), grip: 3 * configuration.borderWidth,
+                            progress: 1, kind: .drop_zone, active_sector: sector)
                     ]
                 } ?? []
             let zones: [HUDPass] =

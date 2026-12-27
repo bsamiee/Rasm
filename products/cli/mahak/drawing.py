@@ -138,11 +138,13 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         case {"material_weathering": _}:
             return Error(Fault.of(Reason.OUTSIDE, "neighborhood weathering", member="a native Metal capture"))
         case _ if strangers:
-            return Error(Fault.of(Reason.ABSENT, "material library", member=f"stage {', '.join(sorted(name.removeprefix('material_') for name in strangers))}"))
+            return Error(Fault.of(Reason.ABSENT, "material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:
             units = tuple(unit for unit, held in listed.items() if held & records.keys())
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
         own, listing = Path(scratch), source.materials / "listing.sh"
+        plate = (HERE / "plate.cpp").read_bytes()
+        own.joinpath("plate.cpp").write_bytes(plate)
         own.joinpath("chain.h").write_text(text)
         own.joinpath("design.h").touch()
         own.joinpath("design.json").write_bytes(msgspec.json.encode(records))
@@ -151,18 +153,19 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         def kept(_: bytes, /) -> Outcome[bytes]:
             lines = own.joinpath("presets.h").read_text().replace(f"{source.folder.resolve() / SHADERS}/", "").splitlines()
             own.joinpath("presets.h").write_text("\n".join(line for line in lines if "design.h" not in line and (not line.startswith("PRESET") or "_drawn" in line)))
-            return source.run(*compiler, "-E", "-P", "-MD", "-MF", own / "headers", HERE / "plate.cpp")
+            return source.run(*compiler, "-E", "-P", "-MD", "-MF", own / "headers", own / "plate.cpp")
 
         def packed(whole: bytes, channels: bytes, /) -> Drawing:
             reached = (Path(word) for word in own.joinpath("headers").read_text().replace("\\\n", " ").split()[1:])
             headers = {os.path.normpath(header): (source.folder / header).read_bytes() for header in reached if not header.is_absolute()}
             files = {name: own.joinpath(name).read_bytes() for name in ("chain.h", "presets.h")}
             lowering = f"{SNAPSHOT[1]}/lower.sed"
-            name = digest(whole, channels, source.folder / lowering)
+            lowered = (source.folder / lowering).read_bytes()
+            name = digest(whole, channels, plate, lowered)
             return Drawing(
                 name=name,
                 provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
-                shared={**headers, **files, "channels.json": channels, "plate.cpp": (HERE / "plate.cpp").read_bytes(), lowering: (source.folder / lowering).read_bytes()},
+                shared={**headers, **files, "channels.json": channels, "plate.cpp": plate, lowering: lowered},
             )
 
         return source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
@@ -203,15 +206,12 @@ def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Map
                 case _:
                     raise ValueError(f"{key} takes a named stage or a chain of stages")
 
-        record = f"{prefixed(step)}_drawn{own}"
+        record = f"{step['stage']}_drawn{own}"
         start, other = surface("on", before), surface("with", "")
         joined = f"{record}({start}, {other}, Dual<2>({record}.share))" if other else f"{start} >> {record}"
         return f"    const Surface_state at{own} = {joined};\n"
 
-    def prefixed(step: Mapping[str, object], /) -> str:
-        return f"material_{str(step['stage']).removeprefix('material_')}"
-
-    values = ((prefixed(step), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
+    values = ((str(step["stage"]), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
     records = {record: {name: node for _, name, node in group} for record, group in groupby(sorted(values, key=lambda row: row[0]), key=lambda row: row[0])}
     result = f"at{len(stages) - 1}" if stages else "held"
     return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return {result};\n}}\n"

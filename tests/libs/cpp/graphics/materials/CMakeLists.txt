@@ -3,6 +3,7 @@ project(rasm-material-shaders-tests LANGUAGES CXX OBJCXX)
 # --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-material-shaders-tests lighting_test.mm look_test.mm properties_test.mm)
+target_sources(rasm-material-shaders-tests PRIVATE FILE_SET HEADERS FILES specimen.h)
 target_link_libraries(rasm-material-shaders-tests PRIVATE rasm-test-material rasm-test-metal)
 target_metallib(rasm-material-shaders-tests SOURCES specimen.metal INCLUDE_TARGETS rasm-material-shaders)
 catch2_suite(rasm-material-shaders-tests TIMEOUT 1800 SPEC "[ends],[native]")

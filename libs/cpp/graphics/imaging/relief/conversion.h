@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/sampling.h"
 #include "domain.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

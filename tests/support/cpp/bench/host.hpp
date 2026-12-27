@@ -10,7 +10,6 @@
 #include <functional>
 #include <limits>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -50,7 +49,7 @@ public:
     static constexpr auto none() noexcept -> Reading {
         Reading empty;
         std::ranges::transform(
-            std::views::indices(empty.amounts_.size()), empty.amounts_.begin(), [](std::size_t index) static noexcept { return peaks(index) ? std::numeric_limits<double>::quiet_NaN() : 0.0; });
+            magic_enum::enum_values<Quantity>(), empty.amounts_.begin(), [](Quantity quantity) static noexcept { return peaks(quantity) ? std::numeric_limits<double>::quiet_NaN() : 0.0; });
         return empty;
     }
 
@@ -62,8 +61,8 @@ public:
     }
 
     constexpr auto after(this Reading self, const Reading& began, const Reading& ended, const Reading& overhead) noexcept -> Reading {
-        std::ranges::transform(std::views::indices(self.amounts_.size()), self.amounts_.begin(), [&](std::size_t index) {
-            return peaks(index) ? std::fmax(self.amounts_[index], ended.amounts_[index]) : self.amounts_[index] + (ended.amounts_[index] - began.amounts_[index] - overhead.amounts_[index]);
+        std::ranges::transform(magic_enum::enum_values<Quantity>(), self.amounts_.begin(), [&](Quantity quantity) {
+            return peaks(quantity) ? std::fmax(self[quantity], ended[quantity]) : self[quantity] + (ended[quantity] - began[quantity] - overhead[quantity]);
         });
         return self;
     }
@@ -74,8 +73,8 @@ public:
     }
 
 private:
-    static constexpr auto peaks(std::size_t index) noexcept -> bool {
-        return std::ranges::contains(std::array{Quantity::peak_bytes, Quantity::footprint_bytes, Quantity::resident_peak_bytes}, static_cast<Quantity>(index));
+    static constexpr auto peaks(Quantity quantity) noexcept -> bool {
+        return std::ranges::contains(std::array{Quantity::peak_bytes, Quantity::footprint_bytes, Quantity::resident_peak_bytes}, quantity);
     }
 
     std::array<double, magic_enum::enum_count<Quantity>()> amounts_{};

@@ -54,7 +54,7 @@
         <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />
         <_StockOidnArchiveMember Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h;@(_StockOidnLibrary->'lib/%(Identity).$(_StockOidnVersion).dylib')" />
         <_StockOidnExtractedFile Include="@(_StockOidnArchiveMember->'$(IntermediateOutputPath)stock-oidn/%(Identity)')" />
-        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" Bundled="false" />
+        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" LibraryScope="System" />
         <BundleResource Include="@(_StockOidnExtractedFile->WithMetadataValue('Extension', '.dylib'))" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
         <BundleResource Update="$(IntermediateOutputPath)stock-oidn/lib/libOpenImageDenoise.$(_StockOidnVersion).dylib" LogicalName="stock-oidn/lib/libOpenImageDenoise.2.dylib" />
         <FileWrites Include="@(_StockOidnExtractedFile)" />

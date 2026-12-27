@@ -217,7 +217,7 @@ auto field_program_of(std::uint32_t shapes) -> Field_program {
         const auto combine = index != 0U && index % 2U == 0U;
         const float shift = -0.3F + (0.12F * static_cast<float>(shape));
         const metal_field_instruction_parameters instruction{
-            .code = combine ? metal_distance_field_code_union : shapes_by_parity[shape % shapes_by_parity.size()],
+            .operation = combine ? metal_distance_field_code_union : shapes_by_parity[shape % shapes_by_parity.size()],
             .frame = combine ? identity_frame() : metal_packed_float3x2{.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {shift, -shift * 0.5F}}},
             .first = combine ? packed_float4{0.03F, 0.0F, 0.0F, 0.0F} : packed_float4{0.22F, 0.18F, 0.04F, 0.0F},
             .second = {}

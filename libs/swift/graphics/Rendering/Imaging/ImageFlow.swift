@@ -8,8 +8,8 @@ internal import ShadingLayout
 
 @MemberwiseInit(.public) public struct ImageFlow: Sendable {
     public var reach: Float
-    public var matching: OpticalFlowParameters = OpticalFlowParameters(contrast: 0.02, outlier: 0.1, steps: 4)
-    public var agreement: FlowAgreementParameters = FlowAgreementParameters(tolerance: 1, relative: 0.1)
+    public var matching: Optical_flow = Optical_flow(contrast: 0.02, outlier: 0.1, steps: 4)
+    public var agreement: Flow_agreement = Flow_agreement(tolerance: 1, relative: 0.1)
 
     public func passes(from picture: any MTLTexture, to next: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture, next], target)
@@ -26,8 +26,8 @@ internal import ShadingLayout
         try ImageGPU.match([picture, next], target)
         try RenderingError.require((0...1).contains(moment) && (1...Int(metal_motion_most_tile)).contains(tile), .parameters)
         let side = min(tile, max(target.width, target.height))
-        let motion = MotionBlurParameters(shutter: .init(), reach: min(reach, Float(side * Int(metal_motion_most_neighbors))), taps: 1, tile: UInt32(side), frame: 0)
-        let blur = CameraBlurParameters(depth: DepthCoding(scale: 1, offset: 0, empty: .infinity, reciprocal: 0), discontinuity: 1, motion: motion)
+        let motion = metal_motion_blur(shutter: .init(), reach: min(reach, Float(side * Int(metal_motion_most_neighbors))), taps: 1, tile: UInt32(side), frame: 0)
+        let blur = Camera_blur(depth: metal_depth_coding(scale: 1, offset: 0, empty: .infinity, reciprocal: 0), discontinuity: 1, motion: motion)
         let flat = try ImageGPU.table([.one], on: target.device)
         let (forward, backward) = (try ImageGPU.surface(target), try ImageGPU.surface(target))
         let (first, second) = (try blur.maximum(of: forward, depth: flat), try blur.maximum(of: backward, depth: flat))
@@ -35,7 +35,7 @@ internal import ShadingLayout
             first.pass, second.pass,
             ImageGPU.kernel(
                 "interpolated_frame", into: target, reading: [picture, next, forward, backward, first.texture, second.texture],
-                buffers: [.value(InterpolatedFrameParameters(moment: moment, reach: motion.reach, tile: motion.tile))])
+                buffers: [.value(Interpolated_frame(moment: moment, reach: motion.reach, tile: motion.tile))])
         ]
     }
 
@@ -71,7 +71,7 @@ private func readingDepth(_ depth: any MTLTexture) -> FunctionConstants {
     return [Int(reprojection_constant_depth_buffer): .uint32(isDepth ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isDepth ? 0 : 1)]
 }
 
-extension CameraVelocityParameters: ImageKernel {
+extension Camera_velocity: ImageKernel {
     public static let function = "camera_velocity"
 
     public func passes(from depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -80,7 +80,7 @@ extension CameraVelocityParameters: ImageKernel {
     }
 }
 
-extension CameraBlurParameters: ImageKernel {
+extension Camera_blur: ImageKernel {
     public static let function = "camera_motion_blur"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
@@ -110,16 +110,16 @@ extension CameraBlurParameters: ImageKernel {
     }
 }
 
-extension DepthRelightParameters: ImageKernel {
+extension Depth_relight: ImageKernel {
     public static let function = "depth_relight"
 
     public func passes(
-        from source: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, albedo: (any MTLTexture)? = nil, lamps: [RelightLampParameters], into target: any MTLTexture
+        from source: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, albedo: (any MTLTexture)? = nil, lamps: [Relight_lamp], into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source, depth] + [normals, albedo].compactMap(\.self), target)
         try RenderingError.require(lamps.count <= Int(relight_most_lights), .capacity(lamps.count, limit: Int(relight_most_lights)))
         var record = self
-        (record.lights, record.hasNormals, record.hasAlbedo) = (UInt32(lamps.count), normals == nil ? 0 : 1, albedo == nil ? 0 : 1)
+        (record.lights, record.has_normals, record.has_albedo) = (UInt32(lamps.count), normals == nil ? 0 : 1, albedo == nil ? 0 : 1)
         return [
             Pass(
                 Self.function, bindings: Pass.bindings([target, source, depth, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [.init()] : lamps)]), library: .rendering,

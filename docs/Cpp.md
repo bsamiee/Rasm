@@ -231,8 +231,9 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- Lint trees check each header once through CMake's `VERIFY_<SCOPE>_HEADER_SETS`, `.hpp` in the target's language and `.h` as C alone
+- Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`. An explicit source `LANGUAGE` wins. Otherwise `.h` takes C and `.hpp` takes C++ unless the target uses Objective-C++ alone for its C++ sources
 - Header units skip the `msl_headers` and `clang_module` sets containing shader headers and importer metadata
+- Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
 - Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -250,14 +251,13 @@ Clang tooling:
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
-- Lint trees give file-set `.hpp` headers their target's flags through `database_headers`. In native trees, `.clangd` opens them as Objective-C++ headers with C++2d and ARC
+- `database_headers` writes a compile command for each `.h` and `.hpp` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
-- `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
+- `.clangd` supplies the language for standalone sources outside CMake, including SwiftPM headers and the Objective-C templates. Fixtures use C++2d. Background indexing skips `.hpp`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
-- `.clangd` opens `.h` files in native trees as C2y headers and removes forced includes
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
@@ -366,7 +366,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 - A shared library in the export selects `install(PACKAGE_INFO)` for the whole project. Other projects use `install(EXPORT)` under `<project>::`
 - CMake config packages find `package_dependencies` again and use `SameMinorVersion`. Header-only packages are architecture-independent
 - Linkers filter exports by prefix. Package suites compare Mach-O exports with the functions declared in installed C headers
-- Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
+- Shared libraries generate `interface_digest.h`, declaring `<library>_interface_digest`, and a `.digest` sidecar. Keep the generated header outside the imported surface and the inputs to its own digest
 - The interface digest starts from `.h` files in all interface header sets and follows local includes. It takes the first 64 bits of SHA-256 over a sorted list of relative paths and normalized content hashes
 - Shared libraries take Mach-O versions from `PROJECT_VERSION` and publish their C standard
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
@@ -438,7 +438,7 @@ Cases that cost sessions time:
 - Configuration on one machine alone -> read `CMakeUserPresets.json`, which Git ignores and the plugin graphs
 - Configure outside the flake shell -> run inside it, where `CMAKE_SYSTEM_ENVIRONMENT_ID` and every tool path come from
 - Preset `errors.uninitialized` added -> keep unset-variable checks in `package.cmake`, since ports and generated package configs fail it
-- C++ in a `.h` header failing a lint tree -> move it to `.hpp`, since header units compile `.h` files as C
+- Header parsed in the wrong language -> keep C++ in `.hpp` and set the source `LANGUAGE` for an Objective-C `.h` or a mixed target’s Objective-C++ `.hpp`
 - Toolchain flags applied twice -> keep `include_guard(GLOBAL)`, since vcpkg includes a chainloaded file twice in one scope
 - Scratch variables leaking into ports -> wrap toolchain work in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` after `cmake_policy(VERSION)`
 - Every port rebuilding after an unrelated config edit -> hash only the files a triplet reads, never a whole shared config
@@ -446,7 +446,7 @@ Cases that cost sessions time:
 - Instrumented and plain ports sharing one install -> give the sanitizer preset its own triplet and installed folder
 - `clang-tidy` parsing the SDK's libc++ -> use the lint tree’s `compile_commands.json` and the compiler named in each command
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
-- Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset, or list a `.hpp` in a file set
+- Missing editor command -> list the header in the owning target’s file set. For a standalone file use the flags of its actual consumer
 - Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y declarations in `math.metal` and `noise.metal`

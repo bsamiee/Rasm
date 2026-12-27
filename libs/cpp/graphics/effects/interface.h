@@ -7,8 +7,8 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -173,7 +173,7 @@ static_assert(sizeof(shader_hold_fill) == 96U && alignof(shader_hold_fill) == 16
 static_assert(sizeof(shader_scan_reveal) == 80U && alignof(shader_scan_reveal) == 16U);
 
 #ifdef __METAL_VERSION__
-#include "../shading/fields.h"
+#include "graphics/shading/fields.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

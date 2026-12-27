@@ -23,7 +23,7 @@ extension PassGraph {
     }
 
     mutating func transferEffect(_ source: any MTLTexture, into destination: any MTLTexture, context: EffectContext) throws(RenderingError) {
-        let encoding = PixelEncoding(space: context.destination)
+        let encoding = metal_pixel_encoding(space: context.destination)
         let color = source.pixelFormat == destination.pixelFormat ? nil : ImagePresentation.ColorMapping(from: encoding, to: encoding)
         let overlaps = source !== destination && StorageIdentity.overlaps(source, destination)
         let intermediate = try overlaps ? effectTexture(like: source, label: "Effects.Transfer") : nil

@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 #include "../textiles/yarn.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../structure/relief.h"
@@ -32,7 +32,7 @@ typedef struct material_pelage {
 #ifdef __METAL_VERSION__
     auto color(const Strand_sample hair, const float seen) const -> float3;
 
-    auto over(const Surface_state held, const Strand_guide lie) const -> Surface_state;
+    auto over(const Surface_state held, const Strand_guide lie, const float2 guide, const float width) const -> Surface_state;
 #endif
 } material_pelage;
 
@@ -56,33 +56,25 @@ typedef struct ROLE(substance, 0.15F) material_fur {
 
 inline auto material_pelage::color(const Strand_sample hair, const float seen) const -> float3 {
     const float place = 0.5F + 0.5F * hair.place.x;
-    const float turned = metal::smoothstep(-0.5F, 0.5F, safe_div(place - turning, softness, metal::sign(place - turning)));
-    const float tone = lognormal(shade, normal_quantile(unit_draws(pcg(uint3(hair.element, 1U, 0U))).x));
+    const float turned = seen > 0.0F ? metal::smoothstep(-0.5F, 0.5F, safe_div(place - turning, softness, metal::sign(place - turning))) : 0.0F;
+    const float tone = seen * shade > 0.0F ? lognormal(shade, normal_quantile(unit_draws(pcg(uint3(hair.element, 1U, 0U))).x)) : 1.0F;
     const float3 body = metal::mix(float3(root), float3(tip), metal::mix(1.0F - turning, turned, seen));
     const auto striped = [&] {
         const float across = (place - band_place) / band_width;
-        const float mean = metal::sqrt(M_PI_F) * band_width * (normal_survival(-M_SQRT2_F * band_place / band_width) - normal_survival(M_SQRT2_F * (1.0F - band_place) / band_width));
-        return metal::mix(body, float3(band), banding * metal::mix(mean, metal::exp(-across * across), seen));
+        const auto mean = [&] { return metal::sqrt(M_PI_F) * band_width * (normal_survival(-M_SQRT2_F * band_place / band_width) - normal_survival(M_SQRT2_F * (1.0F - band_place) / band_width)); };
+        return metal::mix(body, float3(band), banding * metal::mix(seen < 1.0F ? mean() : 0.0F, seen > 0.0F ? metal::exp(-across * across) : 0.0F, seen));
     };
     return (banding * band_width > 0.0F ? striped() : body) * metal::mix(1.0F, tone, seen);
 }
 
-inline auto material_pelage::over(const Surface_state held, const Strand_guide lie) const -> Surface_state {
+inline auto material_pelage::over(const Surface_state held, const Strand_guide lie, const float2 guide, const float width) const -> Surface_state {
     const auto grown = [&] {
         const Strand_sample found = hairs.drawn<material_strand_furred>(lie);
-        const float seen = found.order > 0.0F ? noise_visibility(metal::length(lie.across.slope) / hairs.width) : 0.0F;
-        const float2 across = metric_relief(held.stock, lie.across).slope;
-        const float2 guide = safe_normalize(float2(across.y, -across.x));
-        const float2 tangent = found.direction(held.stock);
+        const float seen = found.order > 0.0F ? noise_visibility(width / hairs.width) : 0.0F;
+        const float2 tangent = seen > 0.0F ? found.direction(held.stock) : guide;
         const float2 way = metal::mix(guide, metal::copysign(1.0F, metal::dot(guide, tangent)) * tangent, seen);
-        const float2 leaned = metric_slope(held.stock, found.height).xy;
-        const float3 normal = metal::normalize(float3(-leaned, 1.0F));
         const float lit = 1.0F - hollow * (1.0F - found.coverage() * metal::mix(0.5F, found.order, seen));
-        const Cloth_sample hair =
-            Cloth_sample::lying(fiber, color(found, seen), safe_normalize(float3(way, metal::dot(way, leaned))), normal, 0.0F, 0.5F * fiber.roundness * fiber.roundness, found.element);
-        const Surface_state coated = (with<&Cloth_sample::open>(hair, lit) * found.coverage()).bedded(held);
-        return coated.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(
-            roughened(coated.surface, found.spread, held.stock), held.height + found.height, held.coat + found.height);
+        return laid_fibers(held, found, fiber, color(found, seen), way, lit).with<&Surface_state::element>(found.coverage() > 0.5F ? found.element : held.element);
     };
     return metal::min3(hairs.density, hairs.width, hairs.length) > 0.0F ? grown() : held;
 }
@@ -100,13 +92,20 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const auto locked = [&]() -> Lock {
         const Dual<2> strayed = undulation(held.stock, float3(4.0F * lock), branch(seed, 2U));
         const Dual<2> phase = swayed.across * (1.0F / lock) + strayed;
-        const float seen = noise_visibility(metal::length(phase.slope));
-        const Dual<2> beside = cospi(phase * 2.0F - 0.5F) * (clinging * lock * seen / math_tau);
-        const Dual<2> rise = (1.0F - cospi(phase * 2.0F) * seen) * (0.5F * loft) + hidden(phase, 0.125F * math_tau * math_tau * loft * loft, seen);
+        const Dual<2> seen = noise_visibility(length(gradient(phase.without_unresolved_variance())));
+        const float sine = metal::sinpi(2.0F * phase.value);
+        const float cosine = metal::cospi(2.0F * phase.value);
+        const Dual<2> across = phase.mapped(sine, math_tau * cosine, -math_tau * math_tau * sine);
+        const Dual<2> crown = phase.mapped(cosine, -math_tau * sine, -math_tau * math_tau * cosine);
+        const Dual<2> beside = across * (clinging * lock * seen / math_tau);
+        const Dual<2> rise = (1.0F - crown * seen) * (0.5F * loft) + hidden(phase, 0.125F * math_tau * math_tau * loft * loft, seen.value);
         return {swayed.steered(beside), rise};
     };
     const Lock coat = lock > 0.0F ? locked() : Lock{swayed, Dual<2>()};
-    return fold(Steps<material_fur_layers>(), held.raised(coat.rise), [&](const uint index, const Surface_state before) { return layers[index].over(before, coat.guide); });
+    const float2 across = metric_relief(held.stock, coat.guide.across).slope;
+    const float2 guide = safe_normalize(float2(across.y, -across.x));
+    const float width = metal::length(coat.guide.across.slope);
+    return fold(Steps<material_fur_layers>(), held.raised(coat.rise), [&](const uint index, const Surface_state before) { return layers[index].over(before, coat.guide, guide, width); });
 }
 
 #endif

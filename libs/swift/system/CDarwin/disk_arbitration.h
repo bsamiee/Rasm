@@ -7,18 +7,14 @@
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
-// --- [TYPES] ---------------------------------------------------------------------------
+#pragma clang attribute push(__attribute__((external_source_symbol(language = "C", defined_in = "DiskArbitration"))), apply_to = any(type_alias, variable, function))
 
 typedef void (*DADiskListCompleteCallback)(void* _Nullable context);
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 extern const CFStringRef kDADiskDescriptionAppearanceTimeKey;
+extern pid_t DADissenterGetProcessID(DADissenterRef dissenter);
+extern void DARegisterDiskListCompleteCallback(DASessionRef session, DADiskListCompleteCallback callback, void* _Nullable context);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pid_t DADissenterGetProcessID(DADissenterRef dissenter);
-void DARegisterDiskListCompleteCallback(DASessionRef session, DADiskListCompleteCallback callback, void* _Nullable context);
+#pragma clang attribute pop
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

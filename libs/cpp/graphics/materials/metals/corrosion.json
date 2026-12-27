@@ -83,7 +83,7 @@
         "cuprite": { "matter": "cuprite", "density": 6000.0, "metal": 0.888, "share": 0.5, "limit": 6e-6 },
         "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "share": 0.5, "limit": 2e-5 },
         "chalcocite": { "matter": "chalcocite", "density": 5650.0, "metal": 0.799, "share": 1.0, "limit": 4e-6 },
-        "brochantite": { "matter": "brochantite", "density": 3970.0, "metal": 0.562, "share": 0.4, "limit": 6e-5, "onset": 7.0 },
+        "brochantite": { "matter": { "base": "brochantite", "fresh": { "color": [0.21, 0.265, 0.252] }, "aged": { "color": [0.108, 0.145, 0.146] }, "dried": { "color": [0.33, 0.43, 0.395] }, "sealed": { "color": [0.095, 0.105, 0.105] } }, "density": 3970.0, "metal": 0.562, "share": 0.4, "limit": 4e-5, "onset": 7.0 },
         "atacamite": {
             "matter": {
                 "fresh": { "color": [0.3, 0.52, 0.48], "roughness": 0.7 },
@@ -173,8 +173,8 @@
             "metal": "copper",
             "inner": "cuprite",
             "outer": "brochantite",
-            "attack": { "preference": { "seam": 0.5, "runoff": 0.5, "reach": 0.01, "clustering": 0.35, "cluster": 0.25 }, "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2 }, "seed": 51 },
-            "crust": { "sites": { "spacing": 0.003, "delay": 25.0, "speed": 6e-5, "raggedness": 0.5, "generations": 2 }, "relief": 0.3, "gathering": 3.0, "crystal": 0.0009, "crumble": 0.25, "variation": 0.6, "patch": 0.25 },
+            "attack": { "preference": { "seam": 0.5, "moisture": 1.0, "runoff": 0.5, "reach": 0.01, "clustering": 0.35, "cluster": 0.25 }, "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2 }, "seed": 51 },
+            "crust": { "sites": { "spacing": 0.0046, "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "relief": 0.05, "gathering": 1.0, "crystal": 0.00115, "crumble": 0.25, "variation": 0.6, "patch": 0.25 },
             "streaking": {
                 "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "generations": 2 }, "grain": 0.08, "wander": 0.004, "seed": 63 },
                 "run": { "length": 0.5, "width": 0.007, "spreading": 0.02, "fall": 1.5708, "filling": 30.0 },

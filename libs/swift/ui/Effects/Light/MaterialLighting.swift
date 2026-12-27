@@ -22,9 +22,9 @@ internal import simd
             return SIMD4(axis, min(max(angularRadius, 0), .pi))
         }
 
-        internal func record(in context: EffectContext) -> FinishLight {
+        internal func record(in context: EffectContext) -> shader_finish_light {
             let resolved = context.resolveLinearSRGB(color)
-            return FinishLight(direction: bearing(), color: SIMD4(resolved.x, resolved.y, resolved.z, 0) * (max(intensity, 0) * resolved.w))
+            return shader_finish_light(direction: bearing(), color: SIMD4(resolved.x, resolved.y, resolved.z, 0) * (max(intensity, 0) * resolved.w))
         }
     }
 
@@ -36,12 +36,12 @@ internal import simd
     public var strip: Color = Color(.sRGBLinear, white: 0.85)
     public var ground: Float = 0.25
 
-    internal func studio(in context: EffectContext) -> StudioLight {
+    internal func studio(in context: EffectContext) -> metal_studio {
         let radiance = { (color: Color) in
             let value = context.resolveLinearSRGB(color) * max(environment, 0)
-            return PackedFloat3(x: value.x * value.w, y: value.y * value.w, z: value.z * value.w)
+            return packed_float3(x: value.x * value.w, y: value.y * value.w, z: value.z * value.w)
         }
-        return StudioLight(
-            sky: radiance(sky), ground: max(ground, 0), horizon: radiance(horizon), horizonHeight: -0.18, softbox: radiance(strip), softboxSide: -0.37, horizonWidth: 0.12, softboxWidth: 0.11)
+        return metal_studio(
+            sky: radiance(sky), ground: max(ground, 0), horizon: radiance(horizon), horizon_height: -0.18, softbox: radiance(strip), softbox_side: -0.37, horizon_width: 0.12, softbox_width: 0.11)
     }
 }

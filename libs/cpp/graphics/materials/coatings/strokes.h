@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../structure/fractures.h"
@@ -64,16 +64,16 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
 }
 
 static inline auto sample_tool_marks(const material_strokes tool, const Strand_guide path, const float leveling, const uint key) -> Stroke_sample {
-    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key)).drawn<material_strand_tooled>(path); };
+    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key)).drawn<material_strand_tooled, Tooled_relief>(path); };
     const auto dabbed = [&] {
         const Surface_location run{float3(path.along.value, path.across.value, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F)};
         const float scale = metal::max(safe_div(leveling, run.footprint()), 1.0F);
         const float3 pitch(tool.stipple[0], tool.stipple[1], metal::min(tool.stipple[0], tool.stipple[1]));
-        const Dual<2> lumps = ruggedness({run.point, run.dx * scale, run.dy * scale}, pitch, tool.persistence, branch(tool.seed, key));
+        const Dual<2> lumps = ruggedness(Surface_location{run.point, run.dx * scale, run.dy * scale}, pitch, tool.persistence, branch(tool.seed, key));
         const metal::float2x2 frame(1.0F / scale);
         return shape_stipple((scale > 1.0F ? lumps.without_unresolved_variance() : lumps).pulled_back(frame), tool.peaking) * tool.relief;
     };
-    const Strand_sample grooves = tool.marks.density > 0.0F ? drawn() : empty_strands();
+    const Tooled_relief grooves = tool.marks.active() ? drawn() : Tooled_relief{};
     const float kept = leveling_response(leveling, 2.0F * tool.marks.width);
     return {.rise = grooves.height * kept + (tool.relief > 0.0F && metal::all(float2(tool.stipple) > 0.0F) ? dabbed() : Dual<2>()), .spread = grooves.spread * (kept * kept)};
 }

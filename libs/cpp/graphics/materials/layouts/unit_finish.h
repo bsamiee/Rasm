@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
 #include "../aggregates/packing.h"
@@ -35,12 +35,16 @@ static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_vari
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_bevel::operator()(const Surface_state held) const -> Surface_state {
-    const float2 slope = held.edge.slope;
-    const float2 toward = planar_normal(held.stock, held.edge);
-    const bool breaking = section.breaks.share * section.breaks.size > 0.0F && held.edge.value > -section.breaks.size - metal::length(slope);
-    const Dual<2> loss = breaking ? section.breaks.lost(held.edge, toward, held.stock, held.element) : Dual<2>();
-    const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
-    return held.with<&Surface_state::wear, &Surface_state::gap_depth>(metal::max(held.wear, worn), held.gap_depth + drop).raised(section.fall(held.edge, drop) - loss);
+    const Surface_corner corner = held.corner.rounded(section.corner);
+    const auto trimmed = [&] {
+        const Dual<2> edge = held.edge + corner.visibility * (corner.distance() - held.corner.distance());
+        const Dual<2> gap = held.gap + (max(edge, 0.0F) - max(held.edge, 0.0F));
+        const Dual<2> removed = unit_coverage(-edge) - unit_coverage(-held.edge);
+        return held.with<&Surface_state::edge, &Surface_state::corner, &Surface_state::gap>(edge, corner, gap).raised(-held.gap_depth * removed.without_unresolved_variance());
+    };
+    const Surface_state cut = corner.radius > held.corner.radius ? trimmed() : held;
+    const Unit_damage damage = section.breaks.lost(cut.edge, unit_coverage(cut.edge), cut.stock, cut.element);
+    return cut.with<&Surface_state::wear, &Surface_state::gap_depth>(metal::max(cut.wear, damage.wear.value), cut.gap_depth + drop).raised(section.fall(cut.edge, drop) - damage.loss);
 }
 
 inline auto material_unit_variety::operator()(const Surface_state held) const -> Surface_state {

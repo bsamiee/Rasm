@@ -38,7 +38,7 @@ private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
     ("spectralRainbow", "s12", BlurEffect.Directional(travel: 12, zoom: 0, dispersion: 1))
 ]
 
-private let flint = LensGlass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
+private let flint = metal_lens_glass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
 
 private let glasses: KeyValuePairs<[String: String], any DrawnEffect> = [
     ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(glass: flint), frost: 0),
@@ -90,7 +90,7 @@ private func warmCube() throws(RenderingError) -> ColorCube {
         })
 }
 
-private let foils: KeyValuePairs<String, FoilRelief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
+private let foils: KeyValuePairs<String, shader_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
     ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "metallicCoat", "preset": "brushedAluminum"]: SurfaceFinishEffect.MetallicCoat(.brushedAluminum),

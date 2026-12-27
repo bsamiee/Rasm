@@ -141,7 +141,7 @@ auto check_output(id<MTLBuffer> buffer, const std::vector<Pixel>& initial, const
 constexpr auto refusals = std::to_array<Refusal>(
     {{.shape = {.width = 0U}, .reason = "empty image"},
         {.shape = {.height = 0U}, .reason = "empty image"},
-        {.shape = {.width = std::numeric_limits<std::uint32_t>::max(), .height = std::numeric_limits<std::uint32_t>::max()}, .reason = "smaller"},
+        {.shape = {.width = std::numeric_limits<std::uint32_t>::max(), .height = std::numeric_limits<std::uint32_t>::max()}, .reason = "image dimensions exceed filter coordinates"},
         {.shape = {.input_scale = -0.01F}, .reason = "input scale"},
         {.shape = {.input_scale = std::numeric_limits<float>::quiet_NaN()}, .reason = "input scale"},
         {.shape = {.input_scale = std::numeric_limits<float>::infinity()}, .reason = "input scale"},

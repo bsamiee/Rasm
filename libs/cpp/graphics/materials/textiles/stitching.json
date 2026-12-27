@@ -34,6 +34,7 @@
             "unevenness": 0.4,
             "seed": 4
         },
+        "indigo_fill": { "base": "fill_stitch", "yarn": "indigo_slub", "heading": 0.5236, "spacing": 0.00058, "stitch": 0.0046, "stagger": 0.5, "loft": 0.00038 },
         "eyelet": {
             "source": "Eyelets cut through a plain cloth and overcast, over the poplin of material_weave",
             "yarn": { "fiber": "cotton", "color": [0.8, 0.79, 0.79], "diameter": 0.0002, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.1, "shade": 0.02, "wander": 0.05 },
@@ -67,6 +68,7 @@
         }
     },
     "material_quilting": {
+        "kantha": { "base": "channel", "yarn": "indigo_slub", "pitch": [0.006, 0.0], "heading": [0.0, 0.0], "loft": 0.00055, "fullness": 2.0, "stitch": 0.005, "covering": 0.62, "pucker": 0.00011, "gather": 0.0011 },
         "diamond": {
             "yarn": { "fiber": "polyester", "color": [0.02, 0.018, 0.016], "diameter": 0.00055, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 },
             "pitch": [0.036, 0.036],

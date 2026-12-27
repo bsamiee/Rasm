@@ -250,7 +250,7 @@ auto deliver(const Depth_snapshot& snapshot, const CRhinoDib& color, const rhino
             return request.crops_color ? cropped() : publish(&picture);
         });
     };
-    return request.color ? values::read_dib_pixels(color, transfer, rhino_pixel_format_bgra8) : publish(nullptr);
+    return request.color ? values::read_dib_pixels(color, rhino_pixel_format_bgra8, std::cref(transfer)) : publish(nullptr);
 }
 
 auto capture_snapshot(CRhinoDoc& doc, const CRhinoViewport& source, rhino_uuid viewport, const rhino_depth_view& request, const auto& receive) -> std::expected<void, values::Rhino_error> {

@@ -55,14 +55,14 @@ public struct SystemSleep: Equatable, Sendable {
             case willPowerOn
             case hasPoweredOn
 
-            fileprivate init(_ native: IOSystemPowerMessage) {
+            fileprivate init(_ native: io_system_power_message) {
                 self =
                     switch native {
-                    case .canSleep: .canSleep
-                    case .willNotSleep: .willNotSleep
-                    case .willSleep: .willSleep
-                    case .willPowerOn: .willPowerOn
-                    case .hasPoweredOn: .hasPoweredOn
+                    case .can_sleep: .canSleep
+                    case .will_not_sleep: .willNotSleep
+                    case .will_sleep: .willSleep
+                    case .will_power_on: .willPowerOn
+                    case .has_powered_on: .hasPoweredOn
                     }
             }
         }
@@ -215,7 +215,7 @@ private final class RootDomain: Sendable {
         connection = unsafe IORegisterForSystemPower(
             handler.context, &registered,
             { context, _, message, argument in
-                switch (unsafe PowerRegistration.handlers[context], IOSystemPowerMessage(rawValue: message).map(SystemSleep.PowerChange.Message.init)) {
+                switch (unsafe PowerRegistration.handlers[context], io_system_power_message(rawValue: message).map(SystemSleep.PowerChange.Message.init)) {
                 case (let receive?, let message?): receive(message, Int(bitPattern: argument))
                 case (nil, _), (_, nil): ()
                 }

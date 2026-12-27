@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <cmath>
+#include <limits>
 
 #include "graphics/shading/noise.h"
 
@@ -15,23 +16,6 @@ using graphics::scheduling::viewed;
 namespace graphics::materials {
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::array scalar_names{
-    std::pair{"float32", material_scalar_float32},
-    std::pair{"uint32", material_scalar_uint32},
-    std::pair{"int32", material_scalar_int32},
-    std::pair{"uint16", material_scalar_uint16},
-    std::pair{"uint8", material_scalar_uint8}
-};
-constexpr std::array role_names{
-    std::pair{"part", material_role_part},
-    std::pair{"substance", material_role_substance},
-    std::pair{"finish", material_role_finish},
-    std::pair{"wear", material_role_wear},
-    std::pair{"join", material_role_join}
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [JSON]
@@ -40,8 +24,6 @@ auto text(NSDictionary<NSString*, id>* of, NSString* key) -> std::string {
     NSString* const held = of[key];
     return std::string{scheduling::text(held)};
 }
-
-auto number(NSNumber* _Nullable held, float absent = 0.0F) -> float { return held != nil ? held.floatValue : absent; }
 
 template <typename Lane>
 auto numbers(NSArray<NSNumber*>* _Nullable held) -> std::array<Lane, 4U> {
@@ -57,32 +39,44 @@ auto each_item(NSDictionary<NSString*, id>* of, NSString* key, std::invocable<NS
 
 // --- [LISTING]
 
-template <typename Value, std::size_t Count>
-auto decode_enum(const std::array<std::pair<const char*, Value>, Count>& known, const std::string& name) -> std::optional<Value> {
-    const auto* const found = std::ranges::find(known, name, &std::pair<const char*, Value>::first);
-    return found != known.end() ? std::optional{found->second} : std::nullopt;
+template <typename Value>
+auto decode_enum(NSDictionary<NSString*, NSNumber*>* known, NSString* _Nullable name) -> std::optional<Value> {
+    return scheduling::filled(name).and_then([&](NSString* key) { return scheduling::filled(known[key]); }).transform([](NSNumber* value) static {
+        return static_cast<Value>(value.unsignedIntValue);
+    });
 }
 
-auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -> std::expected<std::unique_ptr<Record_definition>, Failure> {
+auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role, NSDictionary<NSString*, NSNumber*>* scalars) -> std::expected<std::unique_ptr<Record_definition>, Failure> {
     const auto whole = [](NSDictionary<NSString*, id>* of, NSString* key) static { return static_cast<NSNumber*>(of[key]).unsignedIntValue; };
-    auto made = std::make_unique<Record_definition>(
-        Record_definition{.definition = stage, .name = text(stage, @"name"), .size = whole(stage, @"size"), .surfaces = whole(stage, @"surfaces"), .role = role, .width = number(stage[@"width"])});
+    auto made = std::make_unique<Record_definition>(Record_definition{
+        .definition = stage,
+        .name = text(stage, @"name"),
+        .size = whole(stage, @"size"),
+        .surfaces = whole(stage, @"surfaces"),
+        .role = role,
+        .width = static_cast<NSNumber*>(stage[@"width"]).floatValue
+    });
 
     const auto kept = [&](NSDictionary<NSString*, id>* of, NSString* key) -> const std::string& { return made->text.emplace_back(text(of, key)); };
     NSArray<NSDictionary<NSString*, id>*>* const controls = stage[@"parameters"];
     const auto registered = each(std::views::indices(controls.count), [&](std::size_t index) -> std::expected<void, Failure> {
         auto* const parameter = controls[index];
         const auto path = text(parameter, @"path");
-        const auto name = text(parameter, @"scalar");
-        const auto scalar = decode_enum(scalar_names, name);
+        const auto scalar = decode_enum<material_scalar>(scalars, parameter[@"scalar"]);
         const auto offset = whole(parameter, @"offset");
         const auto lanes = whole(parameter, @"lanes");
-        const auto least = number(parameter[@"least"], -INFINITY);
-        const auto most = number(parameter[@"most"], INFINITY);
         const auto add = [&] -> std::expected<void, Failure> {
-            auto& cases = made->cases.emplace_back();
-            each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) { cases.push_back({.name = kept(choice, @"name").c_str(), .value = whole(choice, @"value")}); });
-            made->enumerations.push_back(text(parameter, @"enumeration"));
+            const auto bound = [&](NSString* key, double absent) {
+                NSNumber* const value = parameter[key];
+                return value == nil ? absent : *scalar == material_scalar_float32 ? double{value.floatValue} : value.doubleValue;
+            };
+            const auto least = bound(@"least", -std::numeric_limits<double>::infinity());
+            const auto most = bound(@"most", std::numeric_limits<double>::infinity());
+            std::vector<material_case> cases;
+            each_item(parameter, @"cases", [&](NSDictionary<NSString*, id>* choice) {
+                cases.push_back({.name = kept(choice, @"name").c_str(), .value = static_cast<NSNumber*>(choice[@"value"]).longLongValue});
+            });
+            const auto count = cases.size();
             made->parameters.push_back({
                 .path = kept(parameter, @"path").c_str(),
                 .meaning = kept(parameter, @"meaning").c_str(),
@@ -93,15 +87,15 @@ auto decode_definition(NSDictionary<NSString*, id>* stage, material_role role) -
                 .lanes = lanes,
                 .least = least,
                 .most = most,
-                .usual_least = number(parameter[@"usual_least"], least),
-                .usual_most = number(parameter[@"usual_most"], most),
-                .cases = cases.data(),
-                .case_count = cases.size(),
+                .usual_least = bound(@"usual_least", least),
+                .usual_most = bound(@"usual_most", most),
+                .cases = cases.empty() ? nullptr : made->cases.emplace_back(std::move(cases)).data(),
+                .case_count = count,
                 .color = static_cast<NSNumber*>(parameter[@"color"]).boolValue ? 1U : 0U,
             });
             return {};
         };
-        return !scalar ? failure(Cause::unsupported, std::format("{}.{} uses the unknown scalar {}", made->name, path, name))
+        return !scalar ? failure(Cause::unsupported, std::format("{}.{} uses the unknown scalar {}", made->name, path, text(parameter, @"scalar")))
                : lanes == 0U || lanes > 4U || offset % material_scalar_size(*scalar) != 0U || offset + std::size_t{lanes} * material_scalar_size(*scalar) > made->size
                    ? failure(Cause::invalid, std::format("{}.{} lies outside its listed record", made->name, path))
                    : add();
@@ -181,15 +175,15 @@ auto kept(const material_node& node) -> Node {
 }
 
 auto loaded(std::span<const std::byte> record, const material_parameter& parameter, std::size_t lane) -> double {
-    return with_scalar(parameter.scalar, [&](auto number) {
-        std::array<std::byte, sizeof number> word{};
-        std::ranges::copy(record.subspan(parameter.offset + lane * sizeof number, sizeof number), word.begin());
-        return static_cast<double>(std::bit_cast<decltype(number)>(word));
+    return with_scalar(parameter.scalar, [&]<typename Number> {
+        std::array<std::byte, sizeof(Number)> word{};
+        std::ranges::copy(record.subspan(parameter.offset + lane * sizeof(Number), sizeof(Number)), word.begin());
+        return static_cast<double>(std::bit_cast<Number>(word));
     });
 }
 
 auto store(std::span<std::byte> record, material_scalar scalar, double value) -> void {
-    with_scalar(scalar, [&](auto number) { std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof number>>(static_cast<decltype(number)>(value)), record.begin()); });
+    with_scalar(scalar, [&]<typename Number> { std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof(Number)>>(static_cast<Number>(value)), record.begin()); });
 }
 
 auto broken(const Record_definition& stage, std::span<const std::byte> record, std::span<const material_varying> varying) -> std::optional<const material_parameter&> {
@@ -206,7 +200,7 @@ auto broken(const Record_definition& stage, std::span<const std::byte> record, s
     };
     const auto outside = [&](const material_parameter& parameter) {
         const auto [least, most] = limits_of(parameter.scalar);
-        const auto limited = [&](double value) { return value >= least && value <= most && value >= double{parameter.least} && value <= double{parameter.most}; };
+        const auto limited = [&](double value) { return value >= least && value <= most && value >= parameter.least && value <= parameter.most; };
         const auto known = [&](double value) {
             return parameter.case_count == 0U
                    || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [value](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
@@ -295,25 +289,26 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
     auto& pipelines = machine->pipelines();
     const auto channelled = [&](NSDictionary<NSString*, id>* row) {
         const auto kept = [&](NSString* key) -> const std::string& { return names.emplace_back(text(row, key)); };
-        const auto value = [&](NSString* key) { return number(row[key]); };
+        const auto value = [&](NSString* key) -> NSNumber* { return row[key]; };
         channels.push_back({
             .name = kept(@"name").c_str(),
             .exchange = kept(@"exchange").c_str(),
             .meaning = kept(@"meaning").c_str(),
             .code = kept(@"code").c_str(),
-            .property = static_cast<material_property>(value(@"property")),
-            .unit = static_cast<parameter_unit>(value(@"unit")),
-            .lanes = static_cast<std::uint32_t>(value(@"lanes")),
-            .color = static_cast<std::uint32_t>(value(@"color")),
-            .least = value(@"least"),
-            .most = value(@"most"),
+            .property = static_cast<material_property>(value(@"property").unsignedIntValue),
+            .unit = static_cast<parameter_unit>(value(@"unit").unsignedIntValue),
+            .lanes = value(@"lanes").unsignedIntValue,
+            .color = value(@"color").unsignedIntValue,
+            .least = value(@"least").floatValue,
+            .most = value(@"most").floatValue,
             .unformed = std::bit_cast<simd_float4>(numbers<float>(row[@"unformed"])),
         });
     };
     const auto described = [&](id<MTLLibrary> holder, NSDictionary<NSString*, id>* document) {
         NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
         NSArray<NSDictionary<NSString*, id>*>* const members = document[@"parts"];
-        NSDictionary<NSString*, NSNumber*>* const named = document[@"interface"][@"cases"][@"material_field_kind"];
+        NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const cases = document[@"interface"][@"cases"];
+        NSDictionary<NSString*, NSNumber*>* const named = cases[@"material_field_kind"];
         NSArray<NSDictionary<NSString*, id>*>* const stated_channels = document[@"channels"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
         const auto register_channels = [&] -> std::expected<void, Failure> {
@@ -331,10 +326,10 @@ auto Library::open(const material_shaders& source) -> std::expected<void, Failur
             NSString* const symbol = definition[@"name"];
             const auto name = std::string{graphics::scheduling::text(symbol)};
             const auto held = record(name);
-            const auto role = stage ? graphics::materials::decode_enum(graphics::materials::role_names, text(definition, @"role")) : std::optional{material_role_part};
+            const auto role = stage ? graphics::materials::decode_enum<material_role>(cases[@"material_role"], definition[@"role"]) : std::optional{material_role_part};
             const auto first = stage ? pipelines.library(name) : nil;
             const auto keep = [&] {
-                return decode_definition(definition, *role).transform([&](std::unique_ptr<Record_definition> made) {
+                return decode_definition(definition, *role, cases[@"material_scalar"]).transform([&](std::unique_ptr<Record_definition> made) {
                     records.emplace(made->name, made.get());
                     catalog.push_back(std::move(made));
                 });

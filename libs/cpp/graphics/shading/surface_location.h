@@ -30,6 +30,18 @@ struct Surface_location {
         return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
     }
 
+    auto footprint(const metal::float3x3 bend) const -> Dual<2> {
+        const float width = footprint();
+        const float scale = safe_div(1.0F, width);
+        const float3 x = dx * scale;
+        const float3 y = dy * scale;
+        const float2 axis = safe_normalize(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)));
+        const float3 across = (1.0F + axis.x) * x + axis.y * y;
+        const float3 down = (1.0F - axis.x) * y + axis.y * x;
+        const auto rate = [&](const int i) { return metal::dot(across, bend[i]) + metal::dot(down, bend[i + 1]); };
+        return {width, 0.5F * float2(rate(0), rate(1))};
+    }
+
     auto hidden(const float power, const float seen = 0.0F) const -> Dual<2> {
         const metal::float2x3 tangent_jacobian(dx, dy);
         return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (metal::transpose(tangent_jacobian) * tangent_jacobian) * (0.5F * power * (1.0F - seen * seen))};

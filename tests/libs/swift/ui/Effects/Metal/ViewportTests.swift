@@ -20,7 +20,7 @@ internal import simd
         let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
         func shadow(fadingOver depths: SIMD2<Float>) async throws -> Float {
             let target = try device.output(.rgba32, width, height)
-            let record = ContactShadow.standard.with { shadow in
+            let record = shader_contact_shadow.standard.with { shadow in
                 shadow.light = SIMD3(-1, 0, -0.2)
                 shadow.length = 0.5
                 shadow.contact.thickness = 0.2

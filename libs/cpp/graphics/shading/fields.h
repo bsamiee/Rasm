@@ -51,7 +51,7 @@ typedef struct metal_field_program_parameters {
 } metal_field_program_parameters;
 
 typedef struct metal_field_instruction_parameters {
-    metal_distance_field_code code;
+    metal_distance_field_code operation;
     metal_packed_float3x2 frame;
     packed_float4 first;
     packed_float4 second;
@@ -119,8 +119,6 @@ static inline auto chained(const Dual<2> level, const Dual<N> x, const Dual<N> y
 }
 
 // --- [GEOMETRY]
-
-static inline auto wedge(const float2 first, const float2 second) -> float { return first.x * second.y - first.y * second.x; }
 
 static inline auto segment_side(const float2 point, const float2 start, const float2 end) -> float { return wedge(end - start, point - start); }
 
@@ -365,7 +363,7 @@ static inline auto field_composed(const metal_field_instruction_parameters instr
     const float4 second = instruction.second;
     const float narrow = metal::min(first.x, first.y);
     const auto drawn = [&](const auto shape) { return field_sample(shape, transform(instruction.frame) * float3(pixel, 1.0F)); };
-    switch (instruction.code) {
+    switch (instruction.operation) {
     case metal_distance_field_code_empty:
         return field_empty();
     case metal_distance_field_code_ellipse:
@@ -409,7 +407,7 @@ struct Field_stack<metal::integer_sequence<ushort, Slot...>> {
 
     [[gnu::always_inline]] auto stepped(const float2 pixel) const -> Field_stack {
         const auto instruction = parameters_of<metal_field_instruction_parameters>(record);
-        const ushort drop = ushort(int(instruction.code >= metal_distance_field_code_placed) + int(instruction.code >= metal_distance_field_code_union));
+        const ushort drop = ushort(int(instruction.operation >= metal_distance_field_code_placed) + int(instruction.operation >= metal_distance_field_code_union));
         const Field_sample top = field_composed(instruction, pixel, samples[0], samples[1]);
         return {next_record(record), {{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : field_empty())...}}};
     }

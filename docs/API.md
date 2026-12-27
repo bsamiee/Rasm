@@ -81,25 +81,23 @@ Combine independent flags with set operations. Keep `none` as a case when it nam
 
 ### [03.2]-[CLANG_IMPORTS]
 
-Select public headers in the module map. Put ownership, nullability, bounds and enum semantics on the native declarations that establish them. Read the Swift call the importer derives before supplying a name.
+A Clang module map groups headers for import. Choose an umbrella only when every header it discovers belongs in the module, including headers the installer adds. List individual headers when the public set is narrower. An include, a link dependency and a Swift import each have their own declaration.
 
-Use `swift_name` in a header the library controls when its readers accept the attribute. Put Swift refinements for shared or external headers in `<Module>.apinotes` beside the module map. Frameworks hold public notes in `Headers`.
+Put ownership, bounds, nullability and enum semantics on the declaration. Read the Swift interface the importer derives. Use `swift_name` to place an operation on its receiver when all readers accept the attribute. For a shared or external header, put the refinement in `<Module>.apinotes` beside the map. Frameworks carry public notes in `Headers`.
 
 ```yaml
 Name: Geometry
-Tags:
-    - { Name: pixel_extent, SwiftName: PixelExtent }
 Functions:
-    - { Name: pixel_extent_scaled, SwiftName: 'PixelExtent.scaled(self:by:)' }
+    - { Name: pixel_extent_scaled, SwiftName: 'pixel_extent.scaled(self:by:)' }
 ```
 
-For a function taking an extent and a scale factor, `self:` turns the extent into the receiver. Callers write `extent.scaled(by: factor)`.
+For `pixel_extent_scaled(pixel_extent, double)`, `self:` places the operation on the first argument. Swift calls `extent.scaled(by: factor)`. The linker still resolves `pixel_extent_scaled`.
 
 - Spell each `Name` as the header does, as notes matching no declaration pass silently. Put `Fields` under their named tag
-- Name a case under `Enumerators` when its prefix stays or the remainder reads wrong. The importer strips prefixes case-sensitively
-- Use a typed identifier for unrelated handles with the same representation. Keep a handle's release operation with its owner
+- Read the imported cases before listing any `Enumerators`. A common prefix can disappear on import. A field keeps its declared spelling in the memberwise initializer and at every use
+- Give unrelated handles distinct incomplete struct tags. For a manually managed reference imported as a class, make unsafe use explicit and keep the release operation with the owner
 - Close an enum when the producer guarantees its complete set of cases. Preserve unknown values from an extensible producer
-- Use `Where.Parameters` to select a C++ overload on compilers that support the key. `SwiftVersions` selects Swift language compatibility
+- Select an overloaded C++ declaration by its parameter types in `Where.Parameters`
 - Distribute headers, module maps and required notes together. Leave out refinements the importer derives
 
 ### [03.3]-[NATIVE_CALLS]

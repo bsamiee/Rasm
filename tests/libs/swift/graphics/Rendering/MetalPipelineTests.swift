@@ -15,7 +15,7 @@ private func path(through corners: [SIMD2<Float>]) -> VectorPath { VectorPath(se
 
 private func corners(at position: Int, in scene: VectorScene) -> [SIMD2<Float>] {
     let shape = scene.path(at: position)
-    return scene.curves[Int(shape.firstCurve)..<Int(shape.firstCurve + shape.curveCount)].map { curve in curve.start + shape.transform.rows.2 }
+    return scene.curves[Int(shape.first_curve)..<Int(shape.first_curve + shape.curve_count)].map { curve in curve.start + shape.transform.rows.2 }
 }
 
 private func area(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>) -> Float { (2 * simd_cross(start, control).z + 2 * simd_cross(control, end).z + simd_cross(start, end).z) / 6 }

@@ -1,10 +1,9 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../composition.h"
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -91,8 +90,9 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/strewing.h"
+#include "../composition.h"
 #include "../structure/relief.h"
+#include "graphics/shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -123,7 +123,7 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
 // --- [ABRASION]
 
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_sample cut = strokes.drawn<material_strand_wiped>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
+    const Strand_contact cut = strokes.drawn<material_strand_wiped, Strand_contact>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
     const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
     return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
@@ -162,7 +162,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         const float pressure = metal::saturate(1.0F - unevenness * (2.0F * place.draw.w - skin.w)) * smootherstep(0.0F, margin, 1.0F - metal::length(spot));
         return metal::max(over, pressure * metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + unevenness * skin.z)));
     };
-    const auto pressed = strewn<2>(Strewing{.size = extent.y + 2.0F * farthest_deviation * strain, .spacing = spacing * metal::rsqrt(metal::max(share, FLT_EPSILON))},
+    const auto pressed = strewn<2>(Strewing{.size = metal::max(extent.x, extent.y) + 2.0F * farthest_deviation * strain, .spacing = share > 0.0F ? spacing * metal::rsqrt(share) : 0.0F},
         held.site,
         seed,
         0.0F,
@@ -177,20 +177,21 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
 inline auto material_condensation::operator()(const Surface_state held) const -> Surface_state {
     struct Drops {
         Dual<2> rise;
-        float taken = 0.0F;
+        Dual<2> taken;
         float hidden = 0.0F;
 
         auto over(const Drops below) const -> Drops {
-            const float open = 1.0F - taken;
-            return {max(rise, below.rise * open), 1.0F - open * (1.0F - below.taken), hidden + open * below.hidden};
+            const Dual<2> open = 1.0F - taken;
+            return {max(rise, below.rise * open), taken + open * below.taken, hidden + open.value * below.hidden};
         }
     };
 
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const float2 cap(1.0F / metal::tan(contact), 1.0F / metal::sin(contact));
+    const float cap = 1.0F / metal::tan(contact);
     const auto resting = [&](const Dual<2> radius, const float base) {
-        return radius.value < 1.0F ? Drops{(sqrt(cap.y * cap.y - squared(radius)) - cap.x) * base, ::coverage(radius - 1.0F).value} : Drops{};
+        const Dual<2> inside = max(1.0F - squared(radius), 0.0F);
+        return Drops{inside * base / (sqrt(inside + cap * cap) + cap), ::coverage(radius - 1.0F)};
     };
     const auto trailed = [&] {
         const float2 downward = bearing(fall);
@@ -206,22 +207,21 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
             const Dual<2> place = down * (0.5F / run_length) - draw.y;
             const Dual<2> beyond = (place - metal::floor(place.value) - 0.5F) * (2.0F * run_length);
             const bool behind = beyond.value < 0.0F;
-            const float wiped = float(behind && beyond.value > -run_length * draw.z) * ::coverage(abs(across) - width).value;
+            const Dual<2> wiped = ::coverage(max(abs(across) - width, max(beyond, -beyond - run_length * draw.z)));
             const Drops head = resting(length(across, beyond * (behind ? 1.0F / tail : 1.0F)) * (1.0F / width), width);
-            return draw.w < run_share ? over.over(Drops{head.rise, metal::max(head.taken, wiped)}) : over;
+            return draw.w < run_share ? over.over(Drops{head.rise, max(head.taken, wiped)}) : over;
         });
     };
     const float stretch = 1.0F + farthest_deviation * unevenness;
-    const float2 strayed = unevenness * wander(at.point, largest, brownian, 1.0F, pixel, branch(seed, 1U)).standard().xy;
-    const float steepness = -metal::log(metal::cos(contact)) * cap.y * cap.y - 0.5F;
+    const Wander outline = wander(at.point, largest, brownian, 1.0F, pixel, branch(seed, 1U));
+    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) { return along(outline.relief(lane), at) * (unevenness / outline.deviation); });
+    const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * stretch * stretch * float(grades);
-    const auto grown = [&](const Drops over, const Strewn<2> place) {
-        return over.over(resting(length(place.local[0] * stretch + strayed.x, place.local[1] * stretch + strayed.y), place.radius / stretch));
-    };
+    const auto grown = [&](const Drops over, const Strewn<2> place) { return over.over(resting(length(place.local * stretch + strayed), place.radius / stretch)); };
     const Drops still = strewn<2>(
         Strewing{.share = crowd, .size = largest, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, [&](const Drops over, const Drops drawn_drops, const Strewn_level sieve) {
             const float lost = coverage * (1.0F - sieve.seen);
-            return over.over(Drops{drawn_drops.rise * sieve.seen, 1.0F - (1.0F - drawn_drops.taken * sieve.seen) * (1.0F - lost), coverage * sieve.hidden() * steepness});
+            return over.over(Drops{drawn_drops.rise * sieve.seen, lost + drawn_drops.taken * (sieve.seen * (1.0F - lost)), coverage * sieve.hidden() * steepness});
         });
     const Drops wet = (runs > 0.0F && run_length > 0.0F ? trailed() : Drops{}).over(still);
     const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy)), at);
@@ -230,9 +230,9 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(
         phase_mixed(phase_mixed(held.surface, misted, left), overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered),
         held.coat + wet.rise * left,
-        metal::max(held.moisture, wet.taken * left));
+        max(held.moisture.field(), wet.taken * left));
     const auto spotted = [&] {
-        const float foot = metal::min(4.0F * tide * cap.x / largest, 1.0F);
+        const float foot = metal::min(4.0F * tide * cap / largest, 1.0F);
         const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), noise_visibility(pixel / largest)) * (dried * wet.taken);
         return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent)
             .raised(ring * crust)
@@ -246,9 +246,9 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
 inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
     const float pixel = held.site.footprint();
     const auto [slope, convexity] = held.shape(reach);
-    const float facing = metal::saturate(metal::dot(metal::normalize(float3(-slope, 1.0F)), float3(up)));
-    const float fallen = metal::mix(1.0F, facing * held.surroundings.sky.w, settling);
-    const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(held.edge.value, reach, -INFINITY)));
+    const float facing = metal::saturate(metal::dot(metal::normalize(float3(-slope, 1.0F)), safe_normalize(float3(up))));
+    const float fallen = metal::mix(1.0F, facing * held.surroundings.visibility.value * held.local_visibility, settling);
+    const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
     const float load = -metal::log(metal::max(1.0F - hiding, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U))
                        + safe_div(held.surroundings.loose.value, grain);
     const auto speck = [&](const float clear, const Strewn<2> place) {
@@ -259,10 +259,10 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
         Strewing{.share = specks * load / M_LN2_F, .size = grain, .least = 0.0F}, held.site, branch(seed, 2U), 1.0F, speck, [](const float clear, const float drawn_clear, const Strewn_level sieve) {
             return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen);
         });
-    const Strand_sample hairs = lint.density > 0.0F ? lint(straight_guide(held.site, 0.0F)) : empty_strands();
+    const Strand_contact hairs = lint.drawn<material_strand_candidates, Strand_contact>(straight_guide(held.site, 0.0F));
     const float open = metal::exp(-load * (1.0F - specks)) * bare * hairs.clear;
     return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
-        .raised(hairs.height + held.surroundings.loose)
+        .raised(hairs.height + hidden(hairs.spread) + held.surroundings.loose)
         .with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - open));
 }
 

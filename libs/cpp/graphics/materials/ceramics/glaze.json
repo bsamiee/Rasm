@@ -110,6 +110,7 @@
                 "seed": 45
             }
         },
+        "turquoise_brushed": { "base": "turquoise", "melt": { "film": { "leveling": 0.0012, "mottling": 0.48, "roughness_spread": 0.055, "mottle_size": 0.026 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "persistence": 0.574, "peaking": 0.3 } }, "heat": -0.26, "flux": 0.75 },
         "tenmoku_oil_spot": {
             "melt": {
                 "film": { "colorants": [{ "pigment": { "color": [0.022, 0.0065, 0.004], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.0011, "leveling": 0.012, "cling": 0.12, "unevenness": 0.15, "reach": 0.04, "batch": 0.1, "drainage": 0.005, "gathering": 0.3, "roughness": 0.08, "ior": 1.56 },
@@ -117,6 +118,7 @@
             },
             "spots": "oil"
         },
+        "tenmoku_running": { "base": "tenmoku_oil_spot", "melt": { "runs": "drips", "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 } }, "heat": 0.48, "flux": 1.2 },
         "hare_fur": {
             "melt": { "film": { "colorants": [{ "pigment": { "color": [0.03, 0.009, 0.005], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.001, "leveling": 0.012, "cling": 0.12, "unevenness": 0.2, "reach": 0.05, "batch": 0.1, "drainage": 0.006, "gathering": 0.4, "roughness": 0.1, "ior": 1.56 }, "seed": 48 },
             "spots": "hare_fur"
@@ -124,28 +126,13 @@
         "crackle": {
             "melt": {
                 "film": { "colorants": [{ "pigment": { "color": [0.6, 0.62, 0.52], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.0009, "leveling": 0.012, "cling": 0.3, "unevenness": 0.1, "reach": 0.05, "batch": 0.08, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09, "ior": 1.52 },
-                "cracks": {
-                    "filling": { "body": { "color": [0.035, 0.022, 0.013], "roughness": 0.6, "ior": 1.5 }, "alteration": [0.62, 0.5, 0.36], "alteration_strength": 0.7, "opacity": 1.0, "alteration_reach": 0.0012, "alteration_spread": 0.6 },
-                    "walls": { "amplitude": 0.0016, "reach": 0.03, "hurst": 0.75, "ductility": 0.6 },
-                    "across": 0.09,
-                    "along": 0.09,
-                    "turn": 1.3,
-                    "spread": 0.6,
-                    "bend": 0.7,
-                    "share": 1.0,
-                    "aperture": 0.00042,
-                    "aperture_spread": 0.35,
-                    "scaling": 0.9,
-                    "zone": 0.06,
-                    "zoning": 0.4,
-                    "divisions": 9,
-                    "division": 0.93,
-                    "seed": 50
-                },
+                "cracks": "stained_crazing",
                 "loss": { "cut": 0.0007 },
                 "seed": 51
             }
         },
+        "crackle_mineralized": { "base": "crackle", "melt": { "cracks": { "filling": "banded_calcite" } } },
+        "crackle_weathered": { "base": "crackle", "melt": { "cracks": "weathered_crazing", "loss": { "fronts": "damp_plaster", "dose": 0.9, "breakage": 0.18, "scatter": 0.008, "crazing": 0.035, "refuge": 0.35 } } },
         "crawled": {
             "melt": {
                 "film": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.02 }], "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "unevenness": 0.1, "reach": 0.03, "drainage": 0.002, "roughness": 0.38, "ior": 1.5 },
@@ -183,12 +170,16 @@
         "clear": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "celadon": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "turquoise": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "turquoise", "units": "finger_tile", "joint": "finger_tile", "grout": "grout_pale" },
+        "turquoise_brushed": { "base": "turquoise", "glaze": "turquoise_brushed", "units": "fan_setts", "joint": "wall_tile" },
         "tenmoku": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "tenmoku_oil_spot", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
+        "tenmoku_running": { "base": "tenmoku", "glaze": "tenmoku_running" },
         "hare_fur": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "hare_fur", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "crackle": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "crackle", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
+        "crackle_weathered": { "base": "crackle", "glaze": "crackle_weathered" },
         "crawled": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "crawled", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
         "zellige": { "clay": "clay_terracotta", "forming": "chiseled", "firing": { "base": "buff_clamp", "shrinkage": [0.0004, 0.0005], "bow": [0.0008, -0.00044] }, "glaze": "zellige", "units": "zellige", "joint": "zellige", "grout": "grout_pale" },
         "terracotta": { "clay": "clay_terracotta", "forming": "pressed_tile", "firing": "buff_clamp", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
+        "terracotta_paver": { "base": "terracotta", "forming": { "base": "sandfaced", "pores": "fired_pores" }, "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] }, "joint": "concave", "grout": { "grit": "pebbles" } },
         "bannai": {
             "source": "https://www.iranicaonline.org/articles/emamzada-ii/",
             "clay": "clay_buff",

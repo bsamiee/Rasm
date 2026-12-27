@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "graphics/materials/materials.h"
+#include "graphics/pacing/pace.h"
 #include "materials/appearance.hpp"
 #include "metal/compute.hpp"
 
@@ -39,6 +40,8 @@ struct Region {
     std::uint32_t source_width{};
     std::uint32_t source_height{};
     std::uint32_t reduction{1U};
+    std::uint32_t row_mask{(1U << material_texel_rows) - 1U};
+    scheduling_pace pace{};
 };
 
 struct Formed {
@@ -50,12 +53,15 @@ struct Formed {
 
 struct Baked {
     static constexpr std::size_t lanes = sizeof(material_texel) / sizeof(float);
-    static constexpr std::size_t row = 4U;
+    static constexpr std::size_t row = sizeof(packed_float4) / sizeof(float);
 
     Region region;
     std::vector<float> values;
 
-    auto at(std::size_t property, std::size_t x, std::size_t y) const -> float { return values[(property / row * region.height + y) * region.width * row + x * row + property % row]; }
+    auto at(std::size_t property, std::size_t x, std::size_t y) const -> float {
+        const std::size_t slice = material_row_slice(region.row_mask, static_cast<std::uint32_t>(property / row));
+        return values[((slice * region.height + y) * region.width + x) * row + property % row];
+    }
 };
 
 struct Answer {
@@ -73,8 +79,6 @@ public:
     auto usage() const -> material_usage;
     auto chain(std::string_view name) const -> std::expected<std::vector<Formed>, metal::Compute_error>;
     auto program(std::span<const Formed> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
-    auto bake(std::span<const Formed> chain, Region region, const material_environment& environment = {}) const -> std::expected<Baked, metal::Compute_error>;
-    auto sample(std::span<const Formed> chain, std::size_t count) const -> std::expected<std::vector<packed_float4>, metal::Compute_error>;
     auto appearance(std::span<const Formed> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
 
 private:
@@ -107,6 +111,10 @@ auto formed(const material_stage& stage, const material_preset& preset) -> Forme
 auto output(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
 
 auto bake(material_program& program, Region region, id<MTLTexture> _Nonnull output, const material_environment& environment = {}) -> std::expected<void, metal::Compute_error>;
+
+auto bake(material_program& program, Region region, const material_environment& environment = {}) -> std::expected<Baked, metal::Compute_error>;
+
+auto sample(material_program& program, std::size_t count) -> std::expected<std::vector<packed_float4>, metal::Compute_error>;
 
 auto nodes_of(std::span<const Formed> chain [[clang::lifetimebound]]) -> std::vector<material_node>;
 

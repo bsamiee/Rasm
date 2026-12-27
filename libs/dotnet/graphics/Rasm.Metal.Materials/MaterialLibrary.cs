@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text;
 using Metal;
@@ -15,60 +16,82 @@ namespace Rasm.Metal.Materials;
 public sealed unsafe class MaterialLibrary : MetalHandle {
     internal delegate (material_status Status, T Value) NativeCall<T>(material_library* library, material_error** error);
 
+    private static readonly Lazy<nint> s_interface = new(static () => {
+        material_interface* table = NativeMethods.material_interface_resolve(NativeMethods.InterfaceDigest);
+        return table is null ? throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
+    });
+
+    internal static material_interface* Table => (material_interface*)s_interface.Value;
+
     private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static ()
         => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))).Bind(static device => Open(device).RunSafe()));
 
     public IMTLDevice Device { get; }
+    public UInt128 ShaderDigest { get; }
+    public Seq<string> ShaderLibraries { get; }
 
     public Seq<MaterialStage> Stages { get; }
     public FrozenDictionary<string, MaterialStage> Parts { get; }
     private readonly FrozenDictionary<string, MaterialStage> _stages;
 
-    private MaterialLibrary(material_library* library, IMTLDevice device, Seq<MaterialListing> listings) : base((nint)library) {
+    private MaterialLibrary(material_library* library, IMTLDevice device, UInt128 shaderDigest, Seq<string> shaderLibraries, Seq<MaterialListing> listings) : base((nint)library) {
         Device = device;
+        ShaderDigest = shaderDigest;
+        ShaderLibraries = shaderLibraries;
         Stages = toSeq(listings.Bind(static listing => toSeq(listing.Stages)).DistinctBy(static stage => stage.Name, StringComparer.Ordinal)).Strict();
         _stages = Stages.ToFrozenDictionary(static stage => stage.Name, StringComparer.Ordinal);
         Parts = (listings.Bind(static listing => toSeq(listing.Parts)) + Stages).DistinctBy(static stage => stage.Name, StringComparer.Ordinal)
             .ToFrozenDictionary(static stage => stage.Name, StringComparer.Ordinal);
     }
 
-    protected override void Destroy(nint value) => NativeMethods.material_library_destroy((material_library*)value);
+    protected override void Destroy(nint value) => Table->library_destroy((material_library*)value);
 
     // --- [OPENING]
 
     public static IO<MaterialLibrary> Default => IO.lift(static () => s_default.Value);
 
     public static IO<MaterialLibrary> Open(IMTLDevice device, Option<string> archives = default, Seq<string> shaderLibraries = default)
-        => shaderLibraries.MapM(Loaded).Bind(sources => IO.lift(() => Opened(device, archives, sources)))
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error);
+        => (from shaders in use(Embedded<MaterialLibrary>)
+            from pins in use(static () => new PinnedMemory())
+            from library in Opened(device, archives, shaderLibraries, shaders, pins)
+            select library).Bracket()
+            .MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
+                ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error);
 
-    private static IO<(string Path, ReadOnlyMemory<byte> Bytes)> Loaded(string path)
-        => IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
-            .Catch(static error => error.HasException<FileNotFoundException>(), static _ => IO.pure<byte[]>([]))
-            .Map(bytes => (path, (ReadOnlyMemory<byte>)(bytes switch { [] => "{}"u8.ToArray(), _ => bytes })));
+    private static IO<MaterialLibrary> Opened(IMTLDevice device, Option<string> archives, Seq<string> libraries, UnmanagedMemoryStream shaders, PinnedMemory pins) {
+        XxHash128 digest = new XxHash128().Integer(libraries.Count + 1);
+        material_shaders embedded = Source(shaders.PositionPointer, checked((int)shaders.Length), MaterialListing.Source);
+        return libraries.FoldM((Paths: Seq<string>(), Listings: Seq(MaterialListing.Current), Sources: Seq(embedded)), (held, file) =>
+            from path in IO.lift(() => Path.GetFullPath(file))
+            from code in IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token))
+                .MapFail(error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>()
+                    ? Fault.Of(MetalReason.Missing, path, inner: error) : error)
+            from metadata in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
+                .Catch(static error => error.HasException<FileNotFoundException>(), static _ => IO.pure<byte[]>([]))
+            let listing = metadata switch { [] => "{}"u8.ToArray(), _ => metadata }
+            select (Paths: held.Paths.Add(path), Listings: held.Listings.Add(MaterialListing.Read(listing)),
+                Sources: held.Sources.Add(Source(pins.Of<byte>(code), code.Length, listing))))
+            .Bind(loaded => IO.lift(() => {
+                material_shaders* first = pins.Of<material_shaders>(loaded.Sources.ToArray());
+                sbyte* folder = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0);
+                return Answered((_, error) => {
+                    material_library* made = null;
+                    material_status status = Table->library_open(
+                        NativeMethods.InterfaceDigest, (void*)(nint)device.Handle, first, (nuint)loaded.Sources.Count, folder, &made, error);
+                    return (status, (nint)made);
+                }, library: null, device.Name).Map(made => new MaterialLibrary((material_library*)made, device, digest.GetCurrentHashAsUInt128(), loaded.Paths, loaded.Listings));
+            }));
 
-    private static Fin<MaterialLibrary> Opened(IMTLDevice device, Option<string> archives, Seq<(string Path, ReadOnlyMemory<byte> Bytes)> libraries) {
-        Seq<MaterialListing> listings = MaterialListing.Current.Cons(libraries.Map(static source => MaterialListing.Read(source.Bytes.Span))).Strict();
-        using UnmanagedMemoryStream shaders = Embedded<MaterialLibrary>();
-        using PinnedMemory pins = new();
-        material_shaders[] sources = [
-            new() {
-                bytes = shaders.PositionPointer, size = (nuint)shaders.Length,
-                listing = (sbyte*)pins.Of(MaterialListing.Source), listing_size = (nuint)MaterialListing.Source.Length,
-            },
-            .. libraries.Map(source => new material_shaders { path = pins.Text(source.Path), listing = (sbyte*)pins.Of(source.Bytes), listing_size = (nuint)source.Bytes.Length }),
-        ];
-        material_shaders* first = pins.Of<material_shaders>(sources);
-        sbyte* folder = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0);
-        return Answered((_, error) => {
-            material_library* made = null;
-            material_status status = NativeMethods.material_library_open(
-                NativeMethods.InterfaceDigest, (void*)(nint)device.Handle, first, (nuint)sources.Length, folder, &made, error);
-            return (status, (nint)made);
-        }, library: null, device.Name).Map(made => new MaterialLibrary((material_library*)made, device, listings));
+        material_shaders Source(byte* code, int size, ReadOnlyMemory<byte> listing) {
+            _ = digest.Bytes(new ReadOnlySpan<byte>(code, size)).Bytes(listing.Span);
+            return new material_shaders { bytes = code, size = (nuint)size, listing = (sbyte*)pins.Of(listing), listing_size = (nuint)listing.Length };
+        }
     }
 
     // --- [CALLS]
+
+    internal Fin<Unit> Compatible(params Seq<IMTLDevice> devices)
+        => Fault.Unless(devices.ForAll(device => device.Handle == Device.Handle), MetalReason.Invalid, nameof(IMTLDevice));
 
     internal Fin<T> Called<T>(NativeCall<T> call, object subject) => Retained(() => Answered(call, (material_library*)handle, subject));
 
@@ -76,10 +99,11 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
         => Retained(() => Answered(call, (material_library*)handle, subject).Map(create));
 
     private static Fin<T> Answered<T>(NativeCall<T> call, material_library* library, object subject) {
+        material_interface* table = Table;
         material_error* error = null;
         try {
             (material_status status, T value) = call(library, &error);
-            string place = Text(NativeMethods.material_error_place_read(error));
+            string place = Text(table->error_place_read(error));
             object told = place.Length > 0 ? place : subject;
             return status switch {
                 material_status.done => value,
@@ -91,11 +115,11 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
                 material_status.stalled => Fault.Of(MetalReason.Stalled, told, inner: Cause(error)),
             };
         } finally {
-            NativeMethods.material_error_destroy(error);
+            table->error_destroy(error);
         }
     }
 
-    private static Option<Error> Cause(material_error* error) => error is null ? None : Some(Error.New(Text(NativeMethods.material_error_message_read(error))));
+    private static Option<Error> Cause(material_error* error) => error is null ? None : Some(Error.New(Text(Table->error_message_read(error))));
 
     internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
@@ -114,7 +138,7 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
 
     // --- [MATERIALS]
 
-    public static material_sheet QuickSheet => NativeMethods.material_sheet_quick_read();
+    public static material_sheet QuickSheet => Table->sheet_quick_read();
 
     public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => MaterialDesign.Of(this, text, origin);
 
@@ -164,7 +188,7 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
 
     public IO<(NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes)> Usage
         => IO.lift(() => Called(static (library, _) => {
-            material_usage usage = NativeMethods.material_library_usage_read(library);
+            material_usage usage = Table->library_usage_read(library);
             return (material_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
         }, nameof(Usage)));
 }

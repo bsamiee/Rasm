@@ -9,6 +9,11 @@
 
     <Target Name="_XunitValidateBuild" />
 
+    <Target Name="InvalidatePostprocessedAssemblies" AfterTargets="_PrepareAssembliesForPostProcessing" Inputs="$(_AssemblyPreparerConfigurationStamp)" Outputs="$(_PostprocessedAssembliesItemsPath)">
+        <Delete Files="$(_PostprocessedAssembliesItemsPath)" />
+        <RemoveDir Directories="$(_PostprocessedAssembliesDirectory)" />
+    </Target>
+
     <Target Name="PlaceFilesBesideManagedAssemblies" AfterTargets="ComputeResolvedFilesToPublishList">
         <ItemGroup>
             <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly"

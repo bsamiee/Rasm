@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../paper/crumpling.h"
 #include "../stage.h"
 #include "../structure/solids.h"
 #include "../structure/strands.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,7 +107,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const auto parted = with<&metal_surface_properties::ior>(held.surface, body.ior * (1.0F + gap) / (1.0F - gap));
         const auto freed = [&] { return with<&metal_surface_properties::thin_wall>(filled(matte(dielectric_surface(float3(1.0F)), roughness), body, thickness), 1.0F); };
         const auto stuck = [&] { return submerged(phase_mixed(held.surface, parted, lifted.value), body, roughness, thickness); };
-        const Strand_sample pulled = pulls(straight_guide(at, strip.direction));
+        const Tooled_relief pulled = pulls.drawn<material_strand_candidates, Tooled_relief>(straight_guide(at, strip.direction));
         const auto sheet = roughened(loose > 0U ? freed() : stuck(), pulled.spread, at);
         const Dual<2> rise = pulled.height + scrim(at) + thickness;
         const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(
@@ -129,7 +129,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
 inline auto material_laminate::operator()(const Surface_state held) const -> Surface_state {
     const auto pressed = [&] {
-        const auto plate = submerged(held.surface, wear, metal::mix(roughness, 1.0F, matting * held.pores), thickness);
+        const auto plate = submerged(held.surface, wear, metal::mix(roughness, 1.0F, matting * held.pores.value), thickness);
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(plate, held.height * embossing, held.coat * embossing + thickness);
     };
     return thickness > 0.0F ? pressed() : held;

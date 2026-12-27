@@ -4,12 +4,13 @@ project(rasm-background LANGUAGES C OBJC OBJCXX)
 
 # --- [LIBRARY]
 
-set(background_source "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
-add_library(rasm-background SHARED "${background_source}")
+set(modal_window_ordering "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/modal_window_ordering.h")
+cmake_path(GET modal_window_ordering PARENT_PATH templates)
+add_library(rasm-background SHARED "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
 target_compile_definitions(rasm-background PRIVATE BACKGROUND_EMBEDDED)
 target_compile_options(rasm-background PRIVATE "$<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc-exceptions>")
-target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.hpp)
-set_source_files_properties(background_spi.hpp PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${templates}" FILES "${modal_window_ordering}")
+set_source_files_properties("${modal_window_ordering}" PROPERTIES LANGUAGE OBJC)
 target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundation Foundation)
 
 # --- [SANITIZER_METADATA]
@@ -40,6 +41,7 @@ endif()
 
 add_executable(rasm-background-tests background_test.mm)
 set_target_properties(rasm-background-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+target_include_directories(rasm-background-tests PRIVATE "${templates}")
 target_link_libraries(rasm-background-tests PRIVATE rasm-background)
 target_frameworks(rasm-background-tests PRIVATE AppKit CoreFoundation Foundation)
 catch2_suite(rasm-background-tests TIMEOUT 30)

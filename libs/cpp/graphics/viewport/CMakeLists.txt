@@ -16,7 +16,7 @@ target_sources(
     INTERFACE
         FILE_SET HEADERS BASE_DIRS ../.. FILES reconstruction/history.h
         FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES reconstruction/history.metal
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ViewportLayout.apinotes
+        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap
 )
 target_link_libraries(rasm-viewport-shaders INTERFACE ${package_dependencies})
 if(APPLE)

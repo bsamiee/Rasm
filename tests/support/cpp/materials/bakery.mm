@@ -3,11 +3,14 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <format>
 #include <optional>
 #include <ranges>
+
+#include "graphics/materials/interface_digest.h"
 
 namespace test::material {
 
@@ -18,7 +21,6 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::uint32_t row_count = Baked::lanes / Baked::row;
 constexpr std::string_view stalled = "/tmp/metal-command-stalled";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,7 +54,7 @@ auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expecte
         const auto shaders = paths | std::views::transform([](const std::filesystem::path& path) static { return material_shaders{.path = path.c_str()}; }) | std::ranges::to<std::vector>();
         material_library* made = nullptr;
         return accepted(answer([&](const material_error** error) {
-            return material_library_open(material_interface_digest(), (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
+            return material_library_open(material_shaders_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
         })).transform([&] { return Bakery{std::shared_ptr<material_library>{made, material_library_destroy}}; });
     });
 }
@@ -105,7 +107,7 @@ auto Bakery::program(std::span<const Formed> chain) const -> std::expected<std::
 auto output(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
     MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:region.width height:region.height mipmapped:NO];
     descriptor.textureType = MTLTextureType2DArray;
-    descriptor.arrayLength = row_count;
+    descriptor.arrayLength = static_cast<NSUInteger>(std::popcount(region.row_mask));
     descriptor.usage = MTLTextureUsageShaderWrite;
     descriptor.storageMode = MTLStorageModeShared;
     return metal::default_device().and_then(
@@ -125,69 +127,82 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
                 .feather = 0.25F * region.overlap},
         .environment = environment,
         .rows = (__bridge void*)output,
-        .row_mask = (1U << row_count) - 1U,
+        .row_mask = region.row_mask,
+        .pace = region.pace,
         .first = region.first,
         .reduction = region.reduction
     };
     return accepted(answer([&](const material_error** error) { return material_program_bake(&program, &request, error); }));
 }
 
-auto Bakery::bake(std::span<const Formed> chain, Region region, const material_environment& environment) const -> std::expected<Baked, Compute_error> {
+auto bake(material_program& program, Region region, const material_environment& environment) -> std::expected<Baked, Compute_error> {
     @autoreleasepool {
-        return program(chain).and_then([&](const std::shared_ptr<material_program>& made) {
-            return output(region).and_then([&](id<MTLTexture> texture) {
-                return material::bake(*made, region, texture, environment).transform([&] {
-                    const std::size_t line = region.width * Baked::row;
-                    Baked baked{.region = region, .values = std::vector<float>(line * region.height * row_count)};
-                    std::ranges::for_each(std::views::indices(NSUInteger{row_count}), [&](NSUInteger slice) {
-                        [texture getBytes:&baked.values[slice * line * region.height]
-                              bytesPerRow:line * sizeof(float)
-                            bytesPerImage:line * sizeof(float) * region.height
-                               fromRegion:MTLRegionMake2D(0U, 0U, region.width, region.height)
-                              mipmapLevel:0U
-                                    slice:slice];
-                    });
-                    return baked;
+        return output(region).and_then([&](id<MTLTexture> texture) {
+            return bake(program, region, texture, environment).transform([&] {
+                const std::size_t line = region.width * Baked::row;
+                Baked baked{.region = region, .values = std::vector<float>(line * region.height * texture.arrayLength)};
+                std::ranges::for_each(std::views::indices(texture.arrayLength), [&](NSUInteger slice) {
+                    [texture getBytes:&baked.values[slice * line * region.height]
+                          bytesPerRow:line * sizeof(float)
+                        bytesPerImage:line * sizeof(float) * region.height
+                           fromRegion:MTLRegionMake2D(0U, 0U, region.width, region.height)
+                          mipmapLevel:0U
+                                slice:slice];
                 });
+                return baked;
             });
         });
     }
 }
 
-auto Bakery::sample(std::span<const Formed> chain, std::size_t count) const -> std::expected<std::vector<packed_float4>, Compute_error> {
+auto sample(material_program& program, std::size_t count) -> std::expected<std::vector<packed_float4>, Compute_error> {
     @autoreleasepool {
-        return program(chain).and_then([&](const std::shared_ptr<material_program>& made) {
-            constexpr std::size_t side = 512U;
-            constexpr float step = 0x1p-9F;
-            const auto points = std::views::indices(count) | std::views::transform([](std::size_t at) static {
-                const auto row = at / side;
-                return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(row) * step, .z = 0.0F};
-            }) | std::ranges::to<std::vector>();
-            std::vector<packed_float4> values(count);
-            return accepted(answer([&](const material_error** error) {
-                return material_program_sample(made.get(), points.data(), count, step, material_property_color, values.data(), error);
-            })).transform([&] { return std::move(values); });
-        });
+        constexpr std::size_t side = 512U;
+        constexpr float step = 0x1p-9F;
+        const auto points = std::views::indices(count) | std::views::transform([](std::size_t at) static {
+            const auto row = at / side;
+            return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(row) * step, .z = 0.0F};
+        }) | std::ranges::to<std::vector>();
+        std::vector<packed_float4> values(count);
+        return accepted(answer([&](const material_error** error) {
+            return material_program_sample(&program, points.data(), count, step, material_property_color, values.data(), error);
+        })).transform([&] { return std::move(values); });
     }
 }
 
 auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<appearance::Appearance, Compute_error> {
     constexpr std::uint32_t side = 1024U;
-    const auto window = [&](int texel) {
-        return bake(chain, {.origin = {}, .texel = std::exp2(static_cast<float>(texel)), .width = side, .height = side}).and_then([&](const Baked& baked) {
-            const auto over = [&](auto read) {
-                return std::views::indices(std::size_t{side} * side) | std::views::transform([&, read](std::size_t at) { return read(baked, at % side, at / side); }) | std::ranges::to<std::vector>();
-            };
-            const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
-            constexpr auto sound = [](float value) static { return std::isfinite(value); };
-            appearance::Window made{.texel = texel, .side = side, .color = over(seen), .height = over(level)};
-            return metal::require(
-                std::ranges::all_of(made.color | std::views::join, sound) && std::ranges::all_of(made.height, sound), Compute_failure::readback, "A picture holds a value that is no number")
-                .transform([&] { return std::move(made); });
-        });
+    constexpr auto rows = material_stored_rows(material_property_base,
+        material_property_conductor,
+        material_property_conductor_weight,
+        material_property_metalness,
+        material_property_roughness,
+        material_property_slope_variance,
+        material_property_coat_height);
+    const auto window = [&](material_program& source, int texel) {
+        return bake(source, {.origin = {}, .texel = std::exp2(static_cast<float>(texel)), .width = side, .height = side, .row_mask = rows, .pace = scheduling_pace_frame})
+            .and_then([&](const Baked& baked) {
+                const auto over = [&](auto read) {
+                    return std::views::indices(std::size_t{side} * side)
+                           | std::views::transform([&, read](std::size_t at) { return read(baked, at % side, at / side); })
+                           | std::ranges::to<std::vector>();
+                };
+                const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
+                constexpr auto sound = [](float value) static { return std::isfinite(value); };
+                appearance::Window made{.texel = texel, .side = side, .color = over(seen), .height = over(level)};
+                const auto pixels = std::views::indices(made.height.size());
+                const auto bad = std::ranges::find_if_not(pixels, [&](std::size_t at) { return sound(made.height[at]) && std::ranges::all_of(made.color[at], sound); });
+                return bad == pixels.end()
+                           ? std::expected<appearance::Window, Compute_error>{std::move(made)}
+                           : metal::failure(Compute_failure::readback,
+                                 std::format("At ({}, {}) with 2^{} m texels, color and roughness are {} and coat height is {}", *bad % side, *bad / side, texel, made.color[*bad], made.height[*bad]));
+            });
     };
-    return window(-12).and_then(
-        [&](appearance::Window grain) { return window(-9).transform([&](appearance::Window wall) { return appearance::measured(std::array{std::move(grain), std::move(wall)}); }); });
+    return program(chain).and_then([&](const auto& made) {
+        return window(*made, -12).and_then([&](appearance::Window grain) {
+            return window(*made, -9).transform([&](appearance::Window wall) { return appearance::measured(std::array{std::move(grain), std::move(wall)}); });
+        });
+    });
 }
 
 // --- [READING]

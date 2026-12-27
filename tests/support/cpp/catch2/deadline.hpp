@@ -1,5 +1,6 @@
 #pragma once
 
+#include <sys/signal.h>
 #include <sys/time.h>
 
 #include <chrono>
@@ -12,7 +13,7 @@ namespace test {
 class Deadline {
 public:
     explicit Deadline(const std::chrono::seconds processor_time = std::chrono::seconds{2}) {
-        static_cast<void>(std::signal(SIGVTALRM, [](int /*signal*/) { static_cast<void>(std::raise(SIGABRT)); }));
+        static_cast<void>(std::signal(SIGVTALRM, [](int) { static_cast<void>(std::raise(SIGABRT)); }));
         arm(processor_time);
     }
 

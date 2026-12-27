@@ -1,9 +1,8 @@
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
-#include "presets.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,34 +10,37 @@ typedef struct Measured {
     double (*read_scalar)(const void*);
     const void* address;
     double literal;
-    const char* (*unit_name)(parameter_unit);
+    const char* scalar;
+    bool unit;
 } Measured;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define READER(type) \
+#define READER(name, type) \
     static double read_##type(const void* address) { \
         type value; \
         memcpy(&value, address, sizeof(value)); \
         return value; \
     }
 
-READER(float)
-READER(uint32_t)
-READER(int32_t)
-READER(uint16_t)
-READER(uint8_t)
+MATERIAL_SCALARS(READER)
+#undef READER
 
 #define NUMBER(value) {.literal = value}
 #define LANE(type, place, lane) {.read_scalar = read_##type, .address = (const unsigned char*)&(place) + sizeof(type) * (lane)}
-#define UNIT(unit) {.literal = unit, .unit_name = parameter_unit_code}
+#define UNIT(value) {.literal = value, .unit = true}
+#define IS_SIGNED(type) ((type) - 1 < (type)0)
+#define MAGNITUDE(type) (INT64_C(1) << (sizeof(type) * CHAR_BIT - IS_SIGNED(type)))
+#define LEAST(type) (IS_SIGNED(type) ? -MAGNITUDE(type) : 0)
+#define MOST(type) (MAGNITUDE(type) - 1)
+#define SCALAR(type) {.literal = sizeof(type) * CHAR_BIT, .scalar = _Generic((type)0, float: "float", double: "float", default: IS_SIGNED(type) ? "int" : "uint")}
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 static material_texel unformed;
 
 static const Measured measurements[] = {
-#include "values.inc"
+@MEASUREMENTS@
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -47,7 +49,9 @@ int main(void) {
     unformed = material_texel_unformed();
     for (size_t index = 0; index < sizeof(measurements) / sizeof(measurements[0]); ++index) {
         const Measured held = measurements[index];
-        held.unit_name != nullptr ? printf("\"%s\"\n", held.unit_name((parameter_unit)held.literal)) : printf("%.17g\n", held.read_scalar != nullptr ? held.read_scalar(held.address) : held.literal);
+        held.unit                ? printf("\"%s\"\n", parameter_unit_code((parameter_unit)held.literal))
+        : held.scalar != nullptr ? printf("\"%s%.0f\"\n", held.scalar, held.literal)
+                                 : printf("%.17g\n", held.read_scalar != nullptr ? held.read_scalar(held.address) : held.literal);
     }
     return 0;
 }

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../metals/sheet.h"
 #include "../organic/hide.h"
 #include "../stage.h"
 #include "../weathering/handling.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../structure/relief.h"
@@ -186,9 +186,9 @@ typedef struct ROLE(substance, 0.1F) material_molded {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sample_clouding(const Surface_location at, const float patch, const float deviation, const uint seed) -> float {
+static inline auto sample_clouding(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
     constexpr float finest = 0x1p-4F;
-    return uneven(at.point, patch, brownian, deviation, metal::max(at.footprint(), finest * patch), seed);
+    return deviation > 0.0F && patch > 0.0F ? wander(at.point, patch, brownian, 1.0F, metal::max(at.footprint(), finest * patch), seed).uneven(0, at)(deviation) : 1.0F;
 }
 
 static inline auto set_polymer_color(const metal_surface_properties surface, const float3 color) -> metal_surface_properties {
@@ -221,10 +221,13 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
             const float3 tone(kind.color);
             return metal::float2x4(float4(metal::select(sum[0].rgb, tone, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + metal::min(kind.share, 1.0F - sum[1].w) * float4(tone - bare, 1.0F));
         });
-        const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * sample_clouding(held.stock, patch, mottling, branch(seed, 1U));
+        const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * sample_clouding(held.stock, patch, mottling, branch(seed, 1U)).value;
         return held.raised(-found.depth)
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(
-                set_polymer_color(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element>(set_polymer_color(held.surface, metal::min(tone, 1.0F)),
+                max(held.pores, found.openness),
+                metal::max(held.wear, bed.strain * found.openness.value),
+                max(held.edge, found.edge),
+                found.element);
     };
     return bed.formed() ? pressed() : held;
 }
@@ -233,8 +236,10 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
     const auto opened = [&] {
         const Surface_location at = held.stock;
         const float pixel = at.footprint();
-        const float lean = swirl > 0.0F ? M_PI_4_F * wander<2U>(at.point, swirl, brownian, 1.0F, pixel, branch(seed, 1U)).standard().x : 0.0F;
-        const auto axes = rotation(turn + lean);
+        const Dual<2> lean = swirl > 0.0F ? M_PI_4_F * wander<2U>(at.point, swirl, brownian, 1.0F, pixel, branch(seed, 1U)).uneven(0, at).standard : 0.0F;
+        const auto axes = rotation(turn + lean.value);
+        const Dual<2> cosine = lean.mapped(axes[0].x, -axes[0].y, -axes[0].x);
+        const Dual<2> sine = lean.mapped(axes[0].y, axes[0].x, -axes[0].y);
         const auto strayed = [&](const uint stream) { return irregularity > 0.0F ? undulation(at, float3(0.5F * size), branch(seed, stream)) * irregularity : Dual<2>(); };
         const Dual_vector<2, 2> stray{{{strayed(2U), strayed(3U)}}};
         const float swollen = 1.0F + farthest_deviation * irregularity;
@@ -247,8 +252,8 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const auto deepest = [&](const Dual<2> above, const Strewn<2> pore) {
             const float aspect = metal::mix(1.0F, stretch, pore.draw.w);
             const float radius = pore.radius / swollen;
-            const Dual<2> lengthwise = dot(pore.local, axes[0]) * swollen + stray[0];
-            const Dual<2> crosswise = dot(pore.local, axes[1]) * (swollen * aspect) + stray[1];
+            const Dual<2> lengthwise = (pore.local[0] * cosine + pore.local[1] * sine) * swollen + stray[0];
+            const Dual<2> crosswise = (pore.local[1] * cosine - pore.local[0] * sine) * (swollen * aspect) + stray[1];
             const Dual<2> squared_radius = squared(lengthwise) + squared(crosswise);
             const float kept = metal::select(1.0F, film, pore.draw.z * size < 2.0F * window * radius);
             return max(above, (1.0F - squared(squared_radius)) * (kept * depth * (1.0F - cut * pore.draw.y) * radius / aspect));
@@ -263,11 +268,11 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         };
         const Strewing law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
         const Dual<2> sunk = strewn<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
-        const float buried = metal::saturate(2.0F * sunk.value / (size * depth));
-        const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried); };
+        const Dual<2> buried = saturate(2.0F * sunk / (size * depth));
+        const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =
             with<&metal_surface_properties::conductor>(set_polymer_color(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
-        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, metal::max(held.pores, buried));
+        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, max(held.pores, buried));
     };
     return size * depth * share * stretch > 0.0F && skin < 1.0F ? opened() : held;
 }
@@ -294,7 +299,7 @@ inline auto material_etching::operator()(const Surface_state held) const -> Surf
         const float pixel = held.stock.footprint();
         const float seen = noise_visibility(pixel / pitch);
         const Dual<2> level = ruggedness(held.stock, float3(pitch), raggedness, seed) + normal_quantile(metal::clamp(share, FLT_EPSILON, 1.0F - FLT_EPSILON));
-        const Dual<2> reached = coverage(-level, safe_div(metal::length(level.slope), pixel) * undercut * depth);
+        const Dual<2> reached = coverage(-level, length(gradient(level.without_unresolved_variance())) * safe_div(undercut * depth, pixel));
         const float walls = 4.0F * share * (1.0F - share) * depth / (undercut * pitch);
         return held.raised(mix(Dual<2>(share), reached, seen) * depth + held.stock.hidden(walls, seen));
     };
@@ -335,7 +340,8 @@ inline auto material_tread::operator()(const Surface_state held) const -> Surfac
 inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
     struct Arrival {
         Dual<2> time;
-        float2 gradient;
+        Dual_vector<2, 2> direction;
+        float rate;
     };
 
     struct Fronts {
@@ -345,10 +351,13 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
 
     const Surface_location at = held.site;
     const float pixel = at.footprint();
+    const Dual_vector<2, 2> position{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
     const auto spreads_from = [&](const float2 inlet, const float rate, const float delay) {
-        return Arrival{round_guide(at, inlet).across / rate + delay, safe_normalize(at.point.xy - inlet) / rate};
+        const auto offset = position - inlet;
+        const Dual<2> radius = length(offset);
+        return Arrival{radius / rate + delay, offset * safe_div(1.0F, radius), rate};
     };
-    const Fronts fronts = fold(Steps<material_secondary_gates>(), Fronts{spreads_from(float2(gate), 1.0F, 0.0F), {INFINITY, 0.0F}}, [&](const uint index, const Fronts ahead) {
+    const Fronts fronts = fold(Steps<material_secondary_gates>(), Fronts{spreads_from(float2(gate), 1.0F, 0.0F), {INFINITY, {}, 1.0F}}, [&](const uint index, const Fronts ahead) {
         const material_mold_gate inlet = gates[index];
         const auto reached = [&] {
             const Arrival front = spreads_from(float2(inlet.position), inlet.rate, inlet.delay);
@@ -358,11 +367,11 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     });
     const auto stalled = [&] {
         const Dual<2> front = fronts.first.time / surge + (straying > 0.0F ? undulation(at, float3(straying * surge), branch(seed, 1U)) : Dual<2>());
-        const float seen = noise_visibility(metal::length(front.slope));
+        const Dual<2> seen = noise_visibility(length(gradient(front.without_unresolved_variance())));
         const float strength = unit_draws(pcg(uint3(as_type<uint>(int(metal::rint(front.value))), seed, 2U))).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
-        const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen);
-        const float worn = dulling * metal::mix(0.125F, stall.value * stall.value, seen);
+        const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
+        const float worn = dulling * metal::mix(0.125F, stall.value * stall.value, seen.value);
         return held.raised(relief * ripple).with<&Surface_state::surface>(matte(held.surface, metal::mix(held.surface.roughness, 1.0F, worn)));
     };
     const auto sunken = [&] {
@@ -371,7 +380,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     };
     const auto flash_at = [&](const Dual<2> from, const float odd) {
         const float scale = metal::max(gap, pixel);
-        const float ragged = torn > 0.0F && straying * scale > 0.0F ? sample_clouding(at, straying * scale, torn, branch(seed, 3U)) : 1.0F;
+        const Dual<2> ragged = sample_clouding(at, straying * scale, torn, branch(seed, 3U));
         return (gap > 0.0F ? mound(from, gap, pixel) * (flash * ragged) : Dual<2>()) + (coverage(-from, gap) * (1.0F - 2.0F * odd) + odd) * mismatch;
     };
     const auto parted = [&] {
@@ -388,10 +397,11 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         return seam_length > 0.0F ? aligned() : repeated();
     };
     const auto welded = [&] {
-        const float2 first = fronts.first.gradient;
-        const float2 second = fronts.second.gradient;
-        const float meeting = 0.5F * (1.0F - metal::dot(safe_normalize(first), safe_normalize(second)));
-        const Dual<2> difference = (fronts.second.time - fronts.first.time) * safe_div(1.0F, metal::length(second - first));
+        const auto first = fronts.first.direction;
+        const auto second = fronts.second.direction;
+        const Dual<2> meeting = 0.5F * (1.0F - dot(first, second));
+        const Dual<2> grade = length(second * (1.0F / fronts.second.rate) - first * (1.0F / fronts.first.rate));
+        const Dual<2> difference = safe_div(fronts.second.time - fronts.first.time, grade);
         return mound(difference, weld_width, pixel) * (-weld_depth * meeting);
     };
     const Dual<2> shape = (rib * rib_width > 0.0F ? sunken() : Dual<2>()) + (parting > 0.0F || seam_length > 0.0F ? parted() : Dual<2>())
@@ -416,26 +426,35 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
 inline auto material_printing::operator()(const Surface_state held) const -> Surface_state {
     const auto printed = [&] {
         const Strand_guide path = straight_guide(held.site, turn);
-        const float seen = noise_visibility(held.site.footprint() / layer);
-        const Dual<2> across = path.across * (1.0F / layer);
-        const float line = metal::floor(across.value);
-        const auto swell = [](const float place) {
-            const float side = 2.0F * metal::fract(place) - 1.0F;
-            return 1.0F - side * side;
+        const float pixel = held.site.footprint();
+        const float seen = noise_visibility(pixel / layer);
+        const auto offset = [&](const float line) {
+            constexpr float unrelated = 8.0F;
+            const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
+            const Dual<2> strayed = wobble * reach > 0.0F ? undulation(track, float3(reach), branch(seed, 1U)) * wobble : Dual<2>();
+            const auto dropped = [&] {
+                const float start = scatter * normal_quantile(unit_draws(pcg(uint3(as_type<uint>(int(line)), seed, 2U))).x);
+                const Dual<2> from = path.along - start - metal::rint((path.along.value - start) / loop) * loop;
+                return mound(from, layer, pixel) * seam;
+            };
+            return seam * loop > 0.0F ? strayed + dropped() : strayed;
         };
-        const auto dropped = [&] {
-            const float start = scatter * normal_quantile(unit_draws(pcg(uint3(as_type<uint>(int(line)), seed, 2U))).x);
-            const Dual<2> from = path.along - start - metal::rint((path.along.value - start) / loop) * loop;
-            return mound(from, layer, held.site.footprint()) * seam;
+        const auto extruded = [&] {
+            const Dual<2> across = path.across / layer;
+            const float line = metal::floor(across.value);
+            const Dual<2> side = 2.0F * (across - line) - 1.0F;
+            const float width = metal::length(across.slope);
+            const Dual<2> share = width > 0.0F ? max(0.0F, abs(side) - 1.0F + width) * (0.5F / width) : Dual<2>();
+            const float variance = width * width / 3.0F;
+            const float spread = variance + 4.0F * (1.0F - width) * share.value * (1.0F - share.value);
+            const Dual<2> swell = 1.0F - variance - squared(side) + 4.0F * width * squared(share) + hidden(side, 4.0F * spread);
+            const Dual<2> own = offset(line);
+            const Dual<2> shift = share.value > 0.0F ? mix(own, offset(line + metal::sign(side.value)), share) : own;
+            return (swell * (0.5F * bulge * layer) + shift) * seen;
         };
-        constexpr float unrelated = 8.0F;
-        const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
-        const Dual<2> strayed = wobble * reach > 0.0F ? undulation(track, float3(reach), branch(seed, 1U)) * wobble : Dual<2>();
-        const Dual<2> bead = swept(swell, across) * (0.5F * bulge * layer);
         const float2 grade = path.across.slope;
         const float lost = 4.0F / 3.0F * bulge * bulge * (1.0F - seen * seen);
-        return held.raised((bead + strayed + (seam * loop > 0.0F ? dropped() : Dual<2>())) * seen)
-            .with<&Surface_state::surface>(roughened(held.surface, lost * float3(grade * grade, grade.x * grade.y), held.site));
+        return held.raised(seen > 0.0F ? extruded() : Dual<2>()).with<&Surface_state::surface>(roughened(held.surface, lost * float3(grade * grade, grade.x * grade.y), held.site));
     };
     return layer > 0.0F ? printed() : held;
 }
@@ -444,7 +463,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
 
 inline auto material_clouding::operator()(const Surface_state held) const -> Surface_state {
     const auto risen = [&] {
-        const float share = metal::saturate(cover * sample_clouding(held.site, patch, contrast, seed));
+        const float share = metal::saturate(cover * sample_clouding(held.site, patch, contrast, seed).value);
         const metal_surface_properties host = held.surface;
         const float bare = 1.0F - hiding;
         const auto covered = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission>(

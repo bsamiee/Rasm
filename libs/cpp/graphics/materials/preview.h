@@ -156,51 +156,45 @@ PRESET material_sheet material_sheet_quick = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [STUDIO]
-
-#define MATERIAL_STUDIOS(operation) \
-    operation(studio_create, \
+#define MATERIAL_PREVIEW_OPERATIONS(OPERATION) \
+    OPERATION(studio_create, \
         material_status, \
         (material_library * library, const material_lighting* _Nullable lighting, material_studio* _Nullable* _Nonnull studio, const material_error* _Nullable* _Nullable error)) \
-        operation(studio_environment_read, metal_environment, (const material_studio* studio, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered)) \
-            operation(studio_destroy, void, (material_studio* _Nullable studio))
-
-// --- [SCENE]
-
-#define MATERIAL_SCENES(operation) \
-    operation(scene_create, \
-        material_status, \
-        (material_library * library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error)) operation(camera_aim, \
+    OPERATION(studio_environment_read, metal_environment, (const material_studio* studio, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered)) \
+    OPERATION(studio_destroy, void, (material_studio* _Nullable studio)) \
+    OPERATION(scene_create, material_status, (material_library * library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error)) \
+    OPERATION(camera_aim, \
         material_camera, \
         (packed_float3 eye, \
             packed_float3 target, \
             float perspective MEANING("1 spreads rays from the eye, 0 keeps them parallel"), \
             float reach MEANING("Half the picture height in meters for parallel rays and at unit distance for spreading ones"), \
-            float aspect MEANING("Width over height"))) operation(scene_light, \
+            float aspect MEANING("Width over height"))) \
+    OPERATION(scene_light, \
         material_status, \
         (material_scene * scene, const material_studio* studio, const material_shot* shot, const material_picture* picture, scheduling_pace pace, const material_error* _Nullable* _Nullable error)) \
-        operation(scene_show_supports, bool, (void* device)) operation(scene_show, \
-            material_status, \
-            (material_scene * scene, \
-                const material_studio* studio, \
-                const material_shot* shot, \
-                void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history. Frame zero restarts it"), \
-                float scale MEANING("Side of the traced picture over the side of the output"), \
-                scheduling_pace pace, \
-                const material_error* _Nullable* _Nullable error)) operation(maps_show, \
-            material_status, \
-            (material_library * library, \
-                const material_maps* maps MEANING("Flat surface centered at 0 facing +z. A supplied program bakes on each call"), \
-                const material_studio* studio, \
-                const material_shot* shot MEANING("Camera, jitter, white and index. No rays are traced"), \
-                void* output MEANING("16 or 32-bit float texture receiving linear light, coverage in alpha"), \
-                scheduling_pace pace, \
-                const material_error* _Nullable* _Nullable error)) operation(scene_destroy, void, (material_scene* _Nullable scene))
-
-// --- [SHEET]
-
-#define MATERIAL_SHEETS(operation) \
-    operation(sheet_quick_read, material_sheet, ()) operation(sheet_preview, \
+    OPERATION(scene_show_supports, bool, (void* device)) \
+    OPERATION(scene_show, \
+        material_status, \
+        (material_scene * scene, \
+            const material_studio* studio, \
+            const material_shot* shot, \
+            void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history. Frame zero restarts it"), \
+            float scale MEANING("Side of the traced picture over the side of the output"), \
+            scheduling_pace pace, \
+            const material_error* _Nullable* _Nullable error)) \
+    OPERATION(maps_show, \
+        material_status, \
+        (material_library * library, \
+            const material_maps* maps MEANING("Flat surface centered at 0 facing +z. A supplied program bakes on each call"), \
+            const material_studio* studio, \
+            const material_shot* shot MEANING("Camera, jitter, white and index. No rays are traced"), \
+            void* output MEANING("16 or 32-bit float texture receiving linear light, coverage in alpha"), \
+            scheduling_pace pace, \
+            const material_error* _Nullable* _Nullable error)) \
+    OPERATION(scene_destroy, void, (material_scene* _Nullable scene)) \
+    OPERATION(sheet_quick_read, material_sheet, ()) \
+    OPERATION(sheet_preview, \
         material_status, \
         (const material_sheet_layer* layers, \
             size_t layer_count, \
@@ -209,31 +203,27 @@ PRESET material_sheet material_sheet_quick = {
             void* picture, \
             const material_error* _Nullable* _Nullable error))
 
-MATERIAL_STUDIOS(MATERIAL_DECLARATION)
-MATERIAL_SCENES(MATERIAL_DECLARATION)
-MATERIAL_SHEETS(MATERIAL_DECLARATION)
+MATERIAL_PREVIEW_OPERATIONS(MATERIAL_DECLARATION)
+
+#undef MATERIAL_DECLARATION
 
 // --- [INTERFACE]
 
-#define MATERIAL_OPERATIONS(operation) \
-    MATERIAL_ERRORS(operation) \
-    MATERIAL_LIBRARIES(operation) \
-    MATERIAL_PROGRAMS(operation) \
-    MATERIAL_DESIGNS(operation) \
-    MATERIAL_STUDIOS(operation) \
-    MATERIAL_SCENES(operation) \
-    MATERIAL_SHEETS(operation)
+#define MATERIAL_OPERATIONS(OPERATION) \
+    MATERIAL_CORE_OPERATIONS(OPERATION) \
+    MATERIAL_PREVIEW_OPERATIONS(OPERATION)
 
 #define MATERIAL_MEMBER(name, result, parameters, ...) result(*_Nonnull name) parameters;
 
 typedef struct material_interface {
-    uint64_t digest;
     MATERIAL_OPERATIONS(MATERIAL_MEMBER)
 } material_interface;
 
 #undef MATERIAL_MEMBER
 
-[[gnu::nothrow]] const material_interface* material_interface_read();
+[[gnu::nothrow]] const material_interface* _Nullable material_interface_resolve(uint64_t expected_digest);
+
+typedef __typeof__(&material_interface_resolve) material_interface_resolver;
 
 #pragma clang assume_nonnull end
 

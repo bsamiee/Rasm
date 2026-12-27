@@ -14,7 +14,6 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
@@ -73,7 +72,7 @@ struct Grips : std::enable_shared_from_this<Grips> {
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
-    auto reserve_owner() -> void { values::ensure_slot(slot_->owners); }
+    auto reserve_owner() -> void;
 
     auto add(Grip_owner owner) -> void;
 

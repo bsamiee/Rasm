@@ -80,7 +80,7 @@ public enum ComputeLinkage: Hashable, Sendable {
 // --- [VECTOR] --------------------------------------------------------------------------
 
 extension ComputeRequest {
-    public static func vector(_ kind: VectorResolveKind) -> Self {
+    public static func vector(_ kind: vector_resolve_kind) -> Self {
         switch kind {
         case .plain: Self("vector_resolve_plain")
         case .masked: Self("vector_resolve_masked")

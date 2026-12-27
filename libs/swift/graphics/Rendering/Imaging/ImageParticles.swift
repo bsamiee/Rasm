@@ -13,7 +13,7 @@ public struct ImageParticles: Sendable {
         public var travel: SIMD4<Float>
         public var depthSlice: SIMD3<Float>
 
-        public init?(covering extent: SIMD2<Int>, layer: ParticleLayer, spacing: Float, depth: ClosedRange<Float>) {
+        public init?(covering extent: SIMD2<Int>, layer: Particle_layer, spacing: Float, depth: ClosedRange<Float>) {
             let side = Double(min(extent.x, extent.y))
             let cell = Double(spacing)
             let low = Double(depth.lowerBound)
@@ -30,8 +30,8 @@ public struct ImageParticles: Sendable {
                 let far = pow(Double(layer.depth), -high)
                 let scale = max(near, far)
                 let size = layer.elements.size
-                let drop = Double(max(1, layer.dropRange))
-                let core = Double(max(0, size.value, size.value * size.least)) * Double(layer.elements.sizeSpread.law == .fixed ? 1 : layer.elements.sizeSpread.most) * drop
+                let drop = Double(max(1, layer.drop_range))
+                let core = Double(max(0, size.value, size.value * size.least)) * Double(layer.elements.size_spread.law == .fixed ? 1 : layer.elements.size_spread.most) * drop
                 let defocus = Double(layer.defocus)
                 let focal = Double(layer.focal)
                 let radius = max(core * near + defocus * abs(near - focal), core * far + defocus * abs(far - focal))
@@ -84,7 +84,7 @@ public struct ImageParticles: Sendable {
     private let shutter: ImageColorTable
     private let quadrature: ImageColorTable
 
-    public init(covering extent: SIMD2<Int>, layer: ParticleLayer, colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable, depthVariation: Float = 0) throws(RenderingError) {
+    public init(covering extent: SIMD2<Int>, layer: Particle_layer, colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable, depthVariation: Float = 0) throws(RenderingError) {
         let levels = Int(layer.elements.levels)
         let limit = colors.texture.device.maximumTexture2DExtent / 3
         let spread = max(0, depthVariation) / (2 * Float(levels))
@@ -120,19 +120,19 @@ public struct ImageParticles: Sendable {
     }
 
     public func passes(
-        _ parameters: ParticleLayer, into target: any MTLTexture, depth: (any MTLTexture)? = nil, density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, brightness: (any MTLTexture)? = nil
+        _ parameters: Particle_layer, into target: any MTLTexture, depth: (any MTLTexture)? = nil, density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, brightness: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
-        let count = Int(parameters.colorCount) + Int(parameters.coatingCount) + Int(parameters.glowCount)
+        let count = Int(parameters.color_count) + Int(parameters.coating_count) + Int(parameters.glow_count)
         try RenderingError.require(
             parameters.band > 0 && parameters.depth.isFinite && parameters.depth >= 1 && parameters.focal.isFinite && parameters.focal > 0 && parameters.evolution.isFinite
-                && parameters.disc.circumradius.isFinite && parameters.disc.circumradius > 0 && parameters.disc.squeeze.isFinite && parameters.disc.squeeze > 0 && parameters.colorCount > 0
+                && parameters.disc.circumradius.isFinite && parameters.disc.circumradius > 0 && parameters.disc.squeeze.isFinite && parameters.disc.squeeze > 0 && parameters.color_count > 0
                 && parameters.shutter.isFinite && parameters.shutter >= 0 && parameters.softness.isFinite && parameters.softness >= 0 && (0...1).contains(parameters.fade) && parameters.fringe.isFinite
                 && parameters.defocus.isFinite && parameters.defocus >= 0 && parameters.turbulence.isFinite && (parameters.turbulence == 0 || (parameters.eddy.isFinite && parameters.eddy > 0))
                 && parameters.radiance.isFinite && parameters.radiance >= 0 && (0...1).contains(parameters.haze) && (0...1).contains(parameters.cooling) && (0...1).contains(parameters.incandescence)
-                && parameters.twinkle.isFinite && parameters.twinkleRate.isFinite && parameters.gravity.isFinite && parameters.launch.isFinite
-                && (depth == nil || (parameters.nearest.isFinite && parameters.nearest > 0)) && (parameters.covering == 0 || parameters.coatingCount > 0)
-                && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count && (0...1).contains(parameters.catEye) && parameters.dropRange.isFinite
-                && parameters.dropRange >= 0 && parameters.rim.isFinite && parameters.rim >= 0
+                && parameters.twinkle.isFinite && parameters.twinkle_rate.isFinite && parameters.gravity.isFinite && parameters.launch.isFinite
+                && (depth == nil || (parameters.nearest.isFinite && parameters.nearest > 0)) && (parameters.covering == 0 || parameters.coating_count > 0)
+                && (parameters.incandescence == 0 || parameters.glow_count > 0) && count == colors.count && (0...1).contains(parameters.cat_eye) && parameters.drop_range.isFinite
+                && parameters.drop_range >= 0 && parameters.rim.isFinite && parameters.rim >= 0
                 && (parameters.emitter.z == 0 || (parameters.emitter.z > 0 && parameters.elements.lifetime.isFinite && parameters.elements.lifetime > 0)), .parameters)
         let textures = [depth, density, size, brightness].compactMap(\.self)
         try RenderingError.require(([lattice.texture, colors.texture, shutter.texture, quadrature.texture] + textures).allSatisfy { $0.device === target.device }, .sameDevice)
@@ -142,7 +142,7 @@ public struct ImageParticles: Sendable {
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let field = try ImageGPU.surface(target, width: candidateCount, height: Int(particle_field_planes) * bands)
         let placed = ImageGPU.kernel(
-            "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height)))],
+            "dust_field", into: field, reading: [lattice.texture], buffers: [.value(Dust_field(particles: bound, width: UInt32(target.width), height: UInt32(target.height)))],
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
         let motes = try ImageGPU.surface(field, height: bands)
         let draw = ImageGPU.kernel("particle_layer", into: target, reading: [motes, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)

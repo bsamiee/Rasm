@@ -308,10 +308,6 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
 auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> layout, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& read)
     -> std::expected<void, Rhino_error>;
 
-auto read_dib_pixels(const CRhinoDib& dib, std::invocable<const rhino_pixels&> auto&& read, std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error> {
-    return read_dib_pixels(dib, layout, std::ref(read));
-}
-
 inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<Pixel_buffer, Rhino_error> {
     return require(pixels.region.width >= 0 && pixels.region.height >= 0, Rhino_error::invalid)
         .and_then([&pixels] { return strided_bounds(static_cast<std::size_t>(pixels.region.height), static_cast<std::size_t>(pixels.region.width), pixels.pixel_size, pixels.stride, pixels.length); })

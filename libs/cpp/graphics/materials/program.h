@@ -18,7 +18,18 @@ enum { material_field_lane_each = 4, material_field_lane_luminance = 5, material
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_scalar : uint32_t { material_scalar_float32, material_scalar_uint32, material_scalar_int32, material_scalar_uint16, material_scalar_uint8 } material_scalar;
+#define MATERIAL_SCALARS(APPLY) \
+    APPLY(float32, float) \
+    APPLY(uint32, uint32_t) \
+    APPLY(int32, int32_t) \
+    APPLY(uint16, uint16_t) \
+    APPLY(uint8, uint8_t)
+
+#define MATERIAL_SCALAR(name, type) material_scalar_##name ANNOTATED("scalar", #type),
+
+typedef enum material_scalar : uint32_t { MATERIAL_SCALARS(MATERIAL_SCALAR) } material_scalar;
+
+#undef MATERIAL_SCALAR
 
 typedef enum material_field_kind : uint32_t {
     material_field_kind_image,
@@ -106,16 +117,11 @@ struct Bake_pixel {
 
 static inline uint32_t material_scalar_size(const material_scalar scalar) {
     switch (scalar) {
-    case material_scalar_float32:
-        return sizeof(float);
-    case material_scalar_uint32:
-        return sizeof(uint32_t);
-    case material_scalar_int32:
-        return sizeof(int32_t);
-    case material_scalar_uint16:
-        return sizeof(uint16_t);
-    case material_scalar_uint8:
-        return sizeof(uint8_t);
+#define MATERIAL_SIZE(name, type) \
+    case material_scalar_##name: \
+        return sizeof(type);
+        MATERIAL_SCALARS(MATERIAL_SIZE)
+#undef MATERIAL_SIZE
     }
 }
 
@@ -156,6 +162,8 @@ inline auto material_curve::operator()(const float share) const -> float3 {
     const auto base = metric_relief(held.site, held.height);
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
+    const bool visible = coverage * held.surface.opacity > 0.0F;
+    const uint element = visible ? held.element : 0U;
     const float3 spread(held.surface.subsurface_radius.rgb);
     const float reach = held.surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     return {
@@ -166,25 +174,25 @@ inline auto material_curve::operator()(const float share) const -> float3 {
         .coat_height = held.coat.value,
         .coat_slope = coat.slope,
         .coat_slope_variance = coat.slope_variance(),
-        .pores = held.pores,
-        .moisture = held.moisture,
+        .pores = held.pores.value,
+        .moisture = held.moisture.value,
         .oxide = held.oxide,
         .deposit = held.deposit,
         .wear = held.wear,
         .edge_distance = held.edge.value,
         .worn = around.worn.value,
         .coverage = coverage,
-        .sky = around.sky.xyz,
-        .visibility = around.sky.w * held.local_visibility,
+        .sky = around.sky,
+        .visibility = around.visibility.value * held.local_visibility,
         .convexity = around.shapes[0].convexity,
         .loose = around.loose.value,
         .water = around.water.value,
-        .element = float2(uint2(held.element, held.element >> 16U) & 0xFFFFU),
-        .constituent = float(held.constituent),
+        .element = float2(uint2(element, element >> 16U) & 0xFFFFU),
+        .constituent = visible ? float(held.constituent) : 0.0F,
         .region = float(around.region),
-        .runoff = around.runoff,
+        .runoff = float2(around.runoff[0].value, around.runoff[1].value),
         .washed = around.washed,
-        .part = float(held.part),
+        .part = visible ? float(held.part) : 0.0F,
         .glint_density = held.glint_density,
         .glint_roughness = held.glint_roughness,
         .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
@@ -205,11 +213,6 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     const auto resolved = [&](const uint roughness, const uint variance) {
         return float4(metal::sqrt(metal::sqrt(metal::saturate(metal::powr(held(roughness).x, 4.0F) + held(variance).x))), 0.0F, 0.0F, 0.0F);
     };
-    const auto color = [&] {
-        const float4 base = held(material_property_base);
-        const float4 conductor = held(material_property_conductor);
-        return float4(metal::mix(base.rgb * base.a, conductor.rgb * held(material_property_conductor_weight).x, conductor.a), held(material_property_opacity).x);
-    };
     const auto direction = [&] {
         const float2 moment = held(material_property_anisotropy).xy;
         const float strength = metal::saturate(metal::length(moment));
@@ -217,7 +220,7 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     };
     switch (property) {
     case material_property_color:
-        return color();
+        return float4(surface_color(held(material_property_base), held(material_property_conductor), held(material_property_conductor_weight).x), held(material_property_opacity).x);
     case material_property_normal:
         return normal(material_property_slope);
     case material_property_coat_normal:

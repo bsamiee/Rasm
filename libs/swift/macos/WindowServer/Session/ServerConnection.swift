@@ -196,7 +196,7 @@ public enum SpaceLayout: Equatable, Sendable {
 
     package func pendingEventAge(connectionID: Int32? = nil) throws(WindowServerError) -> Duration? {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
-        var (seconds, flags): (Double, SLSApplicationResponsiveness) = (0, [])
+        var (seconds, flags): (Double, sls_application_responsiveness) = (0, [])
         try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) })
         return flags.contains(.unresponsive) && seconds.isFinite ? .seconds(seconds) : nil
     }
@@ -628,7 +628,7 @@ enum SkyLightRegistry {
     static func subscribe(
         _ kinds: Set<WindowServerNotification>, on connection: Int32, _ handler: (missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)
     ) throws(WindowServerError) -> @Sendable () -> Void {
-        let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
+        let operations: (register: sls_connection_notify_proc_registration, remove: sls_connection_notify_proc_registration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
             case (let register?, let remove?): unsafe (register, remove)
             case (nil, _), (_, nil): throw .absent

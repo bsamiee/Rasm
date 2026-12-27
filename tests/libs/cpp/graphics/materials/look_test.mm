@@ -173,26 +173,28 @@ TEST_CASE("each measure ranks a surface above the same surface with one thing wr
 }
 
 TEST_CASE("a material is nearer its own reference than most other substances are", "[native][materials]") {
-    const auto references = test::appearance::read_references(MATERIAL_REFERENCES);
+    [[clang::no_destroy]] static const auto references = test::appearance::read_references(MATERIAL_REFERENCES);
     REQUIRE(references);
-    const auto bakery = test::metal::checked(test::material::Bakery::open());
+    [[clang::no_destroy]] static const auto bakery = test::metal::checked(test::material::Bakery::open());
     const auto family = [](std::string_view name) static { return name.substr(0U, name.find('/')); };
     std::ranges::for_each(references->pairings, [&](const auto& pairing) {
         const auto& [name, looks] = pairing;
-        const auto reference = references->reference(name);
-        CAPTURE(name, looks.look);
-        REQUIRE(reference);
-        const auto made = test::metal::checked(bakery.chain(name).and_then([&](const std::vector<test::material::Formed>& chain) { return bakery.appearance(chain); }));
-        const float ours = test::appearance::distance(test::appearance::differences(*reference, made));
-        auto others = references->surfaces | std::views::filter([&](const auto& held) { return family(held.first) != family(looks.look); }) | std::views::transform([&](const auto& held) {
-            return test::appearance::distance(test::appearance::differences(*reference, test::appearance::trusted(held.second, held.second)));
-        }) | std::ranges::to<std::vector>();
-        std::ranges::sort(others);
-        REQUIRE_FALSE(others.empty());
-        CAPTURE(ours, made.roughness_from_color, made.height_from_color);
-        CHECK(ours < others[others.size() / 4U]);
-        CHECK_FALSE(made.roughness_from_color > 0.9F);
-        CHECK_FALSE(made.height_from_color > 0.9F);
+        DYNAMIC_SECTION(name) {
+            const auto reference = references->reference(name);
+            CAPTURE(name, looks.look);
+            REQUIRE(reference);
+            const auto made = test::metal::checked(bakery.chain(name).and_then([&](const std::vector<test::material::Formed>& chain) { return bakery.appearance(chain); }));
+            const float ours = test::appearance::distance(test::appearance::differences(*reference, made));
+            auto others = references->surfaces | std::views::filter([&](const auto& held) { return family(held.first) != family(looks.look); }) | std::views::transform([&](const auto& held) {
+                return test::appearance::distance(test::appearance::differences(*reference, test::appearance::trusted(held.second, held.second)));
+            }) | std::ranges::to<std::vector>();
+            std::ranges::sort(others);
+            REQUIRE_FALSE(others.empty());
+            CAPTURE(ours, made.roughness_from_color, made.height_from_color);
+            CHECK(ours < others[others.size() / 4U]);
+            CHECK_FALSE(made.roughness_from_color > 0.9F);
+            CHECK_FALSE(made.height_from_color > 0.9F);
+        }
     });
 }
 

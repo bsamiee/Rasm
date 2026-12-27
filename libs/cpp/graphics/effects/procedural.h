@@ -6,12 +6,12 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/procedural/atmosphere.h"
-#include "../imaging/procedural/shapes.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
-#include "../shading/scatter.h"
 #include "coverage.h"
+#include "graphics/imaging/procedural/atmosphere.h"
+#include "graphics/imaging/procedural/shapes.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/scatter.h"
 #include "particles/populations.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

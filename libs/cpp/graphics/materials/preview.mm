@@ -50,6 +50,7 @@ using graphics::scheduling::viewed;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct material_studio {
+    std::shared_ptr<const Library> library;
     id<MTLTexture> radiance;
     id<MTLTexture> filtered;
     id<MTLBuffer> lights;
@@ -93,7 +94,7 @@ struct material_scene {
         }
     };
 
-    std::shared_ptr<Library> library;
+    std::shared_ptr<const Library> library;
     id<MTLAccelerationStructure> mesh;
     id<MTLBuffer> parts;
     id<MTLBuffer> openings;
@@ -125,10 +126,9 @@ struct Sheet_view {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto lanes = std::uint32_t{sizeof(simd_float4) / sizeof(float)};
-constexpr auto traced_rows = ((1U << (material_property_pores / lanes)) - 1U) | (1U << (material_property_glint_density / lanes)) | (1U << (material_property_slope_covariance / lanes));
-constexpr auto looked_rows = traced_rows | (1U << (material_property_sky / lanes));
-constexpr auto coat_row = std::uint32_t{material_property_coat_height / lanes};
+constexpr auto traced_rows = (material_stored_rows(material_property_pores) - 1U) | material_stored_rows(material_property_glint_density, material_property_slope_covariance);
+constexpr auto looked_rows = traced_rows | material_stored_rows(material_property_sky);
+constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto traced_side = 8UZ;
 constexpr auto rays_at_surface = 3U;
 constexpr auto filtered_levels = 5UZ;
@@ -181,9 +181,24 @@ auto handed(std::optional<const material_error* _Nullable&> error, std::optional
     return answered(error, contain([&] { return make().transform([&](Made made) { *into = std::make_unique<Made>(std::move(made)).release(); }); }));
 }
 
+auto compatible(const Library& library, std::optional<const material_program&> program) -> std::expected<void, Failure> {
+    const auto accepts = [&](const Library& origin) {
+        return graphics::scheduling::valid(
+            {{.holds = origin.device() == library.device(), .reason = "the program and the scene use different devices"},
+                {.holds = &origin == &library, .reason = "the program belongs to another material library"}});
+    };
+    return program ? accepts(library_of(*program)) : std::expected<void, Failure>{};
+}
+
+auto compatible(const Library& library, const material_studio& studio) -> std::expected<void, Failure> {
+    return graphics::scheduling::valid(
+        {{.holds = studio.lights.device == library.device(), .reason = "the scene and lights use different devices"},
+            {.holds = studio.library.get() == &library, .reason = "the studio belongs to another material library"}});
+}
+
 // --- [STUDIO]
 
-auto make_studio(Library& library, const material_lighting& lighting) -> std::expected<material_studio, Failure> {
+auto make_studio(const Library& library, const material_lighting& lighting) -> std::expected<material_studio, Failure> {
     const auto lights = viewed(lighting.lights, lighting.light_count);
     const auto textures = viewed(lighting.textures, lighting.textures != nullptr ? lighting.light_count : 0U);
     const auto images_of = [](const material_light_textures& images) static { return std::array{borrowed(images.picture), borrowed(images.profile), borrowed(images.mask)}; };
@@ -224,17 +239,20 @@ auto make_studio(Library& library, const material_lighting& lighting) -> std::ex
         auto reached = std::vector<id<MTLAllocation>>{radiance, filtered};
         reached.append_range(textures | std::views::transform(images_of) | std::views::join | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }));
         Schedule schedule{*library.machine, library.queue};
-        return schedule.run(seen)
-            .and_then([&] { return schedule.run(halved); })
-            .and_then([&] { return each(std::views::indices(filtered_levels) | std::views::transform(softened), [&](const Pass& pass) { return schedule.run(pass); }); })
-            .and_then([&] { return schedule.finish(); })
+        return schedule
+            .finish([&] {
+                return schedule.run(seen).and_then([&] { return schedule.run(halved); }).and_then([&] {
+                    return each(std::views::indices(filtered_levels) | std::views::transform(softened), [&](const Pass& pass) { return schedule.run(pass); });
+                });
+            })
             .and_then([&] { return buffer(library.device(), std::as_bytes(std::span{table})); })
             .transform([&](id<MTLBuffer> held) {
                 return material_studio{
+                    .library = library.shared_from_this(),
                     .radiance = radiance,
                     .filtered = filtered,
                     .lights = held,
-                    .reached = reached,
+                    .reached = std::move(reached),
                     .environment = {.radiance = measured.radiance, .filtered = measured.filtered, .turn = lighting.turn, .gain = lighting.gain},
                     .light_count = static_cast<std::uint32_t>(lights.size())
                 };
@@ -300,7 +318,6 @@ struct Map_cache {
                 return graphics::materials::rasterized(program, domain, pace, wanted).transform([&](Baked_maps result) { return baked.emplace(key, std::move(result)).first->second; });
             };
             return found != baked.end()                                                                                 ? std::expected<Baked_maps, Failure>{found->second}
-                   : library_of(program).device() != held.device()                                                      ? failure(Cause::invalid, "the program and the scene use different devices")
                    : maps.texels == 0U || maps.texels > held.longest_side() || !(texel > 0.0F) || !std::isfinite(texel) ? failure(Cause::invalid, "the maps exceed this device's resolution")
                                                                                                                         : made();
         };
@@ -324,7 +341,7 @@ auto relief_layer(const Library& library, const material_shape& shape, const Bak
     relief.height = made.maps.uniform_texel.coat_height;
     relief.height_slice = has_row(part.varying, coat_row) ? material_row_slice(part.varying, coat_row) : UINT32_MAX;
     const auto& surface = made.maps.uniform_texel.surface;
-    const auto varies = [&](material_property property) { return has_row(part.varying, property / lanes); };
+    const auto varies = [&](material_property property) { return has_row(part.varying, material_row(property)); };
     const bool sheet = surface.thin_wall >= 1.0F || varies(material_property_thin_wall);
     const bool clear = surface.transmission.w >= 1.0F || varies(material_property_transmission);
     const bool scatters = surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
@@ -403,9 +420,9 @@ auto strand_layer(const Library& library, const material_strand_set& set, const 
     const auto copied = [&](id<MTLBuffer> indices) {
         Schedule schedule{*library.machine, library.queue};
         const auto copy = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder copyFromBuffer:segments sourceOffset:0U toBuffer:indices destinationOffset:0U size:index_bytes]; };
-        return schedule.run(Command{.touched = {{.resource = segments}, {.resource = indices, .written = true}}, .encode = copy, .bytes = index_bytes})
-            .and_then([&] { return schedule.finish(); })
-            .and_then([&] { return arranged(indices); });
+        return schedule.finish(schedule.run(Command{.touched = {{.resource = segments}, {.resource = indices, .written = true}}, .encode = copy, .bytes = index_bytes})).and_then([&] {
+            return arranged(indices);
+        });
     };
     return points.device != device || segments.device != device || aliases(points, segments) ? failure(Cause::invalid, "strands need distinct point and index buffers on this device")
            : set.point_count < controls || !std::in_range<std::uint32_t>(set.point_count) || point_bytes > points.length
@@ -415,7 +432,7 @@ auto strand_layer(const Library& library, const material_strand_set& set, const 
                : buffer(device, index_bytes, MTLResourceStorageModeShared).and_then(copied);
 }
 
-auto openings_of(Library& library, const std::vector<Scene_geometry>& layers) -> std::expected<id<MTLBuffer>, Failure> {
+auto openings_of(const Library& library, const std::vector<Scene_geometry>& layers) -> std::expected<id<MTLBuffer>, Failure> {
     return library.machine->pipelines().find(light_kernel()).and_then([&](const Pipeline& pipeline) {
         const auto entries = [&](const Scene_geometry& layer) {
             return std::array<MTLResourceID, material_ray_kinds>{
@@ -428,7 +445,7 @@ auto openings_of(Library& library, const std::vector<Scene_geometry>& layers) ->
     });
 }
 
-auto make_scene(Library& library, const material_body& body) -> std::expected<material_scene, Failure> {
+auto make_scene(const Library& library, const material_body& body) -> std::expected<material_scene, Failure> {
     const auto device = library.device();
     Map_cache surfaces{.library = library, .pace = scheduling_pace_shared};
     std::vector<Scene_geometry> layers{};
@@ -449,11 +466,11 @@ auto make_scene(Library& library, const material_body& body) -> std::expected<ma
                 [encoder buildAccelerationStructure:mesh descriptor:described scratchBuffer:MTL4BufferRange{scratch.gpuAddress, scratch.length}];
             };
             Schedule schedule{*library.machine, library.queue};
-            return each(layers | std::views::filter([](const Scene_geometry& layer) static { return layer.meshed.has_value(); }), [&](const Scene_geometry& layer) {
-                return schedule.run(*layer.meshed);
-            }).and_then([&] {
-                  return schedule.run(Command{.touched = touching(reached, {{.resource = mesh, .written = true}, {.resource = scratch, .written = true}}), .encode = build});
-              }).and_then([&] { return schedule.finish(); });
+            return schedule.finish([&] {
+                return each(layers | std::views::filter([](const Scene_geometry& layer) static { return layer.meshed.has_value(); }), [&](const Scene_geometry& layer) {
+                    return schedule.run(*layer.meshed);
+                }).and_then([&] { return schedule.run(Command{.touched = touching(reached, {{.resource = mesh, .written = true}, {.resource = scratch, .written = true}}), .encode = build}); });
+            });
         };
         const auto length = sizes.accelerationStructureSize;
         const auto fits = length > 0U && std::saturating_add(length, sizes.buildScratchBufferSize) <= available(device);
@@ -470,7 +487,7 @@ auto make_scene(Library& library, const material_body& body) -> std::expected<ma
                                 .mesh = mesh,
                                 .parts = table,
                                 .openings = openings,
-                                .reached = reached,
+                                .reached = std::move(reached),
                                 .scatters = std::ranges::any_of(layers, &Scene_geometry::scatters)
                             };
                         });
@@ -479,18 +496,20 @@ auto make_scene(Library& library, const material_body& body) -> std::expected<ma
     };
     const auto shapes = viewed(body.shapes, body.shape_count);
     const auto strands = viewed(body.strands, body.strand_count);
+    const auto maps = std::views::concat(shapes | std::views::transform(&material_shape::maps), strands | std::views::transform(&material_strand_set::maps));
     const auto count = std::saturating_add(body.shape_count, body.strand_count);
     const auto assembled = [&](const auto& section, const auto build) {
         return surfaces.formed(section.maps).and_then([&](const Baked_maps& made) { return build(library, section, made).transform([&](Scene_geometry layer) { added(made, std::move(layer)); }); });
     };
-    return !device.supportsRaytracing || ![device supportsFamily:MTLGPUFamilyApple9] ? failure(Cause::unsupported, "this device has no intersection function buffers")
-           : count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count
+    const auto assemble = [&] {
+        return !device.supportsRaytracing || ![device supportsFamily:MTLGPUFamilyApple9] ? failure(Cause::unsupported, "this device has no intersection function buffers")
+                                                                                         : each(shapes, [&](const material_shape& shape) { return assembled(shape, relief_layer); }).and_then([&] {
+                                                                                               return each(strands, [&](const material_strand_set& set) { return assembled(set, strand_layer); });
+                                                                                           });
+    };
+    return count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count
                ? failure(Cause::invalid, "a body needs addressable surfaces or strands")
-               : each(shapes, [&](const material_shape& shape) {
-                     return assembled(shape, relief_layer);
-                 }).and_then([&] {
-                       return each(strands, [&](const material_strand_set& set) { return assembled(set, strand_layer); });
-                   }).and_then(built);
+               : each(maps, [&](const material_maps& source) { return compatible(library, target_of(source.program)); }).and_then(assemble).and_then(built);
 }
 
 auto trace_scene(const material_scene& scene,
@@ -561,8 +580,7 @@ auto trace_scene(const material_scene& scene,
         return fits && guide.width == size.width && guide.height == size.height && scene.library->accepts(guide, MTLTextureUsageShaderWrite);
     };
     const auto picture = targets.front();
-    return studio.lights.device != device ? failure(Cause::invalid, "the scene and lights use different devices")
-           : !scene.library->accepts(picture, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || picture.pixelFormat != MTLPixelFormatRGBA32Float
+    return !scene.library->accepts(picture, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || picture.pixelFormat != MTLPixelFormatRGBA32Float
                ? failure(Cause::invalid, "radiance gathers in a readable and writable 32-bit float texture on this device")
            : !bare && !std::ranges::all_of(std::views::zip(guides, guide_formats | std::views::drop(1U)), paired)
                ? failure(Cause::invalid, "the six floating point guides must be writable together at the size of the radiance")
@@ -582,33 +600,36 @@ auto targets_of(const material_picture& picture) -> std::array<id<MTLTexture> _N
     return targets;
 }
 
-auto render_maps(Library& library, const material_studio& studio, const material_maps& maps, const material_shot& shot, id<MTLTexture> output, scheduling_pace pace) -> std::expected<void, Failure> {
+auto render_maps(const material_studio& studio, const material_maps& maps, const material_shot& shot, id<MTLTexture> output, scheduling_pace pace) -> std::expected<void, Failure> {
+    const auto& library = *studio.library;
     const auto rounds = std::max((studio.light_count + material_look_lamps - 1U) / material_look_lamps, 1U);
     const auto drawn = [&](const Baked_maps& made) {
         const auto part = part_of(made.maps);
         auto reached = studio.reached;
         reached.append_range(filled(made.rows));
         Schedule schedule{*library.machine, library.queue, pace.command > 0.0F ? pace : scheduling_pace_frame};
-        return each(std::views::indices(rounds), [&](std::uint32_t round) {
-            const material_view view{
-                .environment = studio.environment,
-                .shot = shot,
-                .size = {.x = static_cast<std::uint32_t>(output.width), .y = static_cast<std::uint32_t>(output.height)},
-                .corner = {},
-                .light_count = studio.light_count,
-                .round = round,
-                .rounds = rounds
-            };
-            return schedule.run(Pass{
-                .kernel = {.name = "material_look"},
-                .grid = MTLSizeMake(output.width, output.height, 1U),
-                .textures = {output},
-                .arguments = {{.slot = 1U, .value = bytes(part)}, {.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = Range{.buffer = studio.lights}}},
-                .reached = reached
+        return schedule.finish([&] {
+            return each(std::views::indices(rounds), [&](std::uint32_t round) {
+                const material_view view{
+                    .environment = studio.environment,
+                    .shot = shot,
+                    .size = {.x = static_cast<std::uint32_t>(output.width), .y = static_cast<std::uint32_t>(output.height)},
+                    .corner = {},
+                    .light_count = studio.light_count,
+                    .round = round,
+                    .rounds = rounds
+                };
+                return schedule.run(Pass{
+                    .kernel = {.name = "material_look"},
+                    .grid = MTLSizeMake(output.width, output.height, 1U),
+                    .textures = {output},
+                    .arguments = {{.slot = 1U, .value = bytes(part)}, {.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = Range{.buffer = studio.lights}}},
+                    .reached = reached
+                });
             });
-        }).and_then([&] { return schedule.finish(); });
+        });
     };
-    return studio.lights.device != library.device() || !usable(shot.camera) ? failure(Cause::invalid, "the view requires a camera and lights on this device")
+    return !usable(shot.camera) ? failure(Cause::invalid, "the view requires a camera and lights on this device")
            : !library.accepts(output, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || (output.pixelFormat != MTLPixelFormatRGBA16Float && output.pixelFormat != MTLPixelFormatRGBA32Float)
                ? failure(Cause::invalid, "a flat view uses a readable and writable RGBA floating point texture")
            : !independent(std::array{output}, studio.reached) || (maps.program == nullptr && aliases(output, borrowed(maps.rows)))
@@ -632,7 +653,7 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
         simd_float4{0.0F, 0.0F, -camera.perspective, parallel});
 }
 
-auto make_temporal_scaler(Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
+auto make_temporal_scaler(const Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
     const auto scaler = [graphics::viewport::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
                                                                                                                               compiler:library.machine->pipelines().compiler()];
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
@@ -669,7 +690,7 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
                                                       }};
         Schedule schedule{*scene.library->machine, scene.library->queue, pace.command > 0.0F ? pace : scheduling_pace_frame};
         const bool takes = scene.library->accepts(output, scaler.outputTextureUsage);
-        const auto traced = takes ? trace_scene(scene, studio, schedule, shot, size, {}, targets).and_then([&] { return schedule.run(denoise); }).and_then([&] { return schedule.finish(); })
+        const auto traced = takes ? schedule.finish([&] { return trace_scene(scene, studio, schedule, shot, size, {}, targets).and_then([&] { return schedule.run(denoise); }); })
                                   : failure(Cause::invalid, "MetalFX writes a private texture whose usage allows it");
         return traced.transform([&] {
             scaler.outputTexture = nil;
@@ -693,19 +714,21 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
 // --- [SHEET]
 
 auto render_sheet(std::span<const material_sheet_layer> layers, const material_sheet& sheet, const material_studio& studio, id<MTLTexture> picture) -> std::expected<void, Failure> {
-    auto& library = library_of(*layers.front().program);
+    const auto& library = *studio.library;
     const auto pixels = static_cast<std::uint32_t>(picture.height);
     const auto chosen = views | std::views::filter([&](const Sheet_view& seen) { return (sheet.views & seen.view) != 0U; }) | std::ranges::to<std::vector>();
     const auto lit = [&](material_scene& scene, const std::vector<std::uint32_t>& squares) {
         Schedule schedule{*library.machine, library.queue, sheet.pace};
-        return each(squares, [&](std::uint32_t index) {
-            const auto& seen = chosen[index];
-            const auto span = seen.perspective > 0.0F ? 1.0F : seen.close ? sheet.close_up * sheet.size : sheet.size;
-            auto shot = sheet.shot;
-            shot.camera = material_camera_aim(stored(sheet.size * seen.eye), stored(sheet.size * seen.target), seen.perspective, span * seen.reach, 1.0F);
-            shot.previous = shot.camera;
-            return trace_scene(scene, studio, schedule, shot, square(pixels), {.x = index * pixels, .y = 0U}, {picture});
-        }).and_then([&] { return schedule.finish(); });
+        return schedule.finish([&] {
+            return each(squares, [&](std::uint32_t index) {
+                const auto& seen = chosen[index];
+                const auto span = seen.perspective > 0.0F ? 1.0F : seen.close ? sheet.close_up * sheet.size : sheet.size;
+                auto shot = sheet.shot;
+                shot.camera = material_camera_aim(stored(sheet.size * seen.eye), stored(sheet.size * seen.target), seen.perspective, span * seen.reach, 1.0F);
+                shot.previous = shot.camera;
+                return trace_scene(scene, studio, schedule, shot, square(pixels), {.x = index * pixels, .y = 0U}, {picture});
+            });
+        });
     };
     std::map<bool, std::map<material_form, std::vector<std::uint32_t>>> bodies{};
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(chosen.size())), [&](std::uint32_t index) { bodies[chosen[index].close][chosen[index].form].push_back(index); });
@@ -787,11 +810,13 @@ auto material_camera_aim(packed_float3 eye, packed_float3 target, float perspect
 auto material_scene_light(
     material_scene* scene, const material_studio* studio, const material_shot* shot, const material_picture* picture, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
-        const auto targets = targets_of(*picture);
-        const auto size = MTLSizeMake(targets[0].width, targets[0].height, 1U);
-        Schedule schedule{*scene->library->machine, scene->library->queue, pace};
-        return trace_scene(*scene, *studio, schedule, *shot, size, {}, targets).and_then([&] { return schedule.finish(); });
+    return answered(target_of(error), contain([&] {
+        return compatible(*scene->library, *studio).and_then([&] {
+            const auto targets = targets_of(*picture);
+            const auto size = MTLSizeMake(targets[0].width, targets[0].height, 1U);
+            Schedule schedule{*scene->library->machine, scene->library->queue, pace};
+            return schedule.finish([&] { return trace_scene(*scene, *studio, schedule, *shot, size, {}, targets); });
+        });
     }));
 }
 
@@ -803,16 +828,18 @@ auto material_scene_show_supports(void* device) noexcept -> bool {
 auto material_scene_show(
     material_scene* scene, const material_studio* studio, const material_shot* shot, void* output, float scale, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
-        const auto destination = (__bridge id<MTLTexture>)output;
+    return answered(target_of(error), contain([&] {
         const auto& library = *scene->library;
-        const auto side = scale * static_cast<float>(std::max(destination.width, destination.height));
-        return !material_scene_show_supports((__bridge void*)library.device()) ? failure(Cause::unsupported, "MetalFX denoises nothing on this device")
-               : !library.accepts(destination, MTLTextureUsageUnknown) || destination.storageMode != MTLStorageModePrivate || !independent(std::array{destination}, scene->reached, studio->reached)
-                   ? failure(Cause::invalid, "MetalFX needs a private output on the scene device separate from its inputs")
-               : !(side > 0.0F && side <= static_cast<float>(library.longest_side())) || !usable(shot->camera)
-                   ? failure(Cause::invalid, "the view needs a camera and a positive scale within this device's texture dimensions")
-                   : render_scene(*scene, *studio, *shot, destination, scale, pace);
+        return compatible(library, *studio).and_then([&] -> std::expected<void, Failure> {
+            const auto destination = (__bridge id<MTLTexture>)output;
+            const auto side = scale * static_cast<float>(std::max(destination.width, destination.height));
+            return !material_scene_show_supports((__bridge void*)library.device()) ? failure(Cause::unsupported, "MetalFX denoises nothing on this device")
+                   : !library.accepts(destination, MTLTextureUsageUnknown) || destination.storageMode != MTLStorageModePrivate || !independent(std::array{destination}, scene->reached, studio->reached)
+                       ? failure(Cause::invalid, "MetalFX needs a private output on the scene device separate from its inputs")
+                   : !(side > 0.0F && side <= static_cast<float>(library.longest_side())) || !usable(shot->camera)
+                       ? failure(Cause::invalid, "the view needs a camera and a positive scale within this device's texture dimensions")
+                       : render_scene(*scene, *studio, *shot, destination, scale, pace);
+        });
     }));
 }
 
@@ -823,7 +850,11 @@ auto material_maps_show(material_library* library,
     void* output,
     scheduling_pace pace,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] { return render_maps(*library->state, *studio, *maps, *shot, (__bridge id<MTLTexture>)output, pace); }));
+    return answered(target_of(error), contain([&] {
+        return compatible(*library->state, *studio).and_then([&] { return compatible(*library->state, target_of(maps->program)); }).and_then([&] {
+            return render_maps(*studio, *maps, *shot, (__bridge id<MTLTexture>)output, pace);
+        });
+    }));
 }
 
 auto material_scene_destroy(material_scene* _Nullable scene) noexcept -> void { const std::unique_ptr<material_scene> ended{scene}; }
@@ -841,13 +872,21 @@ auto material_sheet_preview(const material_sheet_layer* layers,
     return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
         const auto stacked = viewed(layers, layer_count);
         const auto& wanted = sheet != nullptr ? *sheet : material_sheet_quick;
-        const auto into = (__bridge id<MTLTexture>)picture;
-        auto lighting = material_lighting_photographic;
-        lighting.size = wanted.size;
+        const auto draw = [&](const material_studio& lights) { return render_sheet(stacked, wanted, lights, (__bridge id<MTLTexture>)picture); };
+        const auto preview = [&] {
+            const auto& library = library_of(*stacked.front().program);
+            const auto lit = [&] {
+                auto lighting = material_lighting_photographic;
+                lighting.size = wanted.size;
+                return make_studio(library, lighting).and_then(draw);
+            };
+            return each(stacked.subspan(1U), [&](const material_sheet_layer& layer) { return compatible(library, target_of(layer.program)); }).and_then([&] {
+                return studio != nullptr ? compatible(library, *studio).and_then([&] { return draw(*studio); }) : lit();
+            });
+        };
         return stacked.empty() || std::ranges::contains(stacked, nullptr, &material_sheet_layer::program) ? failure(Cause::invalid, "a preview needs a program for each layer")
                : wanted.cells == 0U || wanted.cells > UINT32_MAX - 3U                                     ? failure(Cause::invalid, "the relief grid is outside the addressable range")
-               : studio != nullptr ? render_sheet(stacked, wanted, *studio, into)
-                                   : make_studio(library_of(*stacked.front().program), lighting).and_then([&](const material_studio& made) { return render_sheet(stacked, wanted, made, into); });
+                                                                                                          : preview();
     }));
 }
 

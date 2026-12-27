@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../coatings/films.h"
 #include "../stage.h"
-#include "../structure/layering.h"
 #include "../structure/strands.h"
 #include "../textiles/weave.h"
 #include "../textiles/yarn.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/strewing.h"
+#include "../structure/layering.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,26 +53,18 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? noise_visibility(metal::length(sample.offset().slope) / chips.width) : 0.0F;
     const float3 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U))));
-    const float2 way = sample.direction(held.stock);
-    const float3 normal = metal::normalize(float3(tilt * resolved * draw.xy, 1.0F));
-    const Cloth_sample laid = Cloth_sample::lying(fiber,
-        float3(color) * lognormal(shade * resolved, draw.z),
-        safe_normalize(float3(way, -metal::dot(way, normal.xy) / normal.z)),
-        normal,
-        0.0F,
-        0.5F * fiber.roundness * fiber.roundness,
-        sample.element);
-    const Surface_state plate = (laid * cover).bedded(held);
+    const float3 dyed = float3(color) * lognormal(shade * resolved, draw.z);
+    const Surface_state plate = laid_fibers(held, sample, fiber, dyed, sample.direction(held.stock), 1.0F, -tilt * resolved * draw.xy);
     const auto towed = [&] {
         const Dual<2> phase = sample.offset() / tow_pitch;
-        const float seen = sample.order > 0.0F ? noise_visibility(metal::length(phase.slope)) : 0.0F;
+        const Dual<2> seen = sample.order > 0.0F ? noise_visibility(length(gradient(phase))) : 0.0F;
         const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
-        const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen) : held.stock.hidden(power / (tow_pitch * tow_pitch));
-        return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * cover) + spread;
+        const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
+        return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
     };
     const Dual<2> packets = tow_pitch * tow_rise * cover > 0.0F ? towed() : Dual<2>();
-    return plate.with<&Surface_state::surface, &Surface_state::constituent>(roughened(plate.surface, sample.spread, held.stock), cover > 0.5F ? 1U : held.constituent)
-        .raised(sample.height + packets + held.stock.hidden(2.0F * tilt * tilt * cover, resolved));
+    return plate.with<&Surface_state::element, &Surface_state::constituent>(cover > 0.5F ? sample.element : held.element, cover > 0.5F ? 1U : held.constituent)
+        .raised(packets + held.stock.hidden(2.0F * tilt * tilt * cover, resolved));
 }
 
 // --- [LAMINATE]
@@ -92,11 +84,11 @@ inline auto material_composite::operator()(const Surface_state held) const -> Su
         const Surface_location stock{oriented(at.point) + float3(shift, float(index) * ply), oriented(at.dx), oriented(at.dy)};
         const Surface_state arranged = filled.with<&Surface_state::stock>(stock);
         const auto woven = [&] {
-            const Surface_state fibers = cloth(arranged);
-            return laid_in(arranged, fibers).with<&Surface_state::constituent>(uint(fibers.surface.opacity > 0.5F));
+            const auto cloth_layer = cloth.woven(arranged);
+            return laid_in(arranged, cloth_layer.state, cloth_layer.opacity).with<&Surface_state::constituent>(uint(cloth_layer.opacity.value > 0.5F));
         };
         const Surface_state layer = cloth.warp.yarn.diameter > 0.0F ? woven() : arranged;
-        return (chopped.chips.density > 0.0F ? chopped(layer) : layer).with<&Surface_state::stock>(at);
+        return (chopped.chips.active() ? chopped(layer) : layer).with<&Surface_state::stock>(at);
     };
     const auto porous = [&](const Surface_state bonded) {
         const Surface_location at = bonded.stock;
@@ -118,7 +110,7 @@ inline auto material_composite::operator()(const Surface_state held) const -> Su
         const Pores pores = strewn<3>({.share = loading, .size = void_size, .least = 0.3F, .levels = 2U}, at, branch(seed, 1U), Pores{}, open, merged);
         const float open_area = pores.share.value;
         return bonded.replaced(matrix_surface, pores.share, 2U)
-            .with<&Surface_state::pores, &Surface_state::local_visibility>(metal::max(bonded.pores, open_area), bonded.local_visibility * (1.0F - 0.5F * open_area))
+            .with<&Surface_state::pores, &Surface_state::local_visibility>(max(bonded.pores, pores.share), bonded.local_visibility * (1.0F - 0.5F * open_area))
             .raised(-pores.depth);
     };
     const auto cured = [&](const Surface_state plate) { return voids * void_size > 0.0F ? porous(plate) : plate; };

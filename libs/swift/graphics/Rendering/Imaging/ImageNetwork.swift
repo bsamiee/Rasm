@@ -38,14 +38,14 @@ public struct ImageNetwork: Sendable {
             }
         }
 
-        func record(after previous: Int) throws(RenderingError) -> NeuralPassParameters {
+        func record(after previous: Int) throws(RenderingError) -> Neural_pass {
             let pictures = guides + previous
             let most = Int(neural_pictures)
             try RenderingError.require(
                 (1...most).contains(pictures) && guides >= 0 && (1...min(most, width / 4)).contains(targets) && [32, 64].contains(width) && (0..<Int(neural_products)).contains(hidden) && side % 2 == 1
                     && (1...9).contains(side) && (!weighs || side * side <= width) && [negativeSlope, spacing, narrowing, widening, kept].allSatisfy { $0.isFinite && $0 >= 0 }
                     && weights.allSatisfy(\.isFinite), .parameters)
-            var record = NeuralPassParameters(
+            var record = Neural_pass(
                 network: .init(inputs: 0, width: UInt32(width), hidden: UInt32(hidden), slope: negativeSlope), pictures: UInt32(pictures), targets: UInt32(targets), side: UInt32(side),
                 spacing: spacing, narrowing: narrowing, widening: widening, kept: kept)
             record.network.inputs = neural_input_count(record)
@@ -64,7 +64,7 @@ public struct ImageNetwork: Sendable {
     }
 
     public let layers: [Layer]
-    private let records: [NeuralPassParameters]
+    private let records: [Neural_pass]
 
     public init(layers: [Layer]) throws(RenderingError) {
         try RenderingError.require(!layers.isEmpty, .parameters)
@@ -112,7 +112,7 @@ public struct ImageNetwork: Sendable {
         (layout.textureType, layout.arrayLength, layout.storageMode, layout.usage) = (.type2DArray, slices, .private, [.shaderRead, .shaderWrite])
         let lattice = try target.device.texture(layout)
         let views = (0..<slices).compactMap { lattice.makeTextureView(pixelFormat: .rgba16Float, textureType: .type2D, levels: 0..<1, slices: $0..<($0 + 1)) }
-        let parameters = AffineGridParameters(
+        let parameters = Affine_grid(
             luminance: .init(x: grade.luminance.x, y: grade.luminance.y, z: grade.luminance.z), range: .init(x: grade.range.lowerBound, y: grade.range.upperBound),
             stops: .init(x: grade.stops.lowerBound, y: grade.stops.upperBound), strength: grade.strength)
         return try passes(from: [thumbnail], into: views) + [ImageGPU.kernel("affine_grid", into: target, reading: [source, lattice], buffers: [.value(parameters)])]

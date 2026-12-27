@@ -72,6 +72,7 @@ public import Tagged
 
     @CaseDescription public enum Requirement: Equatable, Sendable {
         case sameDevice
+        case sameLibrary
         case sameRing
         case sameQueue
         case exclusiveFrame

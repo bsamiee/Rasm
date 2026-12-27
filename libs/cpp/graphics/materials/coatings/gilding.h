@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../../shading/primitives.h"
-#include "../../shading/spectra.h"
 #include "../layouts/units.h"
 #include "../metals/alloys.h"
 #include "../stage.h"
@@ -9,6 +7,8 @@
 #include "../structure/strands.h"
 #include "../weathering/fronts.h"
 #include "films.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/spectra.h"
 #include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ typedef struct ROLE(finish, 0.3F) material_metal_leaf {
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");
     material_strands wrinkles MEANING("Creases left where the leaf settled");
     material_strokes burnishing MEANING("Strokes of the stone or cloth that pressed the leaf");
-    material_fractures tears MEANING("Cracks that opened as the leaf stretched over its ground, more of them where losses run fast");
+    material_fracture_network tears MEANING("Cracks that opened as the leaf stretched over its ground, more of them where losses run fast");
     material_fronts losses MEANING("How misses and rubbed places start and spread");
     float dose PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Handling and age the leaf went through, in the unit of the losses, 0 for a whole one");
     packed_float2 lap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Narrowest and widest strip a leaf lays over the ones before it") USUAL(0.002F, 0.012F);
@@ -50,25 +50,26 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const float4 draws = drawn(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
         const auto overlapped = [&](const int axis) {
             const Dual<2> inside(leaf.within.point[axis] + leaf.half_extent[axis], float2(leaf.within.dx[axis], leaf.within.dy[axis]));
-            return 1.0F + coverage(inside - metal::mix(lap[0], lap[1], draws[axis])) - coverage(inside);
+            const float half_lap = 0.5F * metal::mix(lap[0], lap[1], draws[axis]);
+            return 1.0F + band_coverage(inside - half_lap, half_lap);
         };
         const Dual<2> layers = overlapped(0) * overlapped(1) * lognormal(spread, normal_quantile(draws.z));
 
         const Surface_state stretched = held.with<&Surface_state::edge>(leaf.state.edge);
         const auto cracked = [&] {
-            const material_fractures set = with<&material_fractures::share>(tears, tears.share * growth_rate(losses.preference, stretched, branch(losses.seed, 1U)).value);
-            const Fractured crack = fractures(set, stock);
-            return crack.presence > 0.0F ? crack.within(crack.opening) : Dual<2>();
+            const auto openings = with<&material_fracture_network::share>(tears, tears.share * growth_rate(losses.preference, stretched, branch(losses.seed, 1U)).value);
+            const Fractured crack = fractures(material_fractures{.network = openings}, stock);
+            return crack.presence.value > 0.0F ? crack.within(crack.opening) : Dual<2>();
         };
         const auto worn = [&] { return losses(stretched, dose).covered; };
-        const Dual<2> kept = (1.0F - (tears.sheets + tears.divisions > 0U ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
+        const Dual<2> kept = coverage(-leaf.opening) * (1.0F - (tears.active() ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
 
-        const Strand_sample creases = wrinkles.density > 0.0F ? wrinkles(straight_guide(stock, 0.0F)) : empty_strands();
+        const Tooled_relief creases = wrinkles.drawn<material_strand_candidates, Tooled_relief>(straight_guide(stock, 0.0F));
         const Stroke_sample hand = burnishing.laid(held.site, 0.0F);
         const float pressed = metal::saturate(burnished * hand.load.value) * hand.cover.value;
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
         const auto smooth = roughened(dielectric_surface(float3(1.0F), metal::mix(ground, roughness, pressed)), creases.spread + hand.spread, held.site);
-        const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal} >> tarnish;
+        const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal, .tarnish = tarnish};
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
         const float3 passed = metal::mix(metal::saturate(observed(visible_light, illuminant_d65, absorbed).reflectance()), float3(1.0F), metal::powr(pinholes, layers.value));
@@ -78,9 +79,13 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
             held.surface, held.surface.base * tint, held.surface.conductor * tint, held.surface.specular * tint);
 
         const Dual<2> rise = (leaf.state.height + creases.height + hand.rise + layers * (micrometer * thickness)) * kept;
-        const Dual<2> bed = held.height * (1.0F - kept.value) + held.coat * kept.value;
-        return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::oxide>(bed + rise, held.coat + rise, metal::mix(held.oxide, bright.oxide, kept.value))
-            .replaced(phase_mixed(shown, bright.surface, 1.0F - clear), kept, held.constituent + 1U);
+        const Dual<2> bed = mix(held.height, held.coat, kept);
+        const auto surface = phase_mixed(shown, bright.surface, 1.0F - clear);
+        const bool covered = held.dominated_by(surface, kept.value);
+        return held
+            .with<&Surface_state::height, &Surface_state::coat, &Surface_state::oxide, &Surface_state::element, &Surface_state::part>(
+                bed + rise, held.coat + rise, metal::mix(held.oxide, bright.oxide, kept.value), covered ? leaf.state.element : held.element, covered ? leaf.state.part : held.part)
+            .replaced(surface, kept, held.constituent + 1U);
     };
     return thickness > 0.0F ? laid() : held;
 }

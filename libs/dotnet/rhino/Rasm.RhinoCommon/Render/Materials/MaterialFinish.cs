@@ -4,6 +4,8 @@ using Rhino.Render;
 namespace Rasm.RhinoCommon.Render.Materials;
 
 public sealed record MaterialFinish(MaterialDesign Design) {
+    internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
+
     public double Scale { get; init; } = 1d;
     public double Across { get; init; }
     public double Up { get; init; }

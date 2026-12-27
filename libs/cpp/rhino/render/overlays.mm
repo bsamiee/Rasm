@@ -55,14 +55,12 @@ auto overlay(const ON_3dmView& view,
                 constexpr auto depth = CHAR_BIT * static_cast<int>(sizeof(std::uint32_t));
                 constexpr auto sections = std::to_underlying(rhino_overlay_features_flags_section_fill) | std::to_underlying(rhino_overlay_features_flags_section_boundary);
                 const bool combine = (flags & std::to_underlying(rhino_overlay_features_flags_edges)) == 0U || (flags & sections) != 0U;
-                const auto write = [&](const CRhinoDib& image) { return values::read_dib_pixels(image, [&](const rhino_pixels& pixels) { return values::copy_pixels(pixels, output); }); };
+                const auto write = [&](const CRhinoDib& image) { return values::read_dib_pixels(image, std::nullopt, std::bind_back(values::copy_pixels, std::cref(output))); };
                 const auto over = [&](const CRhinoDib& source) {
                     CRhinoDib image{width, height, depth};
-                    return values::write_dib_pixels(image, [&](const rhino_pixels& under) {
-                        return values::copy_pixels(output, under);
-                    }).and_then([&] {
-                          return values::require(overlays.CombineOverlays(source, image), values::Rhino_error::declined);
-                      }).and_then([&] { return write(image); });
+                    return values::write_dib_pixels(image, std::bind_front(values::copy_pixels, std::cref(output)))
+                        .and_then([&] { return values::require(overlays.CombineOverlays(source, image), values::Rhino_error::declined); })
+                        .and_then([&] { return write(image); });
                 };
                 const auto publish = [&](const CRhinoDib& source) { return composite ? over(source) : write(source); };
                 const auto crop = [&] {

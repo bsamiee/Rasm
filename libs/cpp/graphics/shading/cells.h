@@ -238,7 +238,12 @@ struct Cells {
     float weight;
 
     template <typename At>
-    auto operator()(const At at) const -> Cellular<Norm, At, Ranked>;
+    auto operator()(const At at, const Lattice<At::rank> lattice) const -> Cellular<Norm, At, Ranked>;
+
+    template <typename At>
+    auto operator()(const At at) const -> Cellular<Norm, At, Ranked> {
+        return (*this)(at, Lattice<At::rank>::at(at.at.value(), at.period));
+    }
 
     auto nearest() const { return Cells<Norm, 1U>{norm, jitter, weight}; }
 
@@ -709,16 +714,151 @@ struct Crack {
     uint generation;
 };
 
+struct Voronoi_section {
+    static constexpr constant uint width = Cellular<Euclidean_norm, Place<3, 2, true>, 2U>::widest;
+    static constexpr constant uint capacity = width * width * width;
+
+    struct Site {
+        packed_float3 from;
+        uint draw;
+    };
+
+    metal::array<Site, capacity> sites;
+    uint count;
+
+    auto added(const float3 from, const uint draw) const -> Voronoi_section {
+        Voronoi_section next = *this;
+        next.sites[count] = {packed_float3(from), draw};
+        next.count = count + 1U;
+        return next;
+    }
+
+    struct Polygon {
+        metal::array<uchar, capacity + 4U> edges;
+        uint count;
+
+        auto added(const uint side) const -> Polygon {
+            Polygon next = *this;
+            next.edges[count] = uchar(side);
+            next.count = count + 1U;
+            return next;
+        }
+
+        auto after(const uint index) const -> uint { return index + 1U == count ? 0U : index + 1U; }
+    };
+
+    auto covered(const uint index, const Place<3, 2, true>& at, const Dual<2> scale) const -> Dual<2> {
+        const auto steps = at.footprint();
+        const float3 from = sites[index].from;
+        const auto wall = [&](const uint side) {
+            const float3 other = sites[side].from;
+            const float3 toward = other - from;
+            return float3((toward * steps) * scale.value, 0.5F * metal::dot(toward, from + other));
+        };
+        const auto plane = [&](const uint side) {
+            constexpr metal::array<float2, 4> normals{{float2(-1.0F, 0.0F), float2(0.0F, -1.0F), float2(1.0F, 0.0F), float2(0.0F, 1.0F)}};
+            return side < count ? wall(side) : float3(normals[side - count], 0.5F);
+        };
+        const auto corner = [&](const Polygon& polygon, const uint edge) { return metal::cross(plane(polygon.edges[edge]), plane(polygon.edges[polygon.after(edge)])); };
+        const auto cut = [&](const uint side, const Polygon& polygon) {
+            const float3 line = wall(side);
+            const float span = 0.5F * (metal::abs(line.x) + metal::abs(line.y));
+            const auto clipped = [&] {
+                const auto inside = [&](const uint edge) { return metal::dot(line, corner(polygon, edge)) > 0.0F; };
+                return fold(Steps<capacity + 4U>(polygon.count), Polygon{}, [&](const uint edge, const Polygon& kept) {
+                    const uint next = polygon.after(edge);
+                    const bool before = inside(edge);
+                    const bool after = inside(next);
+                    const auto partial = before || after ? kept.added(polygon.edges[next]) : kept;
+                    return before && !after ? partial.added(side) : partial;
+                });
+            };
+            return line.z >= span ? polygon : line.z <= -span ? Polygon{} : clipped();
+        };
+        const Polygon square{{{uchar(count), uchar(count + 1U), uchar(count + 2U), uchar(count + 3U)}}, 4U};
+        const Polygon shape = fold(Steps<capacity>(count), square, cut, [](const Polygon& polygon) { return polygon.count > 2U; });
+        const auto point = [&](const uint edge) {
+            const float3 intersection = corner(shape, edge);
+            return -intersection.xy / intersection.z;
+        };
+        return fold(Steps<capacity + 4U>(shape.count > 2U ? shape.count : 0U), Dual<2>(), [&](const uint edge, const Dual<2> held) {
+            const uint next = shape.after(edge);
+            const uint side = shape.edges[next];
+            const float2 first = point(edge);
+            const float2 last = point(next);
+            const auto movement = [&] {
+                const float3 toward = float3(sites[side].from) - from;
+                const float2 normal = toward * steps;
+                const float2 middle = 0.5F * (first + last);
+                const auto bend = at.at[0].curvature * toward.x + at.at[1].curvature * toward.y + at.at[2].curvature * toward.z;
+                const float span = safe_div(wedge(normal, last - first), scale.value * metal::length_squared(normal));
+                return -span * (normal + (bend * middle) * scale.value + scale.slope * metal::dot(normal, middle));
+            };
+            return held + Dual<2>(0.5F * wedge(first, last), side < count ? movement() : float2(0.0F));
+        });
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Norm, uint Ranked>
 template <typename At>
-[[gnu::always_inline]] auto Cells<Norm, Ranked>::operator()(const At at) const -> Cellular<Norm, At, Ranked> {
+[[gnu::always_inline]] auto Cells<Norm, Ranked>::operator()(const At at, const Lattice<At::rank> lattice) const -> Cellular<Norm, At, Ranked> {
     constexpr int L = At::lanes;
-    const Cellular<Norm, At, Ranked> start{*this, at, Lattice<At::rank>::at(at.at.value(), at.period), {}, {}};
+    const Cellular<Norm, At, Ranked> start{*this, at, lattice, {}, {}};
     const auto level = [&](const auto sites) { return start.level(sites) - sites.weight; };
     const auto found = start.template ranked<Ranked>(start.lattice.local, metal::vec<int, L>(INT_MIN), level, [&](const float order) { return start.extent(order); });
     return {*this, at, start.lattice, start.site(found.first), start.site(found.other)};
+}
+
+// --- [PROJECTED_CELLS]
+
+template <typename State, typename Accumulate, typename Finish>
+static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, true>, 2U>& cells, const uint stream, const State center, const Accumulate add, const Finish finish) {
+    const auto& at = cells.at;
+    const auto x = at.displacement(0);
+    const auto y = at.displacement(1);
+    const Dual<2> diameter = max(length(x + y), length(x - y));
+    const float radius = metal::length(cells.first.from);
+    const auto filtered = [&] {
+        constexpr float reach = float(Euclidean_norm::window(3));
+        const Dual<2> scale = radius + diameter.value > reach ? (reach - cells.lifted(cells.away(cells.first)).without_unresolved_variance()) / diameter : Dual<2>(1.0F);
+        const auto steps = at.footprint();
+        const auto nearby = [&](const Voronoi_section& held, const int3 offset) {
+            const auto found = [&] {
+                const auto site = metal::all(offset == cells.other.offset) ? cells.other : cells.site(offset);
+                const float3 toward = site.from - cells.first.from;
+                const float2 extent = metal::abs(toward * steps);
+                const bool overlaps = metal::dot(toward, cells.first.from + site.from) < scale.value * (extent.x + extent.y);
+                return overlaps ? held.added(site.from, mixed_cell(cell_root(stream), as_type<uint3>(site.cell))) : held;
+            };
+            return metal::all(offset == cells.first.offset) ? held : found();
+        };
+        const float extent = radius + diameter.value * scale.value;
+        const auto section = cells.searched(cells.lattice.local, Voronoi_section{}.added(cells.first.from, 0U), nearby, [&](const Voronoi_section&) { return cells.extent(extent * extent); });
+        const auto joined = [&] {
+            const float3 other = section.sites[1].from;
+            const float3 toward = other - cells.first.from;
+            const Dual<2> gap = cells.lifted(Dual<3>(0.5F * metal::dot(toward, cells.first.from + other), -toward));
+            const Dual<2> across = abs(at.step(gap, 0)) * scale;
+            const Dual<2> down = abs(at.step(gap, 1)) * scale;
+            const Dual<2> wide = max(across, down);
+            const Dual<2> narrow = min(across, down);
+            const Dual<2> tail = max(0.0F, 0.5F * (wide + narrow) - gap);
+            const Dual<2> face = tail.value < narrow.value ? tail / narrow : Dual<2>(1.0F);
+            const Dual<2> area = tail.value < narrow.value ? 0.5F * face * (tail / wide) : 0.5F - gap / wide;
+            const float2 normal = gap.slope / wide.value;
+            const auto scatter = Dual<2>::outer(normal, normal) * (face.value * (1.0F - face.value));
+            return Dual<2>(area.value, area.slope, area.curvature, area.value * (1.0F - area.value), scatter);
+        };
+        const auto mean = fold(Steps<Voronoi_section::capacity - 1U>(section.count - 1U), center, [&](const uint other, const State held) {
+            const uint index = other + 1U;
+            const Dual<2> area = section.count == 2U ? joined() : section.covered(index, at, scale);
+            return area.value > 0.0F ? add(held, section.sites[index], area) : held;
+        });
+        return finish(mean, scale);
+    };
+    return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));
 }
 
 template <typename Norm, uint Ranked, typename At>

@@ -256,6 +256,8 @@ static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float
 
 static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
+static inline auto wedge(const float2 first, const float2 second) -> float { return first.x * second.y - first.y * second.x; }
+
 static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
     const float2 edge = end - start;
     const float2 reach = point - start;

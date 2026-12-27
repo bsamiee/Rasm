@@ -20,14 +20,14 @@ public struct FilmStock: Equatable, Sendable {
         self.texels = texels
     }
 
-    public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], lab: FilmLab? = nil, into table: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func developed(_ process: Film_tables, measured stocks: [Film_stock] = [], lab: Film_lab? = nil, into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
         let settings = try settings(for: process, measured: stocks)
         return lab.map { ImageGPU.kernel("film_lab_tables", into: table, reading: [], buffers: [settings, .value($0)]) }
             ?? ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [settings])
     }
 
-    public static func captured(_ radiantExposure: any MTLTexture, by process: FilmProcess, measured stocks: [MeasuredFilm] = [], into layers: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func captured(_ radiantExposure: any MTLTexture, by process: Film_tables, measured stocks: [Film_stock] = [], into layers: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(radiantExposure.textureType == .type2DArray, .textureType(.type2DArray))
         try RenderingError.require(layers.textureType == .type2D, .textureType(.type2D))
         try RenderingError.require(radiantExposure.device === layers.device, .sameDevice)
@@ -36,8 +36,8 @@ public struct FilmStock: Equatable, Sendable {
         return ImageGPU.kernel("film_spectral_capture", into: layers, reading: [radiantExposure], buffers: [settings])
     }
 
-    private static func settings(for process: FilmProcess, measured stocks: [MeasuredFilm]) throws(RenderingError) -> Pass.Argument {
-        let measured: [FilmStockCode] = [process.camera, process.print].filter { $0 == .measured }
+    private static func settings(for process: Film_tables, measured stocks: [Film_stock]) throws(RenderingError) -> Pass.Argument {
+        let measured: [film_stock_code] = [process.camera, process.print].filter { $0 == .measured }
         try RenderingError.require(measured.count == stocks.count, .parameters)
         let record: [UInt8] = withUnsafeBytes(of: process) { unsafe Array($0) }
         let layers: [UInt8] = stocks.withUnsafeBytes { unsafe Array($0) }
@@ -51,6 +51,6 @@ public struct FilmStock: Equatable, Sendable {
 
 // --- [LAMP]
 
-extension FlickerStops {
+extension Flicker_stops {
     public func drawn(into texel: any MTLTexture) -> Pass { ImageGPU.kernel("flicker_stops", into: texel, reading: [], buffers: [.bytes(withUnsafeBytes(of: self) { unsafe Array($0) })]) }
 }

@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/fields.h"
-#include "../../shading/gradient_noise.h"
-#include "../../shading/strewing.h"
 #include "../structure/relief.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -62,7 +62,7 @@ typedef struct material_breaks {
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving keeps on a broken face") USUAL(0.5F, 0.6F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, 6, "Halvings from the largest break to the smallest, each size taking an equal share");
 #ifdef __METAL_VERSION__
-    auto lost(const Dual<2> edge, const float2 toward, const Surface_location stock, const uint key) const -> Dual<2>;
+    auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> struct Unit_damage;
 #endif
 } material_breaks;
 
@@ -128,9 +128,9 @@ typedef struct ROLE(finish, 1.0F) material_units {
 
 #ifdef __METAL_VERSION__
 
-struct Unit_outline {
-    Dual<2> edge = -INFINITY;
-    float2 normal = 0.0F;
+struct Unit_damage {
+    Dual<2> loss;
+    Dual<2> wear;
 };
 
 struct Unit_side {
@@ -142,10 +142,16 @@ struct Unit_side {
     bool beyond = false;
     uint index = 0U;
 
-    auto measured(const Surface_location at, const float inset) const -> Dual<2> {
+    auto turning(const Surface_location at) const -> Dual<2> {
+        const float2 radial = float2(metal::dot(normal, at.dx.xy), metal::dot(normal, at.dy.xy)) * bend;
+        const float2 around = float2(wedge(normal, at.dx.xy), wedge(normal, at.dy.xy)) * bend;
+        return {0.0F, around, -1.0F * (Dual<2>::outer(around, radial) + Dual<2>::outer(radial, around))};
+    }
+
+    auto measured(const Surface_location at) const -> Dual<2> {
         const float2 tangent(-normal.y, normal.x);
         const float2 turn(metal::dot(tangent, at.dx.xy), metal::dot(tangent, at.dy.xy));
-        return {level + inset, float2(metal::dot(normal, at.dx.xy), metal::dot(normal, at.dy.xy)), Dual<2>::outer(turn, turn * bend)};
+        return {level, float2(metal::dot(normal, at.dx.xy), metal::dot(normal, at.dy.xy)), Dual<2>::outer(turn, turn * bend)};
     }
 };
 
@@ -157,8 +163,8 @@ struct Unit_contour {
 
     auto extended(const float3 next, const float2 place, const uint index) const -> Unit_contour;
 
-    template <typename Inset, typename Radius>
-    auto outline(const Surface_location at, const uint count, const Inset inset, const Radius radius) const -> Unit_outline;
+    template <typename Inset>
+    auto outline(const Surface_location at, const uint count, const Inset inset, const uint2 words, const float2 half_extent) const -> Surface_corner;
 };
 
 struct Unit_points {
@@ -268,8 +274,9 @@ struct Unit_distortion {
 };
 
 struct Unit_contact {
-    Dual<2> edge = FLT_MAX;
-    float2 normal;
+    float distance = FLT_MAX;
+    Surface_corner corner;
+    float2 direction;
     float2 middle;
     float2 half_extent;
     float2 axis;
@@ -284,7 +291,6 @@ struct Unit {
     Dual<2> edge;
     Dual<2> face;
     float2 setback;
-    float2 toward;
     Surface_location within;
     float2 half_extent;
     float open;
@@ -298,12 +304,7 @@ struct Unit_pair {
     Unit_contact first;
     Unit_contact second;
 
-    auto met(const Unit_contact next) const -> Unit_pair { return next.edge.value < first.edge.value ? Unit_pair{next, first} : next.edge.value < second.edge.value ? Unit_pair{first, next} : *this; }
-};
-
-struct Laid_neighbors {
-    Unit_pair pair;
-    Dual<2> opening = INFINITY;
+    auto met(const Unit_contact next) const -> Unit_pair { return next.distance < first.distance ? Unit_pair{next, first} : next.distance < second.distance ? Unit_pair{first, next} : *this; }
 };
 
 struct Laid_unit {
@@ -313,6 +314,7 @@ struct Laid_unit {
     float2 center = 0.0F;
     float2 period = 0.0F;
     Dual<2> opening = INFINITY;
+    Dual<2> wear;
 
     auto clipped(const Surface_state finished, const float solid = 1.0F) const -> Surface_state {
         return finished.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(finished.surface, finished.surface.opacity * coverage(-opening).value * solid));
@@ -360,6 +362,17 @@ struct Arch_ring {
 
 // --- [OUTLINES]
 
+static inline auto unit_direction(const float2 normal, const Dual<2> angle) -> Dual_vector<2, 2> {
+    return {{{angle.mapped(normal.x, -normal.y, -normal.x), angle.mapped(normal.y, normal.x, -normal.y)}}};
+}
+
+static inline auto unit_normal(const Surface_location at, const Dual<2> edge) -> Dual_vector<2, 2> {
+    const float2 transverse(-edge.slope.y, edge.slope.x);
+    const float2 along = at.dx.xy * transverse.x + at.dy.xy * transverse.y;
+    const float scale = safe_div(wedge(at.dx.xy, at.dy.xy), metal::length_squared(along));
+    return unit_direction(planar_normal(at, edge), Dual<2>(0.0F, edge.curvature * (transverse * scale)));
+}
+
 static inline auto unit_side(const float3 from, const float2 to, const float2 at, const uint index) -> Unit_side {
     const float2 chord = to - from.xy;
     const float2 offset = at - from.xy;
@@ -394,78 +407,129 @@ inline auto Unit_contour::extended(const float3 next, const float2 place, const 
     return {nearest ? side : first, nearest ? first : side.reach < second.reach ? side : second, next, (inside != crossed) != side.beyond};
 }
 
-static inline auto unit_corner(const Unit_outline one, const Unit_outline other, const float radius) -> Unit_outline {
-    const float cosine = metal::dot(one.normal, other.normal);
-    const float sine = metal::abs(wedge(one.normal, other.normal));
-    const Dual<2> x = one.edge + radius;
-    const Dual<2> y = other.edge + radius;
-    const auto rounded = [&] {
-        const Dual<2> along = (y - cosine * x) * (1.0F / sine);
-        const float2 tangent = (other.normal - cosine * one.normal) / sine;
-        return Unit_outline{length(x, along) - radius, safe_normalize(x.value * one.normal + along.value * tangent)};
-    };
-    return sine > 0.0F && x.value > cosine * y.value && y.value > cosine * x.value ? rounded() : one.edge.value > other.edge.value ? one : other;
+inline auto Surface_corner::rounded(const float mean) const -> Surface_corner { return with<&Surface_corner::radius>(*this, metal::max(radius, metal::min(draw * mean, limit))); }
+
+inline auto Surface_corner::distance() const -> Dual<2> {
+    const Dual<2> x = across.field();
+    const Dual<2> y = along.field() + radius * tangent.field();
+    return y.value > 0.0F ? length(x + radius, y) - radius : x;
 }
 
-template <typename Inset, typename Radius>
-inline auto Unit_contour::outline(const Surface_location at, const uint count, const Inset inset, const Radius radius) const -> Unit_outline {
-    const auto shifted = [&](const Unit_side side) { return Unit_outline{side.measured(at, inset(side.normal)), side.normal}; };
+static inline auto unit_corner(const Dual<2> across, const Dual<2> along, const Dual<2> tangent, const uint2 words, const uint meeting, const float2 half_extent) -> Surface_corner {
+    const float draw = -metal::log(unit_draws(pcg(uint3(words, meeting))).x);
+    return {across, along, tangent, draw, metal::min(half_extent.x, half_extent.y), 0.0F, 1.0F};
+}
+
+template <typename Inset>
+inline auto Unit_contour::outline(const Surface_location at, const uint count, const Inset inset, const uint2 words, const float2 half_extent) const -> Surface_corner {
+    const Dual<2> turn = first.turning(at);
+    const Dual<2> shift = inset(unit_direction(first.normal, turn));
     const auto plain = [&] {
         const float sign = inside ? -1.0F : 1.0F;
         const float2 normal = first.reach > 0.0F ? first.nearest * (sign / first.reach) : first.normal;
         const float bend = first.reach > metal::abs(first.level) + FLT_EPSILON * first.reach ? sign / first.reach : first.bend;
         const Unit_side closest{first.reach, sign * first.reach, normal, bend};
-        return Unit_outline{closest.measured(at, inset(first.normal)), normal};
+        return Surface_corner{.across = closest.measured(at) + shift};
     };
     const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;
-    const auto cornered = [&] { return unit_corner(shifted(first), shifted(second), radius(ahead > 0.0F ? first.index : second.index)); };
-    return ahead * wedge(first.normal, second.normal) > 0.0F ? cornered() : plain();
+    const float sine = wedge(first.normal, second.normal);
+    const auto cornered = [&] {
+        const Dual<2> next = second.turning(at);
+        const Dual<2> angle = next - turn;
+        const float alignment = metal::clamp(metal::dot(first.normal, second.normal), -1.0F, 1.0F);
+        const Dual<2> cosine = angle.mapped(alignment, -sine, -alignment);
+        const Dual<2> span = abs(angle.mapped(sine, alignment, -sine));
+        const Dual<2> tangent = alignment > 0.0F ? span / (1.0F + cosine) : (1.0F - cosine) / span;
+        const Dual<2> x = first.measured(at) + shift;
+        const Dual<2> y = second.measured(at) + inset(unit_direction(second.normal, next));
+        const Dual<2> across = max(x, y);
+        const Dual<2> along = ((x.value >= y.value ? y : x) - cosine * across) / span;
+        return unit_corner(across, along, tangent, words, ahead > 0.0F ? first.index : second.index, half_extent);
+    };
+    return ahead * sine > metal::sqrt(FLT_EPSILON) ? cornered() : plain();
 }
 
-template <typename Inset, typename Radius>
-static inline auto unit_box(const Surface_location at, const float2 half_extent, const Inset inset, const Radius radius) -> Unit_outline {
+template <typename Inset>
+static inline auto unit_box(const Surface_location at, const float2 half_extent, const Inset inset, const uint2 words) -> Surface_corner {
     const bool2 beyond = at.point.xy >= 0.0F;
     const float2 side = metal::select(float2(-1.0F), float2(1.0F), beyond);
     const float2 across(side.x, 0.0F);
     const float2 up(0.0F, side.y);
-    const Dual<2> x = plane_axis(at, across) + (inset(across) - half_extent.x);
-    const Dual<2> y = plane_axis(at, up) + (inset(up) - half_extent.y);
-    return unit_corner({x, across}, {y, up}, radius(uint(beyond.x) + 2U * uint(beyond.y)));
+    const Dual<2> x = plane_axis(at, across) + (inset(unit_direction(across, 0.0F)) - half_extent.x);
+    const Dual<2> y = plane_axis(at, up) + (inset(unit_direction(up, 0.0F)) - half_extent.y);
+    return unit_corner(max(x, y), x.value >= y.value ? y : x, 1.0F, words, uint(beyond.x) + 2U * uint(beyond.y), half_extent);
 }
 
 // --- [FACE_PROFILES]
 
 static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
 
+static inline auto power_cap(const Dual<2> across, const float exponent, const bool symmetric) -> Dual<2> {
+    const Dual<2> width = sqrt(max(across.slope_energy().without_unresolved_variance(), 0.0F));
+    const auto section = [&] { return 1.0F - powr(symmetric ? min(abs(across), 1.0F) : saturate(across), exponent); };
+    const auto integrated = [&] {
+        const float start = symmetric ? -1.0F : 0.0F;
+        const float2 ends = across.value + width.value * float2(-0.5F, 0.5F);
+        const float2 t = metal::clamp(ends, start, 1.0F);
+        const float2 limits = metal::saturate(0.5F + (float2(start, 1.0F) - across.value) / width.value);
+        const float span = limits.y - limits.x;
+        const float2 power = metal::powr(metal::abs(t), exponent);
+        const float sum = t.x + t.y;
+        const float rate = exponent == 2.0F ? -sum * span : exponent == 1.0F && t.x * t.y >= 0.0F ? -metal::sign(sum) * span : (power.x - power.y) / width.value;
+        const float mean = (symmetric ? 0.0F : limits.x) + span - 0.5F * ((power.x + power.y) * span - sum * rate) / (exponent + 1.0F);
+        const float spread = (1.0F - 0.5F * (power.x + power.y) - mean) / width.value;
+        const float2 slopes = metal::select(float2(0.0F), -exponent * safe_div(power, t), ends > start && ends < 1.0F);
+        const float bend = (slopes.y - slopes.x) / width.value;
+        const float mixed = (0.5F * (slopes.x + slopes.y) - rate) / width.value;
+        const float widening = 0.25F * bend - 2.0F * spread / width.value;
+        const Dual<2> profile(mean, float2(rate, spread), metal::float2x2(float2(bend, mixed), float2(mixed, widening)));
+        const float2 energy = safe_div(power * power, t);
+        const float steepness = exponent == 1.0F ? span : exponent * exponent * (energy.y - energy.x) / ((2.0F * exponent - 1.0F) * width.value);
+        const float variance = exponent > 0.5F ? metal::fdim(steepness, rate * rate) : 12.0F * spread * spread;
+        return composed<2>(profile, Dual_vector<2, 2>{{{across, width}}}) + hidden(across, variance);
+    };
+    return width.value > metal::sqrt(FLT_EPSILON) ? integrated() : section();
+}
+
 inline auto material_edge_section::fall(const Dual<2> across, const float below) const -> Dual<2> {
     const auto bevel = [&] {
         const float profile = metal::max(fullness, 0.1F);
-        return swept([&](const float at) { return -depth * rounded(metal::saturate(1.0F + at / width), profile); }, across);
+        return swept([&](const Dual<2> at) { return -depth * rounded(saturate(1.0F + at / width), profile); }, across);
     };
     const Dual<2> open = unit_coverage(-across);
     return (depth > 0.0F && width > 0.0F ? bevel() : open * -depth) - open.without_unresolved_variance() * below;
 }
 
-inline auto material_breaks::lost(const Dual<2> edge, const float2 toward, const Surface_location stock, const uint key) const -> Dual<2> {
+inline auto material_breaks::lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> Unit_damage {
     constexpr float least = 0.5F;
-    const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
-    const auto bitten = [&](const Dual<2> held, const Strewn<2> bite) {
-        const float middle = edge.value - metal::dot(toward, bite.local.value()) * bite.radius;
-        return middle > -least * bite.radius ? max(held, (1.0F - dot(bite.local, bite.local) + jagged) * (slope * bite.radius)) : held;
+    const float reach = metal::sqrt(1.0F + farthest_deviation * jag);
+    const auto chipped = [&] {
+        const Dual_vector<2, 2> normal = unit_normal(stock, outline);
+        const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
+        const auto bitten = [&](const Unit_damage held, const Strewn<2> bite) {
+            const Dual<2> middle = outline + (least - dot(normal, bite.local)) * bite.radius;
+            const Dual<2> attached = unit_coverage(-middle);
+            const Dual<2> cut = (1.0F - length_squared(bite.local) + jagged) * (slope * bite.radius);
+            return Unit_damage{max(held.loss, cut * attached), max(held.wear, coverage(-cut) * attached)};
+        };
+        const auto deeper = [](const Unit_damage held, const Unit_damage drawn, const Strewn_level level) {
+            return Unit_damage{max(held.loss, drawn.loss * level.seen), max(held.wear, drawn.wear * level.seen)};
+        };
+        const Strewing law{.share = share, .size = size, .least = least, .levels = halvings + 1U, .stray = reach - 1.0F};
+        const Unit_damage damage = strewn<2>(law, stock, branch(key, 2U), Unit_damage{}, bitten, deeper);
+        return Unit_damage{damage.loss * face, damage.wear * face};
     };
-    const auto deeper = [](const Dual<2> held, const Dual<2> drawn, const Strewn_level level) { return max(held, drawn * level.seen); };
-    return strewn<2>(
-        {.share = share, .size = size, .least = least, .levels = halvings + 1U, .stray = metal::sqrt(1.0F + farthest_deviation * jag) - 1.0F}, stock, branch(key, 2U), Dual<2>(), bitten, deeper);
+    return share * size * slope * face.value > 0.0F && outline.value > -0.5F * size * (least + reach) - metal::length(outline.slope) ? chipped() : Unit_damage{};
 }
 
 inline auto material_crown::raised(const Surface_location within, const float2 half_extent) const -> Dual<2> {
     const auto arched = [&](const float height, const Dual<2> across, const uint count) {
         const float step = metal::clamp(metal::floor(0.5F * (across.value + 1.0F) * float(count)), 0.0F, float(count - 1U));
         const Dual<2> local = across * float(count) - (2.0F * step + 1.0F - float(count));
-        const float seen = noise_visibility(0.5F * metal::length(local.slope));
-        const Dual<2> level = swept([&](const float at) { return height * (1.0F - metal::powr(metal::min(metal::abs(at) / share, 1.0F), fullness)); }, local);
+        const Dual<2> seen = noise_visibility(0.5F * length(gradient(local.without_unresolved_variance())));
+        const Dual<2> level = height * power_cap(local / share, fullness, true);
         const float steepness = height * height * fullness * fullness / ((2.0F * fullness - 1.0F) * share);
-        return mix(Dual<2>(height * share * fullness / (fullness + 1.0F)), level, seen) + hidden(local, steepness, seen);
+        return mix(Dual<2>(height * share * fullness / (fullness + 1.0F)), level, seen) + hidden(local, steepness, seen.value);
     };
     const Dual<2> along = plane_axis(within, float2(1.0F, 0.0F)) * (1.0F / half_extent.x);
     const Dual<2> up = plane_axis(within, float2(0.0F, 1.0F)) * (1.0F / half_extent.y);
@@ -574,7 +638,7 @@ struct Unit_layout {
         float2 axis;
         uint corners = 0U;
         metal::array<float3, 4> sett = {};
-        Unit_outline cover = {};
+        Dual<2> cover = -INFINITY;
         float2 sector = 0.0F;
         float rise = 0.0F;
 
@@ -583,9 +647,15 @@ struct Unit_layout {
             return {name, part, 0.5F * (low + high), 0.5F * size, size.x >= size.y ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)};
         }
 
-        static auto wedge_shaped(
-            const int4 name, const uint part, const float2 center, const float2 radial, const float inner, const float width, const float half_angle, const bool upright, const Unit_outline cover = {})
-            -> Place {
+        static auto wedge_shaped(const int4 name,
+            const uint part,
+            const float2 center,
+            const float2 radial,
+            const float inner,
+            const float width,
+            const float half_angle,
+            const bool upright,
+            const Dual<2> cover = -INFINITY) -> Place {
             const float2 tangent(-radial.y, radial.x);
             const float bulge = metal::tan(0.5F * half_angle);
             const float sine = metal::sin(half_angle);
@@ -626,20 +696,20 @@ struct Unit_layout {
         const Unit_distortion distortion = forming(metal::max(pose.words.x, 1U), homed(place.middle), grid.period);
         const float2 setback = grid.spare + 2.0F * distortion.shrinkage;
         const metal::float2x2 axes = rotation(place.axis);
-        const auto inset = [&](const float2 facing) {
-            const float2 stock_axes = metal::abs(facing * axes);
-            return 0.5F * (metal::length(facing * units.joint) + metal::dot(stock_axes, setback)) - metal::dot(metal::abs(facing), pose.growth);
+        const auto inset = [&](const Dual_vector<2, 2> normal) {
+            const Dual<2> shrinkage = abs(dot(normal, axes[0])) * setback.x + abs(dot(normal, axes[1])) * setback.y;
+            return 0.5F * (length(normal * units.joint) + shrinkage) - abs(normal[0]) * pose.growth.x - abs(normal[1]) * pose.growth.y;
         };
-        const auto radius = [&](const uint meeting) {
-            return metal::min(-units.edge.corner * metal::log(unit_draws(pcg(uint3(pose.words.xy, meeting))).x), metal::min(place.half_extent.x, place.half_extent.y));
-        };
-        const Unit_outline own = place.corners > 0U ? contour.outline(view.local, place.corners, inset, radius) : unit_box(view.local, place.half_extent, inset, radius);
+        const Surface_corner sides =
+            place.corners > 0U ? contour.outline(view.local, place.corners, inset, pose.words.xy, place.half_extent) : unit_box(view.local, place.half_extent, inset, pose.words.xy);
+        const Surface_corner corner = sides.rounded(units.edge.corner);
         const float2 direction = bearing(math_tau * unit_draws(pose.words).w);
-        const Dual<2> edge = own.edge + dot(variation, direction);
-        const bool clipped = place.cover.edge.value >= edge.value;
+        const float distance = corner.distance().value + metal::dot(variation.value(), direction);
+        const bool clipped = place.cover.value >= distance;
         return held.met(
-            {clipped ? place.cover.edge : edge,
-                clipped ? place.cover.normal : pose.turned * own.normal,
+            {metal::max(place.cover.value, distance),
+                clipped ? Surface_corner{.across = place.cover} : corner,
+                clipped ? float2(0.0F) : direction,
                 place.middle,
                 place.half_extent,
                 place.axis,
@@ -661,7 +731,7 @@ struct Unit_layout {
             };
             return contact(held, place, view, place.corners > 0U ? traced() : Unit_contour{});
         };
-        return near(place.middle, place.half_extent) && place.cover.edge.value < margin ? evaluated() : held;
+        return near(place.middle, place.half_extent) && place.cover.value < margin ? evaluated() : held;
     }
 
     auto finished(const Unit_contact found) const -> Unit {
@@ -690,13 +760,10 @@ struct Unit_layout {
         const float visible = noise_visibility(metal::max(span.x, span.y));
         const Dual<2> leaned = plane_axis(local, units.lap + pose.lean) + pose.proud;
         const Dual<2> face = leaned * visible + hidden(leaned, 1.0F, visible) + found.rise;
-        const float2 normal = planar_normal(at, found.edge);
-        const float2 toward = metal::any(normal != 0.0F) ? normal : found.normal;
         return {
-            found.edge,
+            found.corner.distance() + dot(variation, found.direction),
             face + (units.crown.rolls > 0U || metal::any(found.distortion.bow != 0.0F) ? crowned() : Dual<2>()),
             setback,
-            seated * (toward * pose.turned),
             within,
             curved ? bounds(turn, extent) : bounds(seated, found.half_extent),
             1.0F - taken.x * taken.y,
@@ -780,7 +847,7 @@ struct Unit_layout {
         return {from, columns.first, columns.count};
     }
 
-    auto place_unit(const Cell_part part, const Repeating_unit unit, const float2 moved, const Unit_outline trim) const -> Place {
+    auto place_unit(const Cell_part part, const Repeating_unit unit, const float2 moved, const Dual<2> trim) const -> Place {
         const float2 center = unit.middle + moved;
         const material_cell_part details = units.cell.parts[part.index];
         const int4 name(address(center), int(part.index), 0);
@@ -901,8 +968,8 @@ struct Unit_layout {
             const bool4 ahead = (a.end + 1U) % count == b.end;
             const bool4 behind = (b.end + 1U) % count == a.end;
             const float4 sine = a.normal.dot(b.normal.turned());
-            const float4 cosine = a.normal.dot(b.normal);
-            const bool4 cornered = (ahead && sine > 0.0F) || (behind && sine < 0.0F);
+            const float4 cosine = metal::clamp(a.normal.dot(b.normal), -1.0F, 1.0F);
+            const bool4 cornered = (ahead && sine > metal::sqrt(FLT_EPSILON)) || (behind && sine < -metal::sqrt(FLT_EPSILON));
             const float4 round = radius(metal::select(b.end, a.end, ahead));
             const float4 x = a.level + first + round;
             const float4 y = b.level + second + round;
@@ -915,7 +982,7 @@ struct Unit_layout {
         return (count == 2U ? rectangle() : polygon()) + wander;
     }
 
-    [[gnu::always_inline]] auto resolved(const Impression& hit, const Unit_outline trim, const Unit_pair& pair) const -> Unit_pair {
+    [[gnu::always_inline]] auto resolved(const Impression& hit, const Dual<2> trim, const Unit_pair& pair) const -> Unit_pair {
         const Cell_part part = part_at(hit.index, hit.first);
         const Place place = place_unit(part, {hit.middle, hit.half_extent, {}}, hit.moved, trim);
         const Projection view = projected(hashed(place.name, units.seed), place.middle);
@@ -929,7 +996,7 @@ struct Unit_layout {
         return contact(pair, place, view, place.corners > 0U ? traced() : Unit_contour{});
     }
 
-    auto repeated(const Unit_outline trim) const -> Unit_pair {
+    auto repeated(const Dual<2> trim) const -> Unit_pair {
         struct Course {
             Nearest nearest;
             Cell_part part;
@@ -984,7 +1051,7 @@ struct Unit_layout {
                 };
                 const Unit_contours contour = part.count > 2U ? outlined() : Unit_contours{};
                 const auto competed = [&] {
-                    const float4 levels = metal::max(distances(shape, contour, part.count), trim.edge.value);
+                    const float4 levels = metal::max(distances(shape, contour, part.count), trim.value);
                     const float4 valid = metal::select(float4(FLT_MAX), levels, columns < current.row.count);
                     const int closest = highest_lane(-valid);
                     const float4 remaining = metal::select(valid, float4(FLT_MAX), columns == columns[closest]);
@@ -1122,9 +1189,8 @@ struct Unit_layout {
             const float distance = metal::max(metal::length(spoke), FLT_MIN);
             const float2 outward = sign * spoke / distance;
             const Unit_side boundary{distance, sign * (distance - radius), outward, sign / distance};
-            return Unit_outline{boundary.measured(at, 0.5F * metal::length(outward * units.joint)), outward};
+            return boundary.measured(at) + 0.5F * length(unit_direction(outward, boundary.turning(at)) * units.joint);
         };
-        const auto outer = [](const Unit_outline one, const Unit_outline other) { return one.edge.value > other.edge.value ? one : other; };
         const int line = fan.lines.first + int(visit / 4U);
         const int column = nearest_column(line);
         const float2 tip = center(line, column) + float2(0.0F, radius);
@@ -1138,7 +1204,7 @@ struct Unit_layout {
         const int index = int(metal::floor(along)) + int(visit % 2U) * (metal::fract(along) < 0.5F ? -1 : 1);
         const float2 radial = bearing(math_tau * (turn + (float(index) + 0.5F - along) / float(count)));
         const float inner = float(level) * ring;
-        const Unit_outline cover = outer(rimmed(line, 1.0F), outer(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)));
+        const Dual<2> cover = max(rimmed(line, 1.0F), max(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)));
         return level >= 0 ? Place::wedge_shaped(int4(named, level, 5 + (index + count) % count), 0U, tip + radial * (inner + 0.5F * ring), radial, inner, ring, M_PI_F / float(count), false, cover)
                           : Place{};
     }
@@ -1193,8 +1259,8 @@ struct Unit_layout {
 
     // --- [SEARCH]
 
-    auto nearest(const Unit_outline trim = {}) const -> Unit_pair {
-        const auto consider = [&](const Unit_pair held, const Place candidate) { return met(held, trim.edge.value > candidate.cover.edge.value ? with<&Place::cover>(candidate, trim) : candidate); };
+    auto nearest(const Dual<2> trim) const -> Unit_pair {
+        const auto consider = [&](const Unit_pair held, const Place candidate) { return met(held, with<&Place::cover>(candidate, max(trim, candidate.cover))); };
         switch (units.tessellation) {
         case material_tessellation_cell:
             return repeated(trim);
@@ -1246,27 +1312,36 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
                          + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                          + metal::min(metal::max(at.span().x, at.span().y), metal::max(grid.pitch.x, grid.pitch.y));
     const Unit_layout<Forming> layout{*this, grid, at, margin, forming, outline_variation(tolerance, grid.period, at, branch(seed, 3U))};
-    const auto built = [&] {
+
+    struct Arch_cut {
+        Arch_ring ring;
+        Dual<2> aperture = INFINITY;
+        Dual<2> trim = -INFINITY;
+        bool voussoirs{};
+    };
+
+    const bool arched = arch.span > 0.0F && arch.rise > 0.0F;
+    const auto pierce = [&] {
         const Arch_ring ring = layout.arched();
         const Dual<2> radial = ring.distance();
         const Dual<2> aperture = ring.aperture(radial);
         const Dual<2> band = ring.band(radial);
         const Dual<2> trim = -min(band, aperture);
-        const float2 normal = planar_normal(at, trim);
-        const Unit_outline clip{.edge = trim + 0.5F * metal::length(normal * joint), .normal = normal};
-        const Unit_pair wall = clip.edge.value < margin ? layout.nearest(clip) : Unit_pair{};
-        return Laid_neighbors{band.value < margin ? layout.voussoirs(ring, wall) : wall, aperture};
+        const Dual_vector<2, 2> normal = unit_normal(at, trim);
+        const Dual<2> clip = trim + 0.5F * length(normal * joint);
+        return Arch_cut{ring, aperture, clip, band.value < margin};
     };
-    const auto [pair, opening] = arch.span > 0.0F && arch.rise > 0.0F ? built() : Laid_neighbors{layout.nearest()};
-    const Unit unit = pair.first.edge.value < FLT_MAX ? layout.finished(pair.first) : Unit{.edge = margin, .within = at, .half_extent = 0.5F * grid.pitch, .open = 1.0F, .stock = at};
-    const bool joined = pair.second.edge.value < FLT_MAX;
+    const Arch_cut opening = arched ? pierce() : Arch_cut{};
+    const Unit_pair wall = opening.trim.value < margin ? layout.nearest(opening.trim) : Unit_pair{};
+    const Unit_pair pair = opening.voussoirs ? layout.voussoirs(opening.ring, wall) : wall;
+    const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.edge = margin, .within = at, .half_extent = 0.5F * grid.pitch, .open = 1.0F, .stock = at};
+    const bool joined = pair.second.distance < FLT_MAX;
     const Unit neighbor = joined ? layout.finished(pair.second) : unit;
-    const float half_pixel = 0.5F * metal::sqrt(metal::length_squared(unit.edge.slope) + metal::max(unit.edge.slope_variance(), 0.0F));
     const float2 footprints = unit.within.span().xy * 0.5F / unit.half_extent;
     const float seen = noise_visibility(metal::max(footprints.x, footprints.y));
     const auto merged = [&] {
-        const float open = tessellation == material_tessellation_cell && arch.span * arch.rise == 0.0F ? layout.openness(unit.setback) : unit.open;
-        const Dual<2> mean(-2.0F * half_pixel * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F));
+        const float open = tessellation == material_tessellation_cell && !arched ? layout.openness(unit.setback) : unit.open;
+        const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
         return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
     };
     const Dual<2> outline = joined && seen < 1.0F ? merged() : unit.edge;
@@ -1275,9 +1350,7 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
     const Dual<2> toward = gap.value > 0.0F ? min(beside / gap, 0.5F) : Dual<2>();
     const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, toward) : unit.face);
 
-    const bool breaking = edge.breaks.share * edge.breaks.size > 0.0F && outline.value > -edge.breaks.size - 2.0F * half_pixel;
-    const Dual<2> loss = breaking ? edge.breaks.lost(outline, unit.toward, unit.stock, unit.key) : Dual<2>();
-    const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
+    const Unit_damage damage = edge.breaks.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, unit.key);
     return {
         held.with<&Surface_state::stock,
                 &Surface_state::period,
@@ -1287,13 +1360,16 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
                 &Surface_state::gap_depth,
                 &Surface_state::element,
                 &Surface_state::part,
-                &Surface_state::wear>(unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, worn)
-            .raised(unit.face + edge.fall(outline, depth) - loss),
+                &Surface_state::wear,
+                &Surface_state::corner>(
+                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, damage.wear.value, with<&Surface_corner::visibility>(pair.first.corner, joined ? seen : 1.0F))
+            .raised(unit.face + edge.fall(outline, depth) - damage.loss),
         unit.within,
         unit.half_extent,
         unit.center,
         grid.period,
-        opening
+        opening.aperture,
+        damage.wear
     };
 }
 

@@ -52,6 +52,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     private long _uses;
     private bool _disposed;
 
+    public IMTLDevice Device => device;
     public long Budget { get; } = budget.Match(Some: static limit => long.Max(limit, 0L), None: () => (long)device.RecommendedMaxWorkingSetSize);
 
     // --- [CACHE]

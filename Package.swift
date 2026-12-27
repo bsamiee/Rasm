@@ -5,6 +5,7 @@ import PackageDescription
 // --- [VALUES] --------------------------------------------------------------------------
 
 let cDialect = "-std=c2y"
+let nativeInclude = "-I\(Context.packageDirectory)/libs/cpp"
 let disabledClangWarnings = ["c++98-compat-pedantic", "missing-include-dirs", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "switch-default"]
 let cSettings: [CSetting] = [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
@@ -28,7 +29,7 @@ let languageSwiftSettings: [SwiftSetting] = [
 
     // --- [CLANG_IMPORTER]
 
-    .unsafeFlags(["-Xcc", cDialect, "-Xcc", "-I\(Context.packageDirectory)/libs/cpp", "-Xcc", "--system-header-prefix=Sparkle/"])
+    .unsafeFlags(["-Xfrontend", "-no-parallel-scan", "-Xcc", cDialect, "-Xcc", nativeInclude, "-Xcc", "--system-header-prefix=Sparkle/"])
 ]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])
 let resourceSwiftSettings = languageSwiftSettings + [expressionScopes(1_000), .treatWarning("UntypedThrows", as: .error)]
@@ -177,7 +178,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Materials", "libs/swift/graphics/Materials", ["Concurrency", "ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "MemberwiseInit"],
+            "Materials", "libs/swift/graphics/Materials", ["Concurrency", "ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "MemberwiseInit", "OrderedCollections"],
             swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin"]), nil
     ),
     (
@@ -336,12 +337,10 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore",
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore",
                 "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
-        Suite(
-            ["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Tagged"],
-            metal: ["EffectsLayout", "ImagingLayout", "Rendering", "SchedulingLayout", "ShadingLayout"])
+        Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Tagged"], metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout"])
     ),
     (
         library(
@@ -361,13 +360,13 @@ let layouts: [Target] = [
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
-        exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"], publicHeadersPath: ".", cSettings: cSettings),
-    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/pacing"),
-    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+        exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"], publicHeadersPath: ".",
+        cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
+    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/pacing"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "pictures", "tiling.metal"], sources: ["paths.cpp"], publicHeadersPath: ".",
-        cxxSettings: cxxSettings + [.unsafeFlags(["-x", "objective-c++"])])
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]
 
 let plugins: [Target] = [
@@ -399,7 +398,7 @@ let internalTargets: [Target] = [
             .unsafeFlags(
                 ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
                     + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
-        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
+        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"), .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport"),
 
     // --- [TEST_SUPPORT]
 

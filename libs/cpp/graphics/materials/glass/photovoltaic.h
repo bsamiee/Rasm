@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/solids.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "sheet.h"
+#include "../weathering/liquids.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -58,12 +58,12 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 // --- [ELECTRODES]
 
 inline auto material_electrode::line(const Dual<2> place, const float extent) const -> Dual<2> {
+    const float gap = safe_div(extent, float(count));
     const auto drawn_in = [&] {
-        const float gap = extent / float(count);
         const Dual<2> away = place - (metal::floor(place.value / gap) + 0.5F) * gap;
-        return mix(Dual<2>(metal::min(width / gap, 1.0F)), coverage(away - 0.5F * width) - coverage(away + 0.5F * width), noise_visibility(metal::length(place.slope) / gap));
+        return mix(Dual<2>(width / gap), band_coverage(away, 0.5F * width), noise_visibility(metal::length(place.slope) / gap));
     };
-    return count > 0U && width > 0.0F ? drawn_in() : Dual<2>(0.0F);
+    return gap > 0.0F && width > 0.0F ? (width < gap ? drawn_in() : Dual<2>(1.0F)) : Dual<2>();
 }
 
 // --- [CELL_ASSEMBLY]
@@ -72,27 +72,39 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const Laid_unit cell = cells.laid(held);
     const Surface_state cell_surface = cell.state;
     const Surface_location at = cell.within;
-    const auto axis = [&](const int lane) { return Dual<2>(at.point[lane] + cell.half_extent[lane], float2(at.dx[lane], at.dy[lane])); };
+    const float2 extent = 2.0F * cell.half_extent - float2(cells.joint);
+    const auto axis = [&](const int lane) { return Dual<2>(at.point[lane] + 0.5F * extent[lane], float2(at.dx[lane], at.dy[lane])); };
     const float4 draw = normal_quantile(unit_draws(pcg(uint4(cell_surface.element, seed, 1U, 0U))));
-    const float side = 2.0F * metal::max(cell.half_extent.x, cell.half_extent.y);
-    const float drift = film_drift > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(seed ^ cell_surface.element, 2U)).standard().x : 0.0F;
+    const float side = metal::max(extent.x, extent.y);
+    const Surface_location stock = cell_surface.stock;
+    const float drift = film_drift > 0.0F && side > 0.0F ? wander<2U>(stock.point, side, brownian, 1.0F, stock.footprint(), branch(seed ^ cell_surface.element, 2U)).standard().x : 0.0F;
     const float coating_thickness = film * metal::max(1.0F + film_spread * draw.x + film_drift * drift, 0.0F);
     const auto wafer = with<&metal_surface_properties::ior, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
-        dielectric_surface(float3(silicon), roughness), ior, float(film > 0.0F), coating_thickness, film_ior);
-    const Dual<2> on_cell = coverage(cell_surface.edge);
+        dielectric_surface(float3(silicon), roughness), ior, float(coating_thickness > 0.0F), coating_thickness, film_ior);
+    const Dual<2> on_cell = unit_coverage(cell_surface.edge);
     const auto deposit_electrode = [&](const Surface_state before, const material_electrode contact, const Dual<2> cover) {
-        return before.replaced(metallic_beneath(before.surface, float3(contact.color), contact.roughness, 0.0F), cover, material_photovoltaic_constituent_metal).raised(cover * contact.rise);
+        const auto conductor = metallic_beneath(dielectric_surface(), float3(contact.color), contact.roughness, 0.0F);
+        return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(on_cell * cover * contact.rise);
     };
     const Surface_state silicon_cell = cell_surface.with<&Surface_state::surface, &Surface_state::constituent>(wafer, uint(material_photovoltaic_constituent_cell));
-    const Surface_state with_fingers = deposit_electrode(silicon_cell, fingers, fingers.line(axis(1), 2.0F * cell.half_extent.y));
-    const Surface_state with_busbars = deposit_electrode(with_fingers, busbars, busbars.line(axis(0), 2.0F * cell.half_extent.x));
-    const Surface_state laid = with_busbars.replaced(dielectric_surface(float3(backing), backing_roughness), 1.0F - on_cell, material_photovoltaic_constituent_backing);
+    const Surface_state with_fingers = deposit_electrode(silicon_cell, fingers, fingers.line(axis(1), extent.y));
+    const Surface_state with_busbars = deposit_electrode(with_fingers, busbars, busbars.line(axis(0), extent.x));
+    const auto back = dielectric_surface(float3(backing), backing_roughness);
+    const auto& support = with_busbars.dominated_by(back, 1.0F - on_cell.value) ? held : cell_surface;
+    const Surface_state laid = with_busbars.replaced(back, 1.0F - on_cell, material_photovoltaic_constituent_backing)
+                                   .with<&Surface_state::element, &Surface_state::part, &Surface_state::stock>(support.element, support.part, support.stock);
     const auto glazed = [&] {
         const Figure_relief relief = face(held.site, face.seed);
-        const auto cover = overlaid(laid.surface, absorbed(glass, 2.0F * thickness).rgb, glass.ior, roughened(matte(laid.surface, face.roughness), relief.spread, held.site).roughness, thickness);
-        return laid.with<&Surface_state::surface, &Surface_state::coat>(cover, held.coat + relief.height + thickness);
+        const Dual<2> top = held.coat + relief.height + thickness;
+        const float depth = top.value - laid.coat.value;
+        const auto sealed = [&] {
+            const auto finish = roughened(dielectric_surface(float3(1.0F), face.roughness), relief.spread, held.site);
+            const auto cover = submerged(laid.surface, glass, finish.roughness, depth);
+            return laid.with<&Surface_state::surface, &Surface_state::coat>(with<&metal_surface_properties::coat_anisotropy>(cover, finish.anisotropy), top);
+        };
+        return depth > 0.0F ? sealed() : laid;
     };
-    return thickness > 0.0F ? glazed() : laid;
+    return cell.clipped(thickness > 0.0F ? glazed() : laid);
 }
 
 #endif

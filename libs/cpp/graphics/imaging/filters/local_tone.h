@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "dehazing.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ static_assert(sizeof(Nearby_tone) == 112U && alignof(Nearby_tone) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#include "../../shading/sampling.h"
+#include "graphics/shading/sampling.h"
 
 namespace toning {
 

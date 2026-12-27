@@ -4,23 +4,21 @@ internal import ImagingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct TextureUpload {
-    let block: PixelBlock
     let bytesPerImage: Int
     let requiredBytes: Int
 
     init(device: any MTLDevice, destination: any MTLTexture, region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int, byteCount: Int) throws(RenderingError) {
-        let slices =
+        let validSlice =
             switch destination.textureType {
-            case .typeCube, .typeCubeArray: 6 * destination.arrayLength
-            case .type1DArray, .type2DArray: destination.arrayLength
-            default: 1
+            case .typeCube, .typeCubeArray: slice >= 0 && slice / 6 < destination.arrayLength
+            case .type1DArray, .type2DArray: (0..<destination.arrayLength).contains(slice)
+            default: slice == 0
             }
-        let validSubresource = (0..<destination.mipmapLevelCount).contains(level) && (0..<slices).contains(slice)
-        let block = PixelLayout(format: destination.pixelFormat, options: options).block
+        let block = pixel_layout(format: destination.pixelFormat, options: options).block
         try RenderingError.require(destination.device === device, .sameDevice)
         try RenderingError.require(destination.sampleCount == 1, .sampleCount(1))
         try RenderingError.require(destination.storageMode != .memoryless && !destination.isFramebufferOnly, .parameters)
-        try RenderingError.require(validSubresource, .region)
+        try RenderingError.require((0..<destination.mipmapLevelCount).contains(level) && validSlice, .region)
         try RenderingError.require(block.bytes > 0, .parameters)
         let width = max(1, destination.width >> level)
         let height = max(1, destination.height >> level)
@@ -31,22 +29,16 @@ struct TextureUpload {
             Self.fits(origin.x, size.width, limit: width, block: block.width) && Self.fits(origin.y, size.height, limit: height, block: block.height)
                 && Self.fits(origin.z, size.depth, limit: depth, block: 1), .region)
 
-        let rowBlocks = 1 + (size.width - 1) / block.width
-        let blockRows = 1 + (size.height - 1) / block.height
-        let maximumRowBlocks = block.maximumRowBlocks(on: device, type: destination.textureType)
         let (strideBlocks, remainder) = bytesPerRow.quotientAndRemainder(dividingBy: block.bytes)
-        try RenderingError.require(remainder == 0 && strideBlocks >= rowBlocks, .parameters)
+        try RenderingError.require(remainder == 0 && strideBlocks >= pixel_transfer_row_blocks(block, size.width), .parameters)
+        let maximumRowBlocks = block.maximumRowBlocks(on: device, type: destination.textureType)
         try RenderingError.require(strideBlocks <= maximumRowBlocks, .capacity(strideBlocks, limit: maximumRowBlocks))
-        let rowBytes = rowBlocks * block.bytes
-        let imageBytes = size.depth == 1 ? 0 : bytesPerRow * blockRows
-        let (precedingImages, imageOverflow) = imageBytes.multipliedReportingOverflow(by: size.depth - 1)
-        let lastImageBytes = bytesPerRow * (blockRows - 1) + rowBytes
-        let (requiredBytes, totalOverflow) = precedingImages.addingReportingOverflow(lastImageBytes)
-        try RenderingError.require(!imageOverflow && !totalOverflow && requiredBytes <= device.maxBufferLength, .capacity(requiredBytes, limit: device.maxBufferLength))
-        try RenderingError.require(byteCount >= requiredBytes, .capacity(requiredBytes, limit: byteCount))
-        self.block = block
-        self.requiredBytes = requiredBytes
-        self.bytesPerImage = imageBytes
+        let transfer = pixel_transfer(block: block, extent: size, rowStride: bytesPerRow, imageStride: .init(packing: .pitched, bytes: 0))
+        let required = transfer.required_bytes
+        try RenderingError.require(required > 0 && required <= device.maxBufferLength, .capacity(required, limit: device.maxBufferLength))
+        try RenderingError.require(byteCount >= required, .capacity(required, limit: byteCount))
+        requiredBytes = required
+        bytesPerImage = size.depth == 1 ? 0 : transfer.image_stride
     }
 
     private static func fits(_ origin: Int, _ length: Int, limit: Int, block: Int) -> Bool {

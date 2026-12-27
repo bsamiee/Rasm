@@ -25,7 +25,21 @@ utils:
     c-function: { inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } } }
     enumerator-match:
         kind: switch_statement
-        has: { field: body, has: { kind: case_statement }, not: { has: { kind: case_statement, any: [{ has: { pattern: default } }, { matches: open-case }] } } }
+        has:
+            field: body
+            any:
+                - has: { kind: case_statement }
+                  not: { has: { kind: case_statement, any: [{ has: { pattern: default } }, { matches: open-case }] } }
+                - has:
+                      kind: preproc_function_def
+                      nthChild: 1
+                      all:
+                          - has: { field: name, pattern: $CASE }
+                          - has: { field: value, regex: '(?s)^case\s+[^:;]+:\s*\\?\s*return\s+[^;]+;\s*$' }
+                      precedes:
+                          kind: expression_statement
+                          has: { kind: call_expression, has: { field: arguments, has: { kind: identifier, pattern: $CASE } } }
+                          precedes: { kind: preproc_call, regex: '^#undef\s+', nthChild: { position: 1, reverse: true } }
     open-case:
         kind: case_statement
         all:

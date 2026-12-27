@@ -14,7 +14,7 @@ public struct MaterialPreview: View {
     private struct Request: Equatable, Sendable {
         let program: ObjectIdentifier
         let studio: ObjectIdentifier?
-        let views: MaterialViewFlags
+        let views: material_view_flags
         let meters: Float
         let pixels: Int
     }
@@ -30,11 +30,11 @@ public struct MaterialPreview: View {
     @State private var displayed: (request: Request, result: Result<Picture, RenderingError>)?
     private let program: MaterialProgram
     private let studio: Studio?
-    private let views: MaterialViewFlags
+    private let views: material_view_flags
     private let meters: Float
     private let maximum: Int
 
-    public init(_ program: MaterialProgram, spanning meters: Float? = nil, views: MaterialViewFlags = .whole, by studio: Studio? = nil, maximumPixels: Int? = nil) {
+    public init(_ program: MaterialProgram, spanning meters: Float? = nil, views: material_view_flags = .whole, by studio: Studio? = nil, maximumPixels: Int? = nil) {
         self.program = program
         self.studio = studio
         self.views = views
@@ -67,7 +67,7 @@ public struct MaterialPreview: View {
         do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
         let result = await Result { () async throws(RenderingError) in
             try RenderingError.require(request.meters > 0 && request.pixels > 0, .parameters)
-            var sheet = MaterialSheet.quick
+            var sheet = material_sheet.quick
             sheet.views = request.views
             sheet.size = request.meters
             sheet.texels = min(sheet.texels, UInt32(clamping: request.pixels))
@@ -83,7 +83,7 @@ public struct MaterialPreview: View {
     private func surface(_ picture: Picture) -> some View {
         let presentation: MetalSurfaceProgram<Picture> = .background(
             .passes { frame, picture, context, _ throws(RenderingError) in
-                let color = ImagePresentation.ColorMapping(from: PixelEncoding(space: .extendedLinearSRGB), to: PixelEncoding(space: context.destination))
+                let color = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: context.destination))
                 return try ImagePresentation(blend: .disabled).passes(picture.texture, into: frame.target, color: color)
             })
         let content = MetalSurfaceContent(state: picture, program: presentation, cadence: .demand, device: picture.texture.device)

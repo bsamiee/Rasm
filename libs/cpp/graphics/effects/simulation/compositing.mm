@@ -122,9 +122,10 @@ auto render_particles_and_volume(const simulation_library& library, const simula
         .and_then([&](id<MTLBuffer> particle_accumulation) {
             auto schedule = library.schedule();
             const auto finish = [&](id<MTLTexture> _Nullable spectrum_lut) {
-                return (fluid != nullptr ? render_combustion(schedule, *fluid, layer, drawing.light_cells, held, spectrum_lut) : std::expected<Volume_lighting, Failure>{Volume_lighting{}})
-                    .and_then([&](const Volume_lighting& smoke) { return composite(schedule, smoke, spectrum_lut, particle_accumulation); })
-                    .and_then([&] { return schedule.finish(); });
+                return schedule.finish([&] {
+                    return (fluid != nullptr ? render_combustion(schedule, *fluid, layer, drawing.light_cells, held, spectrum_lut) : std::expected<Volume_lighting, Failure>{Volume_lighting{}})
+                        .and_then([&](const Volume_lighting& smoke) { return composite(schedule, smoke, spectrum_lut, particle_accumulation); });
+                });
             };
             auto& cache = *library.spectra;
             auto parameters = bytes(layer.medium);

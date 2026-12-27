@@ -16,13 +16,12 @@ public protocol ColorEffect: DrawnEffect { func drawing(in size: CGSize, context
 public struct ColorDrawing: Sendable {
     internal struct Function: EffectFunction, Equatable {
         static let allCases = [
-            AffineColorParameters.function, CDLParameters.function, "cube", PrimaryColorParameters.function, "primary_gamut_compression", HueRangeParameters.function, "rgb_curve", "ramp",
-            FilmParameters.function, ColorRangeParameters.function, LogParameters.function, ExponentParameters.function, GammaTransferParameters.function, PQTransferParameters.function,
-            HLGTransferParameters.function, TransferParameters.function, LogTransferParameters.function, GamutCompressionParameters.function, HueWeightParameters.function,
-            ColorWheelParameters.function, SigmoidToneCurveParameters.function, SegmentedToneCurveParameters.function, DragoToneCurveParameters.function, ToneCurveParameters.function,
-            ExtendedReinhardToneCurveParameters.function, HableToneCurveParameters.function, EETFParameters.function, "range_eetf", "range_aces_fitted", "range_pbr_neutral",
-            "range_tone_curve_reinhard", "range_tone_curve_hable", ColorFillParameters.function, ChromaKeyParameters.function, ThresholdMatteParameters.function, LensVignette.function,
-            ImagingLayout.CloudLayer.function
+            Affine_parameters.function, Cdl_parameters.function, "cube", Primary_parameters.function, "primary_gamut_compression", Hue_range_parameters.function, "rgb_curve", "ramp",
+            Film_parameters.function, Range_parameters.function, Log_parameters.function, Exponent_parameters.function, Transfer_gamma_parameters.function, Transfer_pq_parameters.function,
+            Transfer_hlg_parameters.function, Transfer_parameters.function, Transfer_log_parameters.function, Gamut_compression_parameters.function, Hue_weight_parameters.function,
+            Wheels_parameters.function, Tone_curve_sigmoid_parameters.function, Tone_curve_segmented_parameters.function, Tone_curve_drago_parameters.function, Tone_curve_parameters.function,
+            Tone_curve_reinhard_extended_parameters.function, Tone_curve_hable_parameters.function, Eetf_parameters.function, "range_eetf", "range_aces_fitted", "range_pbr_neutral",
+            "range_tone_curve_reinhard", "range_tone_curve_hable", Color_fill.function, Chroma_key.function, Threshold_matte.function, Lens_vignette.function, ImagingLayout.Cloud_picture.function
         ].map(Self.init(name:))
 
         let name: String
@@ -46,8 +45,8 @@ public struct ColorDrawing: Sendable {
         init(_ stock: FilmStock) { (texels, width, height) = (stock.texels, FilmStock.extent.width, FilmStock.extent.height) }
 
         fileprivate var bytes: Data {
-            let stride = MemoryLayout<StepTableHeader>.stride + texels.count
-            return Data(elements: [StepTableHeader(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)]) + texels
+            let stride = MemoryLayout<Step_table>.stride + texels.count
+            return Data(elements: [Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)]) + texels
         }
     }
 
@@ -58,7 +57,7 @@ public struct ColorDrawing: Sendable {
         init(_ record: some BitwiseCopyable, tables: [Table] = [], _ stage: @escaping @Sendable (any MTLDevice) throws(RenderingError) -> ImageColorStep) {
             let held = Data(elements: [record])
             let padded = held + Data(count: (16 - held.count % 16) % 16) + tables.reduce(Data()) { bytes, table in bytes + table.bytes }
-            bytes = Data(elements: [ImageStepHeader(stride: UInt32(MemoryLayout<ImageStepHeader>.stride + padded.count), reserved: (0, 0, 0))]) + padded
+            bytes = Data(elements: [metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + padded.count), reserved: (0, 0, 0))]) + padded
             self.stage = stage
         }
 
@@ -66,14 +65,14 @@ public struct ColorDrawing: Sendable {
     }
 
     internal let function: Function
-    internal let view: ColorView
+    internal let view: shader_color_view
     internal let steps: [Step]
 
     internal static let unchanged = Self("affine", in: .linear, share: 0, steps: [])
 
-    internal init(_ name: String, in space: ColorWorkingSpace, share: Float = 1, steps: [Step]) {
+    internal init(_ name: String, in space: shader_working_space, share: Float = 1, steps: [Step]) {
         function = Function(name: name)
-        view = ColorView(space: space, share: share)
+        view = shader_color_view(space: space, share: share)
         self.steps = steps
     }
 
@@ -121,9 +120,9 @@ extension ColorDrawing {
             try RenderingError.require(stored == target, .pixelFormat(destination.pixelFormat))
             try EffectLibrary.encode(ImageColorProgram(prepared: stages, using: renderer).passes(from: source, into: destination), into: &graph, label: "Effects.\(function.name)")
         case .linear, .logarithmic:
-            let wide = stored.linear.displayEncoding == .linearDisplayP3
-            let entering = (wide ? [ImageColorStep(AffineColorParameters(from: .displayP3, to: .sRGB))] : []) + (view.space == .logarithmic ? [ImageColorStep(LogParameters.agx(inverted: false))] : [])
-            let leaving = (view.space == .logarithmic ? [ImageColorStep(LogParameters.agx(inverted: true))] : []) + (wide ? [ImageColorStep(AffineColorParameters(from: .sRGB, to: .displayP3))] : [])
+            let wide = stored.linear.displayEncoding == .linear_display_p3
+            let entering = (wide ? [ImageColorStep(Affine_parameters(from: .displayP3, to: .sRGB))] : []) + (view.space == .logarithmic ? [ImageColorStep(Log_parameters.agx(inverted: false))] : [])
+            let leaving = (view.space == .logarithmic ? [ImageColorStep(Log_parameters.agx(inverted: true))] : []) + (wide ? [ImageColorStep(Affine_parameters(from: .sRGB, to: .displayP3))] : [])
             let program = try ImageColorProgram(prepared: entering + stages + leaving, using: renderer)
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 try program.passes(from: input, into: output)
@@ -132,7 +131,7 @@ extension ColorDrawing {
     }
 }
 
-extension AffineColorParameters {
+extension Affine_parameters {
     internal init(_ matrix: simd_float3x3, offset: SIMD3<Float> = .zero) {
         let (x, y, z) = matrix.columns
         self.init(matrix: .init(rows: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(offset, 1))))
@@ -144,16 +143,16 @@ extension AffineColorParameters {
     }
 }
 
-extension LogParameters {
+extension Log_parameters {
     fileprivate static func agx(inverted: Bool) -> Self {
         let (below, above): (Float, Float) = (10, 15)
         let slope = 1 / (below + above)
         let black = 0.18 * exp2(-below)
-        let level = { (value: Float) in PackedFloat3(x: value, y: value, z: value) }
+        let level = { (value: Float) in packed_float3(x: value, y: value, z: value) }
         return Self(
-            curve: LogCurveParameters(
-                log2Slope: level(slope), logSideOffset: level(-slope * log2(black)), linearSideSlope: level(1), linearSideOffset: level(0), hasCamera: 1, linearSideBreak: level(black),
-                linearSlope: level(slope / (black * Float(M_LN2)))), inverted: inverted ? 1 : 0)
+            curve: Log_curve_parameters(
+                log2_slope: level(slope), log_side_offset: level(-slope * log2(black)), linear_side_slope: level(1), linear_side_offset: level(0), has_camera: 1, linear_side_break: level(black),
+                linear_slope: level(slope / (black * Float(M_LN2)))), inverted: inverted ? 1 : 0)
     }
 }
 

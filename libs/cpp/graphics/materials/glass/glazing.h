@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "graphics/shading/parameter.h"
 #include "sheet.h"
 
 #ifdef __METAL_VERSION__
@@ -29,13 +29,14 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_glazing::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state unit = units(held);
-    const Surface_state piece = unit.with<&Surface_state::site>(unit.stock) >> glass;
-    const float flange = rim > 0.0F ? coverage(-unit.edge - rim, 0.5F * rim).value * rim_depth : 0.0F;
-    const auto body = with<&metal_surface_properties::thickness>(piece.surface, piece.surface.thickness + back_wall + flange);
-    const auto surface = back_wall > 0.0F ? with<&metal_surface_properties::thin_wall>(body, 1.0F) : body;
-    const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(surfaced(filler), uint(material_glass_constituents));
-    return pointed(piece.with<&Surface_state::surface, &Surface_state::site>(surface, held.site), sealed);
+    const Laid_unit laid = units.laid(held);
+    const Surface_state unit = laid.state;
+    const float flange = rim > 0.0F ? unit_coverage(-unit.edge - rim, 0.5F * rim).value * rim_depth : 0.0F;
+    const auto sheet = with<&material_solid::thickness>(glass.sheet, glass.sheet.thickness + back_wall + flange);
+    const auto pane = with<&material_glass::sheet, &material_glass::pane>(glass, sheet, back_wall > 0.0F ? 1U : glass.pane);
+    const Surface_state piece = unit.with<&Surface_state::site>(unit.stock) >> pane;
+    const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(surfaced(filler), uint(material_glass_constituent_filler)).raised(filler.relief);
+    return laid.clipped(pointed(piece.with<&Surface_state::site>(held.site), sealed));
 }
 
 #endif

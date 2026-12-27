@@ -65,7 +65,8 @@ typedef struct metal_light_layer {
 
 typedef struct metal_illumination_request {
     void* _Nullable commands;
-    metal_light_layer layers[2];
+    metal_light_layer diffuse;
+    metal_light_layer specular;
     void* _Nullable linear_depth;
     void* _Nullable world_normal;
     void* _Nullable pixels_moved;
@@ -93,60 +94,45 @@ typedef struct metal_illumination_filter metal_illumination_filter;
 
 typedef void (*metal_denoiser_completion)(void* _Nullable context);
 
-typedef struct metal_denoiser_interface {
-    uint64_t digest;
-    const char* _Nonnull (*_Nonnull error_message_read)(const metal_error* _Nullable error);
-    void (*_Nonnull error_destroy)(const metal_error* _Nullable error);
-    metal_status (*_Nonnull create)(uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
-    void (*_Nonnull destroy)(metal_denoiser* _Nullable denoiser);
-    metal_status (*_Nonnull execute)(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
-    metal_status (*_Nonnull sync)(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
-    metal_illumination_filter* _Nullable (*_Nonnull illumination_filter_create)(void* _Nullable device, const metal_error* _Nullable* _Nullable error);
-    void (*_Nonnull illumination_filter_destroy)(metal_illumination_filter* _Nullable filter);
-    metal_status (*_Nonnull illumination_filter_encode)(
-        metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
-    void* _Nullable (*_Nonnull fx_spatial_descriptor_create)(const metal_error* _Nullable* _Nullable error);
-    void* _Nullable (*_Nonnull fx_temporal_descriptor_create)(const metal_error* _Nullable* _Nullable error);
-    void (*_Nonnull retire)(metal_denoiser* _Nullable denoiser, void* _Nullable context, metal_denoiser_completion completion);
-} metal_denoiser_interface;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] const metal_denoiser_interface* metal_denoiser_interface_read();
+#define METAL_DENOISER_OPERATIONS(OPERATION) \
+    OPERATION(metal_, error_message_read, const char* _Nonnull, const metal_error* _Nullable error) \
+    OPERATION(metal_, error_destroy, void, const metal_error* _Nullable error) \
+    OPERATION( \
+        metal_denoiser_, create, metal_status, uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_denoiser_, destroy, void, metal_denoiser* _Nullable denoiser) \
+    OPERATION(metal_denoiser_, execute, metal_status, metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_denoiser_, sync, metal_status, metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_, illumination_filter_create, metal_status, void* _Nullable device, metal_illumination_filter* _Nullable* _Nullable filter, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_, illumination_filter_destroy, void, metal_illumination_filter* _Nullable filter) \
+    OPERATION(metal_, \
+        illumination_filter_encode, \
+        metal_status, \
+        metal_illumination_filter* _Nullable filter, \
+        const metal_illumination_request* _Nullable request, \
+        const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_, fx_spatial_descriptor_create, metal_status, void* _Nullable* _Nullable descriptor, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_, fx_temporal_descriptor_create, metal_status, void* _Nullable* _Nullable descriptor, const metal_error* _Nullable* _Nullable error) \
+    OPERATION(metal_denoiser_, retire, void, metal_denoiser* _Nullable denoiser, void* _Nullable context, metal_denoiser_completion completion)
 
-// --- [ERROR_REPORTING]
+#define METAL_DENOISER_DECLARATION(prefix, name, result, ...) [[gnu::nothrow]] result prefix##name(__VA_ARGS__);
 
-[[gnu::nothrow]] const char* metal_error_message_read(const metal_error* _Nullable error);
+METAL_DENOISER_OPERATIONS(METAL_DENOISER_DECLARATION)
 
-[[gnu::nothrow]] void metal_error_destroy(const metal_error* _Nullable error);
+#undef METAL_DENOISER_DECLARATION
 
-// --- [IMAGE_DENOISING]
+#define METAL_DENOISER_MEMBER(prefix, name, result, ...) result (*_Nonnull name)(__VA_ARGS__);
 
-[[gnu::nothrow]] metal_status metal_denoiser_create(
-    uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
+typedef struct metal_denoiser_interface {
+    METAL_DENOISER_OPERATIONS(METAL_DENOISER_MEMBER)
+} metal_denoiser_interface;
 
-[[gnu::nothrow]] void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser);
+#undef METAL_DENOISER_MEMBER
 
-[[gnu::nothrow]] void metal_denoiser_retire(metal_denoiser* _Nullable denoiser, void* _Nullable context, metal_denoiser_completion completion);
+[[gnu::nothrow]] const metal_denoiser_interface* _Nullable metal_denoiser_interface_resolve(uint64_t expected_digest);
 
-[[gnu::nothrow]] metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
-
-// --- [ILLUMINATION]
-
-[[gnu::nothrow]] metal_illumination_filter* _Nullable metal_illumination_filter_create(void* _Nullable device, const metal_error* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] void metal_illumination_filter_destroy(metal_illumination_filter* _Nullable filter);
-
-[[gnu::nothrow]] metal_status metal_illumination_filter_encode(
-    metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
-
-// --- [METALFX]
-
-[[gnu::nothrow]] void* _Nullable metal_fx_spatial_descriptor_create(const metal_error* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] void* _Nullable metal_fx_temporal_descriptor_create(const metal_error* _Nullable* _Nullable error);
+typedef __typeof__(&metal_denoiser_interface_resolve) metal_denoiser_interface_resolver;
 
 #pragma clang assume_nonnull end
 

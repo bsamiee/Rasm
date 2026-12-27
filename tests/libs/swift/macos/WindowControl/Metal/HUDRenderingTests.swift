@@ -72,8 +72,9 @@ internal import Testing
     }
 
     @Test(arguments: [
-        (EdgeDirection.bottom, SIMD2(30, 58), SIMD3<UInt8>(0, 0, 255)), (.top, SIMD2(30, 6), SIMD3(255, 0, 0)), (.left, SIMD2(6, 30), SIMD3(255, 0, 0)), (.right, SIMD2(58, 30), SIMD3(0, 255, 0))
-    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(edge: EdgeDirection, sample: SIMD2<Int>, expected: SIMD3<UInt8>) async throws {
+        (overlay_edge_direction.bottom, SIMD2(30, 58), SIMD3<UInt8>(0, 0, 255)), (.top, SIMD2(30, 6), SIMD3(255, 0, 0)), (.left, SIMD2(6, 30), SIMD3(255, 0, 0)),
+        (.right, SIMD2(58, 30), SIMD3(0, 255, 0))
+    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(edge: overlay_edge_direction, sample: SIMD2<Int>, expected: SIMD3<UInt8>) async throws {
         let texture = try device.texture(.rgba8, 64, 64) { x, y -> SIMD4<UInt8> in
             switch (x < 32, y < 32) {
             case (true, true): SIMD4(255, 0, 0, 255)
@@ -102,13 +103,13 @@ internal import Testing
         expectNoDifference(target.w > 0, isReached)
     }
 
-    private func menu(selecting axis: SIMD2<Float>, lighting: OverlayLighting = OverlayLighting()) -> RadialMenuUniforms {
+    private func menu(selecting axis: SIMD2<Float>, lighting: OverlayLighting = OverlayLighting()) -> overlay_radial_menu_uniforms {
         let center = SIMD2<Float>(32, 32)
-        return RadialMenuUniforms(
-            frame: Self.viewport.frame(flags: .hasSelection, lighting: lighting, ambient: 0.5, reflectance: 0), primaryColor: SIMD4(0, 1, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero,
-            glowColor: .zero, center: center, pointer: center + axis * 18, sectorAxis: axis, sectorCosine: cos(Float.pi / 8), commitRadius: 6, time: 0, progress: 1, innerRadius: 10, outerRadius: 26,
-            cornerRadius: 26, borderWidth: 0, deadzoneRadius: 6, ringOrigin: 10, ringStepWidth: 0, rimIntensity: 0, entryScale: 1, ringIndex: 0, maxVisitedRing: 0, segmentCount: 32,
-            rippleAmplitude: 0, rippleWidth: 0.35, tickStrength: 0.35, stepStrength: 0.25, pointerStrength: 0.5, pointerRadius: 0)
+        return overlay_radial_menu_uniforms(
+            frame: Self.viewport.frame(flags: .has_selection, lighting: lighting, ambient: 0.5, reflectance: 0), primary_color: SIMD4(0, 1, 0, 1), secondary_color: SIMD4(0, 0, 1, 1),
+            border_color: .zero, glow_color: .zero, center: center, pointer: center + axis * 18, sector_axis: axis, sector_cosine: cos(Float.pi / 8), commit_radius: 6, time: 0, progress: 1,
+            inner_radius: 10, outer_radius: 26, corner_radius: 26, border_width: 0, deadzone_radius: 6, ring_origin: 10, ring_step_width: 0, rim_intensity: 0, entry_scale: 1, ring_index: 0,
+            max_visited_ring: 0, segment_count: 32, ripple_amplitude: 0, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 0)
     }
 
     @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
@@ -120,7 +121,7 @@ internal import Testing
             let point = center + direction * 18
             let pixel = image[Int(point.x), Int(point.y)]
             let offset = point + 0.5 - center
-            let phase = direction == axis ? 1 : 0.5 + 0.5 * Float(0.5).squareRoot() * ((offset.x + offset.y) / uniforms.outerRadius)
+            let phase = direction == axis ? 1 : 0.5 + 0.5 * Float(0.5).squareRoot() * ((offset.x + offset.y) / uniforms.outer_radius)
             #expect(pixel.w >= 245)
             #expect(abs(Int(pixel.y) - Int((phase * 255).rounded())) <= 3)
             #expect(abs(Int(pixel.z) - Int(((1 - phase) * 255).rounded())) <= 3)
@@ -133,25 +134,25 @@ internal import Testing
         let image = try await render(.radialMenu(uniforms))
         [toward, -toward].forEach { side in
             let point = uniforms.center + side * 18
-            let share = 0.5 + 0.5 * ((point + 0.5 - uniforms.center) * toward).sum() / uniforms.outerRadius
+            let share = 0.5 + 0.5 * ((point + 0.5 - uniforms.center) * toward).sum() / uniforms.outer_radius
             #expect(abs(Int(image[Int(point.x), Int(point.y)].y) - Int((share * 255).rounded())) <= 3)
         }
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
-        let uniforms = RadialMenuUniforms(
-            frame: Self.viewport.frame(flags: .hasSelection, ambient: 0.5, reflectance: 0), primaryColor: SIMD4(0, 0, 1, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero,
-            glowColor: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32), pointer: SIMD2(32, 12), sectorAxis: SIMD2(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1, innerRadius: 10,
-            outerRadius: 28, cornerRadius: 28, borderWidth: 0, deadzoneRadius: 5, ringOrigin: 6, ringStepWidth: 8, rimIntensity: 0, entryScale: 1, ringIndex: 1, maxVisitedRing: 2, segmentCount: 32,
-            rippleAmplitude: 0, rippleWidth: 0.35, tickStrength: 0.35, stepStrength: 0.25, pointerStrength: 0.5, pointerRadius: 0)
+        let uniforms = overlay_radial_menu_uniforms(
+            frame: Self.viewport.frame(flags: .has_selection, ambient: 0.5, reflectance: 0), primary_color: SIMD4(0, 0, 1, 1), secondary_color: SIMD4(0, 0, 1, 1), border_color: .zero,
+            glow_color: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32), pointer: SIMD2(32, 12), sector_axis: SIMD2(0, -1), sector_cosine: 0.96, commit_radius: 5, time: 0, progress: 1, inner_radius: 10,
+            outer_radius: 28, corner_radius: 28, border_width: 0, deadzone_radius: 5, ring_origin: 6, ring_step_width: 8, rim_intensity: 0, entry_scale: 1, ring_index: 1, max_visited_ring: 2,
+            segment_count: 32, ripple_amplitude: 0, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 0)
         let image = try await render(.radialMenu(uniforms))
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
-    private func border(_ configuration: FocusBorderConfiguration, at time: Float = 0, flags: OverlayFlags = []) -> HUDPass {
-        let instance = FocusBorderInstance(
-            bounds: SIMD4(12, 20, 40, 24), cornerRadii: SIMD4(repeating: 4), primaryColor: SIMD4(1, 0, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), glowColor: SIMD4(0, 1, 0, 1),
-            thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0,
+    private func border(_ configuration: FocusBorderConfiguration, at time: Float = 0, flags: overlay_flags = []) -> HUDPass {
+        let instance = overlay_focus_border_instance(
+            bounds: SIMD4(12, 20, 40, 24), corner_radii: SIMD4(repeating: 4), primary_color: SIMD4(1, 0, 0, 1), secondary_color: SIMD4(0, 0, 1, 1), glow_color: SIMD4(0, 1, 0, 1),
+            thickness: Float(configuration.thickness), glow_radius: Float(configuration.halo), progress: 1, animation_speed: 1, rail_offset: 0, rail_span: 0,
             alignment: configuration.alignment.shaderValue, flags: [])
         return .focusBorders(FocusBorderPassInput(instances: [instance], time: time, configuration: configuration, flags: flags, ramp: configuration.rampSamples))
     }
@@ -184,7 +185,7 @@ internal import Testing
         let ramp = ColorGradient(
             stops: [.init(color: .init(gamut: .displayP3, linear: SIMD3(1, 0, 0)), location: 0), .init(color: .init(gamut: .displayP3, linear: SIMD3(0, 1, 0)), location: 1)], interpolation: .linear)
         let configuration = FocusBorderConfiguration(style: .rotatingGradient, thickness: 4, hdrBoost: 0, cyclesPerSecond: 2, phaseInTurns: 0.25, colorRamp: ramp)
-        let top = try await render(border(configuration, at: time, flags: isReduced ? .reduceMotion : []))[32, 17]
+        let top = try await render(border(configuration, at: time, flags: isReduced ? .reduce_motion : []))[32, 17]
         expectNoDifference(top.snapped(to: color, within: 10), color)
     }
 
@@ -198,7 +199,7 @@ internal import Testing
     // --- [ZONES]
 
     @Test func eachCornerKeepsItsOwnRadius() async throws {
-        let zone = ZoneInstance(
+        let zone = overlay_zone_instance(
             bounds: CGRect(origin: .zero, size: Self.viewport.size), fillColor: SIMD4(1, 0, 0, 1), accentColor: .zero, borderColor: .zero,
             cornerRadii: BezelRadii(topLeading: 0, topTrailing: 0, bottomLeading: 28, bottomTrailing: 0), borderWidth: 0, glowRadius: 0)
         var configuration = ZonePreviewConfiguration()
@@ -218,7 +219,7 @@ internal import Testing
         var configuration = ZonePreviewConfiguration()
         (configuration.mergeDistance, configuration.shadowFeather, configuration.hdrBoost, configuration.appearance) = (12, 0, 0, .system)
         let instances = Self.zones.map { bounds in
-            ZoneInstance(
+            overlay_zone_instance(
                 bounds: bounds, fillColor: SIMD4(0, 0.5, 1, 1), accentColor: SIMD4(0, 0.5, 1, 1), borderColor: .zero, cornerRadii: .uniform(2), borderWidth: 0, glowRadius: 0,
                 flags: [.active, .spanned])
         }
@@ -240,12 +241,12 @@ internal import Testing
 
     @Test func aGuideDrawsOverThePreviewWithoutClearingIt() async throws {
         let lower = CGRect(x: 8, y: 40, width: 48, height: 20)
-        let zone = ZoneInstance(
+        let zone = overlay_zone_instance(
             bounds: lower.flippedTopLeft(in: CGRect(origin: .zero, size: Self.viewport.size)), fillColor: SIMD4(1, 0, 0, 1), accentColor: SIMD4(1, 0, 0, 1), borderColor: .zero, cornerRadii: .zero,
             borderWidth: 0, glowRadius: 0)
-        let guide = TilingGuideInstance(
-            bounds: lower.overlayBounds, primaryColor: SIMD4(1, 1, 1, 1), secondaryColor: SIMD4(0, 1, 0, 1), pointer: SIMD2(48, 50), lineWidth: 2, centerRatio: Float(DropZone.centerHalfFraction),
-            cornerRadius: 4, grip: 6, progress: 1, kind: .dropZone, activeSector: 2)
+        let guide = overlay_tiling_guide_instance(
+            bounds: lower.overlayBounds, primary_color: SIMD4(1, 1, 1, 1), secondary_color: SIMD4(0, 1, 0, 1), pointer: SIMD2(48, 50), line_width: 2, center_ratio: Float(DropZone.centerHalfFraction),
+            corner_radius: 4, grip: 6, progress: 1, kind: .drop_zone, active_sector: 2)
         var configuration = ZonePreviewConfiguration()
         configuration.appearance = .custom
         let image = try await render(.zoneQuads(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: [zone], configuration: configuration)), .tilingGuides([guide]))
@@ -258,12 +259,12 @@ internal import Testing
     @Test func aNarrowGlowOnASixKDisplayStaysFiniteInHalfPrecision() async throws {
         let viewport = HUDOverlayViewport(size: CGSize(width: 6_016, height: 3_384), pixelScale: 2)
         let bounds = CGRect(x: 4_000, y: 2_000, width: 1_900, height: 1_300)
-        let border = FocusBorderInstance(
-            bounds: bounds.overlayBounds, cornerRadii: SIMD4(repeating: 64), primaryColor: SIMD4(0.2, 0.7, 1, 1), secondaryColor: SIMD4(0.8, 0.3, 1, 1), glowColor: SIMD4(0.3, 0.9, 1, 0.8),
-            thickness: 120, glowRadius: 0.02, progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0, alignment: .outside, flags: [])
-        let zone = ZoneInstance(
+        let border = overlay_focus_border_instance(
+            bounds: bounds.overlayBounds, corner_radii: SIMD4(repeating: 64), primary_color: SIMD4(0.2, 0.7, 1, 1), secondary_color: SIMD4(0.8, 0.3, 1, 1), glow_color: SIMD4(0.3, 0.9, 1, 0.8),
+            thickness: 120, glow_radius: 0.02, progress: 1, animation_speed: 1, rail_offset: 0, rail_span: 0, alignment: .outside, flags: [])
+        let zone = overlay_zone_instance(
             bounds: bounds, fillColor: SIMD4(0.1, 0.3, 0.8, 0.7), accentColor: SIMD4(0.4, 0.8, 1, 0.8), borderColor: SIMD4(1, 1, 1, 0.9), cornerRadii: .uniform(64), borderWidth: 2, glowRadius: 0.02,
-            sensitivityHalo: 6, flags: [.active, .continuousCorners], shadowOffset: SIMD2(0, 4))
+            sensitivityHalo: 6, flags: [.active, .continuous_corners], shadowOffset: SIMD2(0, 4))
         var configuration = FocusBorderConfiguration(style: .glow)
         configuration.hdrBoost = 0.5
         let image = try await render(

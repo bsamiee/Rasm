@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "fronts.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -47,34 +47,42 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         Dual<2> along;
         Dual<2> across;
         Dual<2> ridge;
-        float hidden;
-        float length;
+        Dual<2> hidden;
+        Dual<2> length;
         float pitch;
         uint name;
     };
 
     const auto crystallized = [&] {
         const Front front = growth(held, hours);
-        const Surface_location at{float3(front.offset, 0.0F), held.site.dx, held.site.dy};
         const float pixel = held.site.footprint();
-        const float distance = metal::length(front.offset);
-        const float turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
-        const float stem = metal::rint((metal::precise::atan2(front.offset.y, front.offset.x) - turn) * stems / math_tau);
-        const float2 heading = bearing(stem * math_tau / stems + turn);
+        const Dual<2> distance = length(front.offset);
+        const Dual<2> turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
+        const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * stems / math_tau) : 0.0F;
+        const float2 heading = bearing(stem * math_tau / stems + turn.value);
+        const Dual<2> cosine = turn.mapped(heading.x, -heading.y, -heading.x);
+        const Dual<2> sine = turn.mapped(heading.y, heading.x, -heading.y);
+        const Dual<2> along = front.offset[0] * cosine + front.offset[1] * sine;
+        const Dual<2> across = front.offset[1] * cosine - front.offset[0] * sine;
+        const Dual<2> extent = max(front.depth + distance, pixel);
+        const Dual<2> taper = extent.value > 0.0F ? saturate(along / extent) : Dual<2>(1.0F);
         const float2 lean = bearing(angle);
-        const auto ridged = [&](const Dual<2> across, const float spacing, const float left) {
-            const float width = 0.5F * breadth * spacing * metal::saturate(left);
-            return metal::abs(across.value) < width ? (1.0F - squared(across * (1.0F / width))) * noise_visibility(pixel / spacing) : Dual<2>(0.0F);
+        const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) {
+            const Dual<2> width = left * (0.5F * breadth * spacing);
+            const Dual<2> radius = length(gradient(offset)) * 0.5F;
+            const auto integrated = [&] {
+                const Dual<2> middle = (max(offset - radius, -width) + min(offset + radius, width)) * 0.5F;
+                const Dual<2> span = min(min(width, radius), (width + radius - abs(offset)) * 0.5F);
+                const Dual<2> share = radius.value > 0.0F ? span / radius : Dual<2>(1.0F);
+                const Dual<2> section = 1.0F - (squared(middle) + squared(span) * (1.0F / 3.0F)) / squared(width);
+                return max(section, 0.0F) * share * noise_visibility(pixel / spacing);
+            };
+            return width.value > 0.0F && metal::abs(offset.value) < width.value + radius.value ? integrated() : Dual<2>();
         };
-        const auto hidden = [&](const float spacing, const float gap, const float level) {
-            const float seen = noise_visibility(pixel / spacing);
-            const float steepness = 2.0F * level * pixel / (breadth * spacing);
-            return 4.0F / 3.0F * steepness * steepness * breadth * spacing / gap * (1.0F - seen * seen);
+        const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
+            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), noise_visibility(pixel / spacing));
         };
-        const Dual<2> along = plane_axis(at, heading);
-        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x));
-        const float extent = metal::max(front.depth.value + distance, pixel);
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - along.value / extent), hidden(pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
+        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
@@ -85,14 +93,15 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             const float2 draw = unit_draws(words).yz;
             const Dual<2> offset = (root - index - (0.5F + disorder * (draw.x - 0.5F))) * (parent.pitch * lean.y);
             const Dual<2> out = beside * (1.0F / lean.y);
-            const float longest = reach * metal::max(parent.length - index * parent.pitch, 0.0F) * (1.0F - variety * draw.y);
-            const Dual<2> ridge = ridged(offset, lesser.x * parent.pitch, 1.0F - out.value / metal::max(longest, FLT_MIN)) * lesser.y;
-            return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + hidden(lesser.x * parent.pitch, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
+            const Dual<2> longest = max(parent.length - index * parent.pitch, 0.0F) * (reach * (1.0F - variety * draw.y));
+            const float spacing = lesser.x * parent.pitch;
+            const Dual<2> left = out.value < longest.value ? 1.0F - out / longest : Dual<2>();
+            const Dual<2> ridge = ridged(offset, spacing, left) * lesser.y;
+            return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + unresolved(offset, spacing, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
         });
-        const float inside = front.covered.value;
         const float dusted = metal::saturate(rime * uneven(held.site.point, 0.25F * pitch, brownian, brownian, pixel, branch(growth.seed, 9U)));
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), noise_visibility(pixel / pitch));
-        const Dual<2> thin = saturate(along * (1.0F / extent)) * -thinning + 1.0F;
+        const Dual<2> thin = 1.0F - taper * thinning;
         const float stopped = turned * thin.value;
         const material_medium host = medium_in(held.surface);
         const float body = held.surface.thickness * held.surface.transmission.a;
@@ -102,8 +111,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
                 held.surface.thickness);
         };
         const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped);
-        return held.replaced(crystal, inside * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent)
-            .raised((grown.ridge + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, grown.hidden)) * thin * (height * inside));
+        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }

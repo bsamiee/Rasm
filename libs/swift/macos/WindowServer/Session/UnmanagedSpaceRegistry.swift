@@ -27,7 +27,7 @@ public struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
         let token: UUID
         let bridged: Bool
 
-        var backend: SkyLightSpaceBackend { bridged ? .fallback : .native }
+        var backend: skylight_space_backend { bridged ? .fallback : .native }
     }
 
     public enum Placement: Codable, Hashable, Sendable {
@@ -78,13 +78,13 @@ package struct UnmanagedSpaceClient: Sendable {
     var session: @Sendable () throws(WindowServerError) -> Int32
     var hasExited: @Sendable (ParkedWindowEntry.Identity) -> Bool
     var window: @Sendable (CGWindowID) throws(WindowServerError) -> Window?
-    var membership: @Sendable (CGWindowID, SkyLightSpaceBackend) -> [SpaceRecord.ID]?
-    var spaceExists: @Sendable (SpaceRecord.ID, SkyLightSpaceBackend) -> Bool?
+    var membership: @Sendable (CGWindowID, skylight_space_backend) -> [SpaceRecord.ID]?
+    var spaceExists: @Sendable (SpaceRecord.ID, skylight_space_backend) -> Bool?
     var owns: @Sendable (ParkedWindowEntry.ParkingSpace) -> Bool
     var create: @Sendable (Int32) throws(WindowServerError) -> ParkedWindowEntry.ParkingSpace
     var destroy: @Sendable (ParkedWindowEntry.ParkingSpace) throws(WindowServerError) -> Void
-    var move: @Sendable (CGWindowID, SpaceRecord.ID, SkyLightSpaceBackend) throws(WindowServerError) -> Void
-    var remove: @Sendable (CGWindowID, SpaceRecord.ID, SkyLightSpaceBackend) throws(WindowServerError) -> Void
+    var move: @Sendable (CGWindowID, SpaceRecord.ID, skylight_space_backend) throws(WindowServerError) -> Void
+    var remove: @Sendable (CGWindowID, SpaceRecord.ID, skylight_space_backend) throws(WindowServerError) -> Void
     var frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
     var write: @Sendable (CGWindowID, pid_t, CGRect) throws(WindowServerError) -> CGRect
     var displays: @Sendable () throws(WindowServerError) -> [CGRect] = { [] }
@@ -117,9 +117,9 @@ package struct UnmanagedSpaceClient: Sendable {
             }, owns: { space in copySkyLightSpaceName(connection: connection.sharedConnectionID, space: space.id.rawValue, backend: space.backend) as String? == space.token.uuidString },
             create: { level throws(WindowServerError) in
                 let token = UUID()
-                var created = try SkyLightUnmanagedSpace.acquire(on: connection.sharedConnectionID, level: level, recoveryName: token.uuidString as CFString)
-                let space = ParkedWindowEntry.ParkingSpace(id: .init(rawValue: created.id), token: token, bridged: created.bridged)
-                created.id = 0
+                var created = try skylight_unmanaged_space.acquire(on: connection.sharedConnectionID, level: level, recoveryName: token.uuidString as CFString)
+                let space = ParkedWindowEntry.ParkingSpace(id: .init(rawValue: created.space_id), token: token, bridged: created.bridged)
+                created.space_id = 0
                 return space
             },
             destroy: { space throws(WindowServerError) in
@@ -449,7 +449,7 @@ public actor UnmanagedSpaceRegistry {
         }
     }
 
-    private func requireMembership(of id: CGWindowID, to destination: SpaceRecord.ID?, excluding source: SpaceRecord.ID?, backend: SkyLightSpaceBackend) throws(WindowServerError) {
+    private func requireMembership(of id: CGWindowID, to destination: SpaceRecord.ID?, excluding source: SpaceRecord.ID?, backend: skylight_space_backend) throws(WindowServerError) {
         switch client.membership(id, backend) {
         case let current? where (destination.map { Set(current) == [$0] } ?? current.contains(where: { $0 != 0 })) && (source.map { !current.contains($0) } ?? true): ()
         default: throw .unansweredMayHaveRun
@@ -489,32 +489,32 @@ public actor UnmanagedSpaceRegistry {
 }
 
 public struct LockScreenSpace: ~Copyable, Sendable {
-    private let space: SkyLightUnmanagedSpace
+    private let space: skylight_unmanaged_space
 
-    public init(level: Int32 = 400) throws(WindowServerError) { space = try SkyLightUnmanagedSpace.acquire(on: SkyLightRegistry.connectionID(), level: level) }
+    public init(level: Int32 = 400) throws(WindowServerError) { space = try skylight_unmanaged_space.acquire(on: SkyLightRegistry.connectionID(), level: level) }
 
-    public var spaceID: SpaceRecord.ID { .init(rawValue: space.id) }
+    public var spaceID: SpaceRecord.ID { .init(rawValue: space.space_id) }
 
     public static var isAvailable: Bool {
         switch Result(catching: { () throws(WindowServerError) in try SkyLightRegistry.connectionID() }) {
-        case .success(let connection): SkyLightUnmanagedSpace.isAvailable(on: connection)
+        case .success(let connection): skylight_unmanaged_space.isAvailable(on: connection)
         case .failure: false
         }
     }
 
     public func setVisible(_ isVisible: Bool) throws(WindowServerError) {
-        try WindowServerError.check(setSkyLightSpacesVisibility(connection: space.connection, spaces: [space.id].span, visible: isVisible) ? .success : .cannotComplete)
+        try WindowServerError.check(setSkyLightSpacesVisibility(connection: space.connection, spaces: [space.space_id].span, visible: isVisible) ? .success : .cannotComplete)
     }
 
     public func bind(_ windowIDs: some Sequence<CGWindowID>) throws(WindowServerError) {
         let windows = windowIDs.filter { id in id != kCGNullWindowID }
-        let backend: SkyLightSpaceBackend = space.bridged ? .fallback : .native
+        let backend: skylight_space_backend = space.bridged ? .fallback : .native
         let bound =
             windows.isEmpty
-            || moveSkyLightWindows(connection: space.connection, to: space.id, windows: windows.span, options: 0x7, backend: backend)
+            || moveSkyLightWindows(connection: space.connection, to: space.space_id, windows: windows.span, options: 0x7, backend: backend)
                 && windows.allSatisfy { id in
                     let memberships = copySkyLightWindowSpaces(connection: space.connection, windows: [id].span, options: 0x7, backend: backend) as? [NSNumber]
-                    return memberships?.contains { membership in membership.uint64Value == space.id } == true
+                    return memberships?.contains { membership in membership.uint64Value == space.space_id } == true
                 }
         try WindowServerError.check(bound ? .success : .cannotComplete)
     }
@@ -529,11 +529,11 @@ public struct LockScreenSpace: ~Copyable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SkyLightUnmanagedSpace {
+extension skylight_unmanaged_space {
     fileprivate static func acquire(on connection: Int32, level: Int32, options: UInt32 = 1, recoveryName: CFString? = nil) throws(WindowServerError) -> Self {
         var created = Self()
         let status = unsafe Self.create(connection: connection, options: options, level: level, recoveryName: recoveryName, space: &created)
-        return switch (status, created.id) {
+        return switch (status, created.space_id) {
         case (.success, 1...): created
         case (.success, _): throw WindowServerError(CGError.failure)
         case (let failed, _): throw WindowServerError(failed)

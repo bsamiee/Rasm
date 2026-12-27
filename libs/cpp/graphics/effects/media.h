@@ -6,13 +6,13 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/media/displays.h"
-#include "../imaging/media/tubes.h"
-#include "../imaging/media/video_signals.h"
-#include "../imaging/procedural/cells.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
 #include "coverage.h"
+#include "graphics/imaging/media/displays.h"
+#include "graphics/imaging/media/tubes.h"
+#include "graphics/imaging/media/video_signals.h"
+#include "graphics/imaging/procedural/cells.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

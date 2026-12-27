@@ -25,6 +25,7 @@ public interface IDefinedContent<TState> where TState : notnull {
 }
 
 public sealed record ContentDefinition<TState>(string Caption, string Help, IconResource Icon, TState Default) where TState : notnull {
+    public Option<Func<TState, TState, TState>> Context { get; init; }
     public Seq<ContentField<TState>> Fields { get; init; }
     public Seq<string> Sections { get; init; }
     public Seq<Func<RowScope, IO<Mounted>>> Form { get; init; }
@@ -56,6 +57,7 @@ public static class ContentDefinition {
 
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).ThrowIfFail();
+    internal Atom<TState> Context { get; } = Atom(definition.Default);
 
     private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
         => (from dynamic in when(
@@ -70,15 +72,20 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
     public TState State
         => Read().IfFail(error => Session.Failed(error, definition.Caption).Return(definition.Default));
 
-    public Fin<TState> Read() => _fields.FoldM(definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state)).As();
+    public Fin<TState> Read()
+        => _fields.FoldM(Context.Value, static (state, bound) => bound.Row.Read(bound.Field, state)).As().Map(state => Retain(state).Return(state));
 
-    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => IO.lift(() => Changes(change)).OnMainThread.Bind(changes => Contents.Write(content, changes));
+    internal Unit Retain(TState state) => definition.Context.Iter(context => ignore(Context.Swap(held => context(held, state))));
 
-    private Fin<Seq<(string Name, object Value)>> Changes(Func<TState, Fin<TState>> change)
-        => from current in Read()
-           from next in change(current)
-           select _fields.Map(bound => (Name: bound.Row.Key, Value: bound.Row.Value(next), Held: bound.Row.Value(current)))
-               .Filter(static row => !Equals(row.Value, row.Held)).Map(static row => (row.Name, row.Value)).Strict();
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change)
+        => (from current in IO.lift(Read)
+            from next in IO.lift(() => change(current))
+            let changes = _fields.Map(bound => (Name: bound.Row.Key, Value: bound.Row.Value(next), Held: bound.Row.Value(current)))
+                .Filter(static row => !Equals(row.Value, row.Held)).Map(static row => (row.Name, row.Value)).Strict()
+            from written in Contents.Write(content, changes)
+            from retained in IO.lift(() => Retain(next))
+            from refreshed in when(changes.IsEmpty && definition.Context.IsSome && !EqualityComparer<TState>.Default.Equals(current, next), Contents.Refresh(content)).As()
+            select written).OnMainThread;
 
     internal string TypeName => LocalText.Of(definition.Caption).Local;
 

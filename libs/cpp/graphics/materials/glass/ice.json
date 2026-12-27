@@ -8,7 +8,9 @@
                 "inclusions": [{ "content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05 }],
                 "clefts": [
                     {
-                        "cracks": { "walls": "ice", "attitude": { "strike": 0.7, "lean": 0.45 }, "across": 0.16, "along": 0.22, "down": 0.12, "turn": 0.5, "spread": 0.9, "bend": 0.4, "share": 0.3, "aperture": 0.0002, "aperture_spread": 0.6, "scaling": 0.5, "sheets": 1, "ratio": 0.5, "taper": 0.5, "segment": 1.0 },
+                        "cracks": {
+                            "network": { "walls": "ice", "attitude": { "strike": 0.7, "lean": 0.45 }, "across": 0.16, "along": 0.22, "down": 0.12, "turn": 0.5, "spread": 0.9, "bend": 0.4, "share": 0.3, "aperture": 0.0002, "aperture_spread": 0.6, "scaling": 0.5, "sheets": 1, "ratio": 0.5, "taper": 0.5, "segment": 1.0 }
+                        },
                         "depth": 0.07,
                         "air": 0.35,
                         "hackle": 0.024,
@@ -44,22 +46,24 @@
                 "clefts": [
                     {
                         "cracks": {
-                            "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.5 },
-                            "attitude": { "strike": 2.1, "lean": 0.6 },
-                            "across": 0.09,
-                            "along": 0.1,
-                            "down": 0.08,
-                            "turn": 0.8,
-                            "spread": 0.9,
-                            "bend": 0.6,
-                            "share": 0.25,
-                            "aperture": 0.00015,
-                            "aperture_spread": 0.6,
-                            "scaling": 0.5,
-                            "sheets": 1,
-                            "ratio": 0.5,
-                            "taper": 0.5,
-                            "segment": 1.0
+                            "network": {
+                                "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.5 },
+                                "attitude": { "strike": 2.1, "lean": 0.6 },
+                                "across": 0.09,
+                                "along": 0.1,
+                                "down": 0.08,
+                                "turn": 0.8,
+                                "spread": 0.9,
+                                "bend": 0.6,
+                                "share": 0.25,
+                                "aperture": 0.00015,
+                                "aperture_spread": 0.6,
+                                "scaling": 0.5,
+                                "sheets": 1,
+                                "ratio": 0.5,
+                                "taper": 0.5,
+                                "segment": 1.0
+                            }
                         },
                         "depth": 0.03,
                         "air": 0.4,
@@ -81,20 +85,22 @@
                 "clefts": [
                     {
                         "cracks": {
-                            "walls": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.8, "ductility": 0.35 },
-                            "attitude": { "strike": 0.4, "lean": 0.15 },
-                            "across": 0.75,
-                            "along": 0.8,
-                            "down": 0.7,
-                            "turn": 0.6,
-                            "spread": 0.8,
-                            "bend": 0.5,
-                            "share": 0.85,
-                            "aperture": 0.004,
-                            "aperture_spread": 0.8,
-                            "scaling": 0.8,
-                            "divisions": 7,
-                            "division": 0.8
+                            "network": {
+                                "walls": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.8, "ductility": 0.35 },
+                                "attitude": { "strike": 0.4, "lean": 0.15 },
+                                "across": 0.75,
+                                "along": 0.8,
+                                "down": 0.7,
+                                "turn": 0.6,
+                                "spread": 0.8,
+                                "bend": 0.5,
+                                "share": 0.85,
+                                "aperture": 0.004,
+                                "aperture_spread": 0.8,
+                                "scaling": 0.8,
+                                "divisions": 7,
+                                "division": 0.8
+                            }
                         },
                         "depth": 0.35,
                         "air": 0.5,
@@ -106,26 +112,28 @@
                     },
                     {
                         "cracks": {
-                            "walls": "ice",
-                            "attitude": { "strike": 1.9, "lean": 0.7 },
-                            "across": 0.2,
-                            "along": 0.35,
-                            "down": 0.2,
-                            "turn": 1.0,
-                            "spread": 1.0,
-                            "bend": 0.7,
-                            "share": 0.16,
-                            "aperture": 0.0006,
-                            "aperture_spread": 0.8,
-                            "scaling": 0.5,
-                            "sheets": 2,
-                            "ratio": 0.45,
-                            "taper": 0.6,
-                            "segment": 1.0,
-                            "branches": 2,
-                            "branch_angle": 0.6,
-                            "branch_length": 0.6,
-                            "seed": 1
+                            "network": {
+                                "walls": "ice",
+                                "attitude": { "strike": 1.9, "lean": 0.7 },
+                                "across": 0.2,
+                                "along": 0.35,
+                                "down": 0.2,
+                                "turn": 1.0,
+                                "spread": 1.0,
+                                "bend": 0.7,
+                                "share": 0.16,
+                                "aperture": 0.0006,
+                                "aperture_spread": 0.8,
+                                "scaling": 0.5,
+                                "sheets": 2,
+                                "ratio": 0.45,
+                                "taper": 0.6,
+                                "segment": 1.0,
+                                "branches": 2,
+                                "branch_angle": 0.6,
+                                "branch_length": 0.6,
+                                "seed": 1
+                            }
                         },
                         "depth": 0.12,
                         "air": 0.3,
@@ -162,22 +170,24 @@
                 "clefts": [
                     {
                         "cracks": {
-                            "walls": { "amplitude": 0.012, "reach": 0.3, "hurst": 0.8, "ductility": 0.5 },
-                            "attitude": { "strike": 0.3, "lean": 0.5 },
-                            "across": 0.35,
-                            "along": 0.6,
-                            "down": 0.4,
-                            "turn": 0.5,
-                            "spread": 0.9,
-                            "bend": 0.3,
-                            "share": 0.25,
-                            "aperture": 0.0006,
-                            "aperture_spread": 0.8,
-                            "scaling": 0.5,
-                            "sheets": 2,
-                            "ratio": 0.5,
-                            "taper": 0.5,
-                            "segment": 1.0
+                            "network": {
+                                "walls": { "amplitude": 0.012, "reach": 0.3, "hurst": 0.8, "ductility": 0.5 },
+                                "attitude": { "strike": 0.3, "lean": 0.5 },
+                                "across": 0.35,
+                                "along": 0.6,
+                                "down": 0.4,
+                                "turn": 0.5,
+                                "spread": 0.9,
+                                "bend": 0.3,
+                                "share": 0.25,
+                                "aperture": 0.0006,
+                                "aperture_spread": 0.8,
+                                "scaling": 0.5,
+                                "sheets": 2,
+                                "ratio": 0.5,
+                                "taper": 0.5,
+                                "segment": 1.0
+                            }
                         },
                         "depth": 0.16,
                         "air": 0.3,

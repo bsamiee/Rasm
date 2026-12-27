@@ -68,10 +68,10 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal UnitsNet.Length Width { get; }
 
         internal Held(MaterialLibrary library, nint design) : base(library, design) {
-            material_graph* graph = NativeMethods.material_design_graph_read(Native);
+            material_graph* graph = MaterialLibrary.Table->design_graph_read(Native);
             Steps = toSeq(Range(0, (int)graph->count)).Fold(Seq<MaterialStep>(), (earlier, index) => {
                 material_node node = graph->nodes[index];
-                string place = MaterialLibrary.Text(NativeMethods.material_design_place_read(Native, (nuint)index));
+                string place = MaterialLibrary.Text(MaterialLibrary.Table->design_place_read(Native, (nuint)index));
                 return earlier.Add(new MaterialStep(library.Stage(node), place, node, earlier));
             });
             Formed = graph->formed switch { 0 => Steps.Last, var at => Steps[(int)at - 1] };
@@ -82,20 +82,22 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             }).ToLookup(static row => row.Place, static row => row.Step, StringComparer.Ordinal);
             Width = MaterialLibrary.Width(Steps.Map(static step => step.Stage));
             material_image* first = null;
-            nuint count = NativeMethods.material_design_images_read(Native, &first);
+            nuint count = MaterialLibrary.Table->design_images_read(Native, &first);
             Images = toSeq(new ReadOnlySpan<material_image>(first, (int)count).ToArray()).Map(image => {
                 MaterialStep step = Steps[(int)image.node];
                 return new MaterialImage(MaterialLibrary.Text(image.path), step.Stage.IsColor(step.Varying[(int)image.varying]));
             }).Strict();
         }
 
-        protected override void Destroy(nint value) => NativeMethods.material_design_destroy((material_design*)value);
+        protected override void Destroy(nint value) => MaterialLibrary.Table->design_destroy((material_design*)value);
     }
 
     private readonly string _text;
     private readonly Lazy<JsonNode?> _document;
 
-    internal Option<Held> Read { get; }
+    private Option<Held> Read { get; }
+    internal Fin<Held> Bound => Read.ToFin(Fault.Of(MetalReason.Missing, nameof(MaterialLibrary)));
+    public Fin<MaterialLibrary> Library { get; }
     public Option<string> Origin { get; }
     public Seq<MaterialStep> Steps => Read.Map(static held => held.Steps).IfNone([]);
     public Option<MaterialStep> Formed => Read.Bind(static held => held.Formed);
@@ -105,6 +107,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     private MaterialDesign(string text, Option<string> origin = default, Option<Held> read = default) {
         (_text, Origin, Read) = (text, origin, read);
+        Library = Bound.Map(static held => held.Library);
         _document = new(() => JsonNode.Parse(text));
     }
 
@@ -149,7 +152,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         using PinnedMemory pins = new();
         nint bytes = (nint)pins.Text(text);
         nuint size = (nuint)Encoding.UTF8.GetByteCount(text);
-        return Made(library, (native, made, error) => NativeMethods.material_design_read(native, (sbyte*)bytes, size, made, error), text, origin.Map(Path.GetFullPath));
+        return Made(library, (native, made, error) => MaterialLibrary.Table->design_read(native, (sbyte*)bytes, size, made, error), text, origin.Map(Path.GetFullPath));
     }
 
     private static unsafe Fin<MaterialDesign> Made(MaterialLibrary library, Making call, object subject, Option<string> origin)
@@ -158,7 +161,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             return (call(native, &made, error), (nint)made);
         }, subject, made => {
             Held read = new(library, made);
-            return new MaterialDesign(MaterialLibrary.Text(NativeMethods.material_design_text_read(read.Native)), origin, Some(read));
+            return new MaterialDesign(MaterialLibrary.Text(MaterialLibrary.Table->design_text_read(read.Native)), origin, Some(read));
         });
 
     // --- [CONTROLS]
@@ -199,11 +202,11 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     // --- [EDITING]
 
     public unsafe Fin<MaterialDesign> Edit(string place, JsonNode? value)
-        => Read.ToFin(Fault.Of(MetalReason.Missing, nameof(MaterialLibrary))).Bind(held => {
+        => Bound.Bind(held => {
             using PinnedMemory pins = new();
             nint at = (nint)pins.Text(place);
             nint next = Optional(value).Map(node => (nint)pins.Text(node.ToJsonString())).IfNone(0);
-            return held.Retained(() => Made(held.Library, (_, made, error) => NativeMethods.material_design_edit(held.Native, (sbyte*)at, (sbyte*)next, made, error), place, Origin));
+            return held.Retained(() => Made(held.Library, (_, made, error) => MaterialLibrary.Table->design_edit(held.Native, (sbyte*)at, (sbyte*)next, made, error), place, Origin));
         });
 
     internal Fin<MaterialDesign> Named(string place, string name)
@@ -229,7 +232,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     };
 
     private Fin<MaterialDesign> Rewrite(Option<string> origin, Action<JsonNode> change)
-        => Read.ToFin(Fault.Of(MetalReason.Missing, nameof(MaterialLibrary))).Bind(held => {
+        => Bound.Bind(held => {
             JsonNode root = _document.Value!.DeepClone();
             change(root);
             return held.Library.Design(root.ToJsonString(), origin);
@@ -237,7 +240,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     // --- [EQUALITY]
 
-    public bool Equals([NotNullWhen(true)] MaterialDesign? other) => other is not null && Origin == other.Origin && string.Equals(_text, other._text, StringComparison.Ordinal);
+    public bool Equals([NotNullWhen(true)] MaterialDesign? other)
+        => other is not null && Library.Equals(other.Library) && Origin == other.Origin && string.Equals(_text, other._text, StringComparison.Ordinal);
 
-    public override int GetHashCode() => HashCode.Combine(_text, Origin);
+    public override int GetHashCode() => HashCode.Combine(_text, Origin, Library);
 }

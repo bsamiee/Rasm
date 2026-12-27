@@ -1,4 +1,1 @@
-module textures {
-    header "textures.h"
-    export *
-}
+module textures { header "textures.h" export * }

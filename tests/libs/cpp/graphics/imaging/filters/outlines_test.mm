@@ -41,7 +41,7 @@ TEST_CASE("Earlier contour claims retain priority as later strokes ink each pixe
             .first = first,
             .has_taper = 0,
             .near = 0,
-            .has_world = 0,
+            .has_world_width = 0,
             .meters = 0,
             .camera = {},
             .wobble = 0,

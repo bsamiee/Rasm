@@ -49,7 +49,7 @@ internal import Synchronization
 
     fileprivate final class Stream: Sendable {
         private static let subscribers = CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>()
-        private static let callback: @convention(c) (MTDevice, UnsafePointer<MTTouch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { _, touches, count, timestamp, number, context in
+        private static let callback: @convention(c) (MTDevice, UnsafePointer<mt_touch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { _, touches, count, timestamp, number, context in
             switch unsafe subscribers[context] {
             case let subscriber?: unsafe Frame(of: subscriber.deviceID, touches: touches, count: count, timestamp: timestamp, number: number).map(subscriber.deliver)
             case nil: ()
@@ -199,7 +199,7 @@ internal import Synchronization
 }
 
 extension MultitouchDevice.Frame {
-    fileprivate init?(of deviceID: UInt64, touches: UnsafePointer<MTTouch>?, count: Int32, timestamp: Double, number: UInt64) {
+    fileprivate init?(of deviceID: UInt64, touches: UnsafePointer<mt_touch>?, count: Int32, timestamp: Double, number: UInt64) {
         switch unsafe (count, timestamp, touches) {
         case (0, 0..<Double(Int64.max), _): self.init(deviceID: deviceID, contacts: [], timestamp: .seconds(timestamp), number: number)
         case (1..., 0..<Double(Int64.max), let touches?):

@@ -177,6 +177,11 @@ typedef struct metal_conductor {
     metal_sampled_spectrum extinction;
     packed_float3 reflectance PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
     packed_float3 edge PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
+#ifdef __METAL_VERSION__
+    auto measured() const -> bool { return index.interval > 0.0F && extinction.interval > 0.0F; }
+
+    auto absorptance(const Wavelengths at) const -> float4;
+#endif
 } metal_conductor;
 
 // --- [INTERFERENCE]
@@ -448,12 +453,23 @@ static inline auto spectral_values(const Values values, const int count, const f
     const float4 low = read(0);
     const float4 high = read(1);
     const float4 after = read(2);
-    return low + 0.5F * t * (high - before + t * (2.0F * before - 5.0F * low + 4.0F * high - after + t * (3.0F * (low - high) + after - before)));
+    const float4 chord = metal::mix(0.5F * low, 0.5F * high, t * t * (3.0F - 2.0F * t));
+    const float4 bend = metal::mix(0.25F * (high - before), 0.25F * (low - after), t);
+    return 2.0F * metal::clamp(chord + t * (1.0F - t) * bend, 0.0F, 0.5F * FLT_MAX);
 }
 
 inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const constant -> float4 { return spectral_values(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at); }
 
 inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const -> float4 { return spectral_values(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at); }
+
+inline auto metal_conductor::absorptance(const Wavelengths at) const -> float4 {
+#pragma METAL fp math_mode(safe)
+    const float4 n = index(at);
+    const float4 k = extinction(at);
+    const float4 scale = 4.0F / metal::max(n + 1.0F, k);
+    const Phasor sum((n + 1.0F) * scale, k * scale);
+    return (4.0F * scale) * (n * scale) / sum.power();
+}
 
 inline auto metal_spectral_observer::operator()(const Wavelengths at) const constant -> metal::float4x3 { return spectral_rows(matching, {shortest, interval}, at); }
 

@@ -4,7 +4,7 @@
 
 #include <metal_stdlib>
 
-#include "../shading/primitives.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

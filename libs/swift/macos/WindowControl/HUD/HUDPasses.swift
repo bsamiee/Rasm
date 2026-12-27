@@ -45,7 +45,7 @@ public enum FocusBorderStyle: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    var look: BorderLook {
+    var look: overlay_border_look {
         switch self {
         case .solid: .solid
         case .rotatingGradient: .rotatingGradient
@@ -69,7 +69,7 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
     case center
     case outside
 
-    var shaderValue: ShaderBorderAlignment {
+    var shaderValue: overlay_border_alignment {
         switch self {
         case .inside: .inside
         case .center: .center
@@ -88,12 +88,12 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     case circle
     case edgePeek
 
-    var shaderValue: ShaderWindowProxyMode {
+    var shaderValue: overlay_window_proxy_mode {
         switch self {
         case .card, .dissolve, .burn, .wipe, .circle: .order
         case .pixelate: .camera
         case .genie: .genie
-        case .edgePeek: .edgePeek
+        case .edgePeek: .edge_peek
         }
     }
 }
@@ -102,17 +102,17 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     public var angleDegrees: Float = 45
     public var ambient: Float? = nil
 
-    func abi(ambient defaultAmbient: Float, reflectance: Float) -> (room: Illumination, key: FinishLight) {
+    func abi(ambient defaultAmbient: Float, reflectance: Float) -> (room: shader_illumination, key: shader_finish_light) {
         let angle = (angleDegrees.isFinite ? angleDegrees : Self().angleDegrees).truncatingRemainder(dividingBy: 360) * (.pi / 180)
         let level = ambient.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? defaultAmbient
         let (bearing, rise) = (SIMD2<Float>(cos(angle), sin(angle)), Float(0.8))
         let across = bearing * (1 - rise * rise).squareRoot()
-        let studio = StudioLight(
-            sky: PackedFloat3(x: 0.14, y: 0.17, z: 0.21), ground: 0.25, horizon: PackedFloat3(x: 0.2, y: 0.15, z: 0.11), horizonHeight: -0.18, softbox: PackedFloat3(x: 0.31, y: 0.31, z: 0.31),
-            softboxSide: -0.37, horizonWidth: 0.12, softboxWidth: 0.11)
+        let studio = metal_studio(
+            sky: packed_float3(x: 0.14, y: 0.17, z: 0.21), ground: 0.25, horizon: packed_float3(x: 0.2, y: 0.15, z: 0.11), horizon_height: -0.18, softbox: packed_float3(x: 0.31, y: 0.31, z: 0.31),
+            softbox_side: -0.37, horizon_width: 0.12, softbox_width: 0.11)
         return (
-            Illumination(studio: studio, roughness: 0.24, lamps: 1, reflectance: SIMD2(0, reflectance), bearing: bearing, shade: level),
-            FinishLight(direction: SIMD4(across.x, across.y, rise, 0.28), color: SIMD4(2.4, 2.4, 2.4, 0))
+            shader_illumination(studio: studio, roughness: 0.24, lamps: 1, reflectance: SIMD2(0, reflectance), bearing: bearing, shade: level),
+            shader_finish_light(direction: SIMD4(across.x, across.y, rise, 0.28), color: SIMD4(2.4, 2.4, 2.4, 0))
         )
     }
 }
@@ -164,7 +164,7 @@ enum HUDShaderPass: Hashable, Sendable {
     case zoneField
     case tilingGuide
     case focusBorder
-    case windowProxy(mode: ShaderWindowProxyMode, textured: Bool = true)
+    case windowProxy(mode: overlay_window_proxy_mode, textured: Bool = true)
 
     var entryPoints: (vertex: String, fragment: String) {
         switch self {
@@ -190,54 +190,54 @@ struct HUDOverlayViewport {
     let pixelScale: Float
 
     func frame(
-        flags: OverlayFlags = [], headroom: Float = 0, shadowColor: SIMD4<Float> = .zero, shadowFeather: Float = 0, glowExtent: Float = Float(standardFalloffExtent), lighting: OverlayLighting? = nil,
-        ambient: Float = 0.35, reflectance: Float = 1, thickness: Float = 0
-    ) -> OverlayFrame {
+        flags: overlay_flags = [], headroom: Float = 0, shadowColor: SIMD4<Float> = .zero, shadowFeather: Float = 0, glowExtent: Float = Float(overlay_standard_falloff_extent),
+        lighting: OverlayLighting? = nil, ambient: Float = 0.35, reflectance: Float = 1, thickness: Float = 0
+    ) -> overlay_frame {
         let light = (lighting ?? .init()).abi(ambient: ambient, reflectance: reflectance)
-        return OverlayFrame(
-            shadowColor: shadowColor, key: light.key, invSize: SIMD2(1 / Float(max(size.width, 1)), 1 / Float(max(size.height, 1))), pixel: 1 / pixelScale, headroom: headroom,
-            shadowFeather: shadowFeather, glowExtent: glowExtent, thickness: thickness, bezel: 0, index: 1.5, flags: flags, room: light.room)
+        return overlay_frame(
+            shadow_color: shadowColor, key: light.key, inv_size: SIMD2(1 / Float(max(size.width, 1)), 1 / Float(max(size.height, 1))), pixel: 1 / pixelScale, headroom: headroom,
+            shadow_feather: shadowFeather, glow_extent: glowExtent, thickness: thickness, bezel: 0, index: 1.5, flags: flags, room: light.room)
     }
 }
 
 struct ZonePassInput {
     var glowColor: SIMD4<Float>
     var shadowColor: SIMD4<Float>
-    var instances: [ZoneInstance]
+    var instances: [overlay_zone_instance]
     var configuration = ZonePreviewConfiguration()
     var zoneOffset: UInt32 = 0
     var zoneCount: UInt32 = .max
-    var flags = OverlayFlags.continuousCorners
+    var flags = overlay_flags.continuous_corners
 
     var merged: Self {
         var field = self
-        field.zoneCount = min(zoneCount, UInt32(mostMergedZones))
+        field.zoneCount = min(zoneCount, UInt32(overlay_most_merged_zones))
         return field
     }
 
     var indices: Range<Int> { instances.indices.dropFirst(Int(zoneOffset)).prefix(Int(zoneCount)) }
 
-    func abi(in viewport: HUDOverlayViewport) -> ZonePassUniforms {
-        ZonePassUniforms(
+    func abi(in viewport: HUDOverlayViewport) -> overlay_zone_pass_uniforms {
+        overlay_zone_pass_uniforms(
             frame: viewport.frame(
                 flags: flags, headroom: configuration.hdrBoost, shadowColor: shadowColor, shadowFeather: configuration.shadowFeather, lighting: configuration.lighting,
-                reflectance: configuration.glassRimIntensity, thickness: configuration.appearance == .glass ? clampedHUDMetric(configuration.glassThickness ?? 6) : 0), glowColor: glowColor,
-            morphK: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, haloStrength: 0.5, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count))
+                reflectance: configuration.glassRimIntensity, thickness: configuration.appearance == .glass ? clampedHUDMetric(configuration.glassThickness ?? 6) : 0), glow_color: glowColor,
+            morph_k: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, halo_strength: 0.5, zone_offset: UInt32(indices.lowerBound), zone_count: UInt32(indices.count))
     }
 }
 
 struct FocusBorderPassInput {
-    var instances: [FocusBorderInstance]
+    var instances: [overlay_focus_border_instance]
     var time: Float = 0
     var configuration = FocusBorderConfiguration()
-    var flags: OverlayFlags = []
+    var flags: overlay_flags = []
     var ramp: [SIMD4<Float>] = []
 
-    func abi(in viewport: HUDOverlayViewport) -> FocusBorderUniforms {
+    func abi(in viewport: HUDOverlayViewport) -> overlay_focus_border_uniforms {
         let phase = configuration.phaseInTurns ?? 0
-        return FocusBorderUniforms(
+        return overlay_focus_border_uniforms(
             frame: viewport.frame(flags: flags, headroom: configuration.hdrBoost, glowExtent: Float(configuration.haloExtentMultiplier)), look: configuration.look,
-            time: time * configuration.cycleRate, phase: phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, rampCount: UInt32(ramp.count), railWidth: configuration.railWidth)
+            time: time * configuration.cycleRate, phase: phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, ramp_count: UInt32(ramp.count), rail_width: configuration.railWidth)
     }
 
     fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
@@ -259,18 +259,19 @@ struct WindowProxyInstanceInput: Equatable {
     var edgePeekExtent = WindowProxyStyle.standard.edgePeekExtent
     var feather = WindowProxyStyle.standard.feather
     var shadowPad = WindowProxyStyle.standard.shadowPad
-    var edge = EdgeDirection.bottom
-    var flags = OverlayFlags.continuousCorners
+    var edge = overlay_edge_direction.bottom
+    var flags = overlay_flags.continuous_corners
 
-    func abi(mode: WindowProxyMode, style: WindowProxyStyle) -> WindowProxyInstance {
+    func abi(mode: WindowProxyMode, style: WindowProxyStyle) -> overlay_window_proxy_instance {
         var camera = shader_camera_transition_pixelate
         (camera.mosaic, camera.dissolve) = (max(0, pixelBlockSize) * (1 + clampedHUDMetric(style.pixelBlockGrowth ?? 8)), 0)
-        return WindowProxyInstance(
-            bounds: bounds.overlayBounds.covering(SIMD2(1, 1)), targetBounds: targetBounds.overlayBounds.covering(SIMD2(1, 1)), uvBounds: uvBounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii,
-            progress: progress, opacity: opacity, edgePeekExtent: edgePeekExtent, shadowPad: shadowPad, edge: edge, flags: flags, order: order(leaving: mode, style: style), camera: camera)
+        return overlay_window_proxy_instance(
+            bounds: bounds.overlayBounds.covering(SIMD2(1, 1)), target_bounds: targetBounds.overlayBounds.covering(SIMD2(1, 1)), uv_bounds: uvBounds.overlayBounds,
+            corner_radii: cornerRadii.overlayRadii, progress: progress, opacity: opacity, edge_peek_extent: edgePeekExtent, shadow_pad: shadowPad, edge: edge, flags: flags,
+            order: order(leaving: mode, style: style), camera: camera)
     }
 
-    private func order(leaving mode: WindowProxyMode, style: WindowProxyStyle) -> OrderTransition {
+    private func order(leaving mode: WindowProxyMode, style: WindowProxyStyle) -> shader_order_transition {
         let pattern = style.revealPattern ?? .init()
         let feather = clampedHUDMetric(self.feather)
         let softened = 2 * feather / (1 + 2 * feather)
@@ -313,27 +314,27 @@ struct WindowProxyPassInput: Equatable {
     var style = WindowProxyStyle.standard
     var mode = WindowProxyMode.card
     var instances: [WindowProxyInstanceInput] = []
-    var flags = OverlayFlags.continuousCorners
+    var flags = overlay_flags.continuous_corners
 
-    var presented: WindowProxyMode { mode != .edgePeek && instances.contains { flags.union($0.flags).contains(.reduceMotion) } ? .card : mode }
+    var presented: WindowProxyMode { mode != .edgePeek && instances.contains { flags.union($0.flags).contains(.reduce_motion) } ? .card : mode }
 
-    func abi(in viewport: HUDOverlayViewport) -> WindowProxyUniforms {
+    func abi(in viewport: HUDOverlayViewport) -> overlay_window_proxy_uniforms {
         let timing = style.genieTiming ?? .init()
         func limits(_ interval: ClosedRange<Float>) -> SIMD2<Float> { SIMD2(unit(interval.lowerBound), unit(interval.upperBound)) }
         func unit(_ value: Float) -> Float { min(1, clampedHUDMetric(value)) }
         let burn = style.burnColor.linearRGBA(.displayP3)
-        return WindowProxyUniforms(
+        return overlay_window_proxy_uniforms(
             frame: viewport.frame(flags: flags, headroom: style.hdrBoost, shadowColor: style.shadowColor.linearRGBA(.displayP3), shadowFeather: style.shadowFeather),
-            rimColor: style.rimColor.linearRGBA(.displayP3), peekColor: burn * SIMD4(1, 1, 1, 0.45), shadowOffset: style.shadowOffset, genieNear: limits(timing.near), genieFar: limits(timing.far),
-            genieFadeStart: unit(timing.fadeStart), rimWidth: style.rimWidth, peekVeil: 0.5, peekLength: 2 * style.edgePeekExtent)
+            rim_color: style.rimColor.linearRGBA(.displayP3), peek_color: burn * SIMD4(1, 1, 1, 0.45), shadow_offset: style.shadowOffset, genie_near: limits(timing.near),
+            genie_far: limits(timing.far), genie_fade_start: unit(timing.fadeStart), rim_width: style.rimWidth, peek_veil: 0.5, peek_length: 2 * style.edgePeekExtent)
     }
 }
 
 enum HUDPass {
-    case radialMenu(RadialMenuUniforms)
+    case radialMenu(overlay_radial_menu_uniforms)
     case zoneQuads(ZonePassInput)
     case zoneField(ZonePassInput)
-    case tilingGuides([TilingGuideInstance])
+    case tilingGuides([overlay_tiling_guide_instance])
     case focusBorders(FocusBorderPassInput)
     case windowProxies(WindowProxyPassInput, texture: (any MTLTexture)? = nil)
 
@@ -353,7 +354,7 @@ enum HUDPass {
     ) throws(RenderingError) -> (texture: (any MTLTexture)?, vertices: Int, instances: Int, bind: (inout ScratchArena) throws(RenderingError) -> [BufferBinding])? {
         switch self {
         case .radialMenu(let uniforms):
-            (nil, (Int(max(uniforms.segmentCount, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1, { arena throws(RenderingError) in try arena.bind(uniforms, [] as [UInt32]) })
+            (nil, (Int(max(uniforms.segment_count, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1, { arena throws(RenderingError) in try arena.bind(uniforms, [] as [UInt32]) })
         case .zoneQuads(let input) where input.indices.isEmpty, .zoneField(let input) where input.indices.isEmpty: nil
         case .zoneQuads(let input): (nil, 4, input.indices.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances) })
         case .zoneField(let input): (nil, 4, 1, { arena throws(RenderingError) in try arena.bind(input.merged.abi(in: viewport), input.instances) })
@@ -445,14 +446,14 @@ extension ScratchArena {
 
 extension SIMD4<Float> { fileprivate func covering(_ least: SIMD2<Float>) -> Self { Self(lowHalf: lowHalf, highHalf: pointwiseMax(highHalf, least)) } }
 
-extension ZoneInstance {
+extension overlay_zone_instance {
     init(
         bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii, borderWidth: Float = 1, glowRadius: Float = 8,
-        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: OverlayFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
+        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: overlay_flags = .continuous_corners, shadowOffset: SIMD2<Float> = .zero
     ) {
         self.init(
-            bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,
-            glowRadius: glowRadius, sensitivityHalo: sensitivityHalo, haloWidth: haloWidth, progress: progress, flags: flags, shadowOffset: shadowOffset)
+            bounds: bounds.overlayBounds, corner_radii: cornerRadii.overlayRadii, fill_color: fillColor, accent_color: accentColor, border_color: borderColor, border_width: borderWidth,
+            glow_radius: glowRadius, sensitivity_halo: sensitivityHalo, halo_width: haloWidth, progress: progress, flags: flags, shadow_offset: shadowOffset)
     }
 }
 

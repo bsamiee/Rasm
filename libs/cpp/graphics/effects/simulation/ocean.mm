@@ -110,7 +110,7 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
             };
             passes.append_range(target_of(foam).transform(foaming));
             auto schedule = ocean->library.schedule();
-            return schedule.run(passes).and_then([&] { return schedule.finish(); }).transform([&] {
+            return schedule.finish(schedule.run(passes)).transform([&] {
                 ocean->drawn = true;
                 std::ranges::swap(ocean->waves, ocean->draft);
                 ocean->foam = foam != nullptr ? std::array{ocean->foam[1], ocean->foam[0]} : decltype(ocean->foam){};

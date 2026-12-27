@@ -250,12 +250,12 @@ inline auto mote_twinkle(const float4 levels, const float elapsed) -> float {
     const float2 pixel,
     const float2 extent,
     const float2 reach) {
-    const uint tint = particles.colors_count + particles.coating_count;
+    const uint tint = particles.color_count + particles.coating_count;
     const float optical = mote.optical;
     const float spread = safe_div(mote.core, optical);
     const float spread_squared = spread * spread;
     const float3 flux = safe_div(float3(particles.radiance * M_PI_F), area);
-    const float4 spectrum = particles.radiance > 0.0F ? ramp_sample(table, 0U, particles.colors_count, 0.0F, mote.draw.x) : float4(0.0F);
+    const float4 spectrum = particles.radiance > 0.0F ? ramp_sample(table, 0U, particles.color_count, 0.0F, mote.draw.x) : float4(0.0F);
     const float gain = spectrum.a * mote.gain * mote.share * spread_squared;
     const float3 emitted = spectrum.rgb * gain;
     const bool luminous = gain > 0.0F && particles.radiance > 0.0F;
@@ -376,7 +376,7 @@ inline auto mote_over(const float4 held, const float3 coat, const float4 light) 
         return particles.scene.read(metal::min(uint2(pixel / extent * float2(size)), size - 1U)).r;
     };
     const float scene = metal::is_null_texture(particles.scene) ? INFINITY : depth();
-    const auto coat_at = [&](const float sample) { return ramp_sample(table, particles.colors_count, particles.coating_count, 0.0F, sample); };
+    const auto coat_at = [&](const float sample) { return ramp_sample(table, particles.color_count, particles.coating_count, 0.0F, sample); };
     const float4 behind = particles.haze > 0.0F ? float4(coat_at(0.5F).rgb, 1.0F) * particles.haze : float4(0.0F);
     const float3 area = metal::simd_broadcast_first(metal::simd_is_first() ? mote_area(particles, quadrature) : float3(0.0F));
     const uint bands = motes.get_height();

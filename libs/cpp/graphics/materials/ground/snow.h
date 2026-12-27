@@ -1,17 +1,17 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../composition.h"
 #include "../stage.h"
 #include "../structure/solids.h"
 #include "granular.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_snow {
-    material_bed bed MEANING("Drifts, ripples the wind cut, crystals of the face and feet that sank in. Its body gives the gloss, while ice, air and dirt give the color");
+    material_bed bed MEANING("Drifts, ripples the wind cut and feet that sank in. Its body describes the crystals exposed at the surface");
     material_layer cover MEANING("Snow over the ground it fell on, matter that piled up adding to its thickness");
-    material_medium ice MEANING("Ice its grains are made of. Air between them scatters, so its own scattering stays out");
+    material_medium ice MEANING("Ice inside the grains, including light scattered by inclusions within the ice. The grain boundaries scatter separately");
     float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the volume that is ice as the snow lies") USUAL(0.05F, 0.5F);
     float compaction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the volume that is ice under a foot") USUAL(0.3F, 0.65F);
     float radius PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Radius of the spheres of ice with as much surface as its grains") USUAL(0.00005F, 0.001F);
@@ -27,19 +27,25 @@ typedef struct ROLE(substance, 1.0F) material_snow {
 inline auto material_snow::operator()(const Surface_state substrate) const -> Surface_state {
     constexpr float asymmetry = 0.89F;
     constexpr float shadow = 1.5F;
-    const Surface_state deposition = substrate.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear>(Dual<2>(), Dual<2>(), 0.0F) >> bed;
+    const Particle_bed drift = bed.formed(substrate.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear>(Dual<2>(), Dual<2>(), 0.0F));
+    const Surface_state deposition = drift.surface();
     const float ice_fraction = metal::mix(density, metal::max(density, compaction), deposition.wear);
     const float dirt_concentration = uneven(substrate.stock.point, bed.patch, brownian, bed.mottle, substrate.stock.footprint(), branch(bed.seed, 4U));
     const float3 absorption = float3(ice.absorption) * ice_fraction + float3(dirt) * dirt_concentration;
-    const float scattering = shadow * safe_div(ice_fraction, radius) * (1.0F - bed.moisture * bed.porosity);
+    const float boundaries = shadow * safe_div(ice_fraction, radius) * (1.0F - bed.moisture * bed.porosity);
+    const float3 inclusions = float3(ice.scattering) * ice_fraction;
+    const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));
+    const float forward = metal::mix(asymmetry, ice.asymmetry, safe_div(inside, inside + boundaries));
     const float depth = metal::max(cover.thickness + deposition.coat.value - substrate.coat.value * cover.leveling, 0.0F);
-    const auto body = filled(deposition.surface, material_medium{absorption, float3(scattering), asymmetry, ice.ior, ice.dispersion}, depth);
-    const auto snow = with<&metal_surface_properties::base, &metal_surface_properties::transmission>(body, float4(body.subsurface.rgb, 1.0F), float4(body.transmission.rgb, 0.0F));
+    const auto body = filled(deposition.surface, material_medium{absorption, inclusions + boundaries, forward, ice.ior, ice.dispersion}, depth);
+    const auto snow = with<&metal_surface_properties::transmission>(recolored(body, body.subsurface.rgb * drift.grain_tone), float4(body.transmission.rgb, 0.0F));
     const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(substrate.surface, snow.roughness, snow.ior, snow.haze);
     const float buried = 1.0F - metal::exp(-safe_div(depth, radius));
-    const float facet_density = safe_div(sparkle * ice_fraction * (1.0F - bed.moisture) * (1.0F - deposition.wear) * buried, M_PI_F * radius * radius);
+    const float facets = sparkle * ice_fraction * (1.0F - bed.moisture) * (1.0F - deposition.wear) * buried;
+    const float facet_density = safe_div(facets, M_PI_F * radius * radius);
+    const auto exposed = phase_mixed(snow, deposition.surface, facets);
     const auto skin = deposition.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(
-        phase_mixed(snow, beneath, body.transmission.a), facet_density, metal::mix(0.05F, 0.4F, bed.moisture));
+        phase_mixed(exposed, beneath, body.transmission.a), facet_density, metal::mix(0.05F, 0.4F, bed.moisture));
     return cover.share > 0.0F && ice_fraction > 0.0F ? cover(substrate, skin, cover.share) : substrate;
 }
 

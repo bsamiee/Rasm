@@ -48,8 +48,8 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 - `CMakeLists.txt` declares targets, links and file sets by role. Put the main public headers in the default `HEADERS` set
 - Carry changes to a public operation through its declaration, publication, and every consumer that exposes it
 - Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
-- `module.modulemap` sits beside `CMakeLists.txt` in a `clang_module` file set, which header verification skips
-- `<Module>.apinotes` joins that set where a header's other readers refuse the attribute stating a refinement
+- A Clang importer needs a module map for the headers it imports. Ship a custom `module.modulemap` in the `clang_module` file set beside the headers it names
+- Put `<Module>.apinotes` in that set when an import needs extra information such as enum closure, ownership or receiver placement
 - `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
 - Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
 - Declare each C status once in a public header. Components sharing a status include its owner's `errors.h`
@@ -67,7 +67,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 ## [04]-[MODULES_AND_HEADERS]
 
 Each package presents one form, headers or a named module, decided by its readers and the compilers building them:
-- Packages an MSL, Swift, C#, C, or Objective-C++ reader touches stay headers, as those readers parse headers and Clang module maps
+- Use headers for a shared C ABI or host and shader layout. A Swift import can use a Clang module map over the same headers. A textual include or binding generator can read them directly
 - Packages built in the `unreal` family stay headers, as CMake scans no engine-built source for modules
 - Packages C++ alone reads, built and consumed outside the `unreal` family, are named modules with interface units in a `CXX_MODULES` file set
 - Presets turn `CMAKE_CXX_SCAN_FOR_MODULES` off, so CMake scans `CXX_MODULES` file sets alone, and `package.cmake` installs no `CXX_MODULES` file set
@@ -88,16 +88,16 @@ Extensions state the language of a file and the readers it serves:
 
 | [INDEX] | [EXTENSION] | [HOLDS]                                                      | [READERS]                               |
 | :-----: | :---------- | :----------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | `.h`        | C declarations, C ABI and layouts C and MSL share            | C, C++, MSL, Swift importer, ClangSharp |
+|  [01]   | `.h`        | C and Objective-C declarations, host and shader layouts      | The languages the header supports       |
 |  [02]   | `.hpp`      | C++ declarations and templates, including ARC-managed fields | C++ or Objective-C++, per header        |
 |  [03]   | `.cpp`      | C++ units and module implementation units                    | Every compiler family                   |
-|  [04]   | `.mm`       | Objective-C++ units calling Objective-C or an SDK needing it | Compilers on macOS                      |
-|  [05]   | `.m`        | Objective-C units defining C declarations over frameworks    | Compilers on macOS                      |
+|  [04]   | `.mm`       | Objective-C++ units using both languages                     | Objective-C++ compiler                  |
+|  [05]   | `.m`        | Objective-C units, including C entries over frameworks       | Objective-C compiler                    |
 |  [06]   | `.metal`    | MSL kernels and stitchable functions                         | Metal compiler                          |
 |  [07]   | `.cppm`     | Named module interface units                                 | C++ in the `llvm` family                |
 
 - Headers declare one concept each, C headers included, and its units sit beside it under one stem (`<concept>.h` beside `<concept>.mm`)
-- Includes spell `<category>/<package>/<path>` from source through install, as every package's headers install into one `include/` folder
+- Include a sibling by filename. Across directories use `<category>/<package>/<path>` from the common include root in the checkout and the installation
 - Link the owning target before including headers from its interface file sets
 
 | [INDEX] | [SMELL]                                                                    | [REBUILD]                                                 |
@@ -169,10 +169,11 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 ## [09]-[C_ABI]
 
 C headers declare the interface used by foreign bindings:
-- Public C headers hold C23 declarations alone and include C headers alone, so C, Swift, and ClangSharp read them
+- Keep every declaration visible to a C reader valid in C. An Objective-C header can also end in `.h`. Keep it outside the C interface or make its Objective-C declarations visible only in that language
 - Decode ownership, extents, and tags at the entry. Reuse value records shared across readers
 - Derive status and error detail from one outcome. Document which statuses supply a caller-owned error and how callers release it
-- Use `cpp:interoperability` for C header design, ownership, callbacks, and ABI versions
+- For a dynamically acquired function table, declare the operations once and derive the prototypes and fields together. Match the expected interface digest in the resolver before a caller reads the table
+- Keep the loaded image alive through the last native call, asynchronous completion and resource release
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------- |

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/aperture.h"
-#include "../../shading/noise.h"
-#include "../../shading/primitives.h"
-#include "../../shading/scatter.h"
+#include "graphics/shading/aperture.h"
+#include "graphics/shading/noise.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/scatter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ typedef struct Particle_layer {
     float cooling;
     uint32_t band;
     uint32_t covering;
-    uint32_t colors_count;
+    uint32_t color_count;
     uint32_t coating_count;
     uint32_t glow_count;
     packed_float4 emitter;

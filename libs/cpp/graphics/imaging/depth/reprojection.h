@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/motion_blur.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/projections.h"
+#include "graphics/shading/motion_blur.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -7,8 +7,8 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/color.h"
-#include "../shading/parameter.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/parameter.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

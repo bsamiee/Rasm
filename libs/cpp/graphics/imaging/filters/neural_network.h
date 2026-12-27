@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/neural_network.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/neural_network.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -184,6 +184,15 @@ static_assert(material_texel_rows <= sizeof(uint32_t) * 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+static constexpr auto material_row(material_property property) -> uint32_t { return property / (sizeof(packed_float4) / sizeof(float)); }
+
+template <typename... Properties>
+static constexpr auto material_stored_rows(Properties... properties) -> uint32_t {
+    return (... | (1U << material_row(properties)));
+}
+#endif
+
 #ifdef __cplusplus
 static inline uint32_t material_row_slice(const uint32_t rows, const uint32_t row) { return uint32_t(__builtin_popcount(rows & ((1U << row) - 1U))); }
 #endif

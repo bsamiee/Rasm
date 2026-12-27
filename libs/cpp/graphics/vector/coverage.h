@@ -2,8 +2,8 @@
 
 #ifdef __METAL_VERSION__
 
-#include "../shading/primitives.h"
 #include "bezier.h"
+#include "graphics/shading/primitives.h"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

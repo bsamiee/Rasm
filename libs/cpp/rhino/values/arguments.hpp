@@ -11,7 +11,6 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -139,12 +138,6 @@ auto disjoint(std::span<Left, LeftSize> left, std::span<Right, RightSize> right)
     const auto left_start = std::bit_cast<std::uintptr_t>(left.data());
     const auto right_start = std::bit_cast<std::uintptr_t>(right.data());
     return left.empty() || right.empty() || (left_start < right_start ? right_start - left_start >= left.size_bytes() : left_start - right_start >= right.size_bytes());
-}
-
-template <typename Element, typename Allocator>
-auto ensure_slot(std::vector<Element, Allocator>& items) -> void {
-    const auto needed = items.size() + 1UZ;
-    items.reserve(needed <= items.capacity() ? needed : std::max(needed, std::min(items.max_size(), std::saturating_mul(items.capacity(), 2UZ))));
 }
 
 // --- [ITERATION]

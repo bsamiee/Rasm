@@ -37,11 +37,11 @@ internal import MemberwiseInit
 }
 
 extension MultitouchContact {
-    init(_ touch: MTTouch) {
+    init(_ touch: mt_touch) {
         let (position, velocity) = (touch.normalized.position, touch.normalized.velocity)
         self.init(
-            pathID: touch.pathIndex, fingerID: touch.fingerID, handID: touch.handID, state: State(rawValue: UInt32(bitPattern: touch.state)),
-            position: CGPoint(x: Double(position.x), y: Double(position.y)), velocity: CGVector(dx: Double(velocity.x), dy: Double(velocity.y)), majorAxis: Double(touch.majorAxis),
-            minorAxis: Double(touch.minorAxis), angle: Double(touch.angle), zTotal: Double(touch.zTotal), zDensity: Double(touch.zDensity), forceGrams: Double(touch.force))
+            pathID: touch.path_index, fingerID: touch.finger_id, handID: touch.hand_id, state: State(rawValue: UInt32(bitPattern: touch.state)),
+            position: CGPoint(x: Double(position.x), y: Double(position.y)), velocity: CGVector(dx: Double(velocity.x), dy: Double(velocity.y)), majorAxis: Double(touch.major_axis),
+            minorAxis: Double(touch.minor_axis), angle: Double(touch.angle), zTotal: Double(touch.z_total), zDensity: Double(touch.z_density), forceGrams: Double(touch.force))
     }
 }

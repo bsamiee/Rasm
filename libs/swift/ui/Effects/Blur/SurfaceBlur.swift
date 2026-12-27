@@ -33,7 +33,7 @@ extension BlurEffect {
         internal enum Passes: Sendable {
             case copy
             case single(Stage, support: Float = 0)
-            case axes([FieldBlur])
+            case axes([shader_field_blur])
             case kawase(radius: Float, passes: Int, karis: Bool)
         }
 
@@ -45,7 +45,7 @@ extension BlurEffect {
 
         internal var passes: Passes
         internal var scalars: [Float] = []
-        internal var edge = BlurEdge.transparent
+        internal var edge = shader_blur_edge.transparent
         internal var tint = SIMD4<Float>.zero
         internal var field = FieldUse.refused
         internal var fit: Coverage.ImageFit?
@@ -94,8 +94,8 @@ extension BlurEffect {
         return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: colorSpace.linear)
     }
 
-    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
-        try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(BlurImport(origin: origin, encoding: encoding))]) }
+    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: metal_display_encoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
+        try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(shader_blur_import(origin: origin, encoding: encoding))]) }
     }
 
     fileprivate static func filterStages(
@@ -107,7 +107,7 @@ extension BlurEffect {
         case .single(let stage, _): return ([stage], [])
         case .axes(let axes):
             let intermediates = try axes.dropFirst().prefix(1).map { _ throws(RenderingError) in
-                try session.resources(of: FieldBlur.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
+                try session.resources(of: shader_field_blur.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
                     try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.FieldBlur.Intermediate")
                 }
             }
@@ -120,13 +120,13 @@ extension BlurEffect {
             let count = Int(min(floor(log2(max(1, reach))), levels, depth))
             let weighted: UInt32 = karis ? 1 : 0
             switch count {
-            case 0: return ([Recipe.Stage(.downsample, BlurStage(radius: radius * 0.5, outer: 2, karis: weighted))], [])
+            case 0: return ([Recipe.Stage(.downsample, shader_blur_stage(radius: radius * 0.5, outer: 2, karis: weighted))], [])
             default:
-                let levels = try session.pyramid(of: BlurStage.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: graph).levels
+                let levels = try session.pyramid(of: shader_blur_stage.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: graph).levels
                 let largest = Float(1 << count)
                 let step = radius / (largest + 4 * (largest - 1))
-                let down = (0..<count).map { index in Recipe.Stage(.downsample, BlurStage(radius: step * Float(1 << index), outer: index == 0 ? 2 : 0, karis: index == 0 ? weighted : 0)) }
-                let up = (1...count).reversed().map { index in Recipe.Stage(.upsample, BlurStage(radius: step * Float(1 << index), outer: 0, karis: 0)) }
+                let down = (0..<count).map { index in Recipe.Stage(.downsample, shader_blur_stage(radius: step * Float(1 << index), outer: index == 0 ? 2 : 0, karis: index == 0 ? weighted : 0)) }
+                let up = (1...count).reversed().map { index in Recipe.Stage(.upsample, shader_blur_stage(radius: step * Float(1 << index), outer: 0, karis: 0)) }
                 return (down + up, levels + levels.dropLast().reversed())
             }
         }
@@ -191,17 +191,17 @@ extension SurfaceBlurEffect {
         let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try BlurEffect.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
-        let field = try radiusField?.record(fit: recipe.fit) ?? BlurRaster()
-        let mask = try applicationMask?.record() ?? BlurRaster()
+        let field = try radiusField?.record(fit: recipe.fit) ?? shader_blur_raster()
+        let mask = try applicationMask?.record() ?? shader_blur_raster()
         let path = [input] + intermediates + [destination]
         let filtering = zip(stages, path.adjacentPairs()).enumerated().map { index, pair in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let direct = final && aligned
-            let frame = SurfaceBlur(
-                radiusField: field, applicationMask: final ? mask : BlurRaster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0, size: Int32(stage.record.count),
-                pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
-                destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
+            let frame = shader_surface_blur(
+                radius_field: field, application_mask: final ? mask : shader_blur_raster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
+                size: Int32(stage.record.count), pixel_length: sampleLength, max_lod: Float(targetLevel), edge: recipe.edge, source_encoding: direct ? encoding : working,
+                destination_encoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
                 stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, direct ? texture : final ? path[0] : input],
                 buffers: [.value(frame), .bytes(stage.record, accesses: [])])

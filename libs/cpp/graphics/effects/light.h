@@ -7,12 +7,12 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/lens/bloom.h"
-#include "../imaging/lens/flares.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
-#include "../shading/spectra.h"
 #include "coverage.h"
+#include "graphics/imaging/lens/bloom.h"
+#include "graphics/imaging/lens/flares.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/spectra.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

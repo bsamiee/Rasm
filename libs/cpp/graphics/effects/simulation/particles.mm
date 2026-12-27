@@ -1,6 +1,7 @@
 #include "graphics/effects/simulation/particles.hpp"
 
 #include <span>
+#include <vector>
 
 #include "graphics/effects/simulation/fluids.hpp"
 
@@ -55,28 +56,32 @@ auto simulation_particles_advance(
                 auto schedule = library.schedule();
                 const auto due = owed + static_cast<double>(births);
                 const auto born = static_cast<std::uint32_t>(std::min(due, static_cast<double>(capacity)));
-                const auto faces = air != nullptr ? air->open(0U) : nil;
+                const auto flow = [](const simulation_fluid& fluid) static {
+                    const auto faces = fluid.open(0U);
+                    return std::vector<id<MTLTexture> _Nullable>{fluid.velocity, faces, faces != nil ? fluid.walls : nil};
+                };
                 placed.capacity = capacity;
                 placed.first = first;
                 placed.born = born;
-                return schedule.fill(Range{.buffer = count})
-                    .and_then([&] {
-                        return schedule.run(Pass{
-                            .kernel = {.name = "particle_motion"},
-                            .grid = {.width = capacity, .height = 1U, .depth = 1U},
-                            .textures = {air != nullptr ? air->velocity : nil, faces, faces != nil ? air->walls : nil},
-                            .arguments =
-                                {{.slot = 0U, .value = Range{.buffer = grains}},
-                                    {.slot = 1U, .value = bytes(placed)},
-                                    {.slot = 2U, .value = fed.records},
-                                    {.slot = 3U, .value = Range{.buffer = alive}},
-                                    {.slot = 4U, .value = Range{.buffer = count}},
-                                    {.slot = 5U, .value = Range{.buffer = buffers[0]}},
-                                    {.slot = 6U, .value = bytes(static_cast<std::uint32_t>(ready))}},
-                            .reached = fed.fields
+                return schedule
+                    .finish([&] {
+                        return schedule.fill(Range{.buffer = count}).and_then([&] {
+                            return schedule.run(Pass{
+                                .kernel = {.name = "particle_motion"},
+                                .grid = {.width = capacity, .height = 1U, .depth = 1U},
+                                .textures = air != nullptr ? flow(*air) : std::vector<id<MTLTexture> _Nullable>{},
+                                .arguments =
+                                    {{.slot = 0U, .value = Range{.buffer = grains}},
+                                        {.slot = 1U, .value = bytes(placed)},
+                                        {.slot = 2U, .value = fed.records},
+                                        {.slot = 3U, .value = Range{.buffer = alive}},
+                                        {.slot = 4U, .value = Range{.buffer = count}},
+                                        {.slot = 5U, .value = Range{.buffer = buffers[0]}},
+                                        {.slot = 6U, .value = bytes(static_cast<std::uint32_t>(ready))}},
+                                .reached = fed.fields
+                            });
                         });
                     })
-                    .and_then([&] { return schedule.finish(); })
                     .transform_error([&](Failure cause) {
                         path = {};
                         return cause;

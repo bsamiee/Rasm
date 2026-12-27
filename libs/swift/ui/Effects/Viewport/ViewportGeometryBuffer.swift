@@ -34,11 +34,11 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
         case projected(camera: ViewportCamera, pixels: SIMD2<Float>)
     }
 
-    private let record: LineSegment
+    private let record: shader_line_segment
 
     public init(start: SIMD3<Float>, end: SIMD3<Float>, arc: ClosedRange<Float>, projectedArc: Bool, edgeID: UInt32) {
-        record = LineSegment(
-            start: PackedFloat3(start), startArc: arc.lowerBound, end: PackedFloat3(end), endArc: arc.upperBound, length: simd_distance(start, end), edge: edgeID, projected: projectedArc ? 1 : 0)
+        record = shader_line_segment(
+            start: packed_float3(start), start_arc: arc.lowerBound, end: packed_float3(end), end_arc: arc.upperBound, length: simd_distance(start, end), edge: edgeID, projected: projectedArc ? 1 : 0)
     }
 
     public static func segments(of points: [SIMD3<Float>], arc: ArcCoordinates, edgeID: UInt32) -> [Self] {
@@ -85,13 +85,13 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
 }
 
 public struct ViewportMeshVertex: BitwiseCopyable, Sendable {
-    private let record: MeshVertex
+    private let record: shader_mesh_vertex
 
     public init(position: SIMD3<Float>, normal: SIMD3<Float>, color: SIMD4<Float>, objectID: UInt32 = .max) {
         let direction: SIMD3<Float> = simd_clamp(simd_normalize(normal), SIMD3(repeating: -1), SIMD3(repeating: 1))
         let steps = SIMD3<Int32>((direction * 511).rounded(.toNearestOrEven))
         let lanes = SIMD3<UInt32>(truncatingIfNeeded: steps) & 0x3FF
-        record = MeshVertex(position: PackedFloat3(position), object: objectID, color: SIMD4<Float16>(color), normal: lanes.x | lanes.y << 10 | lanes.z << 20)
+        record = shader_mesh_vertex(position: packed_float3(position), object: objectID, color: SIMD4<Float16>(color), normal: lanes.x | lanes.y << 10 | lanes.z << 20)
     }
 }
 
@@ -104,10 +104,10 @@ public struct ViewportGaussian: BitwiseCopyable, Sendable {
         public init(_ color: SIMD3<Float>) { (red, green, blue) = (Float16(color.x), Float16(color.y), Float16(color.z)) }
     }
 
-    private let record: Splat
+    private let record: shader_splat
 
     public init(center: SIMD3<Float>, opacity: Float, covarianceAxes: simd_float3x3) {
         let (first, second, third) = covarianceAxes.columns
-        record = Splat(center: PackedFloat3(center), opacity: min(max(0, opacity), 1), axes: (PackedFloat3(first), PackedFloat3(second), PackedFloat3(third)))
+        record = shader_splat(center: packed_float3(center), opacity: min(max(0, opacity), 1), axes: (packed_float3(first), packed_float3(second), packed_float3(third)))
     }
 }

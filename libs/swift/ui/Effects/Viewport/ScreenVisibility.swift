@@ -7,15 +7,15 @@ public import ShadingLayout
 
 // --- [OCCLUSION] -----------------------------------------------------------------------
 
-extension OcclusionFilter { public static let standard = Self(smoothing: 0.4, normalPower: 8, stride: 2) }
+extension metal_occlusion_filter { public static let standard = Self(smoothing: 0.4, normal_power: 8, stride: 2) }
 
-extension Occlusion: CameraRecord {
+extension shader_occlusion: CameraRecord {
     public static let function = "viewport_ambient_occlusion"
 
-    public static let standard = Self(camera: .init(), occlusion: OcclusionParameters(radius: 0.6, thickness: 0.15, power: 1.2, slices: 2, steps: 6, seed: 0, frame: 0))
+    public static let standard = Self(camera: .init(), occlusion: metal_occlusion_parameters(radius: 0.6, thickness: 0.15, power: 1.2, slices: 2, steps: 6, seed: 0, frame: 0))
 
     public func passes(
-        _ surface: ViewportSurfaces, camera: ViewportCamera, filter: OcclusionFilter = .standard, bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil,
+        _ surface: ViewportSurfaces, camera: ViewportCamera, filter: metal_occlusion_filter = .standard, bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil,
         through intermediate: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try target.requireExtent(of: [intermediate])
@@ -28,12 +28,12 @@ extension Occlusion: CameraRecord {
     }
 }
 
-extension ContactShadow: CameraRecord {
+extension shader_contact_shadow: CameraRecord {
     public static let function = "viewport_contact_shadow"
 
     public static let standard = Self(
-        camera: .init(), light: SIMD3(0.4, 0.7, 0.5), contact: ContactParameters(bias: 0, thickness: 0.12, growth: 1, soft: SIMD2(0.15, 0.4), clearance: 0, fade: 0.3, steps: 12), length: 0.8,
-        normalBias: 0.01, seed: 0)
+        camera: .init(), light: SIMD3(0.4, 0.7, 0.5), contact: metal_contact_parameters(bias: 0, thickness: 0.12, growth: 1, soft: SIMD2(0.15, 0.4), clearance: 0, fade: 0.3, steps: 12), length: 0.8,
+        normal_bias: 0.01, seed: 0)
 
     public func pass(_ surface: ViewportSurfaces, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
@@ -43,7 +43,7 @@ extension ContactShadow: CameraRecord {
 
 // --- [DEPTH_CUES] ----------------------------------------------------------------------
 
-extension Cavity: CameraRecord {
+extension shader_cavity: CameraRecord {
     public static let function = "viewport_cavity_shade"
 
     public static let standard = Self(camera: .init(), ridge: 0.6, valley: 0.8, stride: 1, reach: 0.5)
@@ -53,10 +53,10 @@ extension Cavity: CameraRecord {
     }
 }
 
-extension EyeDome: CameraRecord {
+extension shader_eye_dome: CameraRecord {
     public static let function = "viewport_eye_dome_shade"
 
-    public static let standard = Self(camera: .init(), strength: 1.4, nearRadius: 2, farRadius: 8, farShare: 0.45)
+    public static let standard = Self(camera: .init(), strength: 1.4, near_radius: 2, far_radius: 8, far_share: 0.45)
 
     public func pass(depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(depth.pixelFormat.isDepth, .pixelFormat(depth.pixelFormat))
@@ -64,10 +64,10 @@ extension EyeDome: CameraRecord {
     }
 }
 
-extension OccludedGhost: CameraRecord {
+extension shader_occluded_ghost: CameraRecord {
     public static let function = "viewport_occluded_ghost"
 
-    public static let standard = Self(camera: .init(), tint: SIMD4(0.2, 0.75, 1, 0.85), bias: 0.02, spacing: 6, dotRadius: 0.35, outline: 2)
+    public static let standard = Self(camera: .init(), tint: SIMD4(0.2, 0.75, 1, 0.85), bias: 0.02, spacing: 6, dot_radius: 0.35, outline: 2)
 
     public func pass(of selected: any MTLTexture, behind scene: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try seen(from: camera, in: target).pass(into: target, reading: [scene, selected])
@@ -76,12 +76,12 @@ extension OccludedGhost: CameraRecord {
 
 // --- [REFLECTION] ----------------------------------------------------------------------
 
-extension GroundReflection: CameraRecord {
+extension shader_ground_reflection: CameraRecord {
     public static let function = "viewport_ground_reflection"
 
     public static let standard = Self(
-        camera: .init(), plane: .init(), environment: SIMD4(0.15, 0.2, 0.28, 1), reach: 12, thickness: 0.25, steps: 32, reflectance: 0.04, planeTolerance: 0.01, normalBias: 0.02, roughness: 0.15,
-        edgeFade: 0.12, normalAlignment: 0.75, distanceFadeStart: 0.75)
+        camera: .init(), plane: .init(), environment: SIMD4(0.15, 0.2, 0.28, 1), reach: 12, thickness: 0.25, steps: 32, reflectance: 0.04, plane_tolerance: 0.01, normal_bias: 0.02, roughness: 0.15,
+        edge_fade: 0.12, normal_alignment: 0.75, distance_fade_start: 0.75)
 
     public func pass(
         _ surface: ViewportSurfaces, on ground: ViewportPlane, depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture
@@ -91,8 +91,8 @@ extension GroundReflection: CameraRecord {
 // --- [HISTORY] -------------------------------------------------------------------------
 
 private struct HistoryRecord: BitwiseCopyable, Sendable {
-    var accumulation: AccumulationParameters
-    var depth: DepthCoding
+    var accumulation: metal_accumulation
+    var depth: metal_depth_coding
 }
 
 public struct AccumulatedView: Sendable {
@@ -109,10 +109,10 @@ public struct AccumulatedView: Sendable {
 
     public func accumulating(
         _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, camera: ViewportCamera, onto previous: Self? = nil,
-        settings: AccumulationParameters = .resting
+        settings: metal_accumulation = .resting
     ) throws(RenderingError) -> Pass {
         try color.requireExtent(of: [picture, depth] + [normals, motion].compactMap(\.self))
-        let started = settings.with(halfLife: previous == nil ? 0 : settings.halfLife)
+        let started = settings.with(halfLife: previous == nil ? 0 : settings.half_life)
         let record = HistoryRecord(accumulation: started, depth: try camera.view(of: color).depth)
         let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
         let vectors =
@@ -124,10 +124,10 @@ public struct AccumulatedView: Sendable {
     }
 }
 
-extension AccumulationParameters {
-    public static let resting = Self(interval: 1, halfLife: .infinity, response: 1, clip: .infinity, certainty: .infinity, separation: 0.01, turn: 0.5)
+extension metal_accumulation {
+    public static let resting = Self(interval: 1, half_life: .infinity, response: 1, clip: .infinity, certainty: .infinity, separation: 0.01, turn: 0.5)
 
-    fileprivate func with(halfLife: Float) -> Self { Self(interval: interval, halfLife: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn) }
+    fileprivate func with(halfLife: Float) -> Self { Self(interval: interval, half_life: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn) }
 }
 
 extension TemporalUpscaler {
@@ -139,7 +139,7 @@ extension TemporalUpscaler {
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
         let motion = try graph.texture(descriptor, label: "Viewport.Motion")
-        let velocity = CameraVelocityParameters(current: try camera.view(of: color), previous: try (previous?.camera ?? camera).view(of: color).camera)
+        let velocity = Camera_velocity(current: try camera.view(of: color), previous: try (previous?.camera ?? camera).view(of: color).camera)
         let frame = Frame(color: color, depth: depth, motion: motion, into: target, at: time, previousTime: previous?.time, jitter: jitter)
         return try velocity.passes(from: depth, into: motion) + [.upscale(frame, using: self)]
     }

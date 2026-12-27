@@ -203,9 +203,9 @@ public struct EffectContext: Equatable, Sendable {
     internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
         let gamut: Gamut =
             switch destination.displayEncoding {
-            case .linearDisplayP3, .displayP3: .displayP3
-            case .linearSRGB, .srgb: .sRGB
-            case .linearBT2020: .rec2020
+            case .linear_display_p3, .display_p3: .displayP3
+            case .linear_srgb, .srgb: .sRGB
+            case .linear_bt2020: .rec2020
             }
         let input = SIMD3(Double(rgba.x), Double(rgba.y), Double(rgba.z))
         let linear = Gamut.displayP3.convert(input, to: gamut)

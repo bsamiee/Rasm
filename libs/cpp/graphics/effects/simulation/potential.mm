@@ -100,7 +100,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, borrowed<>(potential.held)},
             .arguments = {{.slot = 0U, .value = stated(0U)}}
         };
-        return each(indices, channel).and_then([&] { return schedule.run(compose); }).and_then([&] { return schedule.finish(); });
+        return schedule.finish([&] { return each(indices, channel).and_then([&] { return schedule.run(compose); }); });
     };
     return each(hierarchy(finest), level)
         .and_then([&] { return each(indices, [&](std::size_t at) { return other(channels[at]); }); })

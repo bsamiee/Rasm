@@ -315,26 +315,24 @@ struct Spaces {
 };
 
 auto available_spaces(const std::int32_t connection, const bool needs_recovery) -> std::optional<Spaces> {
-    const bool native = &SLSSpaceCreate != nullptr && &SLSSpaceSetAbsoluteLevel != nullptr && &SLSSpaceGetAbsoluteLevel != nullptr && &SLSSpaceDestroy != nullptr && &SLSCopySpaces != nullptr
-                        && &SLSSpaceAddWindowsAndRemoveFromSpaces != nullptr && &SLSCopySpacesForWindows != nullptr
-                        && (!needs_recovery || (&SLSRemoveWindowsFromSpaces != nullptr && &SLSSpaceCopyName != nullptr && &SLSSpaceSetName != nullptr && &SLSCopyWindowsWithOptionsAndTags != nullptr));
-    const auto fallback = [needs_recovery](SLSWindowManagementFallbackBridge* bridge) {
-        return
-            [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)] && [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)] &&
-            [SLSBridgedSpaceCreateOperation instancesRespondToSelector:@selector(initWithOptions:values:)] && [SLSBridgedSpaceDestroyOperation instancesRespondToSelector:@selector(initWithSpaceID:)]
-            && [SLSBridgedSpaceSetAbsoluteLevelOperation instancesRespondToSelector:@selector(initWithSpaceID:level:)] &&
-            [SLSBridgedSpaceGetAbsoluteLevelOperation instancesRespondToSelector:@selector(initWithSpaceID:)] && [SLSBridgedCopySpacesOperation instancesRespondToSelector:@selector(initWithOptions:)]
-            && [SLSBridgedSpaceAddWindowsAndRemoveFromSpacesOperation instancesRespondToSelector:@selector(initWithSpaceID:windows:options:)] &&
-            [SLSBridgedCopySpacesForWindowsOperation instancesRespondToSelector:@selector(initWithOptions:windows:)]
-            && (!needs_recovery
-                || ([SLSBridgedRemoveWindowsFromSpacesOperation instancesRespondToSelector:@selector(initWithWindows:spaces:)] &&
-                    [SLSBridgedSpaceCopyNameOperation instancesRespondToSelector:@selector(initWithSpaceID:)] &&
-                    [SLSBridgedSpaceSetNameOperation instancesRespondToSelector:@selector(initWithSpaceID:name:)] &&
-                    [SLSBridgedCopyWindowsWithOptionsAndTagsOperation instancesRespondToSelector:@selector(initWithOwner:spaces:options:setTags:clearedTags:)]));
+    const auto available = [connection, needs_recovery](const skylight_space_backend backend) {
+        const bool native = backend == skylight_space_backend_native;
+#define SLS_SUPPORTS(name, initializer) (native ? &SLS##name != nullptr : [SLSBridged##name##Operation instancesRespondToSelector:@selector(initializer)])
+        const bool complete = SLS_SUPPORTS(SpaceCreate, initWithOptions:values:) && SLS_SUPPORTS(SpaceDestroy, initWithSpaceID:) && SLS_SUPPORTS(SpaceSetAbsoluteLevel, initWithSpaceID:level:)
+                              && SLS_SUPPORTS(SpaceGetAbsoluteLevel, initWithSpaceID:) && SLS_SUPPORTS(CopySpaces, initWithOptions:)
+                              && SLS_SUPPORTS(SpaceAddWindowsAndRemoveFromSpaces, initWithSpaceID:windows:options:) && SLS_SUPPORTS(CopySpacesForWindows, initWithOptions:windows:)
+                              && (!needs_recovery
+                                  || (SLS_SUPPORTS(RemoveWindowsFromSpaces, initWithWindows:spaces:) && SLS_SUPPORTS(SpaceCopyName, initWithSpaceID:)
+                                      && SLS_SUPPORTS(SpaceSetName, initWithSpaceID:name:) && SLS_SUPPORTS(CopyWindowsWithOptionsAndTags, initWithOwner:spaces:options:setTags:clearedTags:)));
+#undef SLS_SUPPORTS
+        return complete ? std::optional{Spaces{.connection = connection, .backend = backend}} : std::nullopt;
     };
-    return native                              ? std::optional{Spaces{.connection = connection, .backend = skylight_space_backend_native}}
-           : with_bridge(connection, fallback) ? std::optional{Spaces{.connection = connection, .backend = skylight_space_backend_fallback}}
-                                               : std::nullopt;
+    const auto fallback = [&available](SLSWindowManagementFallbackBridge* bridge) {
+        return [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)] && [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]
+                   ? available(skylight_space_backend_fallback)
+                   : std::nullopt;
+    };
+    return available(skylight_space_backend_native).or_else([&] { return with_bridge(connection, fallback); });
 }
 
 }

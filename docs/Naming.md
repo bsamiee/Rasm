@@ -18,7 +18,7 @@ Names follow these rules in every language:
 - Casing comes from the language's own guide, never a repository variant
 - Checkers fail their run on a name off its casing, so no exception list grows
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
-- Names another system declares keep that system's spelling: SDK types, generated bindings, host-required file names, and overrides of an SDK member
+- Keep the spelling of SDK types, generated bindings, host filenames and overrides. In Swift, use the imported names for fields, initializer labels and key paths. Give Swift declarations Swift names
 
 | [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]             | [RULES]                                                   |
 | :-----: | :---------- | :----------------------------- | :-------------------- | :-------------------------------------------------------- |

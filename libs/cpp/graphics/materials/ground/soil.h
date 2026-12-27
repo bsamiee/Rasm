@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/parameter.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "granular.h"
+#include "graphics/shading/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,34 +25,37 @@ typedef struct ROLE(substance, 1.0F) material_soil {
 
 inline auto material_soil::operator()(const Surface_state substrate) const -> Surface_state {
     const Surface_location at = substrate.stock;
-    const float moisture_deficit = (1.0F - bed.moisture) * uneven(at.point, bed.patch, brownian, evaporation, at.footprint(), branch(bed.seed, 5U));
-    const float dry = metal::saturate(moisture_deficit);
-    const float shrinkage_weight = dry * dry;
-    const float surface_dryness = metal::sqrt(dry);
-    const float wet = capillary > 0.0F ? 1.0F - metal::exp(-max(substrate.surroundings.water, 0.0F).value / capillary) : 0.0F;
-    const material_bed mud = with<&material_bed::moisture>(bed, 1.0F - dry * (1.0F - wet));
-    const material_rind rind = with<&material_rind::share, &material_rind::thickness>(crust, crust.share * surface_dryness, crust.thickness * surface_dryness);
-    const material_fractures plates = with<&material_fractures::aperture, &material_fractures::curl>(shrinkage, shrinkage.aperture * shrinkage_weight, shrinkage.curl * shrinkage_weight);
-    const auto sample_soil = [&](const Surface_state ground) { return stones.over(ground, mud) >> rind; };
-    const auto sample_surface_crazing = [&](const Surface_state ground) {
-        const auto surface_cracks = with<&material_fractures::aperture, &material_fractures::curl, &material_fractures::seed>(
-            crazing, crazing.aperture * surface_dryness, crazing.curl * surface_dryness, branch(crazing.seed, ground.element));
-        return surface_cracks.aperture > 0.0F && surface_cracks.sized() ? fractured(surface_cracks, ground, sample_soil) : sample_soil(ground);
+    const auto exposed = [&] { return wander(at.point, bed.patch, brownian, 1.0F, at.footprint(), branch(bed.seed, 5U)).uneven(0, at)(evaporation); };
+    const Dual<2> dry = saturate((1.0F - bed.moisture) * (evaporation * bed.patch > 0.0F ? exposed() : Dual<2>(1.0F)));
+    const Dual<2> shrinkage_weight = squared(dry);
+    const Dual<2> surface_dryness = sqrt(dry);
+    const Dual<2> deficit = capillary > 0.0F ? dry * exp(-max(substrate.surroundings.water, 0.0F) / capillary) : dry;
+    const auto sample_soil = [&](const Surface_state ground, const metal::float3x3 bend) {
+        return crust.settled(stones.over(bed.formed(ground, stones.aggregate.packing.grading.diameter(), 1.0F - deficit, 1.0F, bend)), surface_dryness);
+    };
+    const auto sample_surface_crazing = [&](const Surface_state ground, const metal::float3x3 bend) {
+        const auto crazed = [&] {
+            const auto surface_cracks = with<&material_fractures::network>(crazing, with<&material_fracture_network::seed>(crazing.network, branch(crazing.network.seed, ground.element)));
+            const Fractured found = fractures(surface_cracks, ground.stock, surface_dryness);
+            return fractured(surface_cracks, found, ground, [&](const Surface_state skin) { return sample_soil(skin, bend + found.bend); }, surface_dryness);
+        };
+        return crazing.network.aperture * surface_dryness.value > 0.0F && crazing.network.active() ? crazed() : sample_soil(ground, bend);
     };
     const auto sample_shrinkage_cracks = [&] {
-        const Fractured found = fractures(plates, at);
-        return fractured(plates, found, substrate, [&](const Surface_state plate) {
-            const Surface_state whole = sample_surface_crazing(plate);
+        const Fractured found = fractures(shrinkage, at, shrinkage_weight);
+        const auto settled = [&](const Surface_state plate) {
+            const Surface_state whole = sample_surface_crazing(plate, found.bend);
             const auto settle_fragment = [&] {
-                const float4 lean = signed_draws(pcg(uint4(plate.element, plates.seed, 8U, 0U)));
-                const float3 tilt = plates.attitude() * float3(lean.x / plates.across, lean.y / plates.along, 0.0F);
-                const float seen = noise_visibility(safe_div(at.footprint(), metal::min(plates.across, plates.along)));
+                const float4 lean = signed_draws(pcg(uint4(plate.element, shrinkage.network.seed, 8U, 0U)));
+                const float3 tilt = shrinkage.network.attitude() * float3(lean.x / shrinkage.network.across, lean.y / shrinkage.network.along, 0.0F);
+                const float seen = noise_visibility(safe_div(at.footprint(), metal::min(shrinkage.network.across, shrinkage.network.along)));
                 return whole.raised(Dual<2>(lean.z + metal::dot(at.point - found.center, tilt), at.differential(tilt)) * (seating * shrinkage_weight * seen));
             };
-            return seating > 0.0F && plates.divides() ? settle_fragment() : whole;
-        });
+            return seating > 0.0F && shrinkage.network.divides() ? settle_fragment() : whole;
+        };
+        return fractured(shrinkage, found, substrate, settled, shrinkage_weight);
     };
-    return plates.aperture > 0.0F && plates.sized() ? sample_shrinkage_cracks() : sample_surface_crazing(substrate);
+    return shrinkage.network.aperture * shrinkage_weight.value > 0.0F && shrinkage.network.active() ? sample_shrinkage_cracks() : sample_surface_crazing(substrate, metal::float3x3(0.0F));
 }
 
 #endif

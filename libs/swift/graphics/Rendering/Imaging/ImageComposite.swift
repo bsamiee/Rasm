@@ -12,13 +12,13 @@ public enum BlendingSpace: Hashable, Sendable {
     case display(white: Float = 1)
     case signal
 
-    public func parameters(_ mode: ShaderBlendMode, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> BlendingParameters {
-        let stated: (space: BlendingSpaceCode, white: Float, grey: Float, latitude: Float) =
+    public func parameters(_ mode: Blending_mode_code, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> Blending_parameters {
+        let stated: (space: Blending_space_code, white: Float, grey: Float, latitude: Float) =
             switch self {
-            case .sceneLinear(let white, let grey): (.sceneLinear, white, grey, 0)
-            case .logarithmic(let white, let grey, let latitude): (.logarithmic, white, grey, latitude)
-            case .display(let white): (.display, white, 0, 0)
-            case .signal: (.signal, 1, 0, 0)
+            case .sceneLinear(let white, let grey): (.blending_space_code_scene_linear, white, grey, 0)
+            case .logarithmic(let white, let grey, let latitude): (.blending_space_code_logarithmic, white, grey, latitude)
+            case .display(let white): (.blending_space_code_display, white, 0, 0)
+            case .signal: (.blending_space_code_signal, 1, 0, 0)
             }
         let isPivoted =
             switch self {
@@ -27,47 +27,47 @@ public enum BlendingSpace: Hashable, Sendable {
             case .display, .signal: true
             }
         try RenderingError.require(stated.white > 0 && stated.white.isFinite && isPivoted, .parameters)
-        return BlendingParameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
+        return Blending_parameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
     }
 }
 
 @MemberwiseInit(.public) public struct ImageComposite: Sendable {
     @MemberwiseInit(.public) public struct Mask: Sendable {
         public var matte: (any MTLTexture)? = nil
-        public var operation: MaskOperation = .multiply
+        public var operation: Mask_operation_code = .mask_operation_code_multiply
         public var inverted: Bool = false
-        public var key: MaskKey = .alpha
+        public var key: Mask_key_code = .mask_key_code_alpha
         public var levels: SIMD2<Float> = SIMD2(0, 1)
         public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
 
         fileprivate var record: ImageRecord {
-            let value = MaskParameters(matte: .init(), operation: operation, inverted: inverted ? 1 : 0, key: key, levels: levels, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
+            let value = Mask_parameters(matte: .init(), operation: operation, inverted: inverted ? 1 : 0, key: key, levels: levels, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
             return ImageRecord(value, attaching: [(\.matte, matte)])
         }
     }
 
     @MemberwiseInit(.public) public struct Placement: Sendable {
         public var picture: any MTLTexture
-        public var frame: PackedFloat3x2
+        public var frame: metal_packed_float3x2
         public var crop: (middle: SIMD2<Float>, size: SIMD2<Float>) = (SIMD2(repeating: 0.5), .one)
         public var corner: Float = 0
         public var composite: ImageComposite = ImageComposite()
     }
 
-    public var mode: ShaderBlendMode = .normal
+    public var mode: Blending_mode_code = .blending_mode_code_normal
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
-    public var alpha: AlphaCompositionMode = .sourceOver
+    public var alpha: Pixel_alpha_composition_mode_code = .sourceOver
     public var masks: [Mask] = []
     public var transmission: (any MTLTexture)? = nil
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
     public var seed: UInt32 = 0
 
     private func record(ground: (any MTLTexture)?) throws(RenderingError) -> ImageRecord {
-        let limit = Int(CompositedLimit.masks.rawValue)
+        let limit = Int(Composited_limit.composited_limit_masks.rawValue)
         try RenderingError.require(masks.count <= limit, .capacity(masks.count, limit: limit))
         try RenderingError.require((0...1).contains(opacity), .parameters)
-        let settings = CompositedParameters(
+        let settings = Composited_parameters(
             ground: .init(), transmission: .init(), blending: try space.parameters(mode, luminance: luminance), opacity: opacity, alpha: alpha, masks: UInt32(masks.count), seed: seed)
         return ImageRecord(settings, attaching: [(\.ground, ground), (\.transmission, transmission)], prefixed: false, followedBy: masks.map(\.record))
     }
@@ -100,8 +100,8 @@ public enum BlendingSpace: Hashable, Sendable {
                 composite.masks.isEmpty && composite.transmission == nil && (0...1).contains(composite.opacity) && layer.crop.size.x > 0 && layer.crop.size.y > 0 && layer.corner.isFinite
                     && layer.corner >= 0, .parameters)
             return ImageGPU.attach(
-                PlacedLayer(
-                    picture: .init(), frame: layer.frame, cropMiddle: layer.crop.middle, cropSize: layer.crop.size, corner: layer.corner, opacity: composite.opacity,
+                Placed_layer(
+                    picture: .init(), frame: layer.frame, crop_middle: layer.crop.middle, crop_size: layer.crop.size, corner: layer.corner, opacity: composite.opacity,
                     blending: try composite.space.parameters(composite.mode, luminance: composite.luminance), alpha: composite.alpha, seed: composite.seed), [(\.picture, layer.picture)])
         }
         let accesses = layers.map { PassResourceUsage(resource: $0.picture, access: .read(stages: .fragment)) }
@@ -116,7 +116,7 @@ public enum BlendingSpace: Hashable, Sendable {
     }
 
     private static func requireLayers(_ count: Int) throws(RenderingError) {
-        let limit = Int(CompositedLimit.layers.rawValue)
+        let limit = Int(Composited_limit.composited_limit_layers.rawValue)
         try RenderingError.require(1...limit ~= count, .capacity(count, limit: limit))
     }
 }
@@ -126,12 +126,12 @@ public enum BlendingSpace: Hashable, Sendable {
 extension ImageWarp {
     public static func refraction(
         of source: any MTLTexture, through relief: (any MTLTexture) throws(RenderingError) -> [Pass], depth: SIMD2<Float>, refractiveIndex: Float = 1.5, dispersion: Float = 0,
-        light: (any MTLTexture)? = nil, sampling: TextureSampling = .linear, share: Float = 1, coverage: (any MTLTexture)? = nil, into target: any MTLTexture
+        light: (any MTLTexture)? = nil, sampling: metal_sampling_code = .linear, share: Float = 1, coverage: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source] + (light.map { [$0] } ?? []), target)
         try RenderingError.require(refractiveIndex.isFinite && refractiveIndex > 0, .parameters)
         let surface = try ImageGPU.surface(target, format: .rgba16Float)
-        let gain = PackedFloat3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
+        let gain = metal_packed_float3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
         let slopes = try Self.slopes(of: surface)
         let map = Map(
             .gradient(slopes: slopes.texture, offsets: surface, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,

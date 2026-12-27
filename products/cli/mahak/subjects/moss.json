@@ -4,8 +4,8 @@
         "title": "Grey Reindeer Lichen_Textures",
         "width": 1.0,
         "formed": [
-            { "stage": "soil", "base": "loose_earth" },
-            { "stage": "litter", "base": "reindeer_lichen" }
+            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_litter", "base": "reindeer_lichen" }
         ]
     },
     {
@@ -13,8 +13,8 @@
         "title": "Moss Forest Ground_Textures",
         "width": 1.0,
         "formed": [
-            { "stage": "soil", "base": "trodden_clay" },
-            { "stage": "litter", "base": "moss_shoots" }
+            { "stage": "material_soil", "base": "trodden_clay" },
+            { "stage": "material_litter", "base": "moss_shoots" }
         ]
     },
     {
@@ -23,7 +23,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "granular",
+                "stage": "material_granular",
                 "base": "river_pebbles",
                 "bed": { "body": { "color": [0.075, 0.085, 0.016] }, "grain": 0.012, "relief": 0.0022, "speckle": 0.3 },
                 "stones": {
@@ -54,9 +54,9 @@
         "title": "Mossy Concrete Wall_12393_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "concrete", "base": "steel_formed" },
-            { "stage": "growth", "base": "algae", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } },
-            { "stage": "growth", "base": "moss", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } }
+            { "stage": "material_concrete", "base": "steel_formed" },
+            { "stage": "material_growth", "base": "algae", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } },
+            { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } }
         ]
     },
     {
@@ -64,10 +64,16 @@
         "title": "Mossy Grassy Field Ground_12588_Poliigon",
         "width": 24.0,
         "formed": [
-            { "stage": "soil", "base": "trodden_clay" },
-            { "stage": "litter", "base": "straw", "kinds": [{ "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.6, "ior": 1.45 }, "share": 0.65 }, { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.7, "ior": 1.45 }, "share": 0.35 }, { "body": { "color": [0.3, 0.25, 0.14] } }], "share": 2.5, "clump": 0.6 },
+            { "stage": "material_soil", "base": "trodden_clay" },
             {
-                "stage": "litter",
+                "stage": "material_litter",
+                "base": "straw",
+                "kinds": [{ "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.6, "ior": 1.45 }, "share": 0.65 }, { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.7, "ior": 1.45 }, "share": 0.35 }, { "body": { "color": [0.3, 0.25, 0.14] } }],
+                "share": 2.5,
+                "clump": 0.6
+            },
+            {
+                "stage": "material_litter",
                 "base": "sparse_grass",
                 "kinds": [
                     { "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.45, "ior": 1.45 }, "share": 0.55 },

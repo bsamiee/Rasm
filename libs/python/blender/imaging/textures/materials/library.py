@@ -1,17 +1,19 @@
 """A native shader library, the materials it forms from stages or reads from designs, and their bakes."""
 
+import _ctypes
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
+from copy import deepcopy
 import ctypes
 from functools import cache, cached_property, reduce
 from importlib import import_module
-from itertools import starmap
+from itertools import count, starmap
 from os.path import relpath
 from pathlib import Path
 import re
 from types import MappingProxyType, ModuleType
-from typing import Final, NotRequired, override, Protocol, Self, TypedDict, TypeIs, Unpack
+from typing import Final, NotRequired, override, Self, TypedDict, TypeIs, Unpack
 from weakref import finalize
 
 from expression import Error, Ok, Some
@@ -28,7 +30,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.stores import committed, content_hash
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Control, Field, FieldSpace, found, Image, Interface, Listing, Plane, Role, SHIPPED, Stage, Varying
+from rasm.textures.materials.listing import Control, Field, found, Function, Image, Listing, NativeType, Plane, Record, Role, SHIPPED, Stage, Varying
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, PITCH
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -46,12 +48,24 @@ class _Raster(msgspec.Struct, frozen=True):
     write: Callable[[NDArray[numpy.float32 | numpy.uint32]], None]
 
 
-class _Operation(Protocol):
-    """A named library symbol returning a material status."""
+class _Binding(msgspec.Struct, frozen=True, eq=False):
+    """The image owning the borrowed interface and the types used to call it."""
 
-    @property
-    def __name__(self) -> str: ...
-    def __call__(self, *arguments: object) -> int: ...
+    image: ctypes.CDLL
+    table: ctypes.Structure
+    structure: Callable[[str], type[ctypes.Structure]]
+
+    def pointer(self, name: str, /) -> "ctypes._Pointer[ctypes.Structure]":
+        """Creates a typed null pointer for a native output parameter."""
+        return ctypes.POINTER(self.structure(name))()
+
+    def destroy_library(self, handle: "ctypes._Pointer[ctypes.Structure]", /) -> None:
+        """Releases a library while the finalizer still holds its image."""
+        self.table.library_destroy(handle)
+
+    def destroy_design(self, handle: "ctypes._Pointer[ctypes.Structure]", /) -> None:
+        """Releases a design through the image that created it."""
+        self.table.design_destroy(handle)
 
 
 class MaterialFailure(msgspec.Struct, frozen=True):
@@ -95,6 +109,11 @@ class Material(Surface, frozen=True, kw_only=True, eq=False):
     base: str | None = None
     before: Self | None = None
     second: Self | None = None
+
+    def __post_init__(self) -> None:
+        """Refuses a graph joining surfaces from different libraries."""
+        if any(surface.library is not self.library for surface in (self.before, self.second) if surface is not None):
+            raise ValueError("Joined materials must belong to the same library")
 
     def then(self, stage: str, preset: str | None = None, /, *, second: Self | None = None, **changes: object) -> Self:
         """Returns the material after one more stage, `second` the surface a joining stage adds and `changes` those of `Part.preset`."""
@@ -189,20 +208,20 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def changed(self) -> frozenset[str]:
         """Controls that differ from the preset the stage stands on."""
         stated = self.stage.bases[self.base].values if self.base is not None else {}
-        return self.varying | {control.path for control in self.stage.controls if self.values[control.path] != tuple(map(control.number, stated.get(control.path, (0,) * control.lanes)))}
+        return self.varying | {control.path for control in self.stage.controls if self.values[control.path] != tuple(map(control.number, stated.get(control.path, control.initial)))}
 
 
 class Design(Surface, frozen=True, kw_only=True, eq=False):
     """A material as a document that states every value, so tuning a preset leaves it as it is.
 
-    The library alone reads and changes `text`. Images are paths relative to `folder`, and `handle`
-    is the native design.
+    The library alone reads and changes `text`. Images are paths relative to `folder`. The design
+    owns its native `handle` and keeps the originating library alive.
     """
 
     text: str
     folder: Path
     steps: tuple[Step, ...]
-    handle: ctypes.c_void_p
+    handle: "ctypes._Pointer[ctypes.Structure]"
     formation: int
     images: tuple[tuple[str, bool], ...]
     embedded: Mapping[str, Plane] = MappingProxyType({})
@@ -214,7 +233,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
     @property
     def fields(self) -> Mapping[str, Mapping[str, object]]:
         """Shared fields by their names in the design."""
-        return self._document.get("fields", {})
+        return deepcopy(self._document.get("fields", {}))
 
     @property
     @override
@@ -236,7 +255,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
                 case _:
                     return None
 
-        return reduce(descend, re.findall(r"[^.\[\]]+|\[\d+\]", place), self._document)
+        return deepcopy(reduce(descend, re.findall(r"[^.\[\]]+|\[\d+\]", place), self._document))
 
     def names_before(self, place: str, /) -> tuple[str, ...]:
         """Named results available before a stage or when appending to its chain."""
@@ -397,15 +416,14 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
     pace: Mapping[str, float]
 
 
-class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True, dict=True):
+class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
     """An opened shader library with pipelines compiled on first use."""
 
     listing: Listing
     _pool: Callable[[], AbstractContextManager[object]]
     _raster: Callable[[tuple[int, int], str, int], _Raster]
-    _native: ctypes.CDLL
-    _handle: ctypes.c_void_p
-    _structure: Callable[[str], type[ctypes.Structure]]
+    _binding: _Binding
+    _handle: "ctypes._Pointer[ctypes.Structure]"
 
     @classmethod
     def open(cls, library: Path | None = None, shaders: Iterable[Path] = (), /, *, archives: Path | None = None) -> Outcome[Self]:
@@ -418,19 +436,24 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
 
         def loaded(listing: Listing, /) -> Outcome[Self]:
             try:
-                native, metal, objc = ctypes.CDLL(str(native_path)), import_module("Metal"), import_module("objc")
+                interface = listing.interface
+                digest = int(interface.digest, 16)
+                structure = _structures(frozenset(interface.records.items()), frozenset(interface.scalars.items()))
+                image = ctypes.CDLL(str(native_path.resolve()))
+                resolve = ctypes.CFUNCTYPE(ctypes.POINTER(structure("material_interface")), ctypes.c_uint64)(("material_interface_resolve", image))
+                table = resolve(digest)
+                if not table:
+                    return Error(Fault.of(Reason.FAILED, native_path, "Incompatible material interface"))
+                binding = _Binding(image, table.contents, structure)
+                metal, objc = import_module("Metal"), import_module("objc")
             except (ImportError, OSError) as error:
                 return Error(Fault.of(Reason.UNREADABLE, native_path, error))
-            return opened(listing, native, metal, objc)
+            except (AttributeError, KeyError, ValueError) as error:
+                return Error(Fault.of(Reason.FAILED, native_path, error))
+            return opened(listing, binding, digest, metal, objc)
 
-        def opened(listing: Listing, native: ctypes.CDLL, metal: ModuleType, objc: ModuleType, /) -> Outcome[Self]:
-            structure = _structures(listing.interface)
-            native.material_error_message_read.restype = native.material_error_place_read.restype = ctypes.c_char_p
-            native.material_design_text_read.restype = native.material_design_place_read.restype = ctypes.c_char_p
-            native.material_design_images_read.restype = ctypes.c_size_t
-            native.material_design_graph_read.restype = native.material_program_graph_read.restype = ctypes.POINTER(structure("material_graph"))
-            native.material_error_destroy.restype = native.material_design_destroy.restype = native.material_program_destroy.restype = native.material_library_destroy.restype = None
-            device, handle = metal.MTLCreateSystemDefaultDevice(), ctypes.c_void_p()
+        def opened(listing: Listing, binding: _Binding, digest: int, metal: ModuleType, objc: ModuleType, /) -> Outcome[Self]:
+            device, handle = metal.MTLCreateSystemDefaultDevice(), binding.pointer("material_library")
             if device is None:
                 return Error(Fault.of(Reason.ABSENT, "host", member="Metal device"))
 
@@ -460,15 +483,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
 
                 return _Raster(objc.pyobjc_id(texture), read, write)
 
-            held = cls(listing=listing, _pool=objc.autorelease_pool, _raster=raster, _native=native, _handle=handle, _structure=structure)
-            shaders = structure("material_shaders")
+            held = cls(listing=listing, _pool=objc.autorelease_pool, _raster=raster, _binding=binding, _handle=handle)
+            shaders = binding.structure("material_shaders")
             sources = (shaders * len(paths))(*(shaders(path=bytes(path)) for path in paths))
-            digest, address = ctypes.c_uint64(int(listing.interface.digest, 16)), ctypes.c_void_p(objc.pyobjc_id(device))
             stored = None if archives is None else bytes(archives)
             with held._pool():
-                answer = held._called(native.material_library_open, native_path, digest, address, sources, ctypes.c_size_t(len(paths)), stored, ctypes.byref(handle))
-            finalize(held, native.material_library_destroy, handle)
-            return answer.map(lambda _: held)
+                result = held._called(binding.table.library_open, native_path, digest, objc.pyobjc_id(device), sources, len(paths), stored, ctypes.byref(handle))
+                finalize(held, binding.destroy_library, handle)
+                return result.map(lambda _: held)
 
         return Listing.read(path.with_suffix(".json") for path in paths).bind(loaded)
 
@@ -489,23 +511,29 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                 return read.bind(lambda text: self._read(text, source.parent))
             case str():
                 return self._read(source.encode(), folder)
+            case Material() if source.library is not self:
+                return Error(Fault.of(Reason.INVALID, source.stage.name, "Material belongs to another library"))
             case Material():
-                image = self._structure("material_image")
-                paths = {key: value if isinstance(value, str) else f"embedded/{key[0]}/{key[1]}" for key, (value, _) in source.images.items()}
+                image = self._binding.structure("material_image")
+                folders = {value.partition("/")[0] for value, _ in source.images.values() if isinstance(value, str)}
+                root = next(name for index in count() if (name := "embedded" + "_" * index) not in folders)
+                paths = {key: value if isinstance(value, str) else f"{root}/{key[0]}/{key[1]}" for key, (value, _) in source.images.items()}
                 embedded = {paths[key]: value for key, (value, _) in source.images.items() if not isinstance(value, str)}
                 images = (image * len(paths))(*(image(path=path.encode(), node=node, varying=varying) for (node, varying), path in paths.items()))
                 graph = self._graph(source, source.formed)
-                return self._designed(folder, self._native.material_design_create, self._handle, ctypes.byref(graph), images, ctypes.c_size_t(len(images)), embedded=embedded)
+                return self._designed(folder, self._binding.table.design_create, self._handle, ctypes.byref(graph), images, len(images), embedded=embedded)
 
     def revised(self, source: Design, changes: Mapping[str, object] | bytes, /) -> Outcome[Design]:
         """Applies ordered path edits or a complete JSON document, retaining the source folder and embedded images."""
+        if source.library is not self:
+            return Error(Fault.of(Reason.INVALID, "design", "Design belongs to another library"))
         if isinstance(changes, bytes):
             return self._read(changes, source.folder, source.embedded)
 
         def edit(design: Design, place: str, /) -> Outcome[Design]:
             value = changes[place]
             stated = None if value is None else msgspec.json.encode(value)
-            return self._designed(source.folder, self._native.material_design_edit, design.handle, place.encode(), stated, embedded=source.embedded)
+            return self._designed(source.folder, self._binding.table.design_edit, design.handle, place.encode(), stated, embedded=source.embedded)
 
         return reduce(lambda current, place: current.bind(lambda design: edit(design, place)), changes, Ok(source))
 
@@ -530,8 +558,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         numbering the chart of each. Wear reads the sky and curvature measured on the relief below it.
 
         Returns:
-            Planes of the properties, or a fault naming the control, texture or limit refused. A
-            command that never ends gives `TextureReason.STALLED`, as does every later call.
+            Property planes or a fault identifying the rejected control, texture or limit.
+            `TextureReason.STALLED` means a command missed its deadline or the system revoked GPU submission.
         """
         if positions is None:
             rows, columns = (texels, texels) if isinstance(texels, int) else texels
@@ -546,10 +574,9 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         reduction = options.get("reduction", 1) or 1
         shape = height // reduction, width // reduction
         properties = {name: found(self.listing.channels, name, "listing") for name in (*options.get("channels", self.listing.stored), COVERAGE)}
-        wraps = self.listing.interface.cases["metal_wrap_mode_code"]
 
-        def baked(program: ctypes.c_void_p, rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
-            graph = self._native.material_program_graph_read(program).contents
+        def baked(program: "ctypes._Pointer[ctypes.Structure]", rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
+            graph = self._binding.table.program_graph_read(program).contents
             searched: ReliefPasses = {"exposure": {}, "finest": span / 1024.0} if 0 < graph.formed < graph.count else {}
             outputs = {name: self._held(rasters, shape, "f", channel.lanes).address for name, channel in properties.items()}
             record = self._record(
@@ -561,8 +588,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                         "charts": charts,
                         "width": columns,
                         "height": rows,
-                        "across": found(wraps, options.get("across", edge), "listing"),
-                        "down": found(wraps, options.get("down", edge), "listing"),
+                        "across": options.get("across", edge),
+                        "down": options.get("down", edge),
                         "overlap": options.get("overlap", span / 8.0 if positions is None else 0.0),
                         "feather": options.get("feather", 0.0),
                         "padding": options.get("padding", 0),
@@ -579,7 +606,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                 },
                 rasters,
             )
-            return self._called(self._native.material_program_bake, material.substance.name, program, ctypes.byref(record)).map(
+            return self._called(self._binding.table.program_bake, material.substance.name, program, ctypes.byref(record)).map(
                 lambda _: MaterialMaps.of(self.listing, ((name, rasters.pop(address).read()) for name, address in outputs.items()), metadata={PITCH: str(texel * reduction)})
             )
 
@@ -594,18 +621,23 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         listed = found(self.listing.channels, channel, "listing")
         places = numpy.ascontiguousarray(points, numpy.float32).reshape(len(points), 3)
 
-        def sampled(program: ctypes.c_void_p, _rasters: dict[int, _Raster], /) -> Outcome[Plane]:
+        def sampled(program: "ctypes._Pointer[ctypes.Structure]", _rasters: dict[int, _Raster], /) -> Outcome[Plane]:
             values = numpy.empty((len(places), 4), numpy.float32)
-            arguments = (places.ctypes, ctypes.c_size_t(len(places)), ctypes.c_float(footprint), ctypes.c_uint32(listed.property), values.ctypes)
-            return self._called(self._native.material_program_sample, material.substance.name, program, *arguments).map(lambda _: values[:, : listed.lanes])
+            positions = places.ctypes.data_as(ctypes.POINTER(self._binding.structure("packed_float3")))
+            output = values.ctypes.data_as(ctypes.POINTER(self._binding.structure("packed_float4")))
+            return self._called(self._binding.table.program_sample, material.substance.name, program, positions, len(places), footprint, listed.property, output).map(
+                lambda _: values[:, : listed.lanes]
+            )
 
         return self._formed(material, None, sampled)
 
     # --- [GRAPHS]
 
-    def _formed[T](self, material: Material | Design, relief: Material | None, use: Callable[[ctypes.c_void_p, dict[int, _Raster]], Outcome[T]], /) -> Outcome[T]:
-        """Lends a compiled program, and after a command that never ended keeps every texture it may still write."""
-        program, rasters = ctypes.c_void_p(), dict[int, _Raster]()
+    def _formed[T](self, material: Material | Design, relief: Material | None, use: Callable[["ctypes._Pointer[ctypes.Structure]", dict[int, _Raster]], Outcome[T]], /) -> Outcome[T]:
+        """Lends a program for one operation while the native scheduler holds textures through command completion."""
+        if material.library is not self or (relief is not None and relief.library is not self):
+            return Error(Fault.of(Reason.INVALID, material.substance.name, "Surface belongs to another library"))
+        program, rasters = self._binding.pointer("material_program"), dict[int, _Raster]()
 
         @cache
         def loaded(path: Path, /, *, color: bool) -> Outcome[int]:
@@ -622,77 +654,74 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             match material:
                 case Design():
                     textures = (ctypes.c_void_p * len(addresses))(*addresses)
-                    return self._called(self._native.material_program_create_design, subject, self._handle, material.handle, textures, ctypes.c_size_t(len(textures)), ctypes.byref(program))
+                    return self._called(self._binding.table.design_compile, subject, material.handle, textures, len(textures), None, ctypes.byref(program))
                 case Material():
                     graph = self._graph(material, relief or material.formed, dict(zip(material.images, addresses, strict=True)))
-                    return self._called(self._native.material_program_create, subject, self._handle, ctypes.byref(graph), ctypes.byref(program))
+                    return self._called(self._binding.table.program_create, subject, self._handle, ctypes.byref(graph), ctypes.byref(program))
 
         with self._pool():
             images = material.images if isinstance(material, Design) else material.images.values()
             try:
-                outcome = completed(map(texture, images)).bind(compiled).bind(lambda _: use(program, rasters))
+                return completed(map(texture, images)).bind(compiled).bind(lambda _: use(program, rasters))
             finally:
-                self._native.material_program_destroy(program)
-        if isinstance(outcome, Error) and any(fault.reason is TextureReason.STALLED for fault in outcome.error):
-            finalize(self, rasters.clear)
-        return outcome
+                self._binding.table.program_destroy(program)
 
     def _graph(self, material: Material, relief: Material, textures: Mapping[tuple[int, int], int] = MappingProxyType({}), /) -> ctypes.Structure:
         order = material.order
         place = {held: index for index, held in enumerate((None, *order))}
         if relief not in place:
             raise LookupError(f"{material.stage.name} stands on no such {relief.stage.name}")
-        nodes = tuple(self._node(held, place, textures) for held in order)
-        return self._record("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place[relief]}, {})
 
-    def _node(self, material: Material, place: Mapping[Material | None, int], textures: Mapping[tuple[int, int], int], /) -> Mapping[str, object]:
-        cases, stage = self.listing.interface.cases, material.stage
-        varying = tuple(
-            {
-                "least": _spread(control, value.least),
-                "most": _spread(control, value.most),
-                "offset": control.offset,
-                "lanes": control.lanes,
-                "scalar": cases["material_scalar"][control.scalar],
-                "field": {
-                    "kind": cases["material_field_kind"][value.kind],
-                    "image": textures.get((place[material] - 1, index)),
-                    "curve": {"knots": tuple({"share": share, "taken": taken} for share, taken in value.curve), "count": len(value.curve)},
-                    **{name: held for name, held in msgspec.structs.asdict(value.field).items() if name != "image"},
-                },
+        def node(position: int, placed: Material, /) -> Mapping[str, object]:
+            varying = tuple(
+                {
+                    "least": _spread(control, value.least),
+                    "most": _spread(control, value.most),
+                    "offset": control.offset,
+                    "lanes": control.lanes,
+                    "scalar": control.scalar,
+                    "field": {
+                        "kind": value.kind,
+                        "image": textures.get((position, index)),
+                        "curve": {"knots": tuple({"share": share, "taken": taken} for share, taken in value.curve), "count": len(value.curve)},
+                        **{name: held for name, held in msgspec.structs.asdict(value.field).items() if name != "image"},
+                    },
+                }
+                for index, (control, value) in enumerate(placed.varying)
+            )
+            return {
+                "stage": placed.stage.name.encode(),
+                "record": placed.record.ctypes.data_as(ctypes.c_void_p),
+                "size": placed.stage.size,
+                "varying": varying,
+                "varying_count": len(varying),
+                "before": place[placed.before],
+                "second": place[placed.second],
+                "base": placed.base.encode() if placed.base is not None else None,
             }
-            for index, (control, value) in enumerate(material.varying)
-        )
-        return {
-            "stage": stage.name.encode(),
-            "record": material.record.ctypes.data,
-            "size": stage.size,
-            "varying": varying,
-            "varying_count": len(varying),
-            "before": place[material.before],
-            "second": place[material.second],
-            "base": material.base.encode() if material.base is not None else None,
-        }
+
+        nodes = tuple(starmap(node, enumerate(order)))
+        return self._record("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place[relief]}, {})
 
     # --- [DESIGNS]
 
     def _read(self, text: bytes, folder: Path, embedded: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Design]:
-        return self._designed(folder, self._native.material_design_read, self._handle, text, ctypes.c_size_t(len(text)), embedded=embedded)
+        return self._designed(folder, self._binding.table.design_read, self._handle, text, len(text), embedded=embedded)
 
-    def _designed(self, folder: Path, act: _Operation, /, *arguments: object, embedded: Mapping[str, Plane] = MappingProxyType({})) -> Outcome[Design]:
+    def _designed(self, folder: Path, act: _ctypes.CFuncPtr, /, *arguments: object, embedded: Mapping[str, Plane] = MappingProxyType({})) -> Outcome[Design]:
         """Opens the immutable design a native call makes without reading its image files."""
-        native, handle = self._native, ctypes.c_void_p()
+        table, handle = self._binding.table, self._binding.pointer("material_design")
         widths = {code: numpy.dtype(name).itemsize for name, code in self.listing.interface.cases["material_scalar"].items()}
 
         def span(field: ctypes.Structure, /) -> tuple[int, int]:
             return field.offset, field.offset + field.lanes * widths[field.scalar]
 
         def step(index: int, node: ctypes.Structure, /) -> Step:
-            stage = self.listing.stages[node.stage.decode().removeprefix("material_")]
+            stage = self.listing.stages[node.stage.decode()]
             record = numpy.frombuffer(ctypes.string_at(node.record, stage.size), stage.layout)[0]
             driven = tuple(map(span, node.varying[: node.varying_count])) if node.varying_count else ()
             return Step(
-                place=native.material_design_place_read(handle, ctypes.c_size_t(index)).decode(),
+                place=table.design_place_read(handle, index).decode(),
                 stage=stage,
                 base=node.base.decode() if node.base else None,
                 values={control.path: tuple(map(control.number, record[control.path])) for control in stage.controls},
@@ -703,18 +732,21 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             )
 
         def opened(_: None, /) -> Design:
-            finalize(handle, native.material_design_destroy, ctypes.c_void_p(handle.value))
-            graph = native.material_design_graph_read(handle).contents
-            text = native.material_design_text_read(handle).decode()
+            finalize(handle, self._binding.destroy_design, type(handle).from_buffer_copy(handle))
+            graph = table.design_graph_read(handle).contents
+            text = table.design_text_read(handle).decode()
             steps = tuple(starmap(step, enumerate(graph.nodes[: graph.count])))
-            images = ctypes.POINTER(self._structure("material_image"))()
-            count = native.material_design_images_read(handle, ctypes.byref(images))
+            images = self._binding.pointer("material_image")
+            count = table.design_images_read(handle, ctypes.byref(images))
             bindings = tuple(
                 (image.path.decode(), any(control.color and control.overlaps(*bounds) for control in steps[image.node].stage.controls))
                 for image in (images[index] for index in range(count))
                 for bounds in (span(graph.nodes[image.node].varying[image.varying]),)
             )
-            kept = {path: embedded[path] for path, _ in bindings if path in embedded}
+            active = {path for path, _ in bindings}
+            fields = msgspec.json.decode(text, type=_Document).get("fields", {}) if embedded.keys() - active else {}
+            referenced = active.union(path for field in fields.values() if isinstance(path := field.get("image"), str))
+            kept = {path: plane for path, plane in embedded.items() if path in referenced}
             return Design(library=self, text=text, folder=folder, steps=steps, handle=handle, formation=graph.formed, images=bindings, embedded=MappingProxyType(kept))
 
         with self._pool():
@@ -730,35 +762,39 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             match value:
                 case numpy.ndarray():
                     return self._uploaded(value, rasters)
-                case FieldSpace():
-                    return self.listing.interface.cases["material_field_space"][value]
                 case Mapping():
                     record = self._record(member.type, {str(name): held for name, held in value.items()}, rasters)
                     return ctypes.pointer(record) if member.pointer else record
-                case str() if member.name == "property":
+                case str() if member.type == "material_property":
                     return found(self.listing.channels, value, "listing").property
-                case tuple() if member.type in self.listing.interface.records:
-                    return (self._structure(member.type) * (len(value) if member.pointer else member.count))(
+                case str():
+                    return found(self.listing.interface.cases[member.type], value, member.type)
+                case tuple() if (member.pointer or member.count > 1) and member.type in self.listing.interface.records:
+                    structure = self._binding.structure(member.type)
+                    return (structure * (len(value) if member.pointer else member.count))(
                         *(self._record(member.type, {str(name): held for name, held in item.items()}, rasters) for item in value if isinstance(item, Mapping))
                     )
                 case _:
                     return value
 
-        return self._structure(kind)(**{name: stored(found(members, name, kind), value) for name, value in values.items()})
+        return self._binding.structure(kind)(**{name: stored(found(members, name, kind), value) for name, value in values.items()})
 
-    def _called(self, function: _Operation, subject: object, /, *arguments: object) -> Outcome[None]:
-        failure = ctypes.c_void_p()
+    def _called(self, function: _ctypes.CFuncPtr, subject: object, /, *arguments: object) -> Outcome[None]:
+        """Calls a status operation, naming a failure by the function pointer's place in the table."""
+        table, failure = self._binding.table, self._binding.pointer("material_error")
         statuses = self.listing.interface.cases["material_status"]
         status = function(*arguments, ctypes.byref(failure))
         if status == statuses["done"]:
             return Ok(None)
         try:
-            message, place = (read(failure).decode() for read in (self._native.material_error_message_read, self._native.material_error_place_read))
+            message, place = (read(failure).decode() for read in (table.error_message_read, table.error_place_read))
         finally:
-            self._native.material_error_destroy(failure)
+            table.error_destroy(failure)
         reason = TextureReason.STALLED if status == statuses["stalled"] else Reason.FAILED
         category = next(name for name, code in statuses.items() if code == status)
-        return Error(Fault.of(reason, subject, MaterialFailure(function.__name__, status, category, message), member=place or None))
+        offset = ctypes.addressof(function) - ctypes.addressof(table)
+        operation = next(field.name for field in self.listing.interface.records["material_interface"].fields if field.offset == offset)
+        return Error(Fault.of(reason, subject, MaterialFailure(operation, status, category, message), member=place or None))
 
     def _held(self, rasters: dict[int, _Raster], shape: tuple[int, int], scalar: str, lanes: int, /) -> _Raster:
         raster = self._raster(shape, scalar, lanes)
@@ -819,23 +855,40 @@ def texel_pitch(positions: Plane, charts: NDArray[numpy.uint32] | None, /) -> fl
     return float(numpy.median(usable)) if usable.size else 0.0
 
 
-def _structures(interface: Interface, /) -> Callable[[str], type[ctypes.Structure]]:
+@cache
+def _structures(declarations: frozenset[tuple[str, Record]], representations: frozenset[tuple[str, str]], /) -> Callable[[str], type[ctypes.Structure]]:
+    """Reuses ctypes pointer and function types across opens of the same declarations, with each image owning its own table."""
+    records, scalars = dict(declarations), dict(representations)
 
-    def member(field: Field, /) -> object:
-        match field.type:
-            case "char":
-                return ctypes.c_char_p
+    def native(value: NativeType, /) -> "type[ctypes._CDataType]":
+        depth = value.pointer
+        match value.type:
             case "void":
-                return ctypes.c_void_p
-            case "size":
+                kind, depth = ctypes.c_void_p, depth - 1
+            case "char" if depth:
+                kind, depth = ctypes.c_char_p, depth - 1
+            case "char":
+                kind = ctypes.c_char
+            case "size_t":
                 kind = ctypes.c_size_t
+            case "bool":
+                kind = ctypes.c_bool
             case name:
-                kind = structure(name) if name in interface.records else numpy.ctypeslib.as_ctypes_type(name)
-        return ctypes.POINTER(kind) if field.pointer else kind * field.count if field.count > 1 else kind
+                kind = structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name])
+        return reduce(lambda element, _: ctypes.POINTER(element), range(depth), kind)
+
+    def member(field: Field | Function, /) -> "type[ctypes._CDataType]":
+        if isinstance(field, Function):
+            result = None if field.result.type == "void" and not field.result.pointer else native(field.result)
+            return ctypes.CFUNCTYPE(result, *map(native, field.parameters))
+        kind = native(field)
+        return kind * field.count if field.count > 1 else kind
 
     @cache
     def structure(name: str, /) -> type[ctypes.Structure]:
-        return type(name, (ctypes.Structure,), {"_fields_": [(field.name, member(field)) for field in interface.records[name].fields]})
+        record = records[name]
+        layout = {} if record.size is None else {"_align_": record.alignment, "_fields_": [(field.name, member(field)) for field in record.fields]}
+        return type(name, (ctypes.Structure,), layout)
 
     return structure
 

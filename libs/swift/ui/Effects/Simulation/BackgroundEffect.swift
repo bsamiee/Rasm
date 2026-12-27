@@ -45,7 +45,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var drivers: EffectDriver { speed != 0 && points.contains { point in point.drift != .zero } ? .clock : [] }
     public var authoredColors: Set<Color> { Set(points.map(\.color)) }
 
-    private func field(in context: EffectContext) -> (record: EffectsLayout.ColorField, points: [ColorFieldPoint], colors: [SIMD4<Float>]) {
+    private func field(in context: EffectContext) -> (record: EffectsLayout.shader_color_field, points: [shader_color_point], colors: [SIMD4<Float>]) {
         let drawn = points.prefix(Int(shader_most_color_points))
         let hues = drawn.compactMap { point -> Double? in
             let linear = context.resolveLinearSRGB(point.color)
@@ -55,11 +55,11 @@ public protocol BackgroundEffect: DrawnEffect {}
         let hue: Double = hues.first ?? 0
         let placed = drawn.enumerated().map { index, point in
             let phase = context.time * Double(speed) + Double(index)
-            return ColorFieldPoint(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
+            return shader_color_point(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
-        let layer = ColorFieldLayer(
-            falloff: min(falloff.nonnegative, 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
-        return (EffectsLayout.ColorField(layer: layer, points: UInt32(placed.count)), placed, drawn.map { point in context.resolveRGBA(point.color) })
+        let layer = Color_field_layer(
+            falloff: min(falloff.nonnegative, 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
+        return (EffectsLayout.shader_color_field(layer: layer, points: UInt32(placed.count)), placed, drawn.map { point in context.resolveRGBA(point.color) })
     }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -109,8 +109,8 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     public var authoredColors: Set<Color> { [ground, upper, lower] }
 
-    private var record: EffectsLayout.Girih {
-        EffectsLayout.Girih(
+    private var record: EffectsLayout.shader_girih {
+        EffectsLayout.shader_girih(
             size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4), gap: min(max(gap, 0), 0.4), weave: weave.unit, relief: max(relief, 0),
             sides: tiling.sides)
     }
@@ -118,7 +118,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(BackdropFunction.girih, record, colors: [ground, upper, lower].map(context.resolveRGBA)) }
 
     public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        let frame = EffectFrame(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<EffectsLayout.Girih>.size))
+        let frame = shader_effect_frame(pixel: 1, encoding: .linear_srgb, size: Int32(MemoryLayout<EffectsLayout.shader_girih>.size))
         try EffectLibrary.encode([EffectLibrary.pass("girih_relief", textures: [output], buffers: [.value(frame), .value(record)])], into: &graph, label: "Girih relief")
     }
 }
@@ -139,7 +139,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var authoredColors: Set<Color> { [wall, floor] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = EffectsLayout.StudioSweep(
+        let record = EffectsLayout.shader_studio(
             pool: pool, horizon: horizon, curve: curve.positive, radius: radius.positive, contact: contact.unit, flattening: contactFlattening.positive, spread: contactSpread.positive,
             blend: poolBlend.unit, grain: grain.unit)
         return EffectDraw(BackdropFunction.studio, record, colors: [wall, floor].map(context.resolveRGBA))
@@ -173,10 +173,10 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var authoredColors: Set<Color> { [sky, lower, upper] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = EffectsLayout.Aurora(
+        let record = EffectsLayout.shader_aurora(
             altitude: altitude, height: height.positive, folds: max(folds, 0), intensity: max(intensity, 0), phase: context.loop(speed), seed: seed,
-            hem: SIMD2(hem.lowerBound, max(hem.lowerBound + 0.0001, hem.upperBound)), spacing: max(spacing, 0), noise: max(noise, 0), ripple: max(ripple, 0), rippleRate: max(rippleRate, 0),
-            drift: drift, flow: max(flow, 0), attenuation: max(attenuation, 0), rays: max(rays, 0), rayDepth: rayDepth.unit, curtains: UInt32(min(max(curtains, 1), Int(shader_most_curtains))),
+            hem: SIMD2(hem.lowerBound, max(hem.lowerBound + 0.0001, hem.upperBound)), spacing: max(spacing, 0), noise: max(noise, 0), ripple: max(ripple, 0), ripple_rate: max(rippleRate, 0),
+            drift: drift, flow: max(flow, 0), attenuation: max(attenuation, 0), rays: max(rays, 0), ray_depth: rayDepth.unit, curtains: UInt32(min(max(curtains, 1), Int(shader_most_curtains))),
             octaves: octaves.layout)
         return EffectDraw(BackdropFunction.aurora, record, colors: [sky, lower, upper].map(context.resolveRGBA))
     }
@@ -212,10 +212,10 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var authoredColors: Set<Color> { [shadow, light] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = EffectsLayout.Silk(
+        let record = EffectsLayout.shader_silk(
             lamp: SIMD4(lightDirection, min(max(Float(lightRadius.radians), 0), .pi / 2)), scale: scale.positive, angle: Float(angle.radians), folds: max(folds, 0), sheen: sheen.unit,
-            highlight: max(highlight, 0), phase: context.loop(speed), seed: seed, wideDepth: max(wide.depth, 0), wideBends: max(wide.rate, 0), wideDrift: max(wide.drift, 0),
-            narrowDepth: max(narrow.depth, 0), narrowBends: max(narrow.rate, 0), narrowDrift: max(narrow.drift, 0), roughness: roughness.unit, anisotropy: min(max(anisotropy, -1), 1),
+            highlight: max(highlight, 0), phase: context.loop(speed), seed: seed, wide_depth: max(wide.depth, 0), wide_bends: max(wide.rate, 0), wide_drift: max(wide.drift, 0),
+            narrow_depth: max(narrow.depth, 0), narrow_bends: max(narrow.rate, 0), narrow_drift: max(narrow.drift, 0), roughness: roughness.unit, anisotropy: min(max(anisotropy, -1), 1),
             ambient: max(ambient, 0), limit: max(highlightLimit, 0), contrast: contrast.unit)
         return EffectDraw(BackdropFunction.silk, record, colors: [shadow, light].map(context.resolveRGBA))
     }
@@ -246,10 +246,10 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var authoredColors: Set<Color> { [ground, lower, upper] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = EffectsLayout.LightThreads(
+        let record = EffectsLayout.shader_threads(
             spread: max(spread, 0), amplitude: amplitude, width: width.positive, center: center, intensity: max(intensity, 0), phase: context.loop(speed),
             strands: UInt32(min(max(count, 1), Int(shader_most_strands))), seed: seed, sway: sway, ripple: max(ripple, 0), stagger: stagger, core: max(core, 0), halo: max(halo, 0),
-            haloWidth: haloWidth.positive, firstBends: max(first.x, 0), firstDrift: max(first.y, 0), lastBends: max(last.x, 0), lastDrift: max(last.y, 0))
+            halo_width: haloWidth.positive, first_bends: max(first.x, 0), first_drift: max(first.y, 0), last_bends: max(last.x, 0), last_drift: max(last.y, 0))
         return EffectDraw(BackdropFunction.lightThreads, record, colors: [ground, lower, upper].map(context.resolveRGBA))
     }
 }
@@ -294,8 +294,10 @@ public protocol BackgroundEffect: DrawnEffect {}
         let strength = pointerStrength * Float(context.interaction.presence)
         let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: context.time - Double(attack.nonnegative), strength: strength)] : []
         let live = events.filter { pulse in window(of: pulse, in: extent)?.contains(context.time) == true }
-        let waves = (pointer + live).suffix(Int(shader_most_hex_waves)).map { pulse in HexWave(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
-        let record = EffectsLayout.HexPulse(
+        let waves = (pointer + live).suffix(Int(shader_most_hex_waves)).map { pulse in
+            shader_hex_wave(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0))
+        }
+        let record = EffectsLayout.shader_hex_pulse(
             size: max(size, 1), speed: speed.positive, decay: decay.positive, gap: max(gap, 0), resting: restingGlow.unit, waves: UInt32(waves.count), attack: max(attack, 0))
         return EffectDraw(BackdropFunction.hexPulse, record, payload: Data(elements: waves), colors: [ground, active].map(context.resolveRGBA))
     }
@@ -321,7 +323,7 @@ public protocol BackgroundEffect: DrawnEffect {}
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let travel = Double(phase) - context.time * Double(speed)
-        let record = EffectsLayout.Truchet(
+        let record = EffectsLayout.shader_truchet(
             cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: Float(travel - travel.rounded(.down)), bands: Float(bands), crossings: crossings.unit, gap: min(max(weaveGap, 0), 0.25),
             seed: seed, contrast: min(max(bandContrast, 0), 0.5), bevel: max(bevel, 0), lip: lip.unit)
         return EffectDraw(BackdropFunction.truchet, record, colors: [ground, path].map(context.resolveRGBA))
@@ -350,10 +352,10 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var authoredColors: Set<Color> { [sky, terrain] }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = EffectsLayout.LayeredRidges(
+        let record = EffectsLayout.shader_ridges(
             roughness: roughness.unit, haze: max(haze, 0), frequency: frequency.positive, sun: max(sunHeight, 0), travel: Float(context.time * Double(drift)),
             layers: UInt32(min(max(layers, 1), Int(shader_most_ridges))), seed: seed, horizon: horizon, rise: skyRise, relief: max(relief, 0), parallax: max(parallax, 0), shade: shade.unit,
-            crestWidth: max(crestWidth, 0), crestGain: max(crestGain, 0))
+            crest_width: max(crestWidth, 0), crest_gain: max(crestGain, 0))
         return EffectDraw(BackdropFunction.layeredRidges, record, colors: [sky, terrain].map(context.resolveRGBA))
     }
 }

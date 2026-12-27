@@ -27,7 +27,7 @@ struct WindowHUDSurfacesTests {
         let configuration = RadialMenuConfiguration()
         let viewport = HUDOverlayViewport(size: configuration.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
-        let axis = state.uniforms(metrics: .standard, selected: true, configuration: configuration, viewport: viewport, context: EffectContext(), entry: 1).sectorAxis
+        let axis = state.uniforms(metrics: .standard, selected: true, configuration: configuration, viewport: viewport, context: EffectContext(), entry: 1).sector_axis
         #expect(abs(axis.x - direction.x) < 1e-4 && abs(axis.y - direction.y) < 1e-4)
     }
 
@@ -87,8 +87,9 @@ struct WindowHUDSurfacesTests {
         #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
     }
 
-    @Test(arguments: [(OverlayFlags.continuousCorners, true), (OverlayFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(flags: OverlayFlags, moves: Bool)
-    {
+    @Test(arguments: [(overlay_flags.continuous_corners, true), (overlay_flags([.continuous_corners, .reduce_motion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
+        flags: overlay_flags, moves: Bool
+    ) {
         let proxy = WindowProxyInstanceInput(
             bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
         expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)

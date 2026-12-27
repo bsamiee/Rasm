@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/projections.h"
-#include "../../shading/varying.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
+#include "graphics/shading/varying.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ typedef struct Outlines_parameters {
     uint32_t first;
     uint32_t has_taper;
     float near;
-    uint32_t has_world;
+    uint32_t has_world_width;
     float meters;
     metal_camera_parameters camera;
     float wobble;

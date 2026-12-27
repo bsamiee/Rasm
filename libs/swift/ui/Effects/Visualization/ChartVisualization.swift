@@ -47,8 +47,8 @@ public struct SeriesSamples: Sendable {
                     } ?? 0
                 let block = Int(bucketSize)
                 let columns = block == 0 ? min(target.width, requested.count) : (requested.upperBound - 1) / block - requested.lowerBound / block + 1
-                let plan = SeriesReduction(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucketSize: bucketSize, peak: peak)
-                let output = Pass.Argument.transient(Pass.Transient(bytes: columns * MemoryLayout<SeriesColumn>.stride, label: "SeriesColumns"))
+                let plan = shader_series_reduction(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucket_size: bucketSize, peak: peak)
+                let output = Pass.Argument.transient(Pass.Transient(bytes: columns * MemoryLayout<shader_series_column>.stride, label: "SeriesColumns"))
                 let pass = EffectLibrary.pass("chart_reduce", buffers: [.buffer(buffer, offset: offset), output, .value(plan)], grid: .cooperative(RasterVisualization.grid(columns), simdgroups: 1))
                 return [pass, try draw(output, plan.columns)]
             }()
@@ -73,11 +73,11 @@ public enum ChartVisualization: Sendable {
         public let location: SIMD2<Float>
         public let radius: Float
         public let category: UInt32
-        public let shape: ScatterShape
+        public let shape: shader_scatter_shape
         public let opacity: Float
         public let corner: Float
 
-        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: ScatterShape = .disk, opacity: Float = 1, corner: Float = 0.12) {
+        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: shader_scatter_shape = .disk, opacity: Float = 1, corner: Float = 0.12) {
             self.location = location
             self.radius = radius
             self.category = category
@@ -86,8 +86,8 @@ public enum ChartVisualization: Sendable {
             self.corner = RasterVisualization.unit(corner)
         }
 
-        fileprivate var packed: ScatterMarkUniforms {
-            ScatterMarkUniforms(location: location, radius: radius, shape: shape, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
+        fileprivate var packed: shader_scatter_mark {
+            shader_scatter_mark(location: location, radius: radius, shape: shape, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
         }
     }
 
@@ -96,7 +96,7 @@ public enum ChartVisualization: Sendable {
         public let color: SIMD4<Float>
         public var children: [Self] = []
 
-        fileprivate static func vertices(of roots: [Self], height: Float, attenuation: Float, inset: Float, extent: SIMD2<Float>) -> [TreemapNodeUniforms] {
+        fileprivate static func vertices(of roots: [Self], height: Float, attenuation: Float, inset: Float, extent: SIMD2<Float>) -> [shader_treemap_node] {
             let visible = { (nodes: [Self], curvature: SIMD4<Float>, height: Float) in
                 nodes.reversed().filter { node in !node.normalizedRegion.isEmpty }.map { node in (node: node, curvature: curvature, height: height) }
             }
@@ -110,7 +110,7 @@ public enum ChartVisualization: Sendable {
                 })
         }
 
-        private func vertex(curvature: SIMD4<Float>, height: Float, inset: Float, extent: SIMD2<Float>) -> (vertex: TreemapNodeUniforms, curvature: SIMD4<Float>) {
+        private func vertex(curvature: SIMD4<Float>, height: Float, inset: Float, extent: SIMD2<Float>) -> (vertex: shader_treemap_node, curvature: SIMD4<Float>) {
             let region = normalizedRegion
             let factors = -8 * height / (region.extent * region.extent)
             let midpoint = region.minimum + region.extent * 0.5
@@ -118,7 +118,7 @@ public enum ChartVisualization: Sendable {
             let gap = simd_min(SIMD2<Float>(repeating: inset) / extent, region.extent * 0.49)
             let origin = (region.minimum + gap) * extent
             let size = (region.extent - gap * 2) * extent
-            return (TreemapNodeUniforms(color: color, origin: origin, size: size, curvature: next.lowHalf, slope: next.highHalf), next)
+            return (shader_treemap_node(color: color, origin: origin, size: size, curvature: next.lowHalf, slope: next.highHalf), next)
         }
     }
 
@@ -129,9 +129,9 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(width.isFinite && width > 0 && baseline.isFinite, .parameters)
         let extent = RasterVisualization.extent(target)
         let bounds = try values.axis()
-        var style = SeriesStyle()
+        var style = shader_series_style()
         (style.line, style.viewport, style.lowest, style.span) = (color, extent, bounds.x, bounds.y)
-        (style.width, style.baseline, style.fillOpacity, style.colors) = (width, baseline, RasterVisualization.unit(fillOpacity), fill.count)
+        (style.width, style.baseline, style.fill_opacity, style.colors) = (width, baseline, RasterVisualization.unit(fillOpacity), fill.count)
         let stated = style
         return try samples.plot(range, into: target, load: load) { columns, count throws(RenderingError) in
             let most = Float(shader_most_stroke_columns) / 2 - 1
@@ -160,10 +160,10 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(peak.isFinite && peak > 0 && width.isFinite && width > 0 && gap.isFinite, .parameters)
         let bar = max(1, Double(width) + Double(max(0, gap)))
         let extent = RasterVisualization.extent(target)
-        var style = WaveformStyleUniforms()
+        var style = shader_waveform_style()
         (style.played, style.remaining, style.viewport, style.peak) = (played, remaining, extent, peak)
         (style.playhead, style.width, style.gap) = (RasterVisualization.unit(playhead), isEnvelope ? 0 : width, max(0, gap))
-        style.rmsContrast = RasterVisualization.unit(rmsContrast)
+        style.rms_contrast = RasterVisualization.unit(rmsContrast)
         let stated = style
         return try samples.plot(range, into: target, load: load, bucketWidth: bar, peak: peak) { columns, count in
             var uniforms = stated
@@ -187,7 +187,7 @@ public enum ChartVisualization: Sendable {
         let gap = max(0, cellGap)
         let sizing = RasterVisualization.unit(sizeByCount)
         let corner = cornerRoundness.map(RasterVisualization.unit) ?? (gap > 0 || sizing > 0 ? 0.14 : 0)
-        let uniforms = DensityStyle(
+        let uniforms = shader_density_style(
             grid: grid.uniforms, region: viewport.uniforms, reference: referenceCount, gap: gap, sizing: sizing, roundness: corner, logarithmic: scale == .logarithmic ? 1 : 0, colors: ramp.count)
         let render = EffectLibrary.pass("density_resolve", textures: [target], buffers: [reduced.bins, .value(uniforms), .array(ramp.stops, accesses: [])])
         return reduced.passes + [render]
@@ -210,7 +210,7 @@ public enum ChartVisualization: Sendable {
                 let areas = packed.map { mark in Double(min(4 * mark.radius * mark.radius, extent.x * extent.y)) }
                 let covered: Double = areas.reduce(0) { total, area in total + area }
                 try RenderingError.require(covered <= 64 * Double(extent.x * extent.y), .parameters)
-                let uniforms = ScatterStyle(outline: outline, grid: grid.uniforms, region: viewport.uniforms, viewport: extent, outlineWidth: max(0, outlineWidth), crowding: max(0, crowding))
+                let uniforms = shader_scatter_style(outline: outline, grid: grid.uniforms, region: viewport.uniforms, viewport: extent, outline_width: max(0, outlineWidth), crowding: max(0, crowding))
                 let render = Pass.render(into: target, load: load) {
                     .draw(
                         .functions(vertex: "scatter_vertex", fragment: "scatter_marks", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
@@ -233,7 +233,7 @@ public enum ChartVisualization: Sendable {
         case true: Pass.render(into: target, load: load, label: "Empty treemap")
         case false:
             try { () throws(RenderingError) in
-                let style = Pass.Argument.value(TreemapStyle(light: simd_precise_normalize(light), viewport: extent, ambient: RasterVisualization.unit(ambient)))
+                let style = Pass.Argument.value(shader_treemap_style(light: simd_precise_normalize(light), viewport: extent, ambient: RasterVisualization.unit(ambient)))
                 let nodes = Pass.Argument.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes"))
                 return Pass.render(into: target, load: load) {
                     .draw(
@@ -245,14 +245,14 @@ public enum ChartVisualization: Sendable {
     }
 }
 
-extension PlotRegion { fileprivate var uniforms: PlotRegionUniforms { PlotRegionUniforms(minimum: packed.lowHalf, extent: packed.highHalf) } }
+extension PlotRegion { fileprivate var uniforms: shader_plot_region { shader_plot_region(minimum: packed.lowHalf, extent: packed.highHalf) } }
 
 extension ChartVisualization.DensityGrid {
-    fileprivate var uniforms: DensityGridUniforms { DensityGridUniforms(origin: origin, cells: dimensions, cellSize: cellSize, hexagonal: shape == .hexagonal ? 1 : 0) }
+    fileprivate var uniforms: shader_density_grid { shader_density_grid(origin: origin, cells: dimensions, cell_size: cellSize, hexagonal: shape == .hexagonal ? 1 : 0) }
 
     fileprivate func accumulate(_ points: any MTLBuffer, count: Int, packedMarks: Bool = false) throws(RenderingError) -> (passes: [Pass], bins: Pass.Argument) {
         let cells = UInt64(dimensions.x) * UInt64(dimensions.y)
-        let stride = packedMarks ? MemoryLayout<ScatterMarkUniforms>.stride : MemoryLayout<SIMD2<Float>>.stride
+        let stride = packedMarks ? MemoryLayout<shader_scatter_mark>.stride : MemoryLayout<SIMD2<Float>>.stride
         try RenderingError.require(cells <= UInt32.max, .capacity(Int(clamping: cells), limit: Int(UInt32.max)))
         try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / stride, .parameters)
         let bins = Pass.Transient(bytes: Int(cells) * MemoryLayout<UInt32>.stride, label: "DensityBins")

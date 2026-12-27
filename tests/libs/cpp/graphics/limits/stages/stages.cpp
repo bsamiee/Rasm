@@ -37,8 +37,6 @@ auto texel_lanes() -> std::size_t { return sizeof(material_texel) / sizeof(float
 #define MATERIAL_STAGE(stage) static_assert(sizeof(stage) > 0U)
 #define MATERIAL_JOIN(stage) static_assert(sizeof(stage) > 0U)
 
-#include STAGES
-
 #include ROWS
 
 namespace limits {

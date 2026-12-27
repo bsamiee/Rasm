@@ -23,9 +23,9 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
     __weak NSObject* observed = nil;
     @autoreleasepool {
         std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
-        const void* retained = nullptr;
+        void* retained = nullptr;
         @autoreleasepool {
-            retained = create(std::out_ptr(error));
+            REQUIRE(create(&retained, std::out_ptr(error)) == metal_status_done);
         }
         NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)retained;
         INFO(metal_error_message_read(error.get()));

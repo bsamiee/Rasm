@@ -16,13 +16,13 @@ struct ImageRecord: Sendable {
     }
 
     init<T: BitwiseCopyable>(
-        _ parameters: T, attaching resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)] = [], reading held: [any MTLTexture] = [], prefixed: Bool = true,
+        _ parameters: T, attaching resources: [(WritableKeyPath<T, metal_table_texture>, (any MTLTexture)?)] = [], reading held: [any MTLTexture] = [], prefixed: Bool = true,
         followedBy records: [Self] = []
     ) {
-        let alignment = MemoryLayout<ImageStepHeader>.stride
+        let alignment = MemoryLayout<metal_step_header>.stride
         let padding = (alignment - MemoryLayout<T>.size % alignment) % alignment
         let stride = records.reduce((prefixed ? alignment : 0) + MemoryLayout<T>.size + padding) { total, record in total + record.bytes.count }
-        var bytes: [UInt8] = prefixed ? withUnsafeBytes(of: ImageStepHeader(stride: UInt32(stride), reserved: (0, 0, 0))) { header in unsafe Array(header) } : []
+        var bytes: [UInt8] = prefixed ? withUnsafeBytes(of: metal_step_header(stride: UInt32(stride), reserved: (0, 0, 0))) { header in unsafe Array(header) } : []
         bytes.reserveCapacity(stride)
         withUnsafeBytes(of: ImageGPU.attach(parameters, resources)) { payload in unsafe bytes.append(contentsOf: payload) }
         bytes.append(contentsOf: repeatElement(0, count: padding))

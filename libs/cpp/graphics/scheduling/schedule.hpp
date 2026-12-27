@@ -20,6 +20,7 @@
 #include <ranges>
 #include <span>
 #include <stop_token>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -65,6 +66,9 @@ struct Pass {
     std::size_t scratch{};
     double weight{1.0};
     std::variant<Axes, Strided, Collective> partition{Axes::xyz};
+    std::shared_ptr<Timing> timing{};
+
+    auto timing_for(const Pipeline& pipeline) const -> const std::shared_ptr<Timing>& { return timing ? timing : pipeline.timing(); }
 };
 
 struct Access {
@@ -122,12 +126,13 @@ private:
     std::array<std::shared_ptr<Command_slot>, max_pending_buffers + 1U> command_slots_{};
     std::size_t submitted_count_{};
     std::size_t completed_count_{};
+    __weak id<MTL4CommandQueue> _Nullable last_queue_{};
     dispatch_queue_t submissions_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::thread::id owner_{};
     std::condition_variable_any available_{};
     std::chrono::steady_clock::time_point last_completion_{};
     std::chrono::steady_clock::time_point resume_after_{};
-    Pipeline::Timing transfer_cost_{};
+    std::shared_ptr<Timing> transfer_cost_{std::make_shared<Timing>()};
     bool submissions_revoked_{};
     Usage usage_{};
     mutable std::mutex state_mutex_{};
@@ -135,7 +140,7 @@ private:
 
 class Schedule {
 public:
-    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared, Timeline timeline = {});
+    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared, id _Nullable backing = nil, Timeline timeline = {});
 
     ~Schedule();
 
@@ -147,15 +152,20 @@ public:
     auto run(const Framework& framework) -> std::expected<void, Failure>;
     auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure>;
     auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure>;
-    auto finish() -> std::expected<void, Failure>;
+    auto finish(std::expected<void, Failure> recorded = {}) -> std::expected<void, Failure>;
+
+    auto finish(std::invocable auto work) -> std::expected<void, Failure> { return finish(contain(std::move(work))); }
 
 private:
     struct Release {
         auto operator()(Machine* machine) const noexcept -> void;
     };
 
-    auto encode_partition(const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
-    auto encode_with_budget(Pipeline::Timing& timing, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split = {}) -> std::expected<void, Failure>;
+    struct Partition;
+
+    auto encode_partition(Partition& partition, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
+    auto encode_with_budget(Partition& partition, const std::shared_ptr<Timing>& timing, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split = {})
+        -> std::expected<void, Failure>;
     auto encode_in_separate_buffer(std::invocable auto encode) -> std::expected<void, Failure>;
     auto record(std::invocable auto operation) -> std::expected<void, Failure>;
     auto abandon() -> void;
@@ -171,6 +181,7 @@ private:
     std::unique_ptr<Machine, Release> turn_{};
     std::shared_ptr<std::expected<void, Failure>> completion_result_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Machine::Command_slot> frame_{};
+    id _Nullable backing_;
     Timeline timeline_;
     scheduling_pace pace_{};
     std::atomic_flag recording_{};
@@ -184,11 +195,20 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
     return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
 }
 
+template <std::convertible_to<id> Encoder, std::invocable<Encoder> Operation>
+auto with_encoder(Encoder _Nullable encoder, std::string_view subject, Operation encode) -> std::expected<void, Failure> {
+    @try {
+        return encoder != nil ? std::invoke(std::move(encode), encoder) : failure(nil, subject);
+    } @finally {
+        [encoder endEncoding];
+    }
+}
+
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
 
 auto load(const Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double;
 
-auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure>;
+auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained = nil) -> std::expected<void, Failure>;
 
 }
 

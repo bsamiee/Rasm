@@ -18,6 +18,32 @@
     },
     "material_terrazzo": {
         "standard": {
+            "base": "basalt_breccia",
+            "chips": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.04, "passing": 1.0 },
+                            { "opening": 0.02, "passing": 0.4 },
+                            { "opening": 0.009, "passing": 0.18 },
+                            { "opening": 0.004, "passing": 0.08 }
+                        ],
+                        "finest": 0.002
+                    },
+                    "volume": 0.3
+                },
+                "parts": [
+                    { "name": "basalt", "kind": { "base": "basalt", "variety": 0.4 }, "share": 0.8, "fining": 0.0 },
+                    { "name": "botticino", "kind": "botticino", "share": 0.2, "fining": 1.0 }
+                ]
+            },
+            "binder": { "color": [0.8, 0.755, 0.735] },
+            "mottling": 0.035,
+            "grit": 0.25,
+            "pad": 0.15,
+            "pressure": 0.35
+        },
+        "rosso_verona": {
             "layout": { "base": "grid", "size": [0.497, 0.497], "joint": [0.003, 0.003] },
             "chips": {
                 "packing": { "grading": "terrazzo_standard", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.68, "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3 },
@@ -61,7 +87,32 @@
             "wear": 1e-5,
             "grit": 0.22
         },
+        "worn_checkerboard": { "base": "venetian", "layout": { "cell": "checker" }, "alternate": [0.245, 0.165, 0.105], "alternation": 1.0, "exposure": { "hold": 0.2, "hold_spread": 0.08, "loosening": 0.1, "gap": 0.0002 }, "wear": 0.0001 },
         "bianco_nero": {
+            "base": "resin",
+            "layout": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "tolerance": { "thickness": 0.00008 }, "edge": { "width": 0.0005, "depth": 0.0003 } },
+            "chips": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.05, "passing": 1.0 },
+                            { "opening": 0.03, "passing": 0.3 },
+                            { "opening": 0.014, "passing": 0.05 },
+                            { "opening": 0.007, "passing": 0.02 }
+                        ],
+                        "finest": 0.0035
+                    },
+                    "volume": 0.05
+                }
+            },
+            "strip": { "color": [0.035, 0.035, 0.035], "metalness": 0.0, "roughness": 0.6 },
+            "joint": { "recess": 0.00035, "hollow": 0.00015 },
+            "wear": 0.000015,
+            "grit": 0.22,
+            "pad": 0.15,
+            "pressure": 0.35
+        },
+        "basalt_breccia": {
             "chips": {
                 "packing": { "grading": "terrazzo_venetian", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.33, "film": 0.0002, "patch": 0.2, "segregation": 0.2, "seed": 3 },
                 "parts": [

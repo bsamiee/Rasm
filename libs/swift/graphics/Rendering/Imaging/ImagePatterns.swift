@@ -16,18 +16,18 @@ public struct ImageColorTable: Sendable {
 }
 
 public enum ImageMosaic: Sendable {
-    case grid(cell: SIMD2<Float>, finish: MosaicFinish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
-    case sites(MosaicSites, grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
-    case glyphs(atlas: any MTLTexture, glyphCount: Int, cell: SIMD2<Float>, colors: ImageColorTable, settings: GlyphTiles, followEdges: Float = 0)
+    case grid(cell: SIMD2<Float>, finish: Mosaic_finish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
+    case sites(Mosaic_sites, grout: SIMD4<Float> = SIMD4(0, 0, 0, 1))
+    case glyphs(atlas: any MTLTexture, glyphCount: Int, cell: SIMD2<Float>, colors: ImageColorTable, settings: Glyph_tiles, followEdges: Float = 0)
 
     public static func voronoi(
-        pitch: Float, randomness: Float = 1, distanceExponent: Float = 2, seed: SeedParameters = .init(), finish: MosaicFinish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1)
+        pitch: Float, randomness: Float = 1, distanceExponent: Float = 2, seed: metal_seed_parameters = .init(), finish: Mosaic_finish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1)
     ) -> Self {
-        let cells = NoiseSourceParameters(
-            scaleX: 1, scaleY: 1, driftX: 0, driftY: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), distortion: 0, stages: 0,
+        let cells = metal_noise_source_parameters(
+            scale_x: 1, scale_y: 1, drift_x: 0, drift_y: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), distortion: 0, stages: 0,
             dimensions: 2, basis: .voronoi, perlin: .init(), voronoi: .init(feature: .f1, exponent: distanceExponent, randomness: randomness, smoothness: 0), gabor: .init(), magic: .init(),
             wave: .init(), shard: .init())
-        return .sites(MosaicSites(pitch: pitch, cells: cells, seed: seed, finish: finish), grout: grout)
+        return .sites(Mosaic_sites(pitch: pitch, cells: cells, seed: seed, finish: finish), grout: grout)
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -60,7 +60,7 @@ public enum ImageMosaic: Sendable {
             let alignment = try followEdges > 0 ? ImageGPU.surface(target, width: means.width, height: means.height) : nil
             let record = ImageGPU.attach(settings, [(\.alignment, alignment)])
             let aligned = alignment.map { texture in
-                ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(GlyphAlignment(luminance: settings.luminance, follow: followEdges))])
+                ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(Glyph_alignment(luminance: settings.luminance, follow: followEdges))])
             }
             let measured = try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [ImageGPU.kernel("glyph_inks", into: inks, reading: [glyphMeans])]
             let tiles = ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
@@ -68,11 +68,11 @@ public enum ImageMosaic: Sendable {
         }
     }
 
-    private static func requireFinish(_ finish: MosaicFinish) throws(RenderingError) {
+    private static func requireFinish(_ finish: Mosaic_finish) throws(RenderingError) {
         try RenderingError.require(finish.grout.isFinite && finish.grout >= 0 && finish.bevel.isFinite && finish.bevel >= 0 && finish.light.x.isFinite && finish.light.y.isFinite, .parameters)
     }
 
-    private static func siteTiled(from source: any MTLTexture, to target: any MTLTexture, grout: SIMD4<Float>, settings: MosaicSites) throws(RenderingError) -> [Pass] {
+    private static func siteTiled(from source: any MTLTexture, to target: any MTLTexture, grout: SIMD4<Float>, settings: Mosaic_sites) throws(RenderingError) -> [Pass] {
         try Self.requireFinish(settings.finish)
         let voronoi = settings.cells.voronoi
         let jitter = Double(voronoi.randomness)
@@ -93,7 +93,7 @@ public enum ImageMosaic: Sendable {
     }
 
     private static func tiled(
-        _ kernel: String, from source: any MTLTexture, mean: any MTLTexture, to target: any MTLTexture, grout: SIMD4<Float>, finish: MosaicFinish, settings: Pass.Argument
+        _ kernel: String, from source: any MTLTexture, mean: any MTLTexture, to target: any MTLTexture, grout: SIMD4<Float>, finish: Mosaic_finish, settings: Pass.Argument
     ) throws(RenderingError) -> [Pass] {
         try Self.requireFinish(finish)
         let joint = try ImageGPU.table([grout], on: target.device)
@@ -114,40 +114,40 @@ public enum ImageMosaic: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension StarfieldLayer: ImageKernel {
+extension Starfield_layer: ImageKernel {
     public static let function = "starfield_layer"
 
     public init(
-        stars: StarParameters, frame: PackedFloat3x2, within: PackedFloat3x2, starColorCount: UInt32, nebula: NoiseSourceParameters, nebulaDensity: Float = 0.5, nebulaGain: Float = 0, dust: Float = 0,
-        dimming: Float = 0, dustNoise: NoiseSourceParameters? = nil, dustBand: ClosedRange<Float> = 0.42...0.68, extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3), nebulaPower: Float = 2,
-        densityAlignment: (nebula: Float, dust: Float) = (1, 1)
+        stars: metal_star_parameters, frame: metal_packed_float3x2, within: metal_packed_float3x2, starColorCount: UInt32, nebula: metal_noise_source_parameters, nebulaDensity: Float = 0.5,
+        nebulaGain: Float = 0, dust: Float = 0, dimming: Float = 0, dustNoise: metal_noise_source_parameters? = nil, dustBand: ClosedRange<Float> = 0.42...0.68,
+        extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3), nebulaPower: Float = 2, densityAlignment: (nebula: Float, dust: Float) = (1, 1)
     ) {
         func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
         let low = Self.unit(dustBand.lowerBound)
         self.init(
-            stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain,
-            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, dust: dust, dimming: dimming, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
-            dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
-            nebulaAlignment: Self.unit(densityAlignment.nebula), dustAlignment: Self.unit(densityAlignment.dust), reserved: 0)
+            stars: stars, nebula: nebula, frame: frame, within: within, star_color_count: starColorCount, nebula_density: nebulaDensity, nebula_gain: nebulaGain,
+            nebula_power: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, dust: dust, dimming: dimming, dust_noise: dustNoise ?? nebula, nebula_mask: .init(), dust_mask: .init(),
+            dust_band: SIMD2(low, max(low, Self.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
+            nebula_alignment: Self.unit(densityAlignment.nebula), dust_alignment: Self.unit(densityAlignment.dust), reserved: 0)
     }
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         let elements = stars.population.elements
         let scalars = [
             elements.separation, elements.attraction, elements.launch, elements.wander, elements.lifetime, elements.onset, elements.time, elements.zoom, elements.parallax, elements.fade, stars.flight,
-            stars.halo, stars.spikes, stars.twinkle, stars.twinkleRate, stars.crowding
+            stars.halo, stars.spikes, stars.twinkle, stars.twinkle_rate, stars.crowding
         ]
         try RenderingError.require(
-            (0...1).contains(nebulaDensity) && nebulaGain.isFinite && nebulaGain >= 0 && dust.isFinite && dust >= 0 && (0...1).contains(dimming)
-                && (starColorCount == 0 || elements.spacing.isFinite && elements.spacing > 0 && stars.floor > 0) && scalars.allSatisfy(\.isFinite)
+            (0...1).contains(nebula_density) && nebula_gain.isFinite && nebula_gain >= 0 && dust.isFinite && dust >= 0 && (0...1).contains(dimming)
+                && (star_color_count == 0 || elements.spacing.isFinite && elements.spacing > 0 && stars.floor > 0) && scalars.allSatisfy(\.isFinite)
                 && [elements.density, elements.size, elements.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
     }
 
     public func passes(
-        coloring palette: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
+        coloring palette: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
-        let clouded = nebulaGain > 0 && nebulaDensity > 0
-        try RenderingError.require(palette.texture.height == 1 && Int(starColorCount) <= palette.count && (!clouded || Int(starColorCount) < palette.count), .parameters)
+        let clouded = nebula_gain > 0 && nebula_density > 0
+        try RenderingError.require(palette.texture.height == 1 && Int(star_color_count) <= palette.count && (!clouded || Int(star_color_count) < palette.count), .parameters)
         let bounded = with { layer in
             layer.stars.population.elements.levels = min(layer.stars.population.elements.levels, UInt32(metal_scatter_levels))
             layer.stars.population.elements.evenness = Self.unit(layer.stars.population.elements.evenness)
@@ -159,7 +159,7 @@ extension StarfieldLayer: ImageKernel {
     private static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
 }
 
-extension FogLayer: ImageKernel {
+extension Fog_layer: ImageKernel {
     public static let function = "fog_layer"
 
     public func validate(into target: any MTLTexture) throws(RenderingError) {
@@ -170,7 +170,7 @@ extension FogLayer: ImageKernel {
     }
 
     public func passes(
-        through depth: any MTLTexture, coloring palette: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
+        through depth: any MTLTexture, coloring palette: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([depth], target, sampling: [palette.texture])
         try RenderingError.require(palette.texture.height == 1, .parameters)
@@ -180,21 +180,23 @@ extension FogLayer: ImageKernel {
 
 // --- [RELIEFS] -------------------------------------------------------------------------
 
-extension GlassTextureParameters: ImageKernel {
+extension Glass_texture: ImageKernel {
     public static let function = "glass_texture"
 
-    public static func blocks(cell: Float, seed: SeedParameters = .init()) -> Self { Self(seed: seed, cell: cell, edge: 4, corners: 1, dome: 1, mean: 0.64) }
+    public static func blocks(cell: Float, seed: metal_seed_parameters = .init()) -> Self { Self(seed: seed, cell: cell, edge: 4, corners: 1, dome: 1, mean: 0.64) }
 
-    public static func canvas(cell: Float, seed: SeedParameters = .init()) -> Self { Self(seed: seed, cell: cell / 2, edge: 2, corners: 1, dome: 1, woven: 1, mean: 0.5) }
+    public static func canvas(cell: Float, seed: metal_seed_parameters = .init()) -> Self { Self(seed: seed, cell: cell / 2, edge: 2, corners: 1, dome: 1, woven: 1, mean: 0.5) }
 
-    public static func tinyLens(cell: Float, seed: SeedParameters = .init()) -> Self { Self(seed: seed, cell: cell, edge: 2, corners: 0, dome: 0.5, mean: .pi / 6) }
+    public static func tinyLens(cell: Float, seed: metal_seed_parameters = .init()) -> Self { Self(seed: seed, cell: cell, edge: 2, corners: 0, dome: 0.5, mean: .pi / 6) }
 
-    public static func frosted(cell: Float, roughness: Float = 1, octaves: NoiseOctaves, seed: SeedParameters = .init()) -> Self {
+    public static func frosted(cell: Float, roughness: Float = 1, octaves: metal_octaves_parameters, seed: metal_seed_parameters = .init()) -> Self {
         Self(seed: seed, cell: cell, edge: 2, corners: 0, dome: 1, mean: 0, pressed: 0, roughness: roughness, octaves: octaves)
     }
 
-    private init(seed: SeedParameters, cell: Float, edge: Float, corners: Float, dome: Float, woven: Float = 0, mean: Float, pressed: Float = 1, roughness: Float = 0, octaves: NoiseOctaves = .init())
-    {
+    private init(
+        seed: metal_seed_parameters, cell: Float, edge: Float, corners: Float, dome: Float, woven: Float = 0, mean: Float, pressed: Float = 1, roughness: Float = 0,
+        octaves: metal_octaves_parameters = .init()
+    ) {
         self.init()
         (self.seed, self.cell, self.edge, self.corners, self.dome) = (seed, cell, edge, corners, dome)
         (self.woven, self.mean, self.pressed, self.roughness, self.octaves) = (woven, mean, pressed, roughness, octaves)
@@ -208,7 +210,7 @@ extension GlassTextureParameters: ImageKernel {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
 
-extension RaindropSurfaceParameters: ImageKernel {
+extension Surface_raindrops_parameters: ImageKernel {
     public static let function = "surface_raindrops"
 
     public func validate(into target: any MTLTexture) throws(RenderingError) {
@@ -218,7 +220,7 @@ extension RaindropSurfaceParameters: ImageKernel {
                 && (0...1).contains(variation) && (0...1).contains(softness), .parameters)
     }
 
-    public func passes(attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         [try ImageGPU.pass(self, into: target, attaching: coverage)]
     }
 }

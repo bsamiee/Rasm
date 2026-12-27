@@ -1,13 +1,13 @@
 """Material designs stored on Blender materials, with controls drawn from the shader listing."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager, ExitStack
 from functools import cache, lru_cache, partial
 from itertools import groupby
 from math import floor, log10
 from pathlib import Path
-from typing import Annotated, Final, Literal, TYPE_CHECKING, Unpack
+from typing import Annotated, Final, Literal, Self, TYPE_CHECKING, Unpack
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -26,6 +26,7 @@ from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.addons.registration.forms import Callbacks
+from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.blocks import kept_block, retained
 from rasm.datablocks.operators import Setting
@@ -75,6 +76,35 @@ class _DesignSettings(msgspec.Struct, frozen=True, kw_only=True):
         rotation = Euler(self.rotation).to_quaternion()
         placed: MaterialBake = {**options, "origin": self.origin, "turn": (rotation.x, rotation.y, rotation.z, rotation.w)}
         return (atlas.draft if draft else atlas).bake(context, design, context.active_object if tile is None else None, **placed)
+
+
+class _DesignSession(msgspec.Struct, frozen=True, eq=False):
+    """The lazy shader library and last opened document of one enabled extension."""
+
+    library: Callable[[], Outcome[MaterialLibrary]]
+    design: Callable[[str, str], Outcome[Design]]
+
+    @classmethod
+    @contextmanager
+    def held(cls, identity: Identity, /) -> Generator[Self]:
+        """Reuses the library and last document across redraws until the extension is disabled."""
+
+        @cache
+        def library() -> Outcome[MaterialLibrary]:
+            return MaterialLibrary.open(archives=Path(bpy.utils.extension_path_user(identity.package, path="material_pipelines", create=True)))
+
+        @lru_cache(maxsize=1)
+        def design(text: str, folder: str, /) -> Outcome[Design]:
+            return library().bind(lambda source: source.design(text, folder=Path(folder)))
+
+        try:
+            yield cls(library, design)
+        finally:
+            design.cache_clear()
+            library.cache_clear()
+            _presets.cache_clear()
+            _properties.cache_clear()
+            packaged_listing.cache_clear()
 
 
 class _ActiveDesign(msgspec.Struct, frozen=True, eq=False):
@@ -231,8 +261,9 @@ class DesignRows(msgspec.Struct, frozen=True):
 
     @staticmethod
     def acquisitions(_identity: Identity, /) -> Acquisitions:
-        """Returns the commands the rows press."""
+        """Registers the design session and the commands the rows press."""
         return acquired_rows((
+            _DESIGNS,
             material_stage,
             move_material_stage,
             measure_after_stage,
@@ -321,11 +352,11 @@ def material_stage(call: Call[StageChoice]) -> Outcome[Answer]:
             if isinstance(current, Some):
                 return current.value.changed(call, joined_on)
             text = msgspec.json.encode({"formed": [recipe]}).decode()
-            return library.design(text, folder=Path(bpy.path.abspath("//"))).bind(lambda design: _new_material(call, design, label(stage.key)))
+            return library.design(text, folder=Path(bpy.path.abspath("//"))).bind(lambda design: _new_material(call, design, label(stage.name)))
 
         return _active_design(call.identity, call.context, editable=True).bind(started)
 
-    return _changed(call, connected) if form.editing else _library(call.identity.package).bind(added).map(lambda _: Done())
+    return _changed(call, connected) if form.editing else _DESIGNS[call.identity].library().bind(added).map(lambda _: Done())
 
 
 @Operator.of(StagePlace, icon=Some("SORTSIZE"))
@@ -344,7 +375,7 @@ def measure_after_stage(call: Call[StagePlace]) -> Outcome[Answer]:
 def open_material_design(call: Call[Empty]) -> Outcome[Answer]:
     """Opens a design file on the active object as a new material."""
     path = call.paths[0]
-    return _library(call.identity.package).bind(lambda library: library.design(path)).bind(lambda design: _new_material(call, design, label(path.stem))).map(lambda _: Done())
+    return _DESIGNS[call.identity].library().bind(lambda library: library.design(path)).bind(lambda design: _new_material(call, design, label(path.stem))).map(lambda _: Done())
 
 
 @Operator.of(Empty, invoke=Some(Save[Empty](extensions=lambda _: (_SUFFIX,))), icon=Some("FILE_TICK"))
@@ -588,20 +619,12 @@ def _changed[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[Design
 # --- [STATE]
 
 
-@cache
-def _library(package: str, /) -> Outcome[MaterialLibrary]:
-    """Opens the packaged library once for the session, its compiled pipelines kept in the user folder of the extension."""
-    return MaterialLibrary.open(archives=Path(bpy.utils.extension_path_user(package, path="material_pipelines", create=True)))
+_DESIGNS: Final = Resource[_DesignSession](made=_DesignSession.held)
 
 
 @cache
 def _store(namespace: str, /) -> Stored[_DesignSettings]:
     return Stored.keyed(namespace, "design", msgspec.msgpack.Decoder(_DesignSettings))
-
-
-@lru_cache(maxsize=1)
-def _open_design(package: str, text: str, folder: str, /) -> Outcome[Design]:
-    return _library(package).bind(lambda library: library.design(text, folder=Path(folder)))
 
 
 def _unit(context: bpy.types.Context, /) -> float:
@@ -615,7 +638,7 @@ def _members(design: Design, prefix: str, /) -> Iterable[tuple[str, Control, tup
         for control in step.stage.controls:
             key, place = f"{prefix}.{index}.{control.offset}", f"{step.place}.{control.path}"
             value = step.values[control.path]
-            usual = preset.get(control.path, (0.0,) * control.lanes)
+            usual = preset.get(control.path, control.initial)
             if control.path not in step.varying:
                 yield key, msgspec.structs.replace(control, path=place), value, usual
             elif control.lanes > 1 and isinstance(stated := design.value(place), list):
@@ -645,7 +668,7 @@ def _active_design(identity: Identity, context: bpy.types.Context, /, *, editabl
             }
             return design.edited(changes)
 
-        source = _open_design(identity.package, settings.text, settings.folder)
+        source = _DESIGNS[identity].design(settings.text, settings.folder)
         return (source.bind(edited) if editable else source).map(lambda design: Some(_ActiveDesign(material, design, settings)))
 
     return store.read(material).bind(opened)
@@ -707,26 +730,31 @@ def _presets(*, single: bool = False) -> tuple[tuple[str, str], ...]:
 
 
 def _native(lanes: Iterable[float], control: Control, unit: float, /) -> float | tuple[float, ...]:
-    """Returns the lanes of a control in scene units, whole numbers within those a property holds."""
+    """Returns values in scene units or a unique Blender item index for each named choice."""
     numbers = tuple(_lane(control, unit, lane) for lane in lanes)
     return numbers if control.lanes > 1 else numbers[0]
 
 
 def _lane(control: Control, unit: float, value: float, /) -> float:
     number = control.number(value)
+    if control.cases:
+        return next(index for index, case in enumerate(control.cases) if case.value == number)
     if control.code == "m":
         return number / unit
-    return float(number) if isinstance(number, int) and control.scalar == "uint32" and not control.cases else number
+    return float(number) if isinstance(number, int) and control.scalar == "uint32" else number
 
 
 def _document_value(live: object, control: Control, unit: float, /) -> object:
+    if control.cases and isinstance(live, int):
+        return control.cases[live].name
     value = numpy.asarray(live)
     return (value * unit if control.code == "m" else value).tolist()
 
 
 def _describe(control: Control, usual: float | tuple[float, ...], unit: float, shown: IDPropertyUIManager, /) -> None:
+    shown.clear()
     if control.cases:
-        shown.update(items=[(case.name, label(case.name), "", "NONE", case.value) for case in control.cases], default=usual, description=control.meaning)
+        shown.update(items=[(case.name, label(case.name), "") for case in control.cases], default=usual, description=control.meaning)
     else:
         least, most, soft_least, soft_most = (None if bound is None else _lane(control, unit, bound) for bound in (control.least, control.most, control.usual_least, control.usual_most))
         subtype = "COLOR" if control.color else _SUBTYPES.get(control.code, "NONE")
@@ -775,7 +803,7 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
         for index, step in enumerate(design.steps):
             chain, at = step.position
             header, body = layout.panel(f"{prefix}.{index}", default_closed=index > 0)
-            title = label(step.stage.key)
+            title = label(step.stage.name)
             parts = (step.name, title, label(step.base) if step.base is not None else None)
             header.label(text=f"{index + 1}. {', '.join(filter(None, parts))}", translate=False)
             if at:
@@ -791,7 +819,7 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
                 if step.top_level:
                     press(actions, measure_after_stage, "Measure Relief Here", place=step.place)
                 links = {name: value for name, key in (("on", "on"), ("second", "with")) if isinstance(value := design.value(f"{step.place}.{key}"), str)}
-                press(actions, material_stage, "Edit Stage", "GREASEPENCIL", editing=True, place=step.place, stage=step.stage.key, result=step.name or "", **links)
+                press(actions, material_stage, "Edit Stage", "GREASEPENCIL", editing=True, place=step.place, stage=step.stage.name, result=step.name or "", **links)
                 press(actions, clear_material_entry, place=step.place)
                 _controls(body, partial(control_row, found, index, step.changed), f"{prefix}.{index}", tuple((control.steps, control) for control in step.stage.controls))
             if index + 1 == design.formation:

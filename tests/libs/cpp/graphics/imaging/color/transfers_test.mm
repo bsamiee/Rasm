@@ -167,10 +167,10 @@ TEST_CASE("Camera log joins the linear segment at the declared slope and exposur
         .curve =
             {.log2_slope = uniform(0.5F),
                 .log_side_offset = uniform(0.25F),
-                .lin_side_slope = uniform(2.0F),
-                .lin_side_offset = uniform(1.0F),
+                .linear_side_slope = uniform(2.0F),
+                .linear_side_offset = uniform(1.0F),
                 .has_camera = 1,
-                .lin_side_break = uniform(0.5F),
+                .linear_side_break = uniform(0.5F),
                 .linear_slope = uniform(0.75F)},
         .inverted = inverted
     };
@@ -185,7 +185,7 @@ TEST_CASE("The quadratic exponent extends negative light by clamping, reflection
     const auto [mirror, pass] = GENERATE(table<std::uint32_t, std::uint32_t>({{0, 0}, {1, 0}, {0, 1}}));
     const auto toe = GENERATE(0U, 1U);
     const auto forward = GENERATE(0U, 1U);
-    const Exponent_parameters settings{.mon_curve = toe, .mirror = mirror, .pass_thru = pass, .forward = forward, .power = uniform(2.0F), .offset = uniform(0.25F)};
+    const Exponent_parameters settings{.mon_curve = toe, .mirror = mirror, .passthrough = pass, .forward = forward, .power = uniform(2.0F), .offset = uniform(0.25F)};
     constexpr std::array lights{-0.75, -0.125, 0.0, 0.125, 0.2499, 0.25, 0.2501, 0.75};
     const auto signal = [&](double x) {
         const double t = std::abs(x);

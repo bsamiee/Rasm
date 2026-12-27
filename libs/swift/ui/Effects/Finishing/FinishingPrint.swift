@@ -55,11 +55,11 @@ extension FinishingEffect {
             try destination.requireExtent(of: [source])
             try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
             let (width, height) = (destination.width, destination.height)
-            let response = try session.resources(of: CoherentLineParameters.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            let response = try session.resources(of: Coherent_lines.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
             }
             let record = Pass.Argument.value(
-                CoherentLineParameters(
+                Coherent_lines(
                     ink: Self.light(ink, in: context, for: source.pixelFormat), paper: Self.light(paper, in: context, for: source.pixelFormat),
                     width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
@@ -84,11 +84,11 @@ extension FinishingEffect {
         public var thinning: Float = 0.45
         public var taper: Float = 0.4
 
-        fileprivate func record() throws(RenderingError) -> HatchLayerParameters {
+        fileprivate func record() throws(RenderingError) -> Hatch_layer {
             try RenderingError.require(
                 angle.radians.isFinite && [spacing, length, pressure, softness].allSatisfy { value in value.isFinite && value > 0 } && onset.isFinite && jitter.isFinite, .parameters)
             try RenderingError.require(length <= Float(hatch_most_ratio) * max(1, spacing), .parameters)
-            return HatchLayerParameters(
+            return Hatch_layer(
                 angle: angle.turned, spacing: max(1, spacing), length: length, width: min(pressure, max(1, spacing)), onset: simd_clamp(onset, 0, 1), softness: softness,
                 jitter: simd_clamp(jitter, 0, 1), shortening: simd_clamp(shortening, 0, 1), thinning: simd_clamp(thinning, 0, 1), taper: simd_clamp(taper, 0, 1))
         }
@@ -113,7 +113,7 @@ extension FinishingEffect {
             let strokes = try layers.map { layer throws(RenderingError) in try layer.record() }
             try RenderingError.require(strokes.count <= Int(hatch_most_layers), .capacity(strokes.count, limit: Int(hatch_most_layers)))
             let weights = Gamut.sRGB.luminanceWeights
-            let record = HatchingParameters(
+            let record = ImagingLayout.Hatching(
                 ink: Contours.light(ink, in: context, for: source.pixelFormat), paper: Contours.light(paper, in: context, for: source.pixelFormat),
                 luminance: .init(x: weights.x, y: weights.y, z: weights.z), angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
@@ -122,7 +122,7 @@ extension FinishingEffect {
                     case true: try structure.passes(source: input, session: session, in: graph)
                     case false: (nil, [])
                     }
-                let layers = Pass.Argument.array(strokes.isEmpty ? [HatchLayerParameters()] : strokes)
+                let layers = Pass.Argument.array(strokes.isEmpty ? [Hatch_layer()] : strokes)
                 return preparation + [Pass("hatching", bindings: Pass.bindings([output, input, tensor], buffers: [.value(record), layers]), library: .rendering)]
             }
         }
@@ -154,14 +154,14 @@ extension FinishingEffect {
 
         private static let mostSteps = 512
 
-        private func record() throws(RenderingError) -> WatercolorParameters {
+        private func record() throws(RenderingError) -> ImagingLayout.Watercolor {
             try RenderingError.require(0...Self.mostSteps ~= steps, .capacity(steps, limit: Self.mostSteps))
             try RenderingError.require(
                 wavelength >= 1 && [flattenRadius, water, wavelength, paperRepeat].allSatisfy(\.isFinite) && paperRepeat > 0 && 0...0.25 ~= flow && 0...0.25 ~= spreading && ending >= 0.01
                     && [unevenness, staining, relief, drying, rim, settling, granulation, bare].allSatisfy { 0...1 ~= $0 } && water >= 0 && paperAngle.radians.isFinite, .parameters)
-            return WatercolorParameters(
+            return ImagingLayout.Watercolor(
                 water: water, unevenness: unevenness, wavelength: wavelength, staining: staining, flow: flow, spreading: spreading, relief: relief, drying: drying, rim: rim, settling: settling,
-                granulation: granulation, ending: ending, bare: bare, paperRepeat: paperRepeat, paperAngle: paperAngle.turned, seed: seed, paperWhite: .init(paperWhite), scattering: scattering)
+                granulation: granulation, ending: ending, bare: bare, paper_repeat: paperRepeat, paper_angle: paperAngle.turned, seed: seed, paper_white: .init(paperWhite), scattering: scattering)
         }
 
         private var mask: FunctionConstants {
@@ -183,7 +183,7 @@ extension FinishingEffect {
             try destination.requireExtent(of: [source, regions].compactMap(\.self))
             let (record, constants) = (Pass.Argument.value(try record()), try mask)
             let (width, height) = (source.width, source.height)
-            let planes = try session.resources(of: WatercolorParameters.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            let planes = try session.resources(of: ImagingLayout.Watercolor.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try ["Wash.0", "Wash.1", "Settled.0", "Settled.1", "Sheet", "Flat"].map { label throws(RenderingError) in
                     try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.Watercolor.\(label)")
                 }

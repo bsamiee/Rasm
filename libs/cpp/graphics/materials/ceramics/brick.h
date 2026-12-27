@@ -1,13 +1,18 @@
 #pragma once
 
-#include "../../shading/filtered_fields.h"
-#include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "../texel.h"
+#include "graphics/shading/filtered_fields.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/hash.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -29,6 +34,9 @@ typedef struct ROLE(finish, 0.25F) material_forming {
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation in the strength of tool marks between units");
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of clay worked by the tool, below which a tear exposes the body");
     uint32_t seed MEANING("Draw of the mold");
+#ifdef __METAL_VERSION__
+    auto shaped(const Surface_state held, const Dual<2> wear) const -> struct Formed_clay;
+#endif
     STAGE
 } material_forming;
 
@@ -38,7 +46,7 @@ typedef struct material_firing_lot {
     float reduction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the skin showing the oxygen-starved body color");
 } material_firing_lot;
 
-typedef struct ROLE(finish, 0.5F) material_firing {
+typedef struct material_kiln {
     packed_float3 soft TINT("Tint one step of heat too low");
     packed_float3 hard TINT("Tint one step of heat too high");
     packed_float3 heart TINT("Tint of the body beneath the skin, starved of air");
@@ -68,6 +76,11 @@ typedef struct ROLE(finish, 0.5F) material_firing {
     auto distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points;
     auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
 #endif
+} material_kiln;
+
+typedef struct ROLE(finish, 0.5F) material_firing {
+    material_kiln kiln;
+    packed_float2 blank PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of green stock fired without a layout, 0 for an uncut surface");
     STAGE
 } material_firing;
 
@@ -88,7 +101,7 @@ typedef struct ROLE(substance, 1.0F) material_brick {
     material_units units;
     material_matrix clay;
     material_forming forming;
-    material_firing firing;
+    material_kiln firing;
     material_pointing pointing;
     material_perforations perforations;
     STAGE
@@ -96,54 +109,65 @@ typedef struct ROLE(substance, 1.0F) material_brick {
 
 #ifdef __METAL_VERSION__
 
+struct Formed_clay {
+    Surface_state state;
+    Dual<2> wear;
+};
+
 struct Kiln_exposure {
     float heat;
     float reduction;
     float4 face;
     float2 setting;
+
+    auto distortion(const material_kiln& kiln) const -> Unit_distortion {
+        const float closed = metal::saturate(heat);
+        return {float2(kiln.shrinkage) * closed, float2(kiln.bow) * closed};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FORMING]
 
-inline auto material_forming::operator()(const Surface_state held) const -> Surface_state {
-    const float formed = 1.0F - held.wear;
+inline auto material_forming::shaped(const Surface_state held, const Dual<2> wear) const -> Formed_clay {
+    const Dual<2> formed = 1.0F - wear;
     const Strand_guide face = straight_guide(held.stock, 0.0F);
     const float4 dried = unit_draws(int4(as_type<int>(held.element), 1, 0, 0), seed);
-    const float strength = metal::mix(1.0F, 2.0F * dried.z, variation) * formed;
+    const Dual<2> strength = metal::mix(1.0F, 2.0F * dried.z, variation) * formed;
     const auto tooled = [&](const material_strands strands) {
         const uint stream = branch(strands.seed, held.element);
         const Dual<2> stray = tear > 0.0F ? ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear : Dual<2>();
         const Dual<2> drag = undulation(held.stock, strands.length, branch(stream, 2U));
         const Dual<2> pressure = exp(drag * variation);
-        const Strand_sample mark = strands(face.steered(stray));
-        return with<&Strand_sample::height, &Strand_sample::spread>(mark, mark.height * pressure, mark.spread * (pressure.value * pressure.value));
+        const Tooled_relief mark = strands.drawn<material_strand_candidates, Tooled_relief>(face.steered(stray));
+        return Tooled_relief{mark.height * pressure, mark.spread * (pressure.value * pressure.value)};
     };
     const auto split = [&] {
         const float apart = 2.0F * farthest_deviation * metal::max(reach, finest_relief);
         const Dual<2> across = plane_axis(held.stock, bearing(math_tau * dried.y));
         const Dual<2> distance = across - apart * metal::rint(across.value / apart) + ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U)) * tear;
-        return swept([width = gape](const float at) { return metal::min(farthest_deviation * (metal::abs(at) - 0.5F * width), 0.0F); }, distance);
+        return power_cap(distance * (2.0F / gape), 1.0F, true) * (-0.5F * gape * farthest_deviation);
     };
-    const Strand_sample struck = (marks.density * marks.length > 0.0F ? tooled(marks) : empty_strands()) + (creases.density * creases.length > 0.0F ? tooled(creases) : empty_strands());
+    const Tooled_relief struck = (marks.active() ? tooled(marks) : Tooled_relief{}) + (creases.active() ? tooled(creases) : Tooled_relief{});
     const Dual<2> breakage = dried.x < cracked && gape > 0.0F ? split() : Dual<2>();
     const Dual<2> displaced = struck.height * strength + breakage;
     const Dual<2> swell_relief = swell > 0.0F ? ruggedness(held.stock, reach, raggedness, branch(seed, 1U)) * swell : Dual<2>();
-    const float exposed = skin > 0.0F ? unit_coverage(displaced + skin).value : 0.0F;
-    const Surface_state shaped =
-        held.with<&Surface_state::surface, &Surface_state::wear>(roughened(held.surface, struck.spread * (strength * strength), held.stock), metal::mix(held.wear, 1.0F, exposed))
-            .raised(displaced + swell_relief);
+    const Dual<2> exposed = skin > 0.0F ? mix(wear, 1.0F, unit_coverage(displaced + skin)) : wear;
+    const auto surface = roughened(held.surface, struck.spread * (strength.value * strength.value), held.stock);
+    const Surface_state face_clay = held.with<&Surface_state::surface, &Surface_state::wear>(surface, exposed.value).raised(displaced + swell_relief);
     const auto sanded = [&] {
-        const float patch = (1.0F - shaped.wear) * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), -0.4F, 1.5F).value;
-        return sand.settled(shaped, patch);
+        const Dual<2> patch = (1.0F - exposed) * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), -0.4F, 1.5F);
+        return sand.settled(face_clay, patch);
     };
-    return pores.settled(sand.share > 0.0F && sand.size > 0.0F ? sanded() : shaped, formed);
+    return {pores.settled(sand.share > 0.0F && sand.size > 0.0F ? sanded() : face_clay, formed), exposed};
 }
+
+inline auto material_forming::operator()(const Surface_state held) const -> Surface_state { return shaped(held, held.wear).state; }
 
 // --- [FIRING]
 
-inline auto material_firing::exposure(const uint element, const float2 center, const float2 period) const -> Kiln_exposure {
+inline auto material_kiln::exposure(const uint element, const float2 center, const float2 period) const -> Kiln_exposure {
     const int unit = as_type<int>(element);
     const float4 draw = unit_draws(int4(unit, 0, 0, 0), seed);
     const float4 other = unit_draws(int4(unit, 2, 0, 0), seed);
@@ -157,15 +181,11 @@ inline auto material_firing::exposure(const uint element, const float2 center, c
     return {temperature, lot.reduction, draw, other.xz};
 }
 
-inline auto material_firing::distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion {
-    const auto heated = [&] {
-        const float closed = metal::saturate(exposure(element, center, period).heat);
-        return Unit_distortion{float2(shrinkage) * closed, float2(bow) * closed};
-    };
-    return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? heated() : Unit_distortion{};
+inline auto material_kiln::distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion {
+    return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? exposure(element, center, period).distortion(*this) : Unit_distortion{};
 }
 
-inline auto material_firing::distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points {
+inline auto material_kiln::distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points {
     const auto heated = [&] {
         const uint4 roots = mixed_word(cell_root(seed) + elements);
         const auto draws = [&](const uint stream) { return mixed_word(mixed_word(mixed_word(roots + stream))); };
@@ -221,7 +241,7 @@ inline auto material_firing::distorted(const uint4 elements, const Unit_points c
     return metal::any(float2(shrinkage) > 0.0F) ? heated() : Unit_points{};
 }
 
-inline auto material_firing::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
+inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
     const float season = metal::max(reach, finest_relief);
     const float across = drift > 0.0F ? drift * ruggedness(held.stock, season, raggedness, branch(seed, 1U)).value : 0.0F;
     const auto licked = [&] {
@@ -253,9 +273,29 @@ inline auto material_firing::fired(const Surface_state held, const Kiln_exposure
 }
 
 inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
-    const auto kiln = with<&material_firing::population>(*this, held.element > 0U ? material_population{} : population);
-    const uint piece = held.element > 0U ? held.element : held.surroundings.region;
-    return fired(held, kiln.exposure(piece, held.site.point.xy, held.period));
+    const auto cut = [&] {
+        const float2 size = metal::max(float2(blank), finest_relief);
+        const float2 count = metal::select(float2(0.0F), metal::max(metal::rint(held.period / size), 1.0F), held.period > 0.0F);
+        const float2 pitch = metal::select(size, held.period / metal::max(count, 1.0F), held.period > 0.0F);
+        const Lattice<2> grid = Lattice<2>::at(held.stock.point.xy / pitch, int2(count));
+        const float2 center = (grid.origin + 0.5F) * pitch;
+        const Surface_location within{float3((grid.local - 0.5F) * pitch, held.stock.point.z), held.stock.dx, held.stock.dy};
+        const uint piece = held.element > 0U ? held.element : metal::max(hashed(grid.neighbor<true>(int2(0)), kiln.seed).x, 1U);
+        const Kiln_exposure exposure = kiln.exposure(piece, center, held.period);
+        const Unit_distortion shape = exposure.distortion(kiln);
+        const material_crown warp{.rise = shape.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
+        const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * shape.shrinkage.x + abs(normal[1]) * shape.shrinkage.y; };
+        const bool shaped = held.edge.value > material_texel_unformed().edge_distance;
+        const Surface_corner corner = shaped ? held.corner : unit_box(within, 0.5F * pitch, inset, uint2(piece, kiln.seed));
+        const Dual<2> edge = shaped ? held.edge + inset(unit_normal(held.stock, held.edge)) : corner.distance();
+        return kiln.fired(held.with<&Surface_state::edge, &Surface_state::corner, &Surface_state::element>(edge, corner, piece).raised(warp.raised(within, 0.5F * pitch)), exposure);
+    };
+    const auto formed = [&] {
+        const auto batch = with<&material_kiln::population>(kiln, held.element > 0U ? material_population{} : kiln.population);
+        const uint piece = held.element > 0U ? held.element : held.surroundings.region;
+        return kiln.fired(held, batch.exposure(piece, held.site.point.xy, held.period));
+    };
+    return metal::all(float2(blank) > 0.0F) && !metal::isfinite(held.bed.value) ? cut() : formed();
 }
 
 // --- [PERFORATIONS]
@@ -278,7 +318,7 @@ inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2
             const auto inside = [&](const float2 axis) {
                 const Dual<2> across = plane_axis(laid.within, axis);
                 const float end = metal::dot(half_array, axis);
-                return coverage(across - end) - coverage(across + end);
+                return band_coverage(across, end);
             };
             return inside(float2(1.0F, 0.0F)) * inside(float2(0.0F, 1.0F)) * (area / (repeat.x * repeat.y));
         };
@@ -294,8 +334,9 @@ inline auto material_brick::operator()(const Surface_state held) const -> Surfac
     const Laid_unit laid = units.laid(held, [&](const auto key, const auto center, const float2 period) { return firing.distorted(key, center, period); });
     const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
     const Dual<2> hole = perforations.opening(laid);
-    const Surface_state piece = laid.state.with<&Surface_state::wear>(metal::mix(laid.state.wear, 1.0F, hole.value));
-    const Surface_state wall = firing.fired(piece >> clay >> forming, kiln) >> pointing;
+    const Dual<2> wear = mix(laid.wear, 1.0F, hole);
+    const Formed_clay piece = forming.shaped(clay.formed(laid.state, wear), wear);
+    const Surface_state wall = firing.fired(piece.state, kiln) >> pointing;
     return laid.clipped(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
 }
 

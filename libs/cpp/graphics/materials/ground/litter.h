@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/gradient_noise.h"
-#include "../../shading/strewing.h"
 #include "../composition.h"
 #include "../organic/leaf.h"
 #include "../structure/relief.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,17 +61,30 @@ struct Litter_piece {
     float4 parts;
     uint name;
     uint kind;
+    float support = 1.0F;
 
-    [[gnu::always_inline]] auto joined(const Litter_piece other) const -> Litter_piece {
+    [[gnu::always_inline]] auto mixed(const Litter_piece& other, const Dual<2> area, const Dual<2> shown) const -> Litter_piece {
+        const Dual<2> share = shown / area;
+        const Dual<2> part = with<&Dual<2>::variance>(share, share.value * (1.0F - share.value));
+        const float before = support * (1.0F - share.value);
+        const float after = other.support * share.value;
+        const bool over = after > before;
+        return {
+            mix(rise, other.rise, part),
+            area,
+            metal::mix(finish, other.finish, share.value),
+            metal::mix(parts, other.parts, share.value),
+            over ? other.name : name,
+            over ? other.kind : kind,
+            metal::max(before, after)
+        };
+    }
+
+    [[gnu::always_inline]] auto joined(const Litter_piece& other) const -> Litter_piece {
         const auto overlap = [&]() __attribute__((always_inline)) {
             const Dual<2> area = cover + other.cover * (1.0F - cover);
-            const float gap = other.rise.value - rise.value;
-            const float span = metal::max(metal::length(other.rise.slope - rise.slope), 0x1p-60F);
-            const float hidden = cover.value * metal::smoothstep(-0.5F, 0.5F, -gap / span);
-            const float shown = other.cover.value * (1.0F - hidden) / area.value;
-            const Dual<2> part(shown, 0.0F, metal::float2x2(0.0F), shown * (1.0F - shown));
-            const bool over = shown > 0.5F;
-            return Litter_piece{mix(rise, other.rise, part), area, metal::mix(finish, other.finish, shown), metal::mix(parts, other.parts, shown), over ? other.name : name, over ? other.kind : kind};
+            const Dual<2> hidden = cover * coverage(other.rise - rise);
+            return mixed(other, area, other.cover * (1.0F - hidden));
         };
         return other.cover.value <= FLT_EPSILON ? *this : cover.value > FLT_EPSILON ? overlap() : other;
     }
@@ -99,7 +112,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     const bool sprung = blades > 1U;
     const bool clumped = clumping * clump > 0.0F;
     const Dual<2> ground = substrate.height * (1.0F - draping);
-    const float strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)).value : 0.0F;
+    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
     const metal::float2x2 screen(at.dx.xy, at.dy.xy);
 
     const auto piece = [&](const Litter_piece heap, const float2 offset, const float angle, const float extent, const uint name) __attribute__((always_inline)) -> Litter_piece {
@@ -112,29 +125,25 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
             const Blade_shape blade = profile({point.x, axes[0] * screen}, {point.y, axes[1] * screen}, extent, bow * extent * (2.0F * draw.x - 1.0F));
             const Dual<2> area = blade.area(half_width);
             const auto formed = [&]() __attribute__((always_inline)) {
-                const float beside = blade.beside.value / half_width;
                 const Dual<2> net = rib > 0.0F ? blade.ribbing(rib * half_width, veins, 2.0F * (1.0F - widest), pixel) : Dual<2>();
                 const float tip = lift * extent * draw.y;
-                const float run = blade.run.value;
-                const float grade = 4.0F * cup * beside;
-                const Dual<2> bent(tip * run * (2.0F - run) + 0.5F * grade * blade.beside.value,
-                    2.0F * tip * (1.0F - run) * blade.run.slope + grade * blade.beside.slope,
-                    grade * blade.beside.curvature + Dual<2>::outer(blade.beside.slope, blade.beside.slope * (4.0F * cup / half_width))
-                        - Dual<2>::outer(blade.run.slope, blade.run.slope * (2.0F * tip)));
+                const Dual<2> across = squared(blade.beside / half_width);
+                const Dual<2> bent = tip * blade.run * (2.0F - blade.run) + across * (2.0F * cup * half_width);
                 const float4 shade = unit_draws(pcg(uint4(name, seed, 5U, 0U)));
-                const float withered = metal::smoothstep(0.0F, 1.0F, turning * (2.0F * shade.w + 0.5F * (strayed + 2.0F * beside * beside - 1.0F)));
+                const Dual<2> fade = saturate(turning * (2.0F * shade.w + 0.5F * (strayed - 1.0F) + across));
+                const Dual<2> withered = fade * (fade * (3.0F - 2.0F * fade));
                 const uint first = kind(shade.x);
                 const uint last = kind(shade.y);
-                const float4 tissue = metal::mix(palette[first], palette[last], withered);
-                const Dual<2> rise = bent + pile * draw.z - net * crease + tissue.w;
+                const Dual<2> rise = bent + pile * draw.z - net * crease + mix(Dual<2>(palette[first].w), Dual<2>(palette[last].w), withered);
                 const Dual<2> cover = area * coverage(ground - rise);
                 const auto shown = [&]() __attribute__((always_inline)) {
                     const uint4 indices = lanes_of<material_litter_kinds, uint>([](const int index) { return uint(index); });
-                    const float4 parts = metal::mix(float4(indices == first), float4(indices == last), withered);
+                    const float4 parts = metal::mix(float4(indices == first), float4(indices == last), withered.value);
                     const float standard = metal::sqrt(-2.0F * metal::log(shade.z)) * metal::cospi(2.0F * draw.w);
-                    const float3 tone = metal::saturate(metal::exp(tissue.xyz + variety * (standard - 0.5F * variety)));
+                    const float3 tissue = metal::mix(palette[first].xyz, palette[last].xyz, withered.value);
+                    const float3 tone = metal::saturate(metal::exp(tissue + variety * (standard - 0.5F * variety)));
                     const float4 finish = polished(metal::mix(tone, metal::sqrt(tone), net.value), metal::dot(roughness, parts));
-                    return heap.joined({rise, cover, finish, parts, name, 1U + (withered > 0.5F ? last : first)});
+                    return heap.joined({rise, cover, finish, parts, name, 1U + (withered.value > 0.5F ? last : first)});
                 };
                 return cover.value > FLT_EPSILON ? shown() : heap;
             };
@@ -144,14 +153,16 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     };
 
     const auto gathered = [&](const float2 place) {
-        return clumping / noise_deviation * (gradient_noise(float3(place / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * place / clump, 1.0F), branch(seed, 3U)));
+        const float4 broad = gradient_noise_slope(float3(place / clump, 0.0F), branch(seed, 2U));
+        const float4 narrow = gradient_noise_slope(float3(3.0F * place / clump, 1.0F), branch(seed, 3U));
+        return Dual<2>(broad.w + 0.5F * narrow.w, (broad.xy + 1.5F * narrow.xy) * screen / clump) * (clumping / noise_deviation);
     };
 
     const auto accumulate_litter = [&](const Litter_piece heap, const Strewn<2> plant) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 offset = plant.local.value() * plant.radius;
-        const bool standing = !clumped || normal_quantile(draw.x) < gathered(at.point.xy - offset);
+        const bool standing = !clumped || normal_quantile(draw.x) < gathered(at.point.xy - offset).value;
         const auto loose = [&] { return piece(heap, offset, direction + disorder * (2.0F * draw.y - 1.0F), 2.0F * plant.radius, words.w); };
         const auto rooted = [&] {
             struct Fan {
@@ -201,26 +212,43 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
                 return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, 0.0F)) * top.parts[index];
             });
             const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z};
-            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface, &Surface_state::element, &Surface_state::constituent>(surfaced(matter), top.name, top.kind);
-            return covered(substrate, leaf, top.cover);
+            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(surfaced(matter));
+            const Surface_state face = covered(substrate, leaf, top.cover);
+            const float ground_area = (1.0F - top.cover.value) * substrate.surface.opacity;
+            const float piece_area = top.cover.value * top.support * leaf.surface.opacity;
+            const uint element = substrate.element != 0U && top.name != 0U ? branch(substrate.element, top.name) : top.name;
+            return piece_area > ground_area ? face.with<&Surface_state::element, &Surface_state::constituent>(element, top.kind) : face;
         };
         const auto individual = [&] {
             const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = uint(metal::ceil(layers)), .stray = reach - 1.0F};
-            const Litter_piece heap = strewn<2>(law, at, seed, Litter_piece{}, accumulate_litter, [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); });
-            return heap.cover.value > 0.0F ? laid(heap) : substrate;
+            return strewn<2>(law, at, seed, Litter_piece{}, accumulate_litter, [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); });
         };
         const auto distant = [&] {
             const float4 parts = weights / population;
             const float4 finish =
                 unrolled<0, material_litter_kinds>(float4(0.0F), [&](const int index, const float4 sum) { return sum + polished(float3(kinds[index].body.color), roughness[index]) * parts[index]; });
-            const float hiding = shading::removed_share(share * (clumped ? 2.0F * normal_survival(-gathered(at.point.xy)) : 1.0F));
+            const auto clustered = [&] {
+                const Dual<2> density = gathered(at.point.xy);
+                const float rate = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * density.value * density.value);
+                return density.mapped(2.0F * normal_survival(-density.value), rate, -density.value * rate);
+            };
+            const Dual<2> count = clumped ? clustered() * share : Dual<2>(share);
+            const float open = metal::exp(-count.value);
+            const Dual<2> hiding = count.mapped(shading::removed_share(count.value, open), open, -open);
             const float steepness = (lift * lift + 16.0F * cup * cup) / 3.0F;
             const float mean_length = length * (1.0F + least) * (1.0F + least * least) / (4.0F * mean_square);
             const float height =
                 0.5F * pile + mean_length * (lift + width * cup) / 3.0F + metal::dot(parts, lanes_of<material_litter_kinds, float>([&](const int index) { return kinds[index].body.relief; }));
-            return laid({height + at.hidden(steepness), hiding, finish, parts, 0U, 0U});
+            return Litter_piece{height + at.hidden(steepness), hiding, finish, parts, 0U, 0U};
         };
-        return seen > 0.0F ? seen < 1.0F ? blended(distant(), individual(), seen) : individual() : distant();
+        const Litter_piece drawn = seen > 0.0F ? individual() : Litter_piece{};
+        const auto integrated = [&] {
+            const Litter_piece mean = distant();
+            const Dual<2> area = mix(mean.cover, drawn.cover, seen);
+            return area.value > 0.0F ? mean.mixed(drawn, area, drawn.cover * seen) : Litter_piece{};
+        };
+        const Litter_piece heap = seen < 1.0F ? integrated() : drawn;
+        return heap.cover.value > 0.0F ? laid(heap) : substrate;
     };
     return share * length * width * population > 0.0F ? strewn_over() : substrate;
 }

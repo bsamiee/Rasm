@@ -4,10 +4,10 @@
         "title": "Clay Roof Tiles 02_Poly Haven",
         "width": 4.5,
         "formed": [
-            { "stage": "units", "base": "barrel_tiles", "size": [0.163, 0.36] },
-            { "stage": "matrix", "base": "clay_terracotta", "color": [0.33, 0.1, 0.036] },
-            { "stage": "firing", "base": "clamp", "spread": 0.4 },
-            { "stage": "growth", "base": "soot" }
+            { "stage": "material_units", "base": "barrel_tiles", "size": [0.163, 0.36] },
+            { "stage": "material_matrix", "base": "clay_terracotta", "color": [0.33, 0.1, 0.036] },
+            { "stage": "material_firing", "base": "clamp", "kiln": { "spread": 0.4 } },
+            { "stage": "material_growth", "base": "soot" }
         ]
     },
     {
@@ -15,10 +15,10 @@
         "title": "Grey Roof Tiles_Poly Haven",
         "width": 3.4,
         "formed": [
-            { "stage": "units", "base": "pantiles", "size": [0.21, 0.34] },
-            { "stage": "concrete", "base": "worn", "paste": { "cement": { "color": [0.125, 0.115, 0.09] } } },
-            { "stage": "growth", "base": "lichen" },
-            { "stage": "growth", "base": "moss" }
+            { "stage": "material_units", "base": "pantiles", "size": [0.21, 0.34] },
+            { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.125, 0.115, 0.09] } } },
+            { "stage": "material_growth", "base": "lichen" },
+            { "stage": "material_growth", "base": "moss" }
         ]
     },
     {
@@ -27,7 +27,7 @@
         "width": 3,
         "formed": [
             {
-                "stage": "units",
+                "stage": "material_units",
                 "base": "barrel_tiles",
                 "size": [0.006, 0.22],
                 "joint": [0.0004, 0],
@@ -39,8 +39,8 @@
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
                 "lap": [0, 0.045]
             },
-            { "stage": "matrix", "base": "clay_buff", "color": [0.37, 0.27, 0.155], "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "roughness": 0.85, "sand": { "share": 0 }, "grit": { "share": 0 } },
-            { "stage": "unit_variety", "base": "slight", "density": [0.3, 0.32, 0.36], "roughness": 0.05, "rise": 0.001 }
+            { "stage": "material_matrix", "base": "clay_buff", "color": [0.37, 0.27, 0.155], "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "roughness": 0.85, "sand": { "share": 0 }, "grit": { "share": 0 } },
+            { "stage": "material_unit_variety", "base": "slight", "density": [0.3, 0.32, 0.36], "roughness": 0.05, "rise": 0.001 }
         ]
     }
 ]

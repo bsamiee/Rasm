@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "granular.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../aggregates/packing.h"
@@ -33,8 +33,9 @@ typedef struct ROLE(substance, 0.5F) material_asphalt {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_asphalt::operator()(const Surface_state substrate) const -> Surface_state {
-    const auto sample_pavement = [&](const Surface_state ground, const Dual<2> loosened) {
-        const Particle_bed bed = mastic.formed(ground);
+    const float grain = stones.aggregate.packing.grading.diameter();
+    const auto sample_pavement = [&](const Surface_state ground, const Dual<2> loosened, const metal::float3x3 bend) {
+        const Particle_bed bed = mastic.formed(ground, grain, mastic.moisture, 1.0F, bend);
         const Surface_state bound = bed.state;
         const auto traffic_wear_scale = [&] {
             const float2 travel = bearing(mastic.ruts.direction);
@@ -44,43 +45,34 @@ inline auto material_asphalt::operator()(const Surface_state substrate) const ->
             const Dual<2> path = ruggedness(road, track, brownian, branch(seed, 2U));
             return exp((path - 0.5F * tracking * uneven(path).seen) * tracking);
         };
-        const Dual<2> traffic = (track * tracking > 0.0F ? traffic_wear_scale() : Dual<2>(1.0F)) * (wear * (1.0F + bound.wear));
+        const Dual<2> traffic = (track * tracking > 0.0F ? traffic_wear_scale() : Dual<2>(1.0F)) * (wear * (1.0F + max(ground.wear, bed.compaction)));
         const float amplitude = stones.face.amplitude;
-        const auto weather_aggregate = [&](const metal_surface_properties stone, const material_particle_kind mineral, const Aggregate_sample aggregate_sample, const Dual<2> face) -> Particle_finish {
+        const auto weather_aggregate = [&](const Particle_mineral mineral, const Aggregate_sample aggregate_sample, const Dual<2> face) -> Particle_finish {
             const auto abrade_coarse_aggregate = [&]() -> Particle_finish {
                 const float4 draw = unit_draws(pcg(uint4(aggregate_sample.element, seed, 1U, 0U)));
                 const float coated = film * lognormal(adhesion, normal_quantile(draw.x));
-                const Dual<2> reached = aggregate_sample.crown + face + mineral.body.relief - (amplitude + coated - traffic);
+                const Dual<2> reached = aggregate_sample.crown + face + mineral.relief - (amplitude + coated - traffic);
                 const Dual<2> bare = film == 0.0F || draw.y < stripping ? Dual<2>(1.0F) : coverage(-reached);
-                return {phase_mixed(bound.surface, stone, bare.value), (1.0F - bare) * coated - max(reached, 0.0F) * mineral.abrasion, bare.value};
+                return {phase_mixed(bound.surface, mineral.surface, bare.value), (1.0F - bare) * coated - max(reached, 0.0F) * mineral.abrasion, bare.value};
             };
             const auto abrade_fine_aggregate = [&]() -> Particle_finish {
                 const float abraded = normal_survival(safe_div(amplitude + film - traffic.value, amplitude + film));
                 const float bare = film > 0.0F ? metal::mix(abraded, 1.0F, stripping) : 1.0F;
-                return {.surface = phase_mixed(bound.surface, stone, bare), .wear = bare};
+                return {.surface = phase_mixed(bound.surface, mineral.surface, bare), .wear = bare};
             };
             return aggregate_sample.share.value > 0.0F ? abrade_coarse_aggregate() : abrade_fine_aggregate();
         };
-        const auto recess = [&](const float3 point) {
-            const float3 slope = surface_gradient(ground.stock, loosened);
-            return max(Dual<3>(stones.exposure.recess + loosened.value + metal::dot(point - ground.stock.point, slope), slope), 0.0F);
-        };
-        const auto exposure = with<&material_exposure::hold>(stones.exposure, metal::mix(stones.exposure.hold, 1.0F, metal::saturate(safe_div(loosened.value, ravelling))));
-        const auto coarse = with<&material_stones::exposure>(stones, exposure);
-        return coarse.settled(bed, recess, weather_aggregate);
+        const Dual<2> hold = mix(stones.exposure.hold, 1.0F, loosened);
+        return stones.settled(bed, stones.exposure.recess + ravelling * loosened, hold, weather_aggregate);
     };
     const auto sample_cracked_pavement = [&] {
-        const Fractured found = fractures(cracks, substrate.stock);
-        const float grain = stones.aggregate.packing.grading.diameter();
-        const auto sample_ravelling = [&] {
-            const float reach = metal::max(grain, found.opening);
-            const Dual<2> weak = exceeding(ruggedness(substrate.stock, grain, brownian, branch(seed, 3U)), 0.0F);
-            return weak * exp(-max(found.edge, 0.0F) / reach) * (ravelling * found.presence);
-        };
-        const Dual<2> loss = ravelling * grain > 0.0F && found.presence > 0.0F && metal::isfinite(found.edge.value) ? sample_ravelling() : Dual<2>();
-        return fractured(cracks, found, substrate, [&](const Surface_state ground) { return sample_pavement(ground, loss); });
+        const float depth = ravelling * grain > 0.0F ? -metal::log(least_share) * metal::max(grain, cracks.network.maximum_opening()) : 0.0F;
+        const Fractured found = fractures(cracks, substrate.stock, 1.0F, depth);
+        const Dual<2> reach = depth > 0.0F && found.presence.value > 0.0F ? found.presence * found.influence(max(grain, found.opening)) : Dual<2>();
+        const Dual<2> loosened = reach.value > 0.0F ? saturate(exceeding(ruggedness(substrate.stock, grain, brownian, branch(seed, 3U)), 0.0F) * reach) : Dual<2>();
+        return fractured(cracks, found, substrate, [&](const Surface_state ground) { return sample_pavement(ground, loosened, found.bend); });
     };
-    return cracks.aperture > 0.0F && cracks.sized() ? sample_cracked_pavement() : sample_pavement(substrate, Dual<2>());
+    return cracks.network.aperture > 0.0F && cracks.network.active() ? sample_cracked_pavement() : sample_pavement(substrate, Dual<2>(), metal::float3x3(0.0F));
 }
 
 #endif

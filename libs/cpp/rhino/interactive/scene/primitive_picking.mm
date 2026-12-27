@@ -402,17 +402,26 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
 namespace {
 
 auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
-    return values::borrowed(viewport.DisplayPipeline()).and_then([&](const CRhinoDisplayPipeline& pipeline) {
-        const auto serving = viewport::active_viewport_of(pipeline);
-        const auto current = serving && &*serving == &viewport && !output_pass(pipeline) ? view_of(pipeline) : std::nullopt;
-        return current.and_then([&](const View& view) -> std::optional<Evaluation&> {
-            const auto held = list.evaluation(view.serial);
-            const auto at = source == View_source::published ? std::nullopt : unseen.or_else([&] { return held.transform([](const Evaluation& previous) static { return previous.at; }); });
-            return held && held->published && held->frame && held->frame->pipeline == pipeline.RuntimeSerialNumber() && held->view.matches(view)
-                       ? held
-                       : at.transform([&](Clock::time_point now) -> Evaluation& { return prepare(list, view, now); });
-        });
-    });
+    const auto pipeline = screen_pipeline_of(viewport);
+    const auto displayed = [&](const View& view) -> std::optional<Evaluation&> {
+        const auto held = list.evaluation(view.serial);
+        const auto at = source == View_source::published ? std::nullopt : unseen.or_else([&] { return held.transform([](const Evaluation& previous) static { return previous.at; }); });
+        return held && held->published && held->frame && held->frame->pipeline == pipeline->RuntimeSerialNumber() && held->view.matches(view)
+                   ? held
+                   : at.transform([&](Clock::time_point now) -> Evaluation& { return prepare(list, view, now); });
+    };
+    const auto measured = [&] -> std::optional<Evaluation&> {
+        const ON_Viewport& camera = viewport.VP();
+        const auto current = [&](const Evaluation& sample) {
+            const View& view = sample.view;
+            return !sample.complete && !sample.frame && sample.prepared && view.serial == viewport.RuntimeSerialNumber() && view.id == viewport.ViewportId()
+                   && view.document == viewport.DocumentRuntimeSerialNumber() && view.viewport && view.viewport->ViewProjectionContentHash() == camera.ViewProjectionContentHash()
+                   && view.viewport->ClipModXform() == camera.ClipModXform();
+        };
+        const auto found = std::ranges::find_if(list.measurements, current);
+        return found == list.measurements.end() ? std::nullopt : std::optional<Evaluation&>{prepare(list, found->view, unseen.value_or(found->at))};
+    };
+    return pipeline.and_then(view_of).and_then(displayed).or_else([&] { return source == View_source::sampled && viewport.DisplayPipeline() == nullptr ? measured() : std::nullopt; });
 }
 
 auto without_planes(CRhinoPickContext context) -> CRhinoPickContext {

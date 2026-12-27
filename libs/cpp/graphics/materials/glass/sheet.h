@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/solids.h"
 #include "../weathering/fronts.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/cells.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
+#include "graphics/shading/cells.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,10 +17,10 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum material_glass_constituent : uint32_t {
-    material_glass_constituent_wire = material_solid_constituents,
+    material_glass_constituent_wire = material_solid_constituent_count,
     material_glass_constituent_coating,
     material_glass_constituent_backing,
-    material_glass_constituents
+    material_glass_constituent_filler
 } material_glass_constituent;
 
 typedef struct material_spin {
@@ -91,7 +91,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_coating {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the sound coating");
     float behind PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 on the near face, 1 seen through the sheet");
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the coating") USUAL(0.05F, 60.0F);
-    float ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Index of a clear film thin enough to interfere, 0 for a coating that is none");
+    float ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Refractive index of a clear interference film, absent below 1");
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between dots across and down, 0 for a whole face") USUAL(0.0F, 0.01F);
     packed_float2 diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot where the grade starts and where it ends");
     packed_float2 grade PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Places down the sheet where the grade starts and ends");
@@ -199,10 +199,10 @@ inline auto material_wires::operator()(const Surface_state held) const -> Surfac
         const float2 mesh(spacing);
         const Dual<2> bent = swelled(held.stock, 0.0F, material_swell{.height = stray, .width = 4.0F * metal::max(mesh.x, mesh.y)}, leveled_melt, seed);
         const Strand_guide axes = straight_guide(held.stock, turn);
-        const float upright = mesh.x > 0.0F ? periodic_coverage(axes.along + bent, mesh.x, diameter) : 0.0F;
-        const float level = mesh.y > 0.0F ? periodic_coverage(axes.across + bent, mesh.y, diameter) : 0.0F;
-        const float covered = upright + level - upright * level;
-        const float2 stretched = slope_moment(anisotropy, turn) * safe_div(upright - level, covered);
+        const Dual<2> upright = mesh.x > 0.0F ? periodic_coverage(axes.along + bent, mesh.x, diameter) : Dual<2>();
+        const Dual<2> level = mesh.y > 0.0F ? periodic_coverage(axes.across + bent, mesh.y, diameter) : Dual<2>();
+        const Dual<2> covered = upright + level - upright * level;
+        const float2 stretched = slope_moment(anisotropy, turn) * safe_div(upright.value - level.value, covered.value);
         const auto wire = with<&metal_surface_properties::anisotropy>(metallic_beneath(held.surface, float3(color), roughness, depth), stretched);
         return held.replaced(wire, covered, material_glass_constituent_wire);
     };
@@ -212,6 +212,7 @@ inline auto material_wires::operator()(const Surface_state held) const -> Surfac
 // --- [COATINGS]
 
 inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
+    const bool interference = ior >= 1.0F && thickness > 0.0F;
     const auto dotted = [&] {
         const Dual<2> across = plane_axis(held.site, float2(1.0F, 0.0F));
         const Dual<2> down = plane_axis(held.site, float2(0.0F, 1.0F));
@@ -222,14 +223,14 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
         const Dual<2> mean = saturate(squared(breadth) * (M_PI_4_F / (pitch.x * pitch.y)));
-        return mix(mean, coverage(center - breadth * 0.5F), noise_visibility(held.site.footprint() / metal::min(pitch.x, pitch.y)));
+        return breadth.value > 0.0F ? mix(mean, coverage(center - breadth * 0.5F), noise_visibility(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
     };
     const auto laid = [&] {
         const Dual<2> printed = pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Dual<2>(1.0F);
         const float covered = printed.value;
-        const Dual<2> depth = age > 0.0F ? losses(held, age).depth : Dual<2>(-INFINITY);
-        const float gone = coverage(-depth).value;
-        const float bitten = age > 0.0F ? 1.0F - smootherstep(0.0F, halo, -depth.value) : 0.0F;
+        const Front loss = age > 0.0F ? losses(held, age) : Front{};
+        const float gone = loss.covered.value;
+        const float bitten = 1.0F - smootherstep(0.0F, halo, -loss.depth.value);
         const float3 seen = metal::mix(float3(color), float3(spoiled), bitten);
         const float worn = metal::mix(roughness, spoiled_roughness, bitten);
         const float3 passed = absorbed(medium_in(held.surface), 2.0F * behind * held.surface.thickness).rgb;
@@ -239,20 +240,23 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const auto exposed = beneath(held.surface, float3(backing) * passed);
         const auto damaged = phase_mixed(stopped, exposed, gone);
         constexpr float micrometer = 1.0e-6F;
-        return (ior > 0.0F ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
+        return (interference ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
             .replaced(damaged, opacity * covered, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
             .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * covered))
-            .raised(printed * (thickness * micrometer * (1.0F - behind) * (1.0F - gone)));
+            .raised(printed * (1.0F - loss.covered) * (thickness * micrometer * (1.0F - behind)));
     };
-    return opacity > 0.0F || ior > 0.0F ? laid() : held;
+    return opacity > 0.0F || interference ? laid() : held;
 }
 
 // --- [LAYERING]
 
 inline auto material_glass::operator()(const Surface_state held) const -> Surface_state {
     const float spun = metal::max(metal::max(spin.ring, spin.striation), metal::max(spin.bullion, spin.punty));
-    const Dual<2> roundel = spun > 0.0F ? spin(held.site) : Dual<2>();
-    const Surface_state made = grown_over(held >> sheet, roller(held.site) + roundel + ribs(held.site)) >> wires >> coating;
+    const auto formed = [&](const Surface_state at) {
+        const Dual<2> roundel = spun > 0.0F ? spin(at.stock) : Dual<2>();
+        return sheet.formed(at, roller(at.stock) + roundel + ribs(at.stock)) >> wires;
+    };
+    const Surface_state made = sheet.cleaved(held, formed) >> coating;
     return pane > 0U ? made.with<&Surface_state::surface>(with<&metal_surface_properties::thin_wall>(made.surface, 1.0F)) : made;
 }
 

@@ -16,7 +16,7 @@
 
     <ItemDefinitionGroup Label="Native Interface">
         <BindingHeader LibraryPath="$(RhinoInterfaceLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            DigestEntry="rhino_interface_verify" />
+            DigestEntry="rhino_interface_verify" LibraryScope="Process" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 

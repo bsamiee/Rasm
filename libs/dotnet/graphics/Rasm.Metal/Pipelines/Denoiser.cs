@@ -22,7 +22,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
                    from denoiser in Open()
                    from executed in Denoiser.Called(error => {
                        metal_denoise_request bound = request;
-                       return (NativeMethods.metal_denoiser_execute((metal_denoiser*)denoiser, &bound, error), unit);
+                       return (Denoiser.Table->execute((metal_denoiser*)denoiser, &bound, error), unit);
                    }, request.kind)
                    select _pending.IsSome ? unit : Pending(stream, denoiser);
     }
@@ -31,7 +31,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         Lazy<Fin<Unit>> completion = new(() => {
             _pending = None;
             return Try.lift(() => Denoiser.Called(error =>
-                (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), queue.Device.Name)).Run();
+                (Denoiser.Table->sync((metal_denoiser*)denoiser, error), unit), queue.Device.Name)).Run();
         });
         _pending = Some(Joined);
         return stream.Awaiting(Joined);
@@ -46,7 +46,8 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         Fin<nint> opened = _disposed
             ? Error.New(new ObjectDisposedException(nameof(OidnDevice)))
             : _opened.Match(Fin.Succ, () => Try.lift(Created).Run()
-                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error));
+                .MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
+                    ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error));
         opened.IfSucc(handle => _opened = handle);
         return opened;
     }
@@ -54,7 +55,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private Fin<nint> Created()
         => Denoiser.Called(error => {
             metal_denoiser* denoiser = null;
-            metal_status status = NativeMethods.metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, error);
+            metal_status status = Denoiser.Table->create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, error);
             return (status, (nint)denoiser);
         }, queue.Device.Name);
 
@@ -66,7 +67,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
             try {
                 _pending.IfSome(static pending => pending().ThrowIfFail());
             } finally {
-                opened.Iter(static handle => NativeMethods.metal_denoiser_destroy((metal_denoiser*)handle));
+                opened.Iter(static handle => Denoiser.Table->destroy((metal_denoiser*)handle));
             }
         }
     }
@@ -75,6 +76,13 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Denoiser {
+    private static readonly Lazy<nint> s_interface = new(static () => {
+        metal_denoiser_interface* table = NativeMethods.metal_denoiser_interface_resolve(NativeMethods.InterfaceDigest);
+        return table is null ? throw new InvalidOperationException($"{nameof(metal_denoiser_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
+    });
+
+    internal static metal_denoiser_interface* Table => (metal_denoiser_interface*)s_interface.Value;
+
     private readonly record struct Transfer(IMTLTexture Texture, IMTLBuffer Buffer, nuint Offset, nuint RowBytes, bool RequiresCopy) {
         internal metal_denoise_plane Plane
             => new() {
@@ -102,12 +110,13 @@ internal static unsafe class Denoiser {
     // --- [STATUS]
 
     internal static Fin<T> Called<T>(NativeCall<T> call, object subject) {
+        metal_denoiser_interface* table = Table;
         metal_error* error = null;
         try {
             (metal_status status, T value) = call(&error);
             return Status(status, error, subject).Map(_ => value);
         } finally {
-            NativeMethods.metal_error_destroy(error);
+            table->error_destroy(error);
         }
     }
 
@@ -122,7 +131,7 @@ internal static unsafe class Denoiser {
         };
 
     private static Option<Error> Cause(metal_error* error)
-        => error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.metal_error_message_read(error))).Map(static text => Error.New(text));
+        => error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)Table->error_message_read(error))).Map(static text => Error.New(text));
 
     // --- [EXECUTION]
 

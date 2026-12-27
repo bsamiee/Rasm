@@ -163,13 +163,19 @@ struct Wave_profile {
     auto averaged(const float x, const Blur blur) const -> Response<float> {
         constexpr float widest = 0x1p8F;
         constexpr bool square = Code == metal_wave_profile_code_square;
-        constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
-        const float phase = x - metal::rint(x) - (square ? 0.5F : 0.0F);
-        const Blur within{metal::min(blur.width, widest), blur.shoulder};
+        const auto sampled = [&](const auto profile) {
+            const auto whole = [&] {
+                const auto cycle = profile.shape.integral(1.0F);
+                return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile.shape.steepness(1.0F)};
+            };
+            const float phase = x - metal::rint(x) - (square ? 0.5F : 0.0F);
+            return blur.width >= widest ? whole() : profile.averaged(phase, blur);
+        };
         if constexpr (Code == metal_wave_profile_code_sine) {
-            return Profile<Sine_shape>{}.averaged(phase, within);
+            return sampled(Profile<Sine_shape>{});
         } else {
-            return Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}}.averaged(phase, within);
+            constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
+            return sampled(Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}});
         }
     }
 };
@@ -292,7 +298,7 @@ struct Wavelets {
         constexpr Impulse_kernel envelope = impulse_quadratures[L - 1];
         const auto place = at.local_place();
         const auto steps = place.footprint();
-        const float seen = place.spread(envelope.width).x;
+        const float seen = place.spread(envelope.width)[0].value;
         const auto passed = [&](const metal::vec<float, L> wave) {
             const float2 cycles = (wave * steps) * seen;
             const auto across = cycles.x * steps[1] - cycles.y * steps[0];
@@ -352,8 +358,8 @@ static inline auto phasor_noise(const Wavelets<Heading, Most> wavelets, const ui
         const auto phase = turn(wave[0], wave[1]);
         const float resolved = metal::length_squared(wave.value());
         const float hidden = 0.5F * (wave[0].variance + wave[1].variance);
-        const float amplitude = metal::sqrt(safe_div(resolved, resolved + hidden, 1.0F));
-        return decltype(phase){phase.value, phase.slope * amplitude, phase.curvature * amplitude, phase.variance, phase.slope_covariance};
+        const float coherence = metal::sqrt(safe_div(resolved, resolved + hidden, 1.0F));
+        return decltype(phase){phase.value, phase.slope * coherence, phase.curvature * coherence, phase.variance, phase.slope_covariance};
     }).branched(seed);
 }
 
@@ -367,17 +373,18 @@ template <int L>
     const auto scaled = [](const metal::matrix<float, 3, L> axes, const float3 weights) { return metal::matrix<float, 3, L>(axes[0] * weights.x, axes[1] * weights.y, axes[2] * weights.z); };
     const auto radial = metal::transpose(offset);
     const auto along = metal::transpose(direction);
-    const auto [level, rate, bend, variance, steepness] = Sigmoid_profile{sharpness}.averaged(points, along * pixel);
+    const auto profile = Sigmoid_profile{sharpness}.averaged(points, along * pixel);
     const float3 energy = window.level * window.level;
-    const float3 mixed = window.rate * rate;
+    const float3 mixed = window.rate * profile.rate;
     const auto cross = scaled(offset, mixed) * along;
-    const auto curvature = metal::matrix<float, L, L>(metal::dot(window.rate, level)) + scaled(offset, window.bend * level) * radial + scaled(direction, window.level * bend) * along;
+    const auto curvature =
+        metal::matrix<float, L, L>(metal::dot(window.rate, profile.level)) + scaled(offset, window.bend * profile.level) * radial + scaled(direction, window.level * profile.bend) * along;
     return {
-        metal::dot(window.level, level),
-        offset * (window.rate * level) + direction * (window.level * rate),
+        metal::dot(window.level, profile.level),
+        offset * (window.rate * profile.level) + direction * (window.level * profile.rate),
         curvature + cross + metal::transpose(cross),
-        metal::dot(energy, variance),
-        scaled(offset, window.rate * window.rate * variance) * radial + scaled(direction, energy * steepness) * along
+        metal::dot(energy, profile.variance),
+        scaled(offset, window.rate * window.rate * profile.variance) * radial + scaled(direction, energy * profile.slope_variance) * along
     };
 }
 

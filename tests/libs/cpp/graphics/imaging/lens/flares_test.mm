@@ -39,7 +39,7 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[nat
             layer.bar_length = 1;
             layer.bar_thickness = 2;
             layer.bar_turn = {1, 0};
-            layer.bar_fall = 2;
+            layer.bar_falloff = 2;
             layer.ring_width = 1;
             layer.ring_band = 1;
             return layer;

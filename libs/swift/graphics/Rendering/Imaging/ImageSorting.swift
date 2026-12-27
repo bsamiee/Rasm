@@ -11,16 +11,16 @@ package enum ImageSorting: Sendable {
     }
 
     package static func pairs(in keys: any MTLBuffer, at starts: [Int] = [0], count: Int, descending: Bool = false) throws(RenderingError) -> [Pass] {
-        let blocks = 1 + (count - 1) / Int(RadixPass.block)
-        let digits = Int(RadixPass.digits)
+        let blocks = 1 + (count - 1) / Int(Radix_pass.block)
+        let digits = Int(Radix_pass.digits)
         let bits = digits.trailingZeroBitCount
         let spare = try keys.device.buffer(of: SIMD2<UInt32>.self, count: count, label: "Rendering.Sort.Pairs")
         let offsets = try keys.device.buffer(of: UInt32.self, count: digits * (blocks + 1), label: "Rendering.Sort.Offsets")
-        let grid = Pass.Grid.threadgroups(MTLSize(width: blocks, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(RadixPass.threads), height: 1, depth: 1))
+        let grid = Pass.Grid.threadgroups(MTLSize(width: blocks, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(Radix_pass.threads), height: 1, depth: 1))
         return starts.flatMap { start in
             (0..<UInt32.bitWidth / bits).flatMap { turn in
                 let ends = [Pass.Argument.buffer(keys, offset: start), .buffer(spare)]
-                let shared: [Pass.Argument?] = [.buffer(offsets), .value(RadixPass(count: UInt32(count), shift: UInt32(turn * bits), descending: descending ? 1 : 0))]
+                let shared: [Pass.Argument?] = [.buffer(offsets), .value(Radix_pass(count: UInt32(count), shift: UInt32(turn * bits), descending: descending ? 1 : 0))]
                 return [
                     pass("radix_count", buffers: [ends[turn % 2]] + shared, grid: grid),
                     pass("radix_offsets", buffers: [nil] + shared, grid: .cooperative(MTLSize(width: digits, height: 1, depth: 1), simdgroups: 1)),
@@ -31,7 +31,7 @@ package enum ImageSorting: Sendable {
     }
 
     package static func rows(of input: any MTLTexture, by keys: any MTLTexture, into output: any MTLTexture, channel: Int32 = 0) throws(RenderingError) -> [Pass] {
-        try (output.width <= Int(SpanParameters.rowLimit) ? sortedRows : rankedRows)(input, keys, output, channel)
+        try (output.width <= Int(Spans_parameters.rowLimit) ? sortedRows : rankedRows)(input, keys, output, channel)
     }
 
     private static func sortedRows(_ input: any MTLTexture, _ keys: any MTLTexture, _ output: any MTLTexture, _ channel: Int32) throws(RenderingError) -> [Pass] {

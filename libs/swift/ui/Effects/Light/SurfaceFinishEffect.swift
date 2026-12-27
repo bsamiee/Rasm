@@ -87,8 +87,8 @@ public enum SurfaceFinishEffect: Sendable {
     // --- [EFFECTS]
 
     @MemberwiseInit(.public) public struct Foil: DrawnEffect {
-        public var relief: FoilRelief = .flat
-        public var grating: Grating? = nil
+        public var relief: shader_foil_relief = .flat
+        public var grating: metal_grating? = nil
         public var intensity: CGFloat = 0.35
         public var scale: CGFloat = 1.5
         public var phaseShift: CGFloat = 0
@@ -112,11 +112,11 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint, light.color) }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let scatter = stars?.record(at: context.time) ?? ScatterUniforms()
-            let record = EffectsLayout.Foil(
+            let scatter = stars?.record(at: context.time) ?? shader_scatter()
+            let record = EffectsLayout.shader_foil(
                 stars: scatter, light: light.bearing(), center: orientation.resolve(context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
                 relief: relief.scaled(Float(max(0.25, scale)) / 1.5, depth: patternDepth.isFinite ? patternDepth : 0),
-                grating: grating ?? Grating(period: Float(min(max(scale, 0.3), 1000)), depth: 0.14, duty: 0.5), intensity: Float(min(max(intensity, 0), 1)),
+                grating: grating ?? metal_grating(period: Float(min(max(scale, 0.3), 1000)), depth: 0.14, duty: 0.5), intensity: Float(min(max(intensity, 0), 1)),
                 phase: turn(Double(phaseShift) + phaseCyclesPerSecond * context.time), roughness: min(max(roughness, 0.02), 1), softness: min(max(starSoftness, 0), 1),
                 rocking: rocking.isFinite ? rocking : 0, crossing: min(max(crossing, 0), 1), seed: seed)
             return EffectDraw(FinishFunction.foil, record, colors: [light.beam(tint, in: context)], images: stars?.pictures(in: size) ?? [], reach: scatter.reach(in: size))
@@ -141,9 +141,9 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let scatter = flakes.record(at: context.time)
-            let record = EffectsLayout.Glitter(
+            let record = EffectsLayout.shader_glitter(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
-                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
+                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spike_gain: max(spikeGain, 0), spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
             return EffectDraw(FinishFunction.glitter, record, colors: [light.beam(tint, in: context)], images: flakes.pictures(in: size), reach: scatter.reach(in: size))
         }
     }
@@ -177,7 +177,7 @@ public enum SurfaceFinishEffect: Sendable {
             let lamp = MaterialLighting.Light(
                 direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: light.beam(specularColor, in: context)), angularRadius: light.angularRadius)
             let room = MaterialLighting(roughness: Float(roughness), environment: 1, lights: [lamp]).illumination(in: context)
-            let record = Coat(
+            let record = shader_coat(
                 room: room.record, center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians), roughness: Float(min(max(roughness, 0.02), 1)),
                 metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength), dome: max(0, dome), relief: max(0, relief), seed: seed)
             return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [context.resolveRGBA(tint)])
@@ -200,7 +200,7 @@ public enum SurfaceFinishEffect: Sendable {
             let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
             let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
             let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
-            let record = EffectsLayout.Sweep(
+            let record = EffectsLayout.shader_sweep(
                 axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
             return EffectDraw(FinishFunction.sweep, record, colors: [context.resolveRGBA(tint ?? .white)])
         }
@@ -220,7 +220,7 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = Glare(
+            let record = shader_glare(
                 center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: Float(max(arms, 0)),
                 sharpness: max(sharpness, 0), core: max(core, 0.001), star: max(star, 0))
             return EffectDraw(FinishFunction.glare, record, colors: [context.resolveRGBA(tint ?? .white)])
@@ -232,7 +232,7 @@ public enum SurfaceFinishEffect: Sendable {
 
 private func turn(_ value: Double) -> Float { value.isFinite ? Float(value - floor(value)) : 0 }
 
-extension ScatterUniforms {
+extension shader_scatter {
     fileprivate func reach(in size: CGSize) -> CGSize {
         let side = Float(min(size.width, size.height))
         return .square(min(Float(max(size.width, size.height)), side * elements.spacing * exp2(Float(elements.levels))))
@@ -246,7 +246,7 @@ extension MaterialLighting.Light {
     }
 }
 
-extension FoilRelief {
+extension shader_foil_relief {
     public static let flat = shader_foil_relief_flat
     public static let etched = shader_foil_relief_etched
     public static let liquid = shader_foil_relief_liquid
@@ -258,15 +258,15 @@ extension FoilRelief {
 
     fileprivate func scaled(_ scale: Float, depth: Float) -> Self {
         var relief = self
-        (relief.lines, relief.crossLines, relief.winding, relief.circles) = (lines * scale, crossLines * scale, winding * scale, circles * scale)
+        (relief.lines, relief.cross_lines, relief.winding, relief.circles) = (lines * scale, cross_lines * scale, winding * scale, circles * scale)
         (relief.grain, relief.tiles) = (grain * scale, tiles * scale)
         (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
         return relief
     }
 }
 
-extension FoilRelief { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
-extension Grating { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension shader_foil_relief { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension metal_grating { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)

@@ -8,11 +8,11 @@ public import ShadingLayout
 public struct ImageConvolution: Sendable {
     public let size: SIMD2<Int32>
     public let origin: SIMD2<Int32>
-    public let across: TextureWrapMode
-    public let down: TextureWrapMode
+    public let across: metal_wrap_mode_code
+    public let down: metal_wrap_mode_code
     public let weights: [Float]
 
-    public init(size: SIMD2<Int32>, weights: [Float], origin: SIMD2<Int32>? = nil, across: TextureWrapMode = .clamp, down: TextureWrapMode = .clamp) throws(RenderingError) {
+    public init(size: SIMD2<Int32>, weights: [Float], origin: SIMD2<Int32>? = nil, across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp) throws(RenderingError) {
         try RenderingError.require(size.x > 0 && size.y > 0 && Int(size.x) * Int(size.y) == weights.count && weights.allSatisfy(\.isFinite), .parameters)
         self.size = size
         self.origin = origin ?? SIMD2(-(size.x / 2), -(size.y / 2))
@@ -30,7 +30,7 @@ public struct ImageConvolution: Sendable {
         }
     }
 
-    var window: Convolution { Convolution(width: UInt32(size.x), height: UInt32(size.y), originX: origin.x, originY: origin.y, across: across, down: down) }
+    var window: Convolution { Convolution(width: UInt32(size.x), height: UInt32(size.y), origin_x: origin.x, origin_y: origin.y, across: across, down: down) }
 
     var tile: MTLSize? {
         let (width, height) = size.x == 1 && size.y > 1 ? (8, 32) : (32, 8)
@@ -71,7 +71,7 @@ public struct ImageConvolution: Sendable {
 
     static func halvings(for sigma: Double, in image: any MTLTexture) -> Int { sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0 }
 
-    static func smooth(_ sigma: Double, in image: any MTLTexture, border: TextureWrapMode = .clamp) throws(RenderingError) -> [Pass] {
+    static func smooth(_ sigma: Double, in image: any MTLTexture, border: metal_wrap_mode_code = .clamp) throws(RenderingError) -> [Pass] {
         try RenderingError.require(sigma.isFinite && sigma >= 0, .parameters)
         let halvings = border == .clamp ? halvings(for: sigma, in: image) : 0
         let reduced: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: image, reduction: .average, format: image.pixelFormat) : ([], image)
@@ -105,12 +105,12 @@ public struct ImageConvolution: Sendable {
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> [Pass] {
-        try AdaptiveSharpenParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+        try Adaptive_sharpen_parameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
             .passes(from: source, into: target)
     }
 }
 
-extension AdaptiveSharpenParameters: SingleImageKernel {
+extension Adaptive_sharpen_parameters: SingleImageKernel {
     public static let function = "adaptive_sharpen"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {

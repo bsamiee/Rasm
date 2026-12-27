@@ -25,7 +25,7 @@ extension ShaderRecord {
 extension Pass {
     public init<Record: ShaderRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, into target: any MTLTexture, reading inputs: [(any MTLTexture)?] = [],
-        attaching handles: [(WritableKeyPath<Record, TextureTableHandle>, (any MTLTexture)?)]? = nil, buffers: [Argument?] = [], grid: Grid? = nil
+        attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)]? = nil, buffers: [Argument?] = [], grid: Grid? = nil
     ) throws(RenderingError) {
         try record.validate(into: target)
         let attached = handles.map { $0.compactMap(\.1) }

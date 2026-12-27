@@ -1,9 +1,5 @@
 module SchedulingLayout {
     use ShadingLayout
-
     header "pace.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

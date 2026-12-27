@@ -44,11 +44,45 @@ struct Surface_shape {
     float2 convexity;
 };
 
+struct Differential {
+    float value;
+    metal::packed_float2 slope;
+
+    Differential(const Dual<2> sample = {})
+        : value(sample.value), slope(sample.slope) {}
+
+    auto field() const -> Dual<2> { return {value, float2(slope)}; }
+};
+
+struct Surface_corner {
+    struct Offset {
+        Differential distance;
+        metal::packed_float3 bend;
+
+        Offset(const Dual<2> sample = {})
+            : distance(sample), bend(sample.curvature[0][0], sample.curvature[0][1], sample.curvature[1][1]) {}
+
+        auto field() const -> Dual<2> { return {distance.value, float2(distance.slope), metal::float2x2(float2(bend.x, bend.y), float2(bend.y, bend.z))}; }
+    };
+
+    Offset across;
+    Offset along;
+    Offset tangent;
+    float draw;
+    float limit;
+    float radius;
+    float visibility;
+
+    auto rounded(const float mean) const -> Surface_corner;
+    auto distance() const -> Dual<2>;
+};
+
 struct Surface_surroundings {
-    float4 sky;
+    float3 sky;
+    Differential visibility;
     metal::array<Surface_shape, material_shape_scales> shapes;
     float finest;
-    float2 runoff;
+    metal::array<Differential, 2> runoff;
     Dual<2> loose;
     Dual<2> water;
     Dual<2> worn;
@@ -75,8 +109,8 @@ struct Surface_state {
     Dual<2> bed;
     Dual<2> gap;
     float gap_depth;
-    float pores;
-    float moisture;
+    Dual<2> pores;
+    Differential moisture;
     float oxide;
     float deposit;
     float wear;
@@ -86,6 +120,8 @@ struct Surface_state {
     uint element;
     uint part;
     uint constituent;
+    Differential strain{};
+    Surface_corner corner{};
 
     template <auto... Member, typename... Values>
     [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
@@ -94,8 +130,10 @@ struct Surface_state {
 
     auto shape(float reach) const -> Surface_shape;
 
+    [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
+
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
-        return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), share.value > 0.5F ? kind : constituent);
+        return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent);
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -132,7 +170,7 @@ template <typename Stage>
 }
 
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
-    const Surface_surroundings surroundings = {.sky = float4(float3(material_texel_unformed().sky), material_texel_unformed().visibility)},
+    const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
     const float2 period = float2(0.0F)) -> Surface_state {
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
 }

@@ -1,171 +1,21 @@
 ---
 Name: OverlayLayout
-
-# --- [TAGS] -----------------------------------------------------------------------------
-
 Tags:
-
-    # --- [ENUMERATIONS]
-
-    - { Name: overlay_flags, SwiftName: OverlayFlags }
-    - { Name: overlay_guide_kind, SwiftName: GuideKind, EnumKind: CFClosedEnum }
-    - { Name: overlay_border_alignment, SwiftName: ShaderBorderAlignment, EnumKind: CFClosedEnum }
-    - { Name: overlay_window_proxy_mode, SwiftName: ShaderWindowProxyMode, EnumKind: CFClosedEnum }
-    - { Name: overlay_edge_direction, SwiftName: EdgeDirection, EnumKind: CFClosedEnum }
-
-    # --- [STRUCTURES]
-
-    - Name: overlay_frame
-      SwiftName: OverlayFrame
-      Fields:
-          - { Name: shadow_color, SwiftName: shadowColor }
-          - { Name: inv_size, SwiftName: invSize }
-          - { Name: shadow_feather, SwiftName: shadowFeather }
-          - { Name: glow_extent, SwiftName: glowExtent }
-    - { Name: overlay_border_look, SwiftName: BorderLook }
-    - Name: overlay_focus_border_uniforms
-      SwiftName: FocusBorderUniforms
-      Fields:
-          - { Name: ramp_count, SwiftName: rampCount }
-          - { Name: rail_width, SwiftName: railWidth }
-    - Name: overlay_focus_border_instance
-      SwiftName: FocusBorderInstance
-      Fields:
-          - { Name: corner_radii, SwiftName: cornerRadii }
-          - { Name: primary_color, SwiftName: primaryColor }
-          - { Name: secondary_color, SwiftName: secondaryColor }
-          - { Name: glow_color, SwiftName: glowColor }
-          - { Name: glow_radius, SwiftName: glowRadius }
-          - { Name: animation_speed, SwiftName: animationSpeed }
-          - { Name: rail_offset, SwiftName: railOffset }
-          - { Name: rail_span, SwiftName: railSpan }
-    - Name: overlay_radial_menu_uniforms
-      SwiftName: RadialMenuUniforms
-      Fields:
-          - { Name: primary_color, SwiftName: primaryColor }
-          - { Name: secondary_color, SwiftName: secondaryColor }
-          - { Name: border_color, SwiftName: borderColor }
-          - { Name: glow_color, SwiftName: glowColor }
-          - { Name: sector_axis, SwiftName: sectorAxis }
-          - { Name: sector_cosine, SwiftName: sectorCosine }
-          - { Name: commit_radius, SwiftName: commitRadius }
-          - { Name: inner_radius, SwiftName: innerRadius }
-          - { Name: outer_radius, SwiftName: outerRadius }
-          - { Name: corner_radius, SwiftName: cornerRadius }
-          - { Name: border_width, SwiftName: borderWidth }
-          - { Name: deadzone_radius, SwiftName: deadzoneRadius }
-          - { Name: ring_origin, SwiftName: ringOrigin }
-          - { Name: ring_step_width, SwiftName: ringStepWidth }
-          - { Name: rim_intensity, SwiftName: rimIntensity }
-          - { Name: entry_scale, SwiftName: entryScale }
-          - { Name: ring_index, SwiftName: ringIndex }
-          - { Name: max_visited_ring, SwiftName: maxVisitedRing }
-          - { Name: segment_count, SwiftName: segmentCount }
-          - { Name: ripple_amplitude, SwiftName: rippleAmplitude }
-          - { Name: ripple_width, SwiftName: rippleWidth }
-          - { Name: tick_strength, SwiftName: tickStrength }
-          - { Name: step_strength, SwiftName: stepStrength }
-          - { Name: pointer_strength, SwiftName: pointerStrength }
-          - { Name: pointer_radius, SwiftName: pointerRadius }
-    - Name: overlay_zone_pass_uniforms
-      SwiftName: ZonePassUniforms
-      Fields:
-          - { Name: glow_color, SwiftName: glowColor }
-          - { Name: morph_k, SwiftName: morphK }
-          - { Name: halo_strength, SwiftName: haloStrength }
-          - { Name: zone_offset, SwiftName: zoneOffset }
-          - { Name: zone_count, SwiftName: zoneCount }
-    - Name: overlay_zone_instance
-      SwiftName: ZoneInstance
-      Fields:
-          - { Name: corner_radii, SwiftName: cornerRadii }
-          - { Name: fill_color, SwiftName: fillColor }
-          - { Name: accent_color, SwiftName: accentColor }
-          - { Name: border_color, SwiftName: borderColor }
-          - { Name: border_width, SwiftName: borderWidth }
-          - { Name: glow_radius, SwiftName: glowRadius }
-          - { Name: sensitivity_halo, SwiftName: sensitivityHalo }
-          - { Name: halo_width, SwiftName: haloWidth }
-          - { Name: shadow_offset, SwiftName: shadowOffset }
-    - Name: overlay_tiling_guide_instance
-      SwiftName: TilingGuideInstance
-      Fields:
-          - { Name: primary_color, SwiftName: primaryColor }
-          - { Name: secondary_color, SwiftName: secondaryColor }
-          - { Name: line_width, SwiftName: lineWidth }
-          - { Name: center_ratio, SwiftName: centerRatio }
-          - { Name: corner_radius, SwiftName: cornerRadius }
-          - { Name: active_sector, SwiftName: activeSector }
-    - Name: overlay_window_proxy_uniforms
-      SwiftName: WindowProxyUniforms
-      Fields:
-          - { Name: rim_color, SwiftName: rimColor }
-          - { Name: peek_color, SwiftName: peekColor }
-          - { Name: shadow_offset, SwiftName: shadowOffset }
-          - { Name: genie_near, SwiftName: genieNear }
-          - { Name: genie_far, SwiftName: genieFar }
-          - { Name: genie_fade_start, SwiftName: genieFadeStart }
-          - { Name: rim_width, SwiftName: rimWidth }
-          - { Name: peek_veil, SwiftName: peekVeil }
-          - { Name: peek_length, SwiftName: peekLength }
-    - Name: overlay_window_proxy_instance
-      SwiftName: WindowProxyInstance
-      Fields:
-          - { Name: target_bounds, SwiftName: targetBounds }
-          - { Name: uv_bounds, SwiftName: uvBounds }
-          - { Name: corner_radii, SwiftName: cornerRadii }
-          - { Name: edge_peek_extent, SwiftName: edgePeekExtent }
-          - { Name: shadow_pad, SwiftName: shadowPad }
-
-# --- [ENUMERATORS] ----------------------------------------------------------------------
-
-Enumerators:
-
-    # --- [SURFACES]
-
-    - { Name: overlay_flags_reduce_motion, SwiftName: reduceMotion }
-    - { Name: overlay_flags_reduce_transparency, SwiftName: reduceTransparency }
-    - { Name: overlay_flags_continuous_corners, SwiftName: continuousCorners }
-    - { Name: overlay_flags_tabbed_rail, SwiftName: tabbedRail }
-    - { Name: overlay_flags_stacked_rail, SwiftName: stackedRail }
-    - { Name: overlay_flags_has_selection, SwiftName: hasSelection }
-    - { Name: overlay_flags_center_selected, SwiftName: centerSelected }
-    - { Name: overlay_flags_fill_ring, SwiftName: fillRing }
-
-    # --- [GUIDE]
-
-    - { Name: overlay_guide_kind_drop_zone, SwiftName: dropZone }
-    - { Name: overlay_guide_kind_dwindle_split, SwiftName: dwindleSplit }
-    - { Name: overlay_guide_kind_snap_strip, SwiftName: snapStrip }
-    - { Name: overlay_guide_kind_resize_seam, SwiftName: resizeSeam }
-    - { Name: overlay_guide_kind_zone_divider, SwiftName: zoneDivider }
-
-    # --- [WINDOW_PROXY]
-
-    - { Name: overlay_window_proxy_mode_edge_peek, SwiftName: edgePeek }
-
-    # --- [LIMITS]
-
-    - { Name: overlay_standard_falloff_extent, SwiftName: standardFalloffExtent }
-    - { Name: overlay_most_merged_zones, SwiftName: mostMergedZones }
-    - { Name: overlay_most_taps, SwiftName: mostTaps }
-
-# --- [GLOBALS] --------------------------------------------------------------------------
-
+    - { Name: overlay_guide_kind, EnumKind: CFClosedEnum }
+    - { Name: overlay_border_alignment, EnumKind: CFClosedEnum }
+    - { Name: overlay_window_proxy_mode, EnumKind: CFClosedEnum }
+    - { Name: overlay_edge_direction, EnumKind: CFClosedEnum }
 Globals:
-
-    # --- [BORDER_LOOKS]
-
-    - { Name: overlay_border_look_solid, SwiftName: BorderLook.solid }
-    - { Name: overlay_border_look_rotating_gradient, SwiftName: BorderLook.rotatingGradient }
-    - { Name: overlay_border_look_aurora, SwiftName: BorderLook.aurora }
-    - { Name: overlay_border_look_sheen, SwiftName: BorderLook.sheen }
-    - { Name: overlay_border_look_ring, SwiftName: BorderLook.ring }
-    - { Name: overlay_border_look_glow, SwiftName: BorderLook.glow }
-    - { Name: overlay_border_look_dashed, SwiftName: BorderLook.dashed }
-    - { Name: overlay_border_look_breathing_glow, SwiftName: BorderLook.breathingGlow }
-    - { Name: overlay_border_look_corner_brackets, SwiftName: BorderLook.cornerBrackets }
-    - { Name: overlay_border_look_neon_pulse, SwiftName: BorderLook.neonPulse }
-    - { Name: overlay_border_look_liquid_shimmer, SwiftName: BorderLook.liquidShimmer }
-    - { Name: overlay_border_look_chromatic_rim, SwiftName: BorderLook.chromaticRim }
-    - { Name: overlay_border_look_magnetic_snap, SwiftName: BorderLook.magneticSnap }
+    - { Name: overlay_border_look_solid, SwiftName: overlay_border_look.solid }
+    - { Name: overlay_border_look_rotating_gradient, SwiftName: overlay_border_look.rotatingGradient }
+    - { Name: overlay_border_look_aurora, SwiftName: overlay_border_look.aurora }
+    - { Name: overlay_border_look_sheen, SwiftName: overlay_border_look.sheen }
+    - { Name: overlay_border_look_ring, SwiftName: overlay_border_look.ring }
+    - { Name: overlay_border_look_glow, SwiftName: overlay_border_look.glow }
+    - { Name: overlay_border_look_dashed, SwiftName: overlay_border_look.dashed }
+    - { Name: overlay_border_look_breathing_glow, SwiftName: overlay_border_look.breathingGlow }
+    - { Name: overlay_border_look_corner_brackets, SwiftName: overlay_border_look.cornerBrackets }
+    - { Name: overlay_border_look_neon_pulse, SwiftName: overlay_border_look.neonPulse }
+    - { Name: overlay_border_look_liquid_shimmer, SwiftName: overlay_border_look.liquidShimmer }
+    - { Name: overlay_border_look_chromatic_rim, SwiftName: overlay_border_look.chromaticRim }
+    - { Name: overlay_border_look_magnetic_snap, SwiftName: overlay_border_look.magneticSnap }

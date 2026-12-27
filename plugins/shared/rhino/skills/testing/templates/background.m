@@ -17,9 +17,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#import "modal_window_ordering.h"
+
 #ifdef BACKGROUND_EMBEDDED
 #include "background.h"
-#import "background_spi.hpp"
 #endif
 
 NS_ASSUME_NONNULL_BEGIN
@@ -31,12 +32,6 @@ NS_ASSUME_NONNULL_BEGIN
 __attribute__((objc_runtime_visible))
 @interface MRDocumentWindow : NSWindow
 @end
-
-#ifndef BACKGROUND_EMBEDDED
-@interface NSApplication (ModalWindowOrdering)
-- (nonnull instancetype)_orderFrontModalWindow:(nonnull NSWindow*)window relativeToWindow:(nullable NSWindow*)relative_window;
-@end
-#endif
 
 @interface NSBundle (MRAdditions)
 + (nullable NSBundle*)rhinoApplicationBundle;

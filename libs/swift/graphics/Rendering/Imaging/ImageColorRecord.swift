@@ -6,62 +6,67 @@ internal import simd
 
 // --- [GRADING] -------------------------------------------------------------------------
 
-extension AffineColorParameters { public static let neutral = Self(matrix: .identity) }
+extension Affine_parameters { public static let neutral = Self(matrix: .identity) }
 
-extension ColorRangeParameters { public static let neutral = Self(gain: 1, offset: 0, low: -.infinity, high: .infinity) }
+extension Range_parameters { public static let neutral = Self(gain: 1, offset: 0, low: -.infinity, high: .infinity) }
 
-extension CDLParameters {
+extension Cdl_parameters {
     public static let neutral = Self(forward: 1, clamps: 0, slope: .init(.one), offset: .init(.zero), power: .init(.one), saturation: 1, luma: .init(Gamut.sRGB.luminanceWeights))
 }
 
-extension ExponentParameters { public static let neutral = Self(monCurve: 0, mirror: 1, passthrough: 0, forward: 1, power: .init(.one), offset: .init(.zero)) }
+extension Exponent_parameters { public static let neutral = Self(mon_curve: 0, mirror: 1, passthrough: 0, forward: 1, power: .init(.one), offset: .init(.zero)) }
 
-extension PrimaryColorParameters {
+extension Primary_parameters {
     public static let neutral = Self(
-        offset: .init(.zero), anchor: 0, scale: .init(.one), black: 0, white: 1, power: .init(.one), luminance: .init(Gamut.sRGB.luminanceWeights), saturation: 1, vibrance: 0, clampBlack: -.infinity,
-        clampWhite: .infinity, lift: .init(.zero), preserveHue: 0)
+        offset: .init(.zero), anchor: 0, scale: .init(.one), black: 0, white: 1, power: .init(.one), luminance: .init(Gamut.sRGB.luminanceWeights), saturation: 1, vibrance: 0, clamp_black: -.infinity,
+        clamp_white: .infinity, lift: .init(.zero), preserve_hue: 0)
 }
 
-extension ColorWheelParameters {
+extension Wheels_parameters {
     public static let neutral = Self(
-        global: .init(.one), shadows: .init(.one), midtones: .init(.one), highlights: .init(.one), shadowsEnd: 0.3, highlightsStart: 0.55, highlightsEnd: 1,
+        global: .init(.one), shadows: .init(.one), midtones: .init(.one), highlights: .init(.one), shadows_end: 0.3, highlights_start: 0.55, highlights_end: 1,
         luminance: .init(Gamut.sRGB.luminanceWeights), saturation: .init(.one))
 }
 
-extension GradingStyleParameters {
-    public static let log = Self(saturationScale: 4, style: .log, encoding: .init())
-    public static let video = Self(saturationScale: 1.25, style: .video, encoding: .init())
+extension Grading_style_parameters {
+    public static let log = Self(saturation_scale: 4, style: .grading_style_code_log, encoding: .init())
+    public static let video = Self(saturation_scale: 1.25, style: .grading_style_code_video, encoding: .init())
     public static let linear: Self = {
         let shift: Float = -0.000157849851665374
-        return Self(saturationScale: 1.4, style: .linear, encoding: LogCurveParameters(log2Slope: 1, logSideOffset: -log2(0.18 + shift), linearSideOffset: shift, below: 0.0041318374739483946))
+        return Self(
+            saturation_scale: 1.4, style: .grading_style_code_linear,
+            encoding: Log_curve_parameters(log2Slope: 1, logSideOffset: -log2(0.18 + shift), linearSideOffset: shift, below: 0.0041318374739483946))
     }()
 }
 
-extension HueWeightParameters {
+extension Hue_weight_parameters {
     public static let neutral = Self(center: .init(.zero), width: .init(SIMD3(repeating: .infinity)), softness: .init(.zero), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights))
 }
 
-extension HueRangeParameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, tint: .zero, isolated: 0) }
+extension Hue_range_parameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, tint: .zero, isolated: 0) }
 
-extension ToneGradingParameters { public static let neutral = Self(zones: .init(), style: .video, zoneCount: 0) }
+extension Tone_parameters { public static let neutral = Self(zones: .init(), style: .video, zone_count: 0) }
 
-extension RGBCurveParameters { public static let standard = Self(curves: .init(), style: .video, preserveHue: 1) }
+extension Rgb_curve_parameters { public static let standard = Self(curves: .init(), style: .video, preserve_hue: 1) }
 
-extension HueCurveParameters { public static let standard = Self(curves: .init(), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights)) }
+extension Hue_curve_parameters { public static let standard = Self(curves: .init(), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
-extension ColorRampParameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights), offset: 0, darkest: 0, lightest: 1, colors: .init(), opacity: .init()) }
+extension Ramp_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights), offset: 0, darkest: 0, lightest: 1, colors: .init(), opacity: .init()) }
 
-extension ChannelsParameters { public static let neutral = Self(source: .init(), red: .inputRed, green: .inputGreen, blue: .inputBlue, alpha: .inputAlpha) }
+extension Channels_parameters {
+    public static let neutral = Self(
+        source: .init(), red: .channel_source_code_input_red, green: .channel_source_code_input_green, blue: .channel_source_code_input_blue, alpha: .channel_source_code_input_alpha)
+}
 
-extension ChannelCurveParameters {
+extension Channel_curve_parameters {
     public init(_ table: ImageColorTable, domain: ClosedRange<Float> = 0...1) {
         self.init(
-            table: .init(), domainMinimum: .init(SIMD3(repeating: domain.lowerBound)), domainMaximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
-            length: UInt32(table.count), flags: [], hueAdjust: 0)
+            table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
+            length: UInt32(table.count), flags: [], hue_adjust: 0)
     }
 }
 
-extension GamutCompressionParameters {
+extension Gamut_compression_parameters {
     public static let standard = Self(threshold: SIMD3(0.815, 0.803, 0.88), limit: SIMD3(1.147, 1.264, 1.312), power: 1.2)
 
     public init(threshold: SIMD3<Float>, limit: SIMD3<Float>, power: Float, inverted: Bool = false) {
@@ -76,7 +81,7 @@ extension GamutCompressionParameters {
 
 // --- [TRANSFERS] -----------------------------------------------------------------------
 
-extension LogCurveParameters {
+extension Log_curve_parameters {
     public static let acescct = Self(log2Slope: 1 / 17.52, logSideOffset: 9.72 / 17.52, below: 0.0078125)
 
     public init(log2Slope: Float, logSideOffset: Float, linearSideSlope: Float = 1, linearSideOffset: Float = 0, below knee: Float? = nil) {
@@ -85,37 +90,38 @@ extension LogCurveParameters {
             return log2Slope * linearSideSlope / (light * Float(M_LN2))
         }
         self.init(
-            log2Slope: .init(SIMD3(repeating: log2Slope)), logSideOffset: .init(SIMD3(repeating: logSideOffset)), linearSideSlope: .init(SIMD3(repeating: linearSideSlope)),
-            linearSideOffset: .init(SIMD3(repeating: linearSideOffset)), hasCamera: knee == nil ? 0 : 1, linearSideBreak: .init(SIMD3(repeating: knee ?? 0)),
-            linearSlope: .init(SIMD3(repeating: slope ?? 0)))
+            log2_slope: .init(SIMD3(repeating: log2Slope)), log_side_offset: .init(SIMD3(repeating: logSideOffset)), linear_side_slope: .init(SIMD3(repeating: linearSideSlope)),
+            linear_side_offset: .init(SIMD3(repeating: linearSideOffset)), has_camera: knee == nil ? 0 : 1, linear_side_break: .init(SIMD3(repeating: knee ?? 0)),
+            linear_slope: .init(SIMD3(repeating: slope ?? 0)))
     }
 }
 
-extension DynamicRangeParameters { public static let standard = Self(white: 203, peak: 1000) }
+extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
 
-extension LogParameters { public static let standard = Self(curve: .acescct, inverted: 0) }
+extension Log_parameters { public static let standard = Self(curve: .acescct, inverted: 0) }
 
-extension GammaTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), exponent: 2.4, offset: 0.055) }
+extension Transfer_gamma_parameters { public static let standard = Self(transfer: .init(inverted: 0), exponent: 2.4, offset: 0.055) }
 
-extension PQTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard) }
+extension Transfer_pq_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard) }
 
-extension HLGTransferParameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights), black: 0) }
+extension Transfer_hlg_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights), black: 0) }
 
-extension LogTransferParameters {
-    public static let standard = Self(transfer: .init(inverted: 0), curve: .acescct, hasLowerSegment: 0, lower: .logarithmic, joint: 0, below: .acescct, scale: 1, shift: 0, exponent: 1)
+extension Transfer_log_parameters {
+    public static let standard = Self(
+        transfer: .init(inverted: 0), curve: .acescct, has_lower_segment: 0, lower: .lower_segment_code_logarithmic, joint: 0, below: .acescct, scale: 1, shift: 0, exponent: 1)
 }
 
 // --- [TONE_CURVES] ---------------------------------------------------------------------
 
-extension ToneCurveParameters {
+extension Tone_curve_parameters {
     public static let standard = Self(preserveHue: 1)
 
-    public init(preserveHue: Float, isInverted: Bool = false) { self.init(preserveHue: preserveHue, inverted: isInverted ? 1 : 0) }
+    public init(preserveHue: Float, isInverted: Bool = false) { self.init(preserve_hue: preserveHue, inverted: isInverted ? 1 : 0) }
 }
 
-extension PeakToneCurveParameters { public static let standard = Self(toneCurve: .standard, middleGray: 0.18, shownGray: 0.18, contrast: 1, peak: 1) }
+extension Tone_curve_peak_parameters { public static let standard = Self(tone_curve: .standard, middle_gray: 0.18, shown_gray: 0.18, contrast: 1, peak: 1) }
 
-extension SigmoidToneCurveParameters {
+extension Tone_curve_sigmoid_parameters {
     public static let standard = Self(contrast: 1.5)
 
     public init(contrast: Float, skew: Float = 0, black: Float = 0.000152, white: Float = 1, middleGray: Float = 0.18, preserveHue: Float = 1) {
@@ -127,11 +133,11 @@ extension SigmoidToneCurveParameters {
         let fog: Double = pow(floor / target, 1 / paper)
         let compression: Double = log1p(-fog) - log1p(-response)
         let shift: Double = log(gray / floor) / slope + compression / film
-        self.init(toneCurve: .init(preserveHue: preserveHue), white: white, offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper), middleGray: middleGray)
+        self.init(tone_curve: .init(preserveHue: preserveHue), white: white, offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper), middle_gray: middleGray)
     }
 }
 
-extension SegmentedToneCurveParameters {
+extension Tone_curve_segmented_parameters {
     public static let standard = Self(toeStrength: 0.5, toeLength: 0.5, shoulderStops: 2, shoulderLength: 0.5, shoulderAngle: 1)
 
     public init(toeStrength: Float, toeLength: Float, shoulderStops: Float, shoulderLength: Float, shoulderAngle: Float, gamma: Float = 1, preserveHue: Float = 1) {
@@ -144,41 +150,41 @@ extension SegmentedToneCurveParameters {
         let shoulder: Float = toe + (1 - bend) * (1 - lift)
         let white: Float = toe - lift + exp2(stops)
         let overshoot: Float = min(max(shoulderAngle, 0), 1) * stops
-        self.init(toneCurve: .init(preserveHue: preserveHue), toe: SIMD2(toe, lift), shoulder: shoulder, end: white * (1 + 2 * overshoot), top: 1 + 0.5 * overshoot, gamma: gamma, white: white)
+        self.init(tone_curve: .init(preserveHue: preserveHue), toe: SIMD2(toe, lift), shoulder: shoulder, end: white * (1 + 2 * overshoot), top: 1 + 0.5 * overshoot, gamma: gamma, white: white)
     }
 }
 
-extension DragoToneCurveParameters { public static let standard = Self(statistic: .init(), toneCurve: .standard, white: 11.2, bias: 0.85, scale: 1) }
+extension Tone_curve_drago_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, bias: 0.85, scale: 1) }
 
-extension ExtendedReinhardToneCurveParameters { public static let standard = Self(statistic: .init(), toneCurve: .standard, white: 11.2) }
+extension Tone_curve_reinhard_extended_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2) }
 
-extension HableToneCurveParameters { public static let standard = Self(statistic: .init(), toneCurve: .standard, white: 11.2, a: 0.15, b: 0.5, c: 0.1, d: 0.2, e: 0.02, f: 0.3) }
+extension Tone_curve_hable_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, a: 0.15, b: 0.5, c: 0.1, d: 0.2, e: 0.02, f: 0.3) }
 
-extension EETFParameters { public static let standard = Self(source: 4000, peak: 1000, black: 0, kneeOffset: 0.5, signal: .standard) }
+extension Eetf_parameters { public static let standard = Self(source: 4000, peak: 1000, black: 0, knee_offset: 0.5, signal: .standard) }
 
-extension PhotoreceptorParameters {
+extension Photoreceptor_parameters {
     public static let standard = Self(
-        intensity: 0, hasContrast: 0, contrast: 0, light: 0, chromatic: 0, luminance: .init(Gamut.sRGB.luminanceWeights), logMean: .init(), logMaximum: .init(), logMinimum: .init(), meanColor: .init()
-    )
+        intensity: 0, has_contrast: 0, contrast: 0, light: 0, chromatic: 0, luminance: .init(Gamut.sRGB.luminanceWeights), log_mean: .init(), log_maximum: .init(), log_minimum: .init(),
+        mean_color: .init())
 }
 
 // --- [QUANTIZATION] --------------------------------------------------------------------
 
-extension QuantizationParameters {
-    public static let standard = Self(maxCode: 255, amount: 1, evenness: 1, keptHue: 0, curve: .linear, mixture: 0, dither: .init(.sequence))
-    public static let posterized = Self(maxCode: 5, amount: 0, evenness: 0, keptHue: 0, curve: .linear, mixture: 0, dither: .init(.dispersed))
+extension Quantized {
+    public static let standard = Self(max_code: 255, amount: 1, evenness: 1, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.threshold_code_sequence))
+    public static let posterized = Self(max_code: 5, amount: 0, evenness: 0, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.threshold_code_dispersed))
 }
 
 // --- [FILM] ----------------------------------------------------------------------------
 
-extension PhotonNoiseParameters {
+extension Photon_noise_parameters {
     public static let standard = Self(
         hot: .init(), size: 1 / 1080, row: 0, shot: 0.046875 * 0.046875, read: 0.0015 * 0.0015, mix: .channels(0.65), luminance: .init(Gamut.sRGB.luminanceWeights),
-        seed: .init(seed: 0, period: 0, stream: Self.self), defectWeights: .zero, defectCrosstalk: 0, defectSoftness: 0, window: .init())
+        seed: .init(seed: 0, period: 0, stream: Self.self), defect_weights: .zero, defect_crosstalk: 0, defect_softness: 0, window: .init())
 }
 
-extension PictureGrain {
-    public init(_ stock: FilmStockCode, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: GridOrigin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
+extension Picture_grain {
+    public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
             scan: .init(),
             grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), period: frame, stream: Self.self), amount: .init(amount)),
@@ -186,73 +192,74 @@ extension PictureGrain {
     }
 }
 
-extension PictureDamage {
+extension Picture_damage {
     public init(
-        _ stock: FilmStockCode, pixelMicrometers: Float, frameMicrometers: SIMD2<Float>, pitchMicrometers: Float, index: UInt32, origin: GridOrigin = .init(), defocus: Float = 0,
+        _ stock: film_stock_code, pixelMicrometers: Float, frameMicrometers: SIMD2<Float>, pitchMicrometers: Float, index: UInt32, origin: metal_grid_origin = .init(), defocus: Float = 0,
         lamp: SIMD2<Float> = .zero, fading: SIMD3<Float> = .zero, unevenness: (amount: Float, size: Float) = (0, 1), seed: UInt32 = 0
     ) {
         self.init(
             damage: .init(
                 format: .init(pixel: pixelMicrometers, stage: .print), origin: origin, frame: frameMicrometers, pitch: pitchMicrometers, index: index, defocus: defocus, lamp: lamp,
-                fading: .init(fading), unevenness: unevenness.amount, unevennessSize: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: Self.self), populations: 0),
+                fading: .init(fading), unevenness: unevenness.amount, unevenness_size: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: Self.self), populations: 0),
             stock: stock)
     }
 }
 
-extension FlickerStops {
+extension Flicker_stops {
     public static let standard = Self(
         depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, period: 0, stream: Self.self))
 }
 
 // --- [LIGHT] ---------------------------------------------------------------------------
 
-extension BrightPassParameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
+extension Bright_pass_parameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
 
-extension EdgeLumaParameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
+extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
-extension LensFocus {
+extension Lens_focus {
     public init(focalLength: Float = 0, fNumber: Float = 0, sensorHeight: Float = 0, at distance: Double) {
         let nearest = Float(distance)
-        self.init(focalLength: focalLength, fNumber: fNumber, sensorHeight: sensorHeight, distance: nearest, residual: Float(distance - Double(nearest)))
+        self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: nearest, residual: Float(distance - Double(nearest)))
     }
 }
 
-extension DefocusRadius {
-    public init(focus: LensFocus, scale: Float = 1, least: Float = 0, limit: Float, projection: ProjectionParameters = .init(), normal: SIMD3<Float> = .zero) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit, projection: projection, normal: PackedFloat3(normal))
+extension Defocus_radius {
+    public init(focus: Lens_focus, scale: Float = 1, least: Float = 0, limit: Float, projection: metal_projection_parameters = .init(), normal: SIMD3<Float> = .zero) {
+        self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit, projection: projection, normal: packed_float3(normal))
     }
 }
 
-extension WorldPositionParameters { public init(camera: CameraParameters) { self.init(camera: camera, axes: .identity) } }
+extension World_position_parameters { public init(camera: metal_camera_parameters) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
 
-extension DifferenceParameters {
-    public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alphaBase: 1, alphaLimit: 1, alphaSlope: 0, scaled: 0, pad: 0)
+extension Difference_parameters {
+    public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alpha_base: 1, alpha_limit: 1, alpha_slope: 0, scaled: 0, pad: 0)
 }
 
-extension OverlayParameters {
+extension Overlay {
     public static let contours = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0.18, origin: 0, spacing: 1, originWidth: 3, lineWidth: 1.5,
-        aboveOpacity: 1, belowOpacity: 1, keptFrom: .infinity, saturation: 1, dim: 1, hatchedFrom: .infinity, hatchOpacity: 0, hatchPhase: 0, hatchDuty: 0.5, hatchFilter: 0,
-        hatchWave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0.18, origin: 0, spacing: 1, origin_width: 3, line_width: 1.5,
+        above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
+        hatch_wave: Self.hatch(pitch: 8))
     public static let isolation = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0, origin: 0.5, spacing: 0, originWidth: 1.5, lineWidth: 0,
-        aboveOpacity: 0, belowOpacity: 1, keptFrom: 0.5, saturation: 0, dim: 0.5, hatchedFrom: 0.5, hatchOpacity: 0, hatchPhase: 0, hatchDuty: 0.5, hatchFilter: 0, hatchWave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0, origin: 0.5, spacing: 0, origin_width: 1.5, line_width: 0,
+        above_opacity: 0, below_opacity: 1, kept_from: 0.5, saturation: 0, dim: 0.5, hatched_from: 0.5, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
+        hatch_wave: Self.hatch(pitch: 8))
 
     public static func hatch(pitch: Float, turn: Float = 0) -> SIMD2<Float> { SIMD2(cos(turn) - sin(turn), cos(turn) + sin(turn)) / pitch }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SeedParameters {
+extension metal_seed_parameters {
     package init(seed: Int32, period: UInt32, stream: Any.Type) {
         self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
     }
 }
 
-extension PackedFloat3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
+extension packed_float3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
 
-extension PackedFloat4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
+extension metal_packed_float4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 
 extension SIMD4<Float> { fileprivate static func channels(_ share: Float) -> Self { Self(share.squareRoot(), share.squareRoot(), share.squareRoot(), (1 - share).squareRoot()) } }

@@ -110,7 +110,7 @@ internal import os
 
     func time(at timestamp: Double) -> Float { turnsPerSecond > 0 ? Float((timestamp * turnsPerSecond).truncatingRemainder(dividingBy: 1) / turnsPerSecond) : 0 }
 
-    var look: BorderLook {
+    var look: overlay_border_look {
         var look = style.look
         switch style {
         case .sheen: (look.rise, look.fall) = (sheenWidth / 2, sheenWidth / 2)
@@ -136,8 +136,8 @@ internal import os
         }
     }
 
-    fileprivate var rails: OverlayFlags {
-        let requested: OverlayFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
+    fileprivate var rails: overlay_flags {
+        let requested: overlay_flags = [tabbedRail ? .tabbed_rail : [], stackedRail ? .stacked_rail : []]
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
 
@@ -526,19 +526,19 @@ struct FocusBorderShaderView: View {
         HUDMetalCanvas(configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) {
             _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
-            let motion: OverlayFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
-            let transparency: OverlayFlags = context.reduceTransparency ? .reduceTransparency : []
-            let border = FocusBorderInstance(
-                bounds: bounds.offsetBy(dx: -strip.minX, dy: -strip.minY).overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
-                secondaryColor: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glowColor: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,
-                thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: configuration.animationSpeed, railOffset: configuration.railOffset,
-                railSpan: configuration.railSpan, alignment: configuration.alignment.shaderValue, flags: [configuration.rails, motion, transparency])
+            let motion: overlay_flags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduce_motion
+            let transparency: overlay_flags = context.reduceTransparency ? .reduce_transparency : []
+            let border = overlay_focus_border_instance(
+                bounds: bounds.offsetBy(dx: -strip.minX, dy: -strip.minY).overlayBounds, corner_radii: cornerRadii.overlayRadii, primary_color: primary,
+                secondary_color: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glow_color: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,
+                thickness: Float(configuration.thickness), glow_radius: Float(configuration.halo), progress: 1, animation_speed: configuration.animationSpeed, rail_offset: configuration.railOffset,
+                rail_span: configuration.railSpan, alignment: configuration.alignment.shaderValue, flags: [configuration.rails, motion, transparency])
             let rim =
                 configuration.rimRadius > 0 && !context.reduceTransparency
                 ? [
-                    FocusBorderInstance(
-                        bounds: border.bounds, cornerRadii: border.cornerRadii, primaryColor: .zero, secondaryColor: border.secondaryColor, glowColor: primary, thickness: border.thickness,
-                        glowRadius: Float(configuration.rimRadius), progress: border.progress, animationSpeed: border.animationSpeed, railOffset: 0, railSpan: 0, alignment: border.alignment,
+                    overlay_focus_border_instance(
+                        bounds: border.bounds, corner_radii: border.corner_radii, primary_color: .zero, secondary_color: border.secondary_color, glow_color: primary, thickness: border.thickness,
+                        glow_radius: Float(configuration.rimRadius), progress: border.progress, animation_speed: border.animation_speed, rail_offset: 0, rail_span: 0, alignment: border.alignment,
                         flags: motion)
                 ] : []
             return [

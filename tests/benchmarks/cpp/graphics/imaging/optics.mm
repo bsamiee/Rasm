@@ -176,7 +176,7 @@ auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) n
         .ghost_variation = 0.3F,
         .ghost_softness = 0.25F,
         .ghost_count = ghosts,
-        .bar_fall = 2.0F,
+        .bar_falloff = 2.0F,
         .ghost_spacing = 1.0F
     };
 }
@@ -497,7 +497,7 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         .first = 1U,
         .has_taper = 0U,
         .near = 1.0F,
-        .has_world = 0U,
+        .has_world_width = 0U,
         .meters = 0.05F,
         .camera = default_camera(extent),
         .wobble = 0.0F,

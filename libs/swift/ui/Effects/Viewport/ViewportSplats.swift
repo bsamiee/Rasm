@@ -43,7 +43,7 @@ extension ViewportGeometryBuffer where Element == ViewportGaussian {
         try RenderingError.require(harmonics.coefficients.count / harmonics.degree.coefficients >= count, .parameters)
         let support = held(supportSigma, in: Float.ulpOfOne.squareRoot()...8)
         let settings = Pass.Argument.value(
-            SplatView(
+            shader_splat_view(
                 camera: try camera.view(of: target), lower: crop.minimum, upper: crop.maximum, support: support, variance: max(0, minimumPixelVariance), count: UInt32(count),
                 degree: harmonics.degree.rawValue))
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))

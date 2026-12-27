@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../../shading/hash.h"
-#include "../../shading/noise.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/projections.h"
-#include "../../shading/spectra.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/noise.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
+#include "graphics/shading/spectra.h"
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/fields.h"
-#include "../../shading/random/sequences.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -73,7 +73,7 @@ typedef struct Flare_layer {
     float ghost_variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which ghosts differ in size and spacing");
     float ghost_softness MEANING("Fade at the rim of a ghost over its radius");
     int32_t ghost_count;
-    float bar_fall MEANING("Power of the fade along the streak");
+    float bar_falloff MEANING("Power of the fade along the streak");
     float ghost_spacing MEANING("Power that gathers ghosts at the first place, 1 for even steps");
 } Flare_layer;
 
@@ -353,7 +353,7 @@ struct Flare {
         const float share = metal::abs(wedge(offset, turn)) / record.bar_length;
         const float width = metal::max(record.bar_thickness, footprint(turn) * side);
         const float across = 2.0F * metal::dot(offset, turn) * side / width;
-        return colored(record.spectra.bar, float3(record.bar_gain * falloff_power(1.0F - share, record.bar_fall) * record.bar_thickness / (width * (1.0F + across * across))), share);
+        return colored(record.spectra.bar, float3(record.bar_gain * falloff_power(1.0F - share, record.bar_falloff) * record.bar_thickness / (width * (1.0F + across * across))), share);
     }
 
     auto ring() const -> float3 {

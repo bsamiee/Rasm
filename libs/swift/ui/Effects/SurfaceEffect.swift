@@ -248,16 +248,16 @@ public struct ImageEffectChain: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try encode(source: source, encodedAs: PixelEncoding(space: context.destination), destination: destination, context: context, budget: budget, session: session, into: &graph)
+        try encode(source: source, encodedAs: metal_pixel_encoding(space: context.destination), destination: destination, context: context, budget: budget, session: session, into: &graph)
     }
 
     public func encode(
-        source: any MTLTexture, encodedAs sourceColor: PixelEncoding, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        source: any MTLTexture, encodedAs sourceColor: metal_pixel_encoding, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
         into graph: inout PassGraph, highlights: HighlightMapping? = nil
     ) throws(RenderingError) {
         let active = effects.enumerated().filter { $0.element.isEnabled(context: context, budget: budget) }
-        let finalColor = PixelEncoding(space: context.destination)
-        let workingColor = PixelEncoding(space: context.destination.linear)
+        let finalColor = metal_pixel_encoding(space: context.destination)
+        let workingColor = metal_pixel_encoding(space: context.destination.linear)
         let input = sourceColor.stored(in: source.pixelFormat)
         let output = finalColor.stored(in: destination.pixelFormat)
         let aliases = StorageIdentity.overlaps(source, destination)

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 #include "motif.h"
 #include "yarn.h"
 
@@ -44,23 +44,23 @@ typedef struct ROLE(finish, 0.3F) material_quilting {
 #ifdef __METAL_VERSION__
 
 struct Stitch {
-    float height;
-    float climb;
-    float shown;
+    Dual<2> height;
+    Dual<2> shown;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STITCH_PROFILE]
 
-static inline auto sample_stitch(const float along, const float length, const float covering, const float diameter, const float pixel) -> Stitch {
+static inline auto sample_stitch(const Dual<2> along, const float length, const float covering, const float diameter, const float pixel) -> Stitch {
     const auto dived = [&]() -> Stitch {
-        const float place = 2.0F * (metal::fract(along / length) - 0.5F) / covering;
-        const float dip = metal::min(place * place, 1.0F);
-        const float blur = metal::max(pixel / (covering * length), 0x1p-12F);
-        return {-dip * dip * diameter, -8.0F * dip * metal::clamp(place, -1.0F, 1.0F) * diameter / (covering * length), metal::smoothstep(-blur, blur, 1.0F - metal::abs(place))};
+        const float rate = 2.0F / (covering * length);
+        const Dual<2> place = (along - (metal::floor(along.value / length) + 0.5F) * length) * rate;
+        const Dual<2> dip = min(squared(place), 1.0F);
+        const float blur = metal::max(0.5F * pixel * rate, 0x1p-12F);
+        return {-squared(dip) * diameter, smoothstep(-blur, blur, 1.0F - abs(place))};
     };
-    return length * covering > 0.0F ? dived() : Stitch{0.0F, 0.0F, float(length == 0.0F)};
+    return length * covering > 0.0F ? dived() : Stitch{0.0F, float(length == 0.0F)};
 }
 
 // --- [EMBROIDERY]
@@ -69,10 +69,9 @@ inline auto material_embroidery::operator()(const Surface_state held) const -> S
     constexpr float edge = 0.5F;
     const auto turn = rotation(heading);
     const float cell = figure.cell();
-    const auto drawn = [&](const float2 local) { return figure.share(turn * local); };
-    const auto padded = [&](const float2 local) {
-        const float inside = metal::saturate(drawn(local) / edge - 1.0F);
-        return loft * metal::sqrt(inside * (2.0F - inside));
+    const auto padded = [&](const Dual<2> ink) {
+        const Dual<2> inside = saturate(ink / edge - 1.0F);
+        return loft * sqrt(inside * (2.0F - inside));
     };
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const float pixel = metal::length(turn[0] * footprint);
@@ -81,38 +80,47 @@ inline auto material_embroidery::operator()(const Surface_state held) const -> S
         const auto sewn = [&](const uint index) {
             const float row = first + float(index);
             const uint key = pcg(uint3(as_type<uint>(int(row)), seed, 1U)).x;
-            const float2 center(local.x + unevenness * spacing * Yarn_irregularity::drawn(key, local.x / cell).value.x, (row + 0.5F) * spacing);
-            const float2 nudge(0.25F * cell, 0.0F);
-            const float climb = (padded(center + nudge) - padded(center - nudge)) / (2.0F * nudge.x);
-            const Stitch lay = sample_stitch(local.x + stagger * row * stitch, stitch, 1.0F, yarn.diameter, pixel);
-            const Yarn_section section = yarn_section(yarn,
-                {.along = local.x,
-                    .offset = float2(0.0F, local.y - center.y),
-                    .heading = turn[0],
-                    .lift = padded(center) + lay.height,
-                    .climb = climb + lay.climb,
-                    .flatness = 1.0F - compression,
-                    .radius = 0.5F * yarn.diameter,
-                    .key = key},
-                footprint);
+            const Yarn_irregularity wander = Yarn_irregularity::drawn(key, local.x / cell);
+            const Dual<2> along(local.x, turn[0]);
+            const Dual<2> shifted = along + unevenness * spacing * wander.at(along / cell, 0U);
+            const float center = (row + 0.5F) * spacing;
+            const Dual_vector<2, 2> site{{{shifted * turn[0].x + center * turn[1].x, shifted * turn[0].y + center * turn[1].y}}};
+            const Dual<2> ink = composed<2>(figure.share(site.value()), site);
             const float reach = metal::max(pixel / cell, 0x1p-12F);
-            return with<&Yarn_section::cover>(section, section.cover * lay.shown * metal::smoothstep(edge - reach, edge + reach, drawn(center)));
+            const Dual<2> mask = smoothstep(edge - reach, edge + reach, ink);
+            const Stitch lay = sample_stitch(along + stagger * row * stitch, stitch, 1.0F, yarn.diameter, pixel);
+            const auto threaded = [&] {
+                return yarn_section(yarn,
+                    {.along = along,
+                        .across = {local.y - center, turn[1]},
+                        .heading = turn[0],
+                        .lift = padded(ink) + lay.height,
+                        .flatness = 1.0F - compression,
+                        .radius = 0.5F * yarn.diameter,
+                        .key = key},
+                    footprint)
+                    .covered(lay.shown * mask);
+            };
+            return mask.value * lay.shown.value > 0.0F ? threaded() : Yarn_section{};
         };
         const metal::array<Yarn_section, 2> sections{{sewn(0U), sewn(1U)}};
-        return composite_yarn_sections(sections, [&](const uint index) { return shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint); });
+        return composite_yarn_sections(sections, [&](const uint index) { return shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint); }, footprint);
     };
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy;
         const Cloth_sample level = average_yarn_appearance(yarn, float3(yarn.color), turn[0], 0.0F, compression);
-        const float packing = metal::saturate(yarn.diameter * metal::rsqrt(1.0F - compression) / spacing);
-        return with<&Cloth_sample::height>(level, padded(point * turn)) * (packing * figure.inside(point, width));
+        const float packing = metal::saturate(average_yarn_width(yarn) * metal::rsqrt(1.0F - compression) / spacing);
+        const Dual<2> ink = figure.share(point);
+        const Dual<2> lift = padded(ink);
+        return with<&Cloth_sample::height, &Cloth_sample::grade>(level, lift.value, lift.slope) * (packing * figure.inside(ink, width));
     };
     const Surface_state sewn = figure.drawn() ? sample_filtered_cloth<3U>(held.stock, spacing, near, far).bedded(held) : held;
     const auto pierced = [&] {
         const float width = held.stock.footprint();
         const float2 frayed = held.stock.point.xy + unevenness * spacing * Yarn_irregularity::drawn(seed, metal::dot(held.stock.point.xy, float2(1.0F, M_SQRT2_F)) / spacing).value.xy;
         const float span = metal::max(width / cut.cell(), 0x1p-12F);
-        const float open = metal::mix(metal::saturate(edge + (cut.share(frayed) - edge) / span), cut.inside(frayed, width), metal::smoothstep(0.5F, 1.0F, span));
+        const Dual<2> ink = cut.share(frayed);
+        const float open = metal::mix(metal::saturate(edge + (ink.value - edge) / span), cut.inside(ink, width).value, metal::smoothstep(0.5F, 1.0F, span));
         return sewn.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(sewn.surface, sewn.surface.opacity * (1.0F - open)));
     };
     return cut.drawn() ? pierced() : sewn;
@@ -160,37 +168,39 @@ inline auto material_quilting::over(const Surface_state held, const Finish finis
     const Dual<2> pulled = metric_relief(held.site, rise);
     const float strain = 1.0F - metal::rsqrt(1.0F + metal::length_squared(pulled.slope) + pulled.slope_variance());
     const Surface_state backing = finish(held.with<&Surface_state::wear>(metal::max3(held.wear, strain, sewn_in.holes.value)));
-    const Surface_state padded = backing.raised(rise).with<&Surface_state::pores, &Surface_state::local_visibility>(
-        metal::max(backing.pores, sewn_in.holes.value), backing.local_visibility * (1.0F - fiber_horizon(drawn.value, radius)));
+    const Surface_state padded =
+        backing.raised(rise).with<&Surface_state::pores, &Surface_state::local_visibility>(max(backing.pores, sewn_in.holes), backing.local_visibility * (1.0F - fiber_horizon(drawn.value, radius)));
 
     const auto sewn = [&](const float2 point, const uint index, const metal::float2x2 footprint) {
         const auto turn = rotation(heading[index]);
         const float2 local = point * turn;
         const float seam = metal::round(local.y / pitch[index]);
-        const Stitch lay = sample_stitch(local.x, stitch, covering, yarn.diameter, metal::length(turn[0] * footprint));
-        const Yarn_section section = yarn_section(yarn,
-            {.along = local.x,
-                .offset = float2(0.0F, local.y - seam * pitch[index]),
-                .heading = turn[0],
-                .lift = lay.height,
-                .climb = lay.climb,
-                .flatness = 1.0F - compression,
-                .radius = radius,
-                .key = pcg(uint3(as_type<uint>(int(seam)), seed, index)).x},
-            footprint);
-        return with<&Yarn_section::cover>(section, section.cover * lay.shown);
+        const Stitch lay = sample_stitch({local.x, turn[0]}, stitch, covering, yarn.diameter, metal::length(turn[0] * footprint));
+        return lay.shown.value > 0.0F ? yarn_section(yarn,
+                                            {.along = {local.x, turn[0]},
+                                                .across = {local.y - seam * pitch[index], turn[1]},
+                                                .heading = turn[0],
+                                                .lift = lay.height,
+                                                .flatness = 1.0F - compression,
+                                                .radius = radius,
+                                                .key = pcg(uint3(as_type<uint>(int(seam)), seed, index)).x},
+                                            footprint)
+                                            .covered(lay.shown)
+                                      : Yarn_section{};
     };
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const metal::array<Yarn_section, 2> sections{{pitch.x > 0.0F ? sewn(point, 0U, footprint) : Yarn_section{}, pitch.y > 0.0F ? sewn(point, 1U, footprint) : Yarn_section{}}};
-        return composite_yarn_sections(sections, [&](const uint index) { return shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint); });
+        return composite_yarn_sections(sections, [&](const uint index) { return shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint); }, footprint);
     };
     const auto far = [&](const float) {
-        const float width = yarn.diameter * metal::rsqrt(1.0F - compression);
+        const float width = average_yarn_width(yarn) * metal::rsqrt(1.0F - compression);
         return fold(Steps<2U>(), Cloth_sample{}, [&](const uint index, const Cloth_sample below) {
             const auto crossed = [&] {
-                const float inside = periodic_coverage(seams[index].across, pitch[index], width);
-                const float exposed = stitch > 0.0F ? periodic_coverage(seams[index].along - 0.5F * stitch, stitch, covering * stitch) : 1.0F;
-                return below + average_yarn_appearance(yarn, float3(yarn.color), bearing(heading[index]), 0.0F, compression) * (exposed * inside * (1.0F - below.cover));
+                const auto turn = rotation(heading[index]);
+                const metal::float2x2 pixel(held.site.dx.xy, held.site.dy.xy);
+                const Dual<2> inside = periodic_coverage({seams[index].across.value, turn[1]}, pitch[index], width, pixel);
+                const Dual<2> exposed = stitch > 0.0F ? periodic_coverage({seams[index].along.value - 0.5F * stitch, turn[0]}, stitch, covering * stitch, pixel) : Dual<2>(1.0F);
+                return below + average_yarn_appearance(yarn, float3(yarn.color), turn[0], 0.0F, compression) * (exposed * inside * (1.0F - below.area()));
             };
             return pitch[index] > 0.0F ? crossed() : below;
         });

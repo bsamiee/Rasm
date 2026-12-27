@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/stars.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/stars.h"
 #ifdef __METAL_VERSION__
-#include "../../shading/numerics/bessel.h"
 #include "../particles/populations.h"
+#include "graphics/shading/numerics/bessel.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

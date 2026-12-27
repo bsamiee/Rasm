@@ -35,7 +35,7 @@ internal final class PreparedTextures: Sendable {
     public var direction: SIMD3<Float> = SIMD3(0, 0, 1)
     public var verticalFieldOfView: Angle = .degrees(50)
 
-    public func parameters(width: Int, height: Int) -> CameraParameters {
+    public func parameters(width: Int, height: Int) -> metal_camera_parameters {
         let length = simd_length(direction)
         let forward = length.isFinite && length > 0 ? direction / length : SIMD3(0, 0, 1)
         let level = simd_cross(SIMD3(0, 1, 0), forward)
@@ -43,11 +43,11 @@ internal final class PreparedTextures: Sendable {
         let up = simd_cross(forward, right)
         let radians = simd_clamp(verticalFieldOfView.radians, Double.ulpOfOne, Double.pi.nextDown)
         let window = Float(2 * tan(radians * 0.5))
-        return CameraParameters(
-            viewToWorld: PackedFloat4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))),
-            lens: ProjectionParameters(
+        return metal_camera_parameters(
+            view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))),
+            lens: metal_projection_parameters(
                 kind: .rectilinear, upright: 1, width: UInt32(max(1, width)), height: UInt32(max(1, height)), across: .clamp, down: .clamp, center: .zero,
-                size: SIMD2(window * Float(width) / Float(max(1, height)), window), hasDistortion: 0, distortion: .init(), sweep: 0, focalRatio: 0, panini: .zero, alpha: 0))
+                size: SIMD2(window * Float(width) / Float(max(1, height)), window), has_distortion: 0, distortion: .init(), sweep: 0, focal_ratio: 0, panini: .zero, alpha: 0))
     }
 }
 
@@ -96,13 +96,13 @@ internal final class PreparedTextures: Sendable {
             return profile
         }
 
-        fileprivate var record: SkyMedium {
+        fileprivate var record: shader_sky_medium {
             let aerosol = max(aerosolExtinction, 0) * max(turbidity, 0)
-            return SkyMedium(
+            return shader_sky_medium(
                 ground: simd_clamp(groundAlbedo, .zero, SIMD3(repeating: 1)), rayleigh: pointwiseMax(rayleighScattering, .zero), ozone: pointwiseMax(ozoneAbsorption, .zero),
-                scaleHeights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), SIMD2(repeating: 1)), ozoneLayer: SIMD2(ozonePeakAltitude, max(ozoneHalfWidth, 1)),
-                aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planetRadius: max(planetRadius, 1_000), atmosphereHeight: max(atmosphereHeight, 2),
-                aerosolAsymmetry: simd_clamp(aerosolAsymmetry, -0.99, 0.99))
+                scale_heights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), SIMD2(repeating: 1)), ozone_layer: SIMD2(ozonePeakAltitude, max(ozoneHalfWidth, 1)),
+                aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planet_radius: max(planetRadius, 1_000), atmosphere_height: max(atmosphereHeight, 2),
+                aerosol_asymmetry: simd_clamp(aerosolAsymmetry, -0.99, 0.99))
         }
 
         internal func optics(session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> Optics {
@@ -131,7 +131,7 @@ internal final class PreparedTextures: Sendable {
 
     internal struct Radiance: Sendable {
         let optics: Optics
-        let air: SkyAir
+        let air: shader_sky_air
         let scattering: any MTLTexture
     }
 
@@ -145,10 +145,10 @@ internal final class PreparedTextures: Sendable {
     public var solarLimbDarkening: Float = 0.6
     public var showSolarDisc: Bool = true
 
-    fileprivate var record: SkyAir {
-        SkyAir(
+    fileprivate var record: shader_sky_air {
+        shader_sky_air(
             medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
-            solarRadius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
+            solar_radius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
     }
 
     private var normalizedSun: SIMD3<Float> {
@@ -160,7 +160,7 @@ internal final class PreparedTextures: Sendable {
         let optics = try air.optics(session: session, into: &graph)
         let sky = record
         let format: MTLPixelFormat = session.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
-        let tables = try session.resources(of: Radiance.self, for: (air.medium, SIMD4(sky.altitude, sky.sun.y, sky.solarRadius, Float(sky.samples)), sky.irradiance, width, height), in: graph) {
+        let tables = try session.resources(of: Radiance.self, for: (air.medium, SIMD4(sky.altitude, sky.sun.y, sky.solar_radius, Float(sky.samples)), sky.irradiance, width, height), in: graph) {
             allocator throws(RenderingError) in PreparedTextures([try allocator.texture(width: width, height: height, pixelFormat: format, label: "Atmospheric radiance")])
         }
         let scattering = tables.textures[0]
@@ -173,16 +173,16 @@ internal final class PreparedTextures: Sendable {
     ) throws(RenderingError) {
         let table = try radiance(session: session, into: &graph)
         let textures = [table.scattering, visibility, table.optics.depth]
-        let radius = table.air.solarRadius
+        let radius = table.air.solar_radius
         let limb = simd_clamp(solarLimbDarkening, 0, 1)
         let projectedRadius = sin(radius)
         let projectedArea = Float.pi * projectedRadius * projectedRadius * (1 - limb / 3)
         let energy = projectedArea > 0 ? table.air.irradiance / projectedArea : .zero
         let limit = output.pixelFormat == .rgba16Float ? Float(Float16.greatestFiniteMagnitude) : Float.greatestFiniteMagnitude
-        let record = ClearSkyUniforms(
-            sun: normalizedSun, solarRadiance: energy, camera: camera.parameters(width: output.width, height: output.height), exposure: max(exposure, 0),
-            encoding: colorSpace?.displayEncoding ?? .linearSRGB, solarRadius: showSolarDisc ? radius : 0, limbDarkening: limb, observerRadius: table.air.medium.planetRadius + table.air.altitude,
-            outputLimit: limit)
+        let record = shader_clear_sky(
+            sun: normalizedSun, solar_radiance: energy, camera: camera.parameters(width: output.width, height: output.height), exposure: max(exposure, 0),
+            encoding: colorSpace?.displayEncoding ?? .linear_srgb, solar_radius: showSolarDisc ? radius : 0, limb_darkening: limb, observer_radius: table.air.medium.planet_radius + table.air.altitude,
+            output_limit: limit)
         let pass = EffectLibrary.pass("clear_sky", textures: [output] + textures, buffers: [.value(record), .value(table.air.medium)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky")
     }
@@ -190,7 +190,7 @@ internal final class PreparedTextures: Sendable {
     public func panorama(height: Int = 512, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(height > 0, .parameters)
         let table = try radiance(session: session, into: &graph)
-        let output = try session.resources(of: ClearSkyUniforms.self, for: height, in: graph) { allocator throws(RenderingError) in
+        let output = try session.resources(of: shader_clear_sky.self, for: height, in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: 2 * height, height: height, pixelFormat: .rgba32Float, label: "Effects.ClearSky.Panorama")
         }
         try EffectLibrary.encode(
@@ -219,7 +219,7 @@ private struct SkySurface: SurfaceEffect {
 @MemberwiseInit(.public) public struct CloudLayer: Sendable {
     @MemberwiseInit(.public) public struct Scene: Sendable {
         public var depth: any MTLTexture
-        public var view: DepthView
+        public var view: metal_depth_view
     }
 
     @MemberwiseInit(.public) public struct Haze: Sendable {
@@ -231,7 +231,7 @@ private struct SkySurface: SurfaceEffect {
     public struct TemporalFrame: Sendable {
         public let picture: any MTLTexture
         fileprivate let moments: any MTLTexture
-        fileprivate let settings: CloudFrameParameters
+        fileprivate let settings: metal_cloud_frame
         fileprivate let radius: Float
         fileprivate let seeds: SIMD2<UInt32>
         fileprivate let sample: UInt32
@@ -248,7 +248,7 @@ private struct SkySurface: SurfaceEffect {
     }
 
     public var sun: SIMD3<Float>
-    public var cloud: CloudParameters = .humilis
+    public var cloud: metal_cloud_parameters = .humilis
     public var origin: SIMD2<Float> = .zero
     public var wind: SIMD2<Float> = SIMD2(15, 0)
     public var sunlight: Float = 7
@@ -290,7 +290,7 @@ private struct SkySurface: SurfaceEffect {
 
     public func shading(
         at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, sky: ClearSky? = nil
-    ) throws(RenderingError) -> (shading: any MTLTexture, record: CloudLayerUniforms) {
+    ) throws(RenderingError) -> (shading: any MTLTexture, record: metal_cloud_layer) {
         let light = try light(sky, session: session, into: &graph)
         let record = try record(at: time, light: light)
         return (try shade(record, light: light, longest: 1_024, session: session, into: &graph), record)
@@ -314,13 +314,13 @@ private struct SkySurface: SurfaceEffect {
         return haze
     }
 
-    private func light(_ sky: ClearSky?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (optics: ClearSky.Optics, air: SkyAir) {
+    private func light(_ sky: ClearSky?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (optics: ClearSky.Optics, air: shader_sky_air) {
         let sky = sky ?? ClearSky(sun: sun, air: atmosphere, solarIrradiance: SIMD3(repeating: max(sunlight, 0)))
         return (try sky.air.optics(session: session, into: &graph), sky.record)
     }
 
     private func sampled(
-        width: Int, height: Int, scale: Double, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: SkyAir), scene: Scene?, session: ComputeEffectSession,
+        width: Int, height: Int, scale: Double, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: shader_sky_air), scene: Scene?, session: ComputeEffectSession,
         into graph: inout PassGraph
     ) throws(RenderingError) -> (picture: any MTLTexture, temporal: TemporalFrame?) {
         let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
@@ -328,28 +328,29 @@ private struct SkySurface: SurfaceEffect {
         return (output, try march(to: output, at: time, history: history, light: light, scene: scene, session: session, into: &graph))
     }
 
-    private func record(at time: Double, light: (optics: ClearSky.Optics, air: SkyAir), camera: CameraParameters? = nil, sample: UInt32 = 0) throws(RenderingError) -> CloudLayerUniforms {
-        let eye = camera?.viewToWorld.rows.3 ?? .zero
+    private func record(at time: Double, light: (optics: ClearSky.Optics, air: shader_sky_air), camera: metal_camera_parameters? = nil, sample: UInt32 = 0) throws(RenderingError) -> metal_cloud_layer
+    {
+        let eye = camera?.view_to_world.rows.3 ?? .zero
         let offset = SIMD2<Double>(origin) - SIMD2(Double(eye.x), Double(eye.z))
         let travel = SIMD2<Float>(offset + SIMD2<Double>(wind) * time)
-        let ground = light.air.medium.planetRadius
+        let ground = light.air.medium.planet_radius
         let chord: (Float) -> Float = { height in (height * (2 * ground + height)).squareRoot() }
-        let reach = maxDistance ?? (chord(max(0, cloud.condensation + cloud.condensationSpread + cloud.growth)) + chord(light.air.altitude))
+        let reach = maxDistance ?? (chord(max(0, cloud.condensation + cloud.condensation_spread + cloud.growth)) + chord(light.air.altitude))
         try RenderingError.require(
             [travel.x, travel.y, reach, shadowGrowth, cloud.condensation, cloud.growth, cloud.spacing, cloud.radius].allSatisfy(\.isFinite) && dropDiameter > 0 && cloud.spacing > 0, .parameters)
-        return CloudLayerUniforms(
-            cloud: cloud, march: MarchParameters(samples: UInt32(min(max(steps, 4), 128)), octaves: UInt32(min(max(octaves, 1), 8)), growth: 1, cutoff: 0.01), travel: travel, diameter: dropDiameter,
-            reach: max(reach, 10), shadowSteps: UInt32(min(max(shadowSteps, 2), 64)), nearSteps: UInt32(min(max(nearSteps, 1), 6)), shadowGrowth: max(shadowGrowth, 1), frame: sample,
-            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: CloudLayerUniforms.self))
+        return metal_cloud_layer(
+            cloud: cloud, march: metal_march_parameters(samples: UInt32(min(max(steps, 4), 128)), octaves: UInt32(min(max(octaves, 1), 8)), growth: 1, cutoff: 0.01), travel: travel,
+            diameter: dropDiameter, reach: max(reach, 10), shadow_steps: UInt32(min(max(shadowSteps, 2), 64)), near_steps: UInt32(min(max(nearSteps, 1), 6)), shadow_growth: max(shadowGrowth, 1),
+            frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: metal_cloud_layer.self))
     }
 
     private func shade(
-        _ record: CloudLayerUniforms, light: (optics: ClearSky.Optics, air: SkyAir), longest: Int, session: ComputeEffectSession, into graph: inout PassGraph
+        _ record: metal_cloud_layer, light: (optics: ClearSky.Optics, air: shader_sky_air), longest: Int, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let quality = shadingScale.isFinite ? min(max(shadingScale, 0.25), 2) : 1
         let side = min(128, Int((Float(max(48, (longest + 7) / 8)) * quality).rounded(.up)))
         let slices = Int((Float(max(8, Int(record.march.samples) / 2)) * quality).rounded(.up))
-        let shading = try session.resources(of: CloudLayerUniforms.self, for: (side, slices), in: graph) { allocator throws(RenderingError) in
+        let shading = try session.resources(of: metal_cloud_layer.self, for: (side, slices), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: slices, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Shading", depth: side)
         }
         let pass = EffectLibrary.pass("cloud_shading", textures: [shading], buffers: [.value(record), .value(light.air)])
@@ -358,10 +359,12 @@ private struct SkySurface: SurfaceEffect {
     }
 
     private func march(
-        to output: any MTLTexture, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: SkyAir), scene: Scene?, session: ComputeEffectSession, into graph: inout PassGraph
+        to output: any MTLTexture, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: shader_sky_air), scene: Scene?, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> TemporalFrame? {
-        let view = scene?.view ?? DepthView(camera: camera.parameters(width: output.width, height: output.height), depth: DepthCoding(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
-        let radius = light.air.medium.planetRadius
+        let view =
+            scene?.view
+            ?? metal_depth_view(camera: camera.parameters(width: output.width, height: output.height), depth: metal_depth_coding(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+        let radius = light.air.medium.planet_radius
         let seeds = SIMD2(cloud.seed, seed)
         let revision = graph.historyRevision
         let previous: TemporalFrame? =
@@ -375,9 +378,9 @@ private struct SkySurface: SurfaceEffect {
             }
         let record = try record(at: time, light: light, camera: view.camera, sample: previous.map { $0.sample &+ 1 } ?? 0)
         let shading = try shade(record, light: light, longest: max(output.width, output.height), session: session, into: &graph)
-        let frame = CloudFrameParameters(view: view, travel: record.travel, altitude: light.air.altitude)
+        let frame = metal_cloud_frame(view: view, travel: record.travel, altitude: light.air.altitude)
         let current = try previous.map { _ throws(RenderingError) in
-            try session.resources(of: AccumulationParameters.self, for: (output.width, output.height), in: graph) { allocator throws(RenderingError) in
+            try session.resources(of: metal_accumulation.self, for: (output.width, output.height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: output.width, height: output.height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Current")
             }
         }
@@ -387,8 +390,8 @@ private struct SkySurface: SurfaceEffect {
             buffers: [.value(record), .value(light.air), .value(view)])
         let accumulate = previous.flatMap { previous in
             history.map { history in
-                let settings = AccumulationParameters(
-                    interval: Float(time - previous.time), halfLife: max(history.halfLife, 0), response: 0, clip: max(history.deviations, 0), certainty: .infinity, separation: .infinity,
+                let settings = metal_accumulation(
+                    interval: Float(time - previous.time), half_life: max(history.halfLife, 0), response: 0, clip: max(history.deviations, 0), certainty: .infinity, separation: .infinity,
                     turn: .infinity)
                 return EffectLibrary.pass(
                     "cloud_history", textures: [output, current, previous.picture, moments, previous.moments], buffers: [.value(settings), .value(frame), .value(previous.settings), .value(radius)])
@@ -410,29 +413,29 @@ private struct SkySurface: SurfaceEffect {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CloudParameters {
+extension metal_cloud_parameters {
     public static let congestus = Self(
-        condensation: 600, condensationSpread: 120, growth: 6_300, growthSpread: 0.45, spacing: 1_700, radius: 1_250, widening: 0.12, coverage: 0.9, center: .zero, extent: 3_300, shear: 0.1,
-        wander: 0.12, succession: 2.6, drift: 0.3, pulse: 0.12, turbulence: 1_800, protrusion: 0.55, roughness: 0.98, intermittency: 0.4, refinement: 0.35, mixing: 0.32, mixingDepth: 130,
+        condensation: 600, condensation_spread: 120, growth: 6_300, growth_spread: 0.45, spacing: 1_700, radius: 1_250, widening: 0.12, coverage: 0.9, center: .zero, extent: 3_300, shear: 0.1,
+        wander: 0.12, succession: 2.6, drift: 0.3, pulse: 0.12, turbulence: 1_800, protrusion: 0.55, roughness: 0.98, intermittency: 0.4, refinement: 0.35, mixing: 0.32, mixing_depth: 130,
         interface: 26, curl: 0.25, stretch: 1.15, condensate: 9.6e-7, water: 9e-4, deficit: 1.2e-4, seed: 12)
 
     public static let humilis = congestus.with { cloud in
-        (cloud.condensation, cloud.condensationSpread, cloud.growth, cloud.growthSpread) = (900, 60, 700, 0.7)
+        (cloud.condensation, cloud.condensation_spread, cloud.growth, cloud.growth_spread) = (900, 60, 700, 0.7)
         (cloud.spacing, cloud.radius, cloud.coverage, cloud.extent) = (1_500, 560, 0.5, 1e9)
-        (cloud.turbulence, cloud.mixing, cloud.mixingDepth, cloud.water, cloud.seed) = (650, 0.5, 90, 5e-4, 7)
+        (cloud.turbulence, cloud.mixing, cloud.mixing_depth, cloud.water, cloud.seed) = (650, 0.5, 90, 5e-4, 7)
     }
 
     public static let stratus = congestus.with { cloud in
-        (cloud.condensation, cloud.condensationSpread, cloud.growth, cloud.growthSpread) = (300, 40, 260, 0.3)
+        (cloud.condensation, cloud.condensation_spread, cloud.growth, cloud.growth_spread) = (300, 40, 260, 0.3)
         (cloud.spacing, cloud.radius, cloud.widening, cloud.coverage, cloud.extent) = (900, 720, 0, 1, 1e9)
-        (cloud.pulse, cloud.turbulence, cloud.protrusion, cloud.mixing, cloud.mixingDepth) = (0, 420, 0.3, 0.7, 70)
+        (cloud.pulse, cloud.turbulence, cloud.protrusion, cloud.mixing, cloud.mixing_depth) = (0, 420, 0.3, 0.7, 70)
         (cloud.interface, cloud.stretch, cloud.condensate, cloud.water, cloud.deficit, cloud.seed) = (30, 2.5, 9e-7, 2.5e-4, 3e-5, 7)
     }
 
     public static let cirrus = congestus.with { cloud in
-        (cloud.condensation, cloud.condensationSpread, cloud.growth) = (8_500, 250, 900)
+        (cloud.condensation, cloud.condensation_spread, cloud.growth) = (8_500, 250, 900)
         (cloud.spacing, cloud.radius, cloud.coverage, cloud.extent, cloud.shear) = (3_000, 1_900, 0.75, 1e9, 2)
-        (cloud.pulse, cloud.turbulence, cloud.protrusion, cloud.mixing, cloud.mixingDepth) = (0, 2_600, 0.35, 1, 700)
+        (cloud.pulse, cloud.turbulence, cloud.protrusion, cloud.mixing, cloud.mixing_depth) = (0, 2_600, 0.35, 1, 700)
         (cloud.interface, cloud.curl, cloud.stretch) = (200, 0.5, 6)
         (cloud.condensate, cloud.water, cloud.deficit, cloud.seed) = (2.5e-7, 5e-5, 1.2e-5, 9)
     }

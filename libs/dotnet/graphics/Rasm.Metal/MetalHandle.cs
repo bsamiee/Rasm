@@ -12,10 +12,10 @@ public abstract class MetalHandle : SafeHandleZeroOrMinusOneIsInvalid {
     private readonly MetalHandle? _owner;
 
     protected MetalHandle(nint value, MetalHandle? owner = null) : base(ownsHandle: true) {
-        bool held = false;
-        owner?.DangerousAddRef(ref held);
-        _owner = owner;
         SetHandle(value);
+        bool held = false;
+        (base.IsInvalid ? null : owner)?.DangerousAddRef(ref held);
+        _owner = held ? owner : null;
     }
 
     public TResult Retained<TResult>(Func<TResult> action) {
@@ -30,11 +30,14 @@ public abstract class MetalHandle : SafeHandleZeroOrMinusOneIsInvalid {
 
     protected abstract void Destroy(nint value);
 
-    protected sealed override bool ReleaseHandle() {
-        Destroy(handle);
-        _owner?.DangerousRelease();
-        return true;
-    }
+    protected sealed override bool ReleaseHandle()
+        => Try.lift(() => {
+            try {
+                Destroy(handle);
+            } finally {
+                _owner?.DangerousRelease();
+            }
+        }).Run().IsSucc;
 
     protected static UnmanagedMemoryStream Embedded<TLibrary>() where TLibrary : MetalHandle {
         string name = $"{typeof(TLibrary).Assembly.GetName().Name}.metallib";

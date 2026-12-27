@@ -50,21 +50,21 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
-    public var displayEncoding: DisplayEncoding {
+    public var displayEncoding: metal_display_encoding {
         switch self {
-        case .extendedLinearSRGB: .linearSRGB
-        case .extendedLinearDisplayP3: .linearDisplayP3
-        case .displayP3: .displayP3
+        case .extendedLinearSRGB: .linear_srgb
+        case .extendedLinearDisplayP3: .linear_display_p3
+        case .displayP3: .display_p3
         case .extendedSRGB, .sRGB: .srgb
-        case .extendedLinearBT2020: .linearBT2020
+        case .extendedLinearBT2020: .linear_bt2020
         }
     }
 
     public var linear: Self {
         switch displayEncoding {
-        case .linearDisplayP3, .displayP3: .extendedLinearDisplayP3
-        case .linearSRGB, .srgb: .extendedLinearSRGB
-        case .linearBT2020: .extendedLinearBT2020
+        case .linear_display_p3, .display_p3: .extendedLinearDisplayP3
+        case .linear_srgb, .srgb: .extendedLinearSRGB
+        case .linear_bt2020: .extendedLinearBT2020
         }
     }
 
@@ -228,8 +228,8 @@ public struct PixelContract: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PixelEncoding {
-    public init(space: PixelColorSpace, alpha: PixelAlpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
+extension metal_pixel_encoding {
+    public init(space: PixelColorSpace, alpha: metal_pixel_alpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
 
     public init?(contract: PixelContract, role: ColorRole) {
         switch contract.pixelColorSpace(for: role) {
@@ -241,18 +241,18 @@ extension PixelEncoding {
     public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
 }
 
-extension DisplayEncoding {
+extension metal_display_encoding {
     public var linear: Self {
         switch self {
-        case .linearSRGB, .srgb: .linearSRGB
-        case .linearDisplayP3, .displayP3: .linearDisplayP3
-        case .linearBT2020: .linearBT2020
+        case .linear_srgb, .srgb: .linear_srgb
+        case .linear_display_p3, .display_p3: .linear_display_p3
+        case .linear_bt2020: .linear_bt2020
         }
     }
 }
 
 extension MTLPixelFormat {
-    public var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
+    public var appliesSRGBTransfer: Bool { pixel_layout(format: self, options: []).srgb }
 
     var bitmapFormat: CIFormat? {
         switch self {

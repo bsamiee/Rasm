@@ -16,6 +16,7 @@ INFOPLIST_KEY_NSHumanReadableCopyright = © Bardia Samiee
 // --- [CLANG]
 
 ALWAYS_SEARCH_USER_PATHS = NO
+HEADER_SEARCH_PATHS = $(inherited) "$(WORKSPACE_DIR)/../../libs/cpp"
 
 // --- [SWIFT]
 

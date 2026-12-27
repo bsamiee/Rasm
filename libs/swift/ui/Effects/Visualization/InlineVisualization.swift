@@ -128,16 +128,17 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
         Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"),
-            arguments: [.data(Data(elements: [GroupReveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
+            arguments: [.data(Data(elements: [shader_group_reveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let (distance, radius, grain, softness) = budget.prefersTransitionCrossfade ? Profile.fade.controls : profile.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
-        let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in RevealLine(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1)) }
-        let slots = lines.flatMap(\.glyphs).map { glyph in RevealSlot(start: glyph.span.lowerBound, end: glyph.span.upperBound, rank: Float(glyph.index)) }
-        let record = GlyphReveal(
+        let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in shader_reveal_line(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1))
+        }
+        let slots = lines.flatMap(\.glyphs).map { glyph in shader_reveal_slot(start: glyph.span.lowerBound, end: glyph.span.upperBound, rank: Float(glyph.index)) }
+        let record = shader_glyph_reveal(
             elapsed: elapsed, stagger: stagger, duration: duration, grain: grain > 0 ? max(grain, Float(context.pixelLength)) : 0, rise: distance, blur: radius, softness: softness,
             vertical: axis == .vertical ? 1 : 0, lines: UInt32(rows.count))
         let shader = Shader(
@@ -218,7 +219,7 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let map = PackedFloat3x2(rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
+        let map = metal_packed_float3x2(rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
         var record = mode.record(alignment: map, colors: UInt32(ramp.count))
         record.reach = min(record.reach, UInt32(budget.maxBlurTaps), UInt32(shader_comparison_most_reach))
         let reach = CGFloat(record.reach) * context.pixelLength

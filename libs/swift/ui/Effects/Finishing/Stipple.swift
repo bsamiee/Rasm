@@ -58,9 +58,9 @@ extension FinishingEffect {
                 return light * SIMD4(light.w, light.w, light.w, 1)
             }
             let record = Pass.Argument.value(
-                StipplingParameters(
-                    ink: light(ink), paper: light(paper), luminance: .init(x: weights.x, y: weights.y, z: weights.z), leastRadius: min(radius.lowerBound, maximum),
-                    greatestRadius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width),
+                Stippling(
+                    ink: light(ink), paper: light(paper), luminance: .init(x: weights.x, y: weights.y, z: weights.z), least_radius: min(radius.lowerBound, maximum),
+                    greatest_radius: min(radius.upperBound, maximum), jitter: jitter, relaxation: relaxation, power: densityPower, faint: faintDotThreshold, width: UInt32(width),
                     height: UInt32(height), columns: UInt32(columns), rows: UInt32(rows), dots: UInt32(dotCount), seed: seed))
             let state = Pass.Argument.buffer(storage.state)
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], width: Int? = nil, height: Int? = nil) -> Pass {

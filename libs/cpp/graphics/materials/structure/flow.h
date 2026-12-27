@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "fractures.h"
+#include "graphics/shading/primitives.h"
 #include "layering.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -34,7 +34,7 @@ typedef struct ROLE(finish, 1.0F) material_flow {
 
 struct Flowed {
     Surface_location stock;
-    float strain;
+    Dual<2> strain;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,11 +58,15 @@ inline auto material_flow::undone(const Surface_location at) const -> Flowed {
     };
     const Dual<3> travel = shear.spacing > 0.0F && shear.strain * shear.width > 0.0F ? sheared() : Dual<3>(0.0F);
     const Dual<3> along = flat.along - travel;
+    const auto strain = length(gradient(travel)).pulled_back(metal::float2x3(at.dx, at.dy));
     const float3 place(flat.depth.value, along.value, flat.strike.value);
     const auto carried = [&](const float3 step) { return axes * float3(metal::dot(flat.depth.slope, step), metal::dot(along.slope, step), metal::dot(flat.strike.slope, step)); };
-    return {{axes * place, carried(at.dx), carried(at.dy)}, metal::length(travel.slope)};
+    return {{axes * place, carried(at.dx), carried(at.dy)}, strain};
 }
 
-inline auto material_flow::operator()(const Surface_state held) const -> Surface_state { return held.with<&Surface_state::stock>(undone(held.stock).stock); }
+inline auto material_flow::operator()(const Surface_state held) const -> Surface_state {
+    const Flowed before = undone(held.stock);
+    return held.with<&Surface_state::stock, &Surface_state::strain>(before.stock, Differential(held.strain.field() + before.strain));
+}
 
 #endif

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from enum import auto, IntEnum, StrEnum
 from functools import cache, cached_property, partial, reduce
-from itertools import chain, groupby, takewhile
+from itertools import chain, groupby
 from keyword import iskeyword
 from operator import getitem, or_
 from pathlib import Path
@@ -18,7 +18,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import Case, words
+from rasm.records.fields import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ class Varying[Source: str | Plane = str | Plane](msgspec.Struct, frozen=True):
 
 
 class Choice(msgspec.Struct, frozen=True):
-    """One named value of a control."""
+    """A control's exact document key and its native value, which other keys may share."""
 
     name: str
     value: int
@@ -155,6 +155,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     code: str
     color: bool
     meaning: str = ""
+    enumeration: str | None = None
     cases: tuple[Choice, ...] = ()
     least: float | None = None
     most: float | None = None
@@ -175,13 +176,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Type of the control: a named choice, or a bounded value or tuple of them, either of which a field may replace."""
         number = type(self.number(0))
         least, most = (None if bound is None else reach(0, self.number(bound)) for reach, bound in ((min, self.least), (max, self.most)))
-        names = [case.name.split("_") for case in self.cases]
-        shared = sum(1 for _ in takewhile(lambda column: len(set(column)) == 1, zip(*(name[:-1] for name in names), strict=False)))
-        named = (
-            IntEnum("".join(map(str.capitalize, words(self.path))), [("_".join(name[shared:]), case.value) for name, case in zip(names, self.cases, strict=True)])
-            if self.cases
-            else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
-        )
+        named = IntEnum(self.enumeration, [(case.name, case.value) for case in self.cases]) if self.enumeration is not None else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
         described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "color": self.color, "usual": (self.usual_least, self.usual_most)})
         return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying[str]), described))
 
@@ -189,6 +184,11 @@ class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
         stored = numpy.dtype(self.scalar).type(value)
         return (float if stored.dtype.kind == "f" else int)(str(stored))
+
+    @cached_property
+    def initial(self) -> tuple[int, ...]:
+        """The zero-filled lanes, using the first listed choice when zero has no name."""
+        return (self.cases[0].value if self.cases and all(case.value for case in self.cases) else 0,) * self.lanes
 
     def stated(self, lanes: tuple[float, ...], /) -> object:
         """Returns the control's value over its lanes, a lone one as it is."""
@@ -228,11 +228,6 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     controls: tuple[Control, ...] = msgspec.field(name="parameters")
     settings: tuple[Preset, ...] = msgspec.field(name="presets")
 
-    @property
-    def key(self) -> str:
-        """Name used in designs and presets, without the native symbol prefix."""
-        return self.name.removeprefix("material_")
-
     @cached_property
     def layout(self) -> numpy.dtype[numpy.void]:
         """Place of every control by path in the record compiled shaders read."""
@@ -250,14 +245,13 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def record(self) -> type[msgspec.Struct]:
-        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning and 0 where left out.
+        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning.
 
         The library refuses a 0 below a control's lower limit, so records start from a preset where one exists.
         """
 
         def nested(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> type[msgspec.Struct]:
-            title = "".join(map(str.capitalize, words(name)))
-            return msgspec.defstruct(title, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
+            return msgspec.defstruct(name, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
 
         def typed(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> tuple[object, object]:
             if 0 in fields:
@@ -266,7 +260,7 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             made = nested(name, fields)
             return made, made()
 
-        return nested(self.name, _folded(((control.steps, (control.annotation, control.stated((0,) * control.lanes))) for control in self.controls), typed))
+        return nested(self.name, _folded(((control.steps, (control.annotation, control.stated(control.initial))) for control in self.controls), typed))
 
     def preset(self, name: str | None = None, /, **changes: object) -> msgspec.Struct:
         """Returns a record holding a listed setting, the first one unless named, with changes to its fields.
@@ -280,7 +274,7 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def joined(_: str, fields: Mapping[str | int, object], /) -> object:
             return tuple(fields.values()) if 0 in fields else fields
 
-        stated = ((control.steps, control.stated(values.get(control.path, (0,) * control.lanes))) for control in self.controls)
+        stated = ((control.steps, control.stated(values.get(control.path, control.initial))) for control in self.controls)
         return _changed(msgspec.convert(_folded(stated, joined), self.record), changes)
 
 
@@ -324,33 +318,54 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
 # --- [INTERFACE]
 
 
-class Field(msgspec.Struct, frozen=True, kw_only=True):
-    """Place of one member in a native record."""
+class NativeType(msgspec.Struct, frozen=True):
+    """C type and the number of pointer indirections over it."""
+
+    type: str
+    pointer: int
+
+
+class Parameter(NativeType, frozen=True):
+    """One named argument of a native operation."""
 
     name: str
+
+
+class Field(Parameter, frozen=True, tag="field", tag_field="kind"):
+    """Storage of a single value or an array in a native record."""
+
     offset: int
-    type: str
-    pointer: bool
     count: int
 
 
-class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Layout of one native record."""
+class Function(msgspec.Struct, frozen=True, tag="function", tag_field="kind"):
+    """One function pointer in the native interface, with arguments in declaration order."""
 
-    size: int
-    fields: tuple[Field, ...]
+    name: str
+    offset: int
+    result: NativeType
+    parameters: tuple[Parameter, ...]
+
+
+class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Native record layout, absent for an opaque type."""
+
+    size: int | None = None
+    alignment: int | None = None
+    fields: tuple[Field | Function, ...] = ()
 
     @cached_property
     def members(self) -> Mapping[str, Field]:
-        """Members by their names in the native declaration."""
-        return {field.name: field for field in self.fields}
+        """Data fields by their names in the native declaration."""
+        return {field.name: field for field in self.fields if isinstance(field, Field)}
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
-    """Records and enumerations of the native library the shaders were listed with."""
+    """Declarations and measured representations of the native library the shaders were listed with."""
 
     digest: str
     records: Mapping[str, Record]
+    scalars: Mapping[str, str]
     cases: Mapping[str, Mapping[str, int]]
 
 
@@ -360,7 +375,7 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     formations: tuple[Stage, ...] = msgspec.field(name="stages")
     components: tuple[Part, ...] = msgspec.field(name="parts")
     properties: tuple[Channel, ...] = msgspec.field(name="channels")
-    interface: Interface = Interface(digest="0", records=MappingProxyType({}), cases=MappingProxyType({}))
+    interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
     @classmethod
     def read(cls, paths: Iterable[Path], /) -> Outcome[Self]:
@@ -370,10 +385,10 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             if not listings:
                 return Error(Fault.of(Reason.ABSENT, "shader library", member="listing"))
             parts = tuple(part for listing in listings for part in chain(listing.components, listing.formations))
-            records = {part.key: part for part in parts}
+            records = {part.name: part for part in parts}
             properties = next((listing.properties for listing in listings if listing.properties), ())
             interface = next((listing.interface for listing in listings if listing.interface.records), listings[0].interface)
-            conflicts = tuple(part.name for part in parts if part is not (held := records[part.key]) and msgspec.structs.astuple(part) != msgspec.structs.astuple(held))
+            conflicts = tuple(part.name for part in parts if part is not (held := records[part.name]) and msgspec.structs.astuple(part) != msgspec.structs.astuple(held))
             if conflicts or any((listing.properties and listing.properties != properties) or (listing.interface.records and listing.interface != interface) for listing in listings):
                 return Error(Fault.of(Reason.INVALID, "shader library", conflicts or "conflicting channel or interface definitions"))
             stages = tuple(part for part in records.values() if isinstance(part, Stage))
@@ -387,13 +402,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def stages(self) -> Mapping[str, Stage]:
-        """Stages by name, without the prefix of their library."""
-        return {stage.key: stage for stage in self.formations}
+        """Stages by their declared shader entry names."""
+        return {stage.name: stage for stage in self.formations}
 
     @cached_property
     def parts(self) -> Mapping[str, Part]:
         """Every record a stage may hold by name, stages that lie in others included."""
-        return {part.key: part for part in (*self.components, *self.formations)}
+        return {part.name: part for part in chain(self.components, self.formations)}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
@@ -423,9 +438,9 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
 @cache
 def packaged_listing() -> Outcome[Listing]:
-    """Reads the listing of the shaders this package holds, which Macs with Apple silicon alone have."""
+    """Reads the packaged listing without loading the shaders or their native library."""
     path = SHIPPED.with_suffix(".json")
-    return Listing.read((path,)) if SHIPPED.is_file() else Error(Fault.of(Reason.ABSENT, SHIPPED, member="material library for Apple silicon"))
+    return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path, member="material listing"))
 
 
 def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
@@ -474,12 +489,15 @@ __all__ = [
     "Curvature",
     "Field",
     "FieldSpace",
+    "Function",
     "IdentityField",
     "Image",
     "Interface",
     "Listing",
     "Member",
+    "NativeType",
     "Noise",
+    "Parameter",
     "Part",
     "Plane",
     "Preset",

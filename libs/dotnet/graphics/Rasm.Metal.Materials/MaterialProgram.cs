@@ -65,46 +65,66 @@ public sealed record MaterialBaking(material_placement Placement) {
 public sealed unsafe class MaterialProgram : MaterialHandle {
     private delegate material_status ProgramCall(material_program* program, material_error** error);
 
-    private delegate material_status BakeCall(material_program* program, material_bake* bake, material_error** error);
-
     private readonly Seq<TextureLease> _images;
     private readonly bool _weathered;
+    private bool _returnImages;
 
     public UnitsNet.Length Width { get; }
 
     private MaterialProgram(material_program* program, MaterialLibrary library, Seq<TextureLease> images) : base(library, (nint)program) {
         _images = images;
-        material_graph* graph = NativeMethods.material_program_graph_read(program);
+        material_graph* graph = MaterialLibrary.Table->program_graph_read(program);
         Width = library.Width(graph);
         _weathered = graph->formed > 0 && graph->formed < graph->count;
     }
 
-    protected override void Destroy(nint value) {
-        NativeMethods.material_program_destroy((material_program*)value);
-        _images.Iter(static image => image.Dispose());
+    protected override void Dispose(bool disposing) {
+        _returnImages = disposing;
+        base.Dispose(disposing);
     }
 
-    private Fin<Unit> Called(ProgramCall call, object subject, Seq<TextureLease> supplied = default)
+    protected override void Destroy(nint value) {
+        try {
+            MaterialLibrary.Table->program_destroy((material_program*)value);
+        } finally {
+            if (_returnImages)
+                _images.Map(static image => Try.lift(image.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
+        }
+    }
+
+    private Fin<Unit> Called(ProgramCall call, object subject, Seq<TextureLease> supplied = default, IMTLCommandBuffer? command = null)
         => Retained(() => Library.Called((_, error) => {
             material_status status = call((material_program*)handle, error);
-            return (status, status switch {
-                material_status.stalled => (_images + supplied).Iter(static lease => ignore(lease.Reading())),
-                _ => unit,
-            });
+            if (status is material_status.done && command is not null) {
+                try {
+                    return (status, _images.Iter(image => ignore(image.Reading(command))));
+                } catch {
+                    Retire();
+                    throw;
+                }
+            }
+
+            return (status, status is material_status.stalled || command is not null ? Retire() : unit);
+
+            Unit Retire() => (_images + supplied).Iter(static lease => ignore(lease.Reading()));
         }, subject));
 
     // --- [COMPILATION]
 
     public static IO<MaterialProgram> Compiled(MaterialLibrary library, TexturePool textures, MaterialSource material, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => material switch {
+        => IO.lift(() => library.Compatible(textures.Device)).Bind(_ => material switch {
             MaterialSurface surface => IO.lift(() => surface.Ordered).Bind(surfaces => Lent(
                 textures, surfaces.Bind(node => node.Varying.Choose(row => Binding(library, node, row))),
                 static image => IO.pure(Interpreted(image.Pixels, image.Color)),
                 images => Created(library, surfaces, surface.Formed(library.Stage), images))),
-            MaterialDesign design => IO.lift(() => design.ImageBindings).Bind(bindings => Lent(textures, bindings,
-                image => opened is null ? image.Open() : opened(image).Map(frame => Interpreted(frame, image.Color)),
-                images => Created(library, design, bindings.Map(image => images[image].Texture), toSeq(images.Values).Strict()))),
-        };
+            MaterialDesign design => from held in IO.lift(design.Bound)
+                                     from owned in IO.lift(Fault.Unless(ReferenceEquals(held.Library, library), MetalReason.Invalid, nameof(MaterialDesign)))
+                                     let bindings = design.ImageBindings
+                                     from program in Lent(textures, bindings,
+                                         image => opened is null ? image.Open() : opened(image).Map(frame => Interpreted(frame, image.Color)),
+                                         images => Created(held, bindings, images))
+                                     select program,
+        });
 
     private static Option<(PixelFrame Pixels, bool Color)> Binding(MaterialLibrary library, MaterialSurface surface, (material_varying Control, Option<PixelFrame> Image) row)
         => row.Image.Map(frame => (frame, library.Stage(surface.Stage.Name).Exists(stage => stage.IsColor(row.Control))));
@@ -126,25 +146,26 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         using PinnedMemory pins = new();
         material_node[] nodes = [.. surfaces.Map(surface => Node(library, pins, surface, numbers, images, width))];
         material_node* first = pins.Of<material_node>(nodes);
-        return numbers.Find(formed).ToFin(Fault.Of(ImagingReason.Missing, formed.Stage)).Bind(relief => {
+        return numbers.Find(formed).ToFin(Fault.Of(ImagingReason.Missing, formed.Stage.Name)).Bind(relief => {
             material_graph graph = new() { nodes = first, count = (nuint)nodes.Length, formed = relief };
-            return Created(library, &graph, surfaces.Map(static surface => surface.Stage), toSeq(images.Values).Strict());
+            return Created(library, &graph, surfaces.Map(static surface => surface.Stage.Name), toSeq(images.Values).Strict());
         });
     }
 
-    private static Fin<MaterialProgram> Created(MaterialLibrary library, MaterialDesign design, Seq<IMTLTexture> pictures, Seq<TextureLease> images)
-        => design.Read.ToFin(Fault.Of(MetalReason.Missing, nameof(MaterialLibrary))).Bind(held => held.Retained(() =>
-            library.Created((native, error) => {
-                nint[] handles = [.. pictures.Map(static texture => (nint)texture.Handle)];
+    private static Fin<MaterialProgram> Created(MaterialDesign.Held design, Seq<MaterialImage> bindings, HashMap<MaterialImage, TextureLease> images) {
+        Seq<TextureLease> leases = toSeq(images.Values).Strict();
+        return bindings.Traverse(image => images.Find(image).Map(static lease => (nint)lease.Texture.Handle).ToFin(Fault.Of(ImagingReason.Missing, image.Path))).As()
+            .Bind(handles => design.Retained(() => design.Library.Created((_, error) => {
                 material_program* program = null;
-                fixed (nint* bound = handles)
-                    return (NativeMethods.material_program_create_design(native, held.Native, (void**)bound, (nuint)handles.Length, &program, error), (nint)program);
-            }, design.Steps.Map(static step => step.Stage.Name), made => new MaterialProgram((material_program*)made, library, images))));
+                fixed (nint* bound = handles.AsSpan())
+                    return (MaterialLibrary.Table->design_compile(design.Native, (void**)bound, (nuint)handles.Count, null, &program, error), (nint)program);
+            }, design.Steps.Map(static step => step.Stage.Name), made => new MaterialProgram((material_program*)made, design.Library, leases))));
+    }
 
     private static Fin<MaterialProgram> Created(MaterialLibrary library, material_graph* graph, object subject, Seq<TextureLease> images)
         => library.Created((native, error) => {
             material_program* program = null;
-            return (NativeMethods.material_program_create(native, graph, &program, error), (nint)program);
+            return (MaterialLibrary.Table->program_create(native, graph, &program, error), (nint)program);
         }, subject, made => new MaterialProgram((material_program*)made, library, images));
 
     private static material_node Node(MaterialLibrary library, PinnedMemory pins, MaterialSurface surface, HashMap<MaterialSurface, uint> numbers,
@@ -171,14 +192,10 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
 
     // --- [BAKING]
 
-    public IO<Unit> Bake(MaterialBaking baking) => IO.lift(() => Stated(baking, NativeMethods.material_program_bake));
+    public IO<Unit> Bake(MaterialBaking baking) => IO.lift(() => Stated(baking));
 
-    public IO<Unit> Encode(IMTLCommandBuffer command, IMTLComputeCommandEncoder encoder, MaterialBaking baking)
-        => IO.lift(() => Stated(baking, (program, bake, error) => {
-            material_status status = NativeMethods.material_program_encode(program, (void*)(nint)encoder.Handle, bake, error);
-            _ = status is material_status.done ? _images.Iter(image => ignore(image.Reading(command))) : unit;
-            return status;
-        }));
+    public IO<Unit> Encode(IMTLCommandBuffer command, MaterialBaking baking)
+        => IO.lift(() => Library.Compatible(command.Device).Bind(_ => Stated(baking, command: command)));
 
     public MaterialBaking Baking(PixelExtent extent, Option<UnitsNet.Length> width = default, Option<MaterialAtlas> atlas = default) {
         UnitsNet.Length pitch = atlas.Map(static placed => placed.Pitch).IfNone(() => width.IfNone(Width) / extent.Width);
@@ -194,7 +211,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
     }
 
     public IO<MaterialMaps> Read(PassEncoder encoder, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties)
-        => Read(encoder.Textures, extent, baking, properties, properties);
+        => IO.lift(() => Library.Compatible(encoder.Device)).Bind(_ => Read(encoder.Textures, extent, baking, properties, properties));
 
     public IO<MaterialMaps> Read(PixelExtent extent, MaterialBaking baking, TextureProfile profile)
         => (from requested in IO.lift(profile.Properties)
@@ -223,7 +240,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         => (from destinations in properties.MapM(property => use(IO.lift(() => textures.Mapped(Shape(extent, property.Channel.Lanes))))
                 .Map(lease => (Lease: lease, Plane: new MaterialPlane(property, lease.Texture))))
             let planes = destinations.Map(static item => item.Plane).Strict()
-            from baked in IO.lift(() => Stated(baking with { Planes = planes + baking.Planes }, NativeMethods.material_program_bake, destinations.Map(static item => item.Lease)))
+            from baked in IO.lift(() => Stated(baking with { Planes = planes + baking.Planes }, destinations.Map(static item => item.Lease)))
             from result in read(planes)
             select result).Bracket();
 
@@ -310,10 +327,10 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                 views = material_view_flags.whole,
                 size = (float)Width.Meters,
             });
-            return NativeMethods.material_sheet_preview(&layer, 1, &stated, studio: null, (void*)(nint)picture.Texture.Handle, error);
+            return MaterialLibrary.Table->sheet_preview(&layer, 1, &stated, null, (void*)(nint)picture.Texture.Handle, error);
         }, nameof(material_sheet), [picture]));
 
-    private Fin<Unit> Stated(MaterialBaking baking, BakeCall call, Seq<TextureLease> supplied = default)
+    private Fin<Unit> Stated(MaterialBaking baking, Seq<TextureLease> supplied = default, IMTLCommandBuffer? command = null)
         => (baking.Planes.Head.Map(static plane => plane.Texture) | baking.Rows.Map(static rows => rows.Texture))
             .ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialBaking.Planes)))
             .Bind(target => Called((program, error) => {
@@ -371,11 +388,15 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                         first = baking.First,
                         reduction = baking.Reduction,
                     };
-                    material_status status = call(program, &bake, error);
+                    material_status status = command switch {
+                        { } buffer => MaterialLibrary.Table->program_encode(program, (void*)(nint)buffer.Handle, &bake, error),
+                        null => MaterialLibrary.Table->program_bake(program, &bake, error),
+                    };
+                    GC.KeepAlive(command);
                     GC.KeepAlive(baking);
                     return status;
                 }
-            }, (target.Width, target.Height, baking.Planes.Map(static plane => plane.Property)), supplied));
+            }, (target.Width, target.Height, baking.Planes.Map(static plane => plane.Property)), supplied, command));
 
     private static void* Pointer(Option<IMTLTexture> texture) => (void*)texture.Map(static held => (nint)held.Handle).IfNone(0);
 
@@ -387,7 +408,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
             return Called((program, error) => {
                 fixed (Vector3* points = metersInMaterial.Span)
                 fixed (Vector4* sampled = values)
-                    return NativeMethods.material_program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
+                    return MaterialLibrary.Table->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
             }, property).Map(_ => ImmutableCollectionsMarshal.AsImmutableArray(values));
         });
 }

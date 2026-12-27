@@ -114,7 +114,7 @@ public final class CaptureTurns: Sendable {
 
     // --- [PERMISSION]
 
-    private static func askForPermission() { if #_hasSymbol(TCCAccessPreflight) { _ = TCCServiceIdentifier.screenCapture.name.map { service in TCCAccessPreflight(service, nil) } } }
+    private static func askForPermission() { if #_hasSymbol(TCCAccessPreflight) { _ = tcc_service_identifier.screen_capture.name.map { service in TCCAccessPreflight(service, nil) } } }
 
     private func ask(for turn: Deferred<Void, WindowServerError>, since started: Duration, within limit: Duration) async -> Result<Void, WindowServerError>? {
         let answer = Deferred<Void, WindowServerError>()

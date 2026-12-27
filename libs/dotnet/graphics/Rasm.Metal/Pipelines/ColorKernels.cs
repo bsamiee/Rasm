@@ -36,7 +36,7 @@ internal static class ColorKernels {
             ColorTransform.Range range => Call(Parameters.Of(range.Parameters())),
             ColorTransform.Log log => Call(Parameters.Of(new Log_parameters { curve = log.Curve.Parameters(), inverted = log.Inverted.Flag })),
             ColorTransform.Exponent exponent => Call(Parameters.Of(new Exponent_parameters {
-                mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, pass_thru = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
+                mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, passthrough = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
                 power = exponent.Power, offset = exponent.Offset,
             })),
             ColorTransform.Cdl cdl => Call(Parameters.Of(new Cdl_parameters {
@@ -131,7 +131,7 @@ internal static class ColorKernels {
                 LowerSegment.Power power => new Transfer_log_parameters {
                     lower = Lower_segment_code.power, joint = power.Joint, scale = power.Scale, shift = power.Shift, exponent = power.Exponent,
                 },
-            }) with { has_lower = true.Flag }).IfNone(new Transfer_log_parameters()) with { transfer = transfer, curve = log.Curve.Parameters() }),
+            }) with { has_lower_segment = true.Flag }).IfNone(new Transfer_log_parameters()) with { transfer = transfer, curve = log.Curve.Parameters() }),
         };
 
     private static (PixelPass Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)

@@ -26,7 +26,7 @@ public import SwiftUI
 
     public func encode(
         image: any MTLTexture, as map: Map, positions: any MTLTexture, normals: any MTLTexture, objectIDs: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph,
-        charts: (any MTLTexture)? = nil, colorAlpha: PixelAlpha = .straight
+        charts: (any MTLTexture)? = nil, colorAlpha: metal_pixel_alpha = .straight
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let geometry = [positions, normals, objectIDs, charts].compactMap(\.self)
@@ -45,10 +45,10 @@ public import SwiftUI
             case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: (3, image)
             case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError.unmet(.pixelFormat(image.pixelFormat))
             }
-        let record = WorldTextureUniforms(
+        let record = shader_world_texture(
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
-            variation: min(max(variation, 0), 1), seed: seed, rotationVariation: min(max(rotationVariation ?? variation, 0), 1), blendExponent: min(max(blendExponent, 0.25), 16),
-            normalStrength: max(normalStrength, 0))
+            variation: min(max(variation, 0), 1), seed: seed, rotation_variation: min(max(rotationVariation ?? variation, 0), 1), blend_exponent: min(max(blendExponent, 0.25), 16),
+            normal_strength: max(normalStrength, 0))
         try EffectLibrary.encode(
             [EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code)])], into: &graph)
     }

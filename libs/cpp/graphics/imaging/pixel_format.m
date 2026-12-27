@@ -151,19 +151,28 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 
 // --- [FOOTPRINT]
 
-pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, size_t image_stride) {
+size_t pixel_transfer_row_blocks(pixel_block block, size_t width) { return width != 0U && block.width != 0U ? 1U + (width - 1U) / block.width : 0U; }
+
+pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, pixel_image_stride image_stride) {
+    const size_t columns = pixel_transfer_row_blocks(block, extent.width);
+    const bool valid_shape = columns != 0U && block.bytes != 0U && block.height != 0U && extent.height != 0U && extent.depth != 0U;
+    const bool supplied = image_stride.packing == pixel_plane_packing_supplied;
+    const bool automatic = image_stride.packing == pixel_plane_packing_tight || image_stride.packing == pixel_plane_packing_pitched;
+    const bool valid_packing = (supplied && image_stride.bytes != 0U) || (automatic && image_stride.bytes == 0U);
+    const bool aligned = valid_shape && valid_packing && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
+
     size_t row_bytes = 0U;
-    const bool row_fits = block.bytes != 0U && block.width != 0U && extent.width != 0U && !ckd_mul(&row_bytes, 1U + (extent.width - 1U) / block.width, block.bytes);
+    const bool row_fits = aligned && (row_stride == 0U || row_stride / block.bytes >= columns) && !ckd_mul(&row_bytes, columns, block.bytes);
     const size_t pitch = row_stride == 0U ? row_bytes : row_stride;
     size_t preceding_rows = 0U;
     size_t image_bytes = 0U;
-    const bool image_fits = row_fits && block.height != 0U && extent.height != 0U && pitch >= row_bytes && pitch % block.bytes == 0U
-                            && !ckd_mul(&preceding_rows, (extent.height - 1U) / block.height, pitch) && !ckd_add(&image_bytes, preceding_rows, row_bytes);
-    const size_t stride = image_stride == 0U ? image_bytes : image_stride;
+    const bool image_fits = row_fits && !ckd_mul(&preceding_rows, (extent.height - 1U) / block.height, pitch) && !ckd_add(&image_bytes, preceding_rows, row_bytes);
+
+    size_t stride = supplied ? image_stride.bytes : image_bytes;
+    const bool stride_fits = image_fits && (image_stride.packing != pixel_plane_packing_pitched || !ckd_add(&stride, preceding_rows, pitch)) && stride >= image_bytes;
     size_t preceding_images = 0U;
     size_t required = 0U;
-    return image_fits && extent.depth != 0U && stride >= image_bytes && stride % block.bytes == 0U && !ckd_mul(&preceding_images, extent.depth - 1U, stride)
-                   && !ckd_add(&required, preceding_images, image_bytes)
+    return stride_fits && !ckd_mul(&preceding_images, extent.depth - 1U, stride) && !ckd_add(&required, preceding_images, image_bytes)
                ? (pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
                : (pixel_transfer){};
 }
@@ -176,6 +185,6 @@ size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType
 }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {
-    const size_t width = pixel_texture_maximum_width(device, type);
-    return block.width != 0U && block.bytes != 0U ? MIN(1U + (width - 1U) / block.width, device.maxBufferLength / block.bytes) : 0U;
+    const size_t columns = pixel_transfer_row_blocks(block, pixel_texture_maximum_width(device, type));
+    return columns != 0U && block.bytes != 0U ? MIN(columns, device.maxBufferLength / block.bytes) : 0U;
 }

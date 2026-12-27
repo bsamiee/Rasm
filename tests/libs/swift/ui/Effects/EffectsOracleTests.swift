@@ -95,19 +95,19 @@ struct EffectsOracleTests {
             }
             #expect(records[0] == records[1], sourceLocation: location)
         }
-        expectKept(BlurEffect.Gaussian(), FieldBlur.self)
-        expectKept(BlurEffect.Backdrop(), BackdropBlur.self)
-        expectKept(OpticsEffect.VelocityMotionBlur(), DirectionalBlur.self)
-        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), LayerStylesUniforms.self)
-        expectKept(FinishingEffect.Deband(), DebandParameters.self)
-        expectKept(MediaEffect.BlockGlitch(), GlitchParameters.self)
+        expectKept(BlurEffect.Gaussian(), shader_field_blur.self)
+        expectKept(BlurEffect.Backdrop(), shader_backdrop_blur.self)
+        expectKept(OpticsEffect.VelocityMotionBlur(), shader_directional_blur.self)
+        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), shader_layer_styles.self)
+        expectKept(FinishingEffect.Deband(), Deband.self)
+        expectKept(MediaEffect.BlockGlitch(), Glitch.self)
     }
 
     @Test(arguments: [(8, nil), (20, nil), (12, 4), (3, 9)] as [(CGFloat, CGFloat?)]) func aGaussianIsAsWideInAViewAsInATexture(_ radius: CGFloat, _ sigma: CGFloat?) {
         let budget = EffectBudget.full
         let blur = BlurEffect.Gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
-        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FieldBlur.self) }
+        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_field_blur.self) }
         let system: CGFloat? =
             switch blur.inlinePass(in: size, context: .idle, budget: budget) {
             case .gaussianBlur(let radius): radius
@@ -183,9 +183,9 @@ struct EffectsOracleTests {
         let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: size, context: .idle, budget: .full)
         let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: size, context: .idle, budget: .full)
         let counts = unsafe [
-            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Spotlight.self).regions },
-            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMerge.self).regions },
-            gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ColorField.self).points }
+            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_spotlight.self).regions },
+            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_control_merge.self).regions },
+            gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_color_field.self).points }
         ]
         expectNoDifference(counts, [256, 256, 256])
     }
@@ -219,7 +219,7 @@ struct EffectsOracleTests {
     @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
         let map = FinishingEffect.GainMap(image: Image(systemName: "sun.max"), minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
         let drawn = map.draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
-        expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GainMapDecodingParameters.self).weight }, weight)
+        expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Gain_decode.self).weight }, weight)
     }
 
     @Test func lumaHysteresisDeadband() {

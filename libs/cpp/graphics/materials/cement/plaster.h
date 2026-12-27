@@ -48,7 +48,10 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
 
 inline auto material_plaster_coat::over(const Surface_state ground, const Dual<2> backing, const float undercoat) const -> Surface_state {
     const auto plastered = [&] {
-        const Surface_state thrown = mix(unformed(ground.site));
+        const bool checks = checking.network.active() && checking.network.aperture > 0.0F;
+        const Fractured split = checks ? fractures(checking, ground.site) : Fractured{.edge = INFINITY, .stock = ground.site};
+        const Dual<2> allowance = undercoat > 0.0F ? backing - ground.coat + undercoat : Dual<2>();
+        const Surface_state thrown = mix(unformed(split.stock).with<&Surface_state::coat>(thickness + allowance));
         const float peak = maximum_matrix_relief(mix);
         const auto torn = [&] {
             const float2 heading = bearing(tool.direction);
@@ -56,51 +59,44 @@ inline auto material_plaster_coat::over(const Surface_state ground, const Dual<2
             const metal::float3x3 travel(float3(heading.x, side.x, 0.0F), float3(heading.y, side.y, 0.0F), float3(0.0F, 0.0F, 1.0F));
             const float grain = metal::max3(mix.sand.size, mix.grit.size, mix.pitch);
             const float run = metal::max(grain, tool.pass.x);
-            const Dual<2> dragged = ruggedness(travel * ground.site, float3(run, grain, grain), mix.persistence, branch(mix.seed, 3U));
+            const Dual<2> dragged = ruggedness(travel * split.stock, float3(run, grain, grain), mix.persistence, branch(mix.seed, 3U));
             const Dual<2> shift = dragged * saturate(thrown.height / peak) * tear;
             const float3 direction(side, 0.0F);
-            return Surface_location{ground.site.point + direction * shift.value, ground.site.dx + direction * shift.slope.x, ground.site.dy + direction * shift.slope.y};
+            return Surface_location{split.stock.point + direction * shift.value, split.stock.dx + direction * shift.slope.x, split.stock.dy + direction * shift.slope.y};
         };
-        const Stroke_sample hand = tool.laid(tear * peak > 0.0F ? torn() : ground.site, 0.0F);
+        const Stroke_sample hand = tool.laid(tear * peak > 0.0F ? torn() : split.stock, 0.0F);
         const float level = peak - struck;
         const Dual<2> plane = hand.rise + level;
         const Dual<2> contact = struck > 0.0F ? coverage(plane - thrown.height) : Dual<2>(1.0F);
         const Dual<2> struck_off = struck > 0.0F ? min(thrown.height, plane) - metal::min(level, 0.0F) : thrown.height + hand.rise;
-        const bool checks = checking.aperture > 0.0F && checking.sized();
-        const Filled crack = checks ? filled(checking, fractures(checking, ground.site)) : Filled{.kept = float3(1.0F)};
-        const Dual<2> deposit = hand.load * thickness + struck_off + crack.rise;
-        const Dual<2> load = undercoat > 0.0F ? deposit + backing + undercoat - ground.coat : deposit;
-        const float capacity = penetration * ground.pores;
-        const float absorbed = metal::clamp(load.value, 0.0F, capacity);
+        const Dual<2> closed = saturate(burnish * contact * hand.load);
+        const auto paste = retoned(roughened(thrown.surface, hand.spread * contact.value, ground.site), 1.0F - thrown.pores.value * closed.value, closed.value);
+        const Dual<2> deposit = hand.load * thickness + struck_off;
+        const Surface_state trowelled =
+            thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(paste, deposit, deposit, ground.constituent + 1U);
+        const Surface_state hardened = checks ? mineralized(trowelled, filled(checking, split), uint2(trowelled.constituent)) : trowelled;
+        const Dual<2> load = hardened.height + allowance;
+        const Dual<2> capacity = penetration * ground.pores;
+        const float absorbed = metal::clamp(load.value, 0.0F, capacity.value);
         const Dual<2> dry = load - capacity;
         const auto rubbed = [&] {
-            const float loss = safe_div(abrasion * (1.0F - mix.porosity), 1.0F - thrown.pores, metal::max(dry.value, 0.0F));
-            const float pressure = compliance > 0.0F ? loss / (compliance + loss) : 0.0F;
-            const Dual<2> high = backing + deposit - capacity - thickness;
+            const Dual<2> loss = thrown.pores.value < 1.0F ? abrasion * (1.0F - mix.porosity) / (1.0F - thrown.pores) : max(dry, 0.0F);
+            const Dual<2> pressure = compliance > 0.0F ? loss / (compliance + loss) : Dual<2>();
+            const Dual<2> high = backing + hardened.height - capacity - thickness;
             return dry - max(loss + high * pressure, 0.0F);
         };
         const Dual<2> film = (abrasion > 0.0F ? rubbed() : dry) - ground.surroundings.worn;
-        const float span = metal::sqrt(metal::length_squared(film.slope) + 12.0F * film.variance);
-        const float fraction = span > 0.0F ? metal::saturate(0.5F + film.value / span) : float(film.value > 0.0F);
-        const auto crossing = [&] { return film.mapped(0.5F * span * fraction * fraction, fraction, 1.0F / span); };
-        const Dual<2> remaining = fraction == 0.0F ? Dual<2>() : fraction == 1.0F ? film : crossing();
-        const Dual<2> contact_area = fraction > 0.0F && fraction < 1.0F ? film.mapped(fraction, 1.0F / span) * hand.cover : hand.cover * fraction;
-        const float share = contact_area.value;
-        const float closed = metal::saturate(burnish * contact.value * hand.load.value);
-        const auto paste = retoned(roughened(thrown.surface, hand.spread * contact.value, ground.site), 1.0F - thrown.pores * closed, closed);
-        const auto weathered = [&] {
-            const auto walls = recolored(paste, paste.base.rgb * crack.kept);
-            const auto repaired = crack.share.value > 0.0F ? phase_mixed(walls, surfaced(crack.body), crack.share.value * crack.opacity) : walls;
-            return crack.margin.value > 0.0F ? phase_mixed(repaired, surfaced(crack.residue), crack.margin.value) : repaired;
-        };
-        const auto surface = checks ? weathered() : paste;
-        const Surface_state coated = ground.replaced(surface, share, ground.constituent + 1U);
+        const Dual<2> span = length(length(gradient(film.without_unresolved_variance())), Dual<2>(metal::sqrt(12.0F * film.variance)));
+        const Dual<2> fraction = span.value > 0.0F ? saturate(0.5F + film / span) : Dual<2>(float(film.value > 0.0F));
+        const Dual<2> remaining = fraction.value == 0.0F ? Dual<2>() : fraction.value == 1.0F ? film : 0.5F * span * powr(fraction, 2.0F);
+        const Dual<2> contact_area = fraction * hand.cover;
+        const Surface_state coated = ground.replaced(hardened.surface, contact_area, hardened.constituent);
         const auto stained = [&] {
             const float filled = hiding > 0.0F ? 1.0F - metal::exp(-metal::log(3.0F) * absorbed / hiding) : safe_div(absorbed, penetration);
-            const float depth = safe_div(remaining.value, fraction);
+            const float depth = safe_div(remaining.value, fraction.value);
             const float opaque = hiding > 0.0F ? 1.0F - metal::exp(-metal::log(3.0F) * depth / hiding) : 1.0F;
-            const float opacity = hand.cover.value * metal::mix(filled, 1.0F, fraction * opaque);
-            return recolored(coated.surface, metal::mix(ground.surface.base.rgb, surface.base.rgb, opacity));
+            const float opacity = hand.cover.value * metal::mix(filled, 1.0F, fraction.value * opaque);
+            return recolored(coated.surface, metal::mix(ground.surface.base.rgb, hardened.surface.base.rgb, opacity));
         };
         const float worn = metal::saturate(safe_div(dry.value - remaining.value, metal::max(dry.value, 0.0F))) * hand.cover.value;
         const Dual<2> rise = remaining * hand.cover;
@@ -108,7 +104,7 @@ inline auto material_plaster_coat::over(const Surface_state ground, const Dual<2
             hiding > 0.0F || absorbed > 0.0F ? stained() : coated.surface,
             plaster_support(ground, contact_area) + rise,
             ground.coat + rise,
-            metal::mix(ground.pores, thrown.pores * (1.0F - closed), share),
+            ground.pores + (thrown.pores * (1.0F - closed) - ground.pores) * contact_area,
             metal::max(ground.wear, worn));
     };
     return thickness > 0.0F ? plastered() : ground;

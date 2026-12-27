@@ -21,7 +21,7 @@ public indirect enum Coverage: DrawnEffect {
         case contain
         case cover
 
-        internal var kind: CoverageKind {
+        internal var kind: shader_coverage_kind {
             switch self {
             case .stretch: .stretched
             case .contain: .contained
@@ -39,15 +39,15 @@ public indirect enum Coverage: DrawnEffect {
         public let texture: any MTLTexture
         public let pixelExtent: CGRect
         public let fit: ImageFit
-        public let channel: TextureChannel
+        public let channel: shader_texture_channel
         public let values: Values
 
-        public init(_ texture: any MTLTexture, pixelExtent: CGRect? = nil, fit: ImageFit = .stretch, channel: TextureChannel? = nil, values: Values = .coverage) {
+        public init(_ texture: any MTLTexture, pixelExtent: CGRect? = nil, fit: ImageFit = .stretch, channel: shader_texture_channel? = nil, values: Values = .coverage) {
             self.texture = texture
             self.pixelExtent = pixelExtent ?? CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
             self.fit = fit
             self.values = values
-            let defaultChannel: TextureChannel =
+            let defaultChannel: shader_texture_channel =
                 switch values {
                 case .signedDistance: .red
                 case .coverage: texture.pixelFormat.defaultCoverageChannel
@@ -128,9 +128,9 @@ public indirect enum Coverage: DrawnEffect {
         EffectDraw(CoverageFunction.coverage, record(at: context.time), images: [picture(in: size)?.image])
     }
 
-    internal func record(at time: Double) -> CoverageUniforms {
-        func shaped(_ kind: CoverageKind, _ shape: SIMD4<Float> = .zero, radius: CGFloat = 0, feather: CGFloat = 0, seed: UInt32 = 0) -> CoverageUniforms {
-            CoverageUniforms(shape: shape, kind: kind, inverted: 0, radius: Float(max(radius, 0)), feather: Float(max(feather, 0)), seed: seed)
+    internal func record(at time: Double) -> shader_coverage {
+        func shaped(_ kind: shader_coverage_kind, _ shape: SIMD4<Float> = .zero, radius: CGFloat = 0, feather: CGFloat = 0, seed: UInt32 = 0) -> shader_coverage {
+            shader_coverage(shape: shape, kind: kind, inverted: 0, radius: Float(max(radius, 0)), feather: Float(max(feather, 0)), seed: seed)
         }
         switch self {
         case .constant(let share): return shaped(.constant, SIMD4(share, 0, 0, 0))
@@ -151,7 +151,7 @@ public indirect enum Coverage: DrawnEffect {
         case .drawing: return shaped(.stretched)
         case .inverse(let coverage):
             let held = coverage.record(at: time)
-            return CoverageUniforms(shape: held.shape, kind: held.kind, inverted: 1 - held.inverted, radius: held.radius, feather: held.feather, seed: held.seed)
+            return shader_coverage(shape: held.shape, kind: held.kind, inverted: 1 - held.inverted, radius: held.radius, feather: held.feather, seed: held.seed)
         }
     }
 }
@@ -171,20 +171,20 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 
-    internal func record(at time: Double, scale: Double = 1, textured: Bool = false) -> VaryingUniforms {
+    internal func record(at time: Double, scale: Double = 1, textured: Bool = false) -> shader_varying {
         let held = least.isFinite ? min(max(least, -1), 1) : 0
         let projected = Float(value * scale)
         let magnitude = projected.isFinite ? projected : 0
         let white = Coverage.whole.record(at: time)
         return switch follows?.record(at: time) {
-        case nil where textured: VaryingUniforms(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
+        case nil where textured: shader_varying(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
         case let shape? where shape.kind == .constant:
             {
                 let level = min(max(shape.shape.x, 0), 1)
                 let share = Double(shape.inverted == 0 ? level : 1 - level)
-                return VaryingUniforms(coverage: white, value: Float(Double(magnitude) * (held + (1 - held) * share)), least: 1)
+                return shader_varying(coverage: white, value: Float(Double(magnitude) * (held + (1 - held) * share)), least: 1)
             }()
-        case let shape: VaryingUniforms(coverage: shape ?? white, value: magnitude, least: Float(held))
+        case let shape: shader_varying(coverage: shape ?? white, value: magnitude, least: Float(held))
         }
     }
 }
@@ -200,16 +200,16 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         case poisson(mean: Float, within: ClosedRange<Float> = 0...16)
         case rain(millimetersPerHour: Float, unitsPerMeter: Float, within: ClosedRange<Float>)
 
-        fileprivate var record: DistributionParameters {
+        fileprivate var record: metal_distribution_parameters {
             switch self {
             case .fixed: .fixed
-            case .uniform(let range): DistributionParameters(law: .uniform, within: range)
-            case .normal(let mean, let deviation, let range): DistributionParameters(law: .normal, location: mean, spread: deviation, within: range)
-            case .logNormal(let median, let deviation, let range): DistributionParameters(law: .log_normal, location: median, spread: deviation, within: range)
-            case .power(let exponent, let range): DistributionParameters(law: .power, spread: exponent, within: range)
-            case .gamma(let shape, let scale, let range): DistributionParameters(law: .gamma, location: scale, spread: shape, within: range)
-            case .poisson(let mean, let range): DistributionParameters(law: .poisson, location: mean, within: range)
-            case .rain(let rate, let units, let range): DistributionParameters(law: .marshall_palmer, location: rate, spread: units, within: range)
+            case .uniform(let range): metal_distribution_parameters(law: .uniform, within: range)
+            case .normal(let mean, let deviation, let range): metal_distribution_parameters(law: .normal, location: mean, spread: deviation, within: range)
+            case .logNormal(let median, let deviation, let range): metal_distribution_parameters(law: .log_normal, location: median, spread: deviation, within: range)
+            case .power(let exponent, let range): metal_distribution_parameters(law: .power, spread: exponent, within: range)
+            case .gamma(let shape, let scale, let range): metal_distribution_parameters(law: .gamma, location: scale, spread: shape, within: range)
+            case .poisson(let mean, let range): metal_distribution_parameters(law: .poisson, location: mean, within: range)
+            case .rain(let rate, let units, let range): metal_distribution_parameters(law: .marshall_palmer, location: rate, spread: units, within: range)
             }
         }
     }
@@ -219,9 +219,9 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         public var spread: SIMD3<Float> = .zero
         public var rate: SIMD3<Float> = .zero
 
-        fileprivate var record: AttitudeParameters {
-            let packed = { (value: SIMD3<Float>) in PackedFloat3(x: value.x, y: value.y, z: value.z) }
-            return AttitudeParameters(turn: packed(turn), spread: packed(spread), rate: packed(rate))
+        fileprivate var record: metal_attitude_parameters {
+            let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
+            return metal_attitude_parameters(turn: packed(turn), spread: packed(spread), rate: packed(rate))
         }
     }
 
@@ -280,7 +280,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     internal func record(
         at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
-    ) -> ScatterUniforms {
+    ) -> shader_scatter {
         let levels = effectiveLevels
         let cell = effectiveSpacing
         func finite(_ value: Double) -> Float {
@@ -289,9 +289,9 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         }
         let growth = finite(growth)
         let rise = finite(rise)
-        func graded(_ stops: Float) -> DistributionParameters {
+        func graded(_ stops: Float) -> metal_distribution_parameters {
             let span = exp2(stops * Float(levels))
-            return stops == 0 ? .fixed : DistributionParameters(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
+            return stops == 0 ? .fixed : metal_distribution_parameters(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
         }
         let evenness = min(max(finite(evenness), 0), 1)
         let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time, textured: masks.density)
@@ -299,15 +299,15 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time, textured: masks.size)
         let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time, textured: masks.gain)
         let pull = Varying(1, follows: attractor).record(at: time)
-        func number(_ value: VaryingUniforms) -> VaryingParameters { VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
-        var elements = ScatterParameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
+        func number(_ value: shader_varying) -> metal_varying_parameters { metal_varying_parameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
+        var elements = metal_scatter_parameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
         elements.attractor = number(pull)
-        elements.sizeSpread = sizes?.record ?? graded(growth)
-        elements.gainSpread = gains?.record ?? graded(rise)
+        elements.size_spread = sizes?.record ?? graded(growth)
+        elements.gain_spread = gains?.record ?? graded(rise)
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: stream)
+        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: stream)
         elements.travel = travel
         elements.fall = motion.fall
         elements.evenness = evenness
@@ -315,7 +315,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         elements.attraction = attractor == nil ? 0 : finite(attraction)
         elements.launch = max(0, finite(motion.launch))
         elements.wander = max(0, finite(motion.wander))
-        elements.wanderRate = max(0, finite(motion.wanderRate))
+        elements.wander_rate = max(0, finite(motion.wanderRate))
         elements.lifetime = max(0, finite(life))
         elements.onset = min(max(finite(onset), 0), 1)
         elements.time = finite(time)
@@ -325,12 +325,12 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         elements.layers = UInt32(min(max(layers, 1), Int(metal_scatter_layers)))
         elements.fade = self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0
         elements.flying = zoom == nil ? 0 : 1
-        return ScatterUniforms(density: density.coverage, size: radius.coverage, gain: gain.coverage, attractor: pull.coverage, elements: elements)
+        return shader_scatter(density: density.coverage, size: radius.coverage, gain: gain.coverage, attractor: pull.coverage, elements: elements)
     }
 }
 
-extension ScatterParameters {
-    fileprivate init(density: VaryingParameters, size: VaryingParameters, gain: VaryingParameters, spacing: Float, levels: UInt32) {
+extension metal_scatter_parameters {
+    fileprivate init(density: metal_varying_parameters, size: metal_varying_parameters, gain: metal_varying_parameters, spacing: Float, levels: UInt32) {
         self.init()
         self.density = density
         self.size = size
@@ -340,40 +340,40 @@ extension ScatterParameters {
     }
 }
 
-extension DistributionParameters {
+extension metal_distribution_parameters {
     internal static let fixed = Self(law: .fixed, least: 0, most: 1)
 
-    internal init(law: Distribution, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
+    internal init(law: metal_distribution_code, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
         self.init(table: .init(), law: law, location: location, spread: spread, least: least, most: most, reserved: 0)
     }
 
-    fileprivate init(law: Distribution, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {
+    fileprivate init(law: metal_distribution_code, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {
         self.init(law: law, location: location, spread: spread, least: range.lowerBound, most: range.upperBound)
     }
 }
 
 extension BlendingSpace {
-    internal func blending(_ mode: ShaderBlendMode) -> BlendingParameters {
+    internal func blending(_ mode: Blending_mode_code) -> Blending_parameters {
         switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
         case .success(let stated): stated
-        case .failure: BlendingParameters(mode: mode, space: .display, white: 1, grey: 0, latitude: 0, luminance: .init(x: 0, y: 0, z: 0))
+        case .failure: Blending_parameters(mode: mode, space: .blending_space_code_display, white: 1, grey: 0, latitude: 0, luminance: .init(x: 0, y: 0, z: 0))
         }
     }
 }
 
 public struct EffectLimit: Equatable, Sendable {
     internal struct Prepared: Sendable {
-        let record: LimitUniforms
+        let record: shader_limit
         let texture: (any MTLTexture)?
     }
 
     public let coverage: Coverage
     public let least: Double
     public let mix: Double
-    public let blend: ShaderBlendMode
+    public let blend: Blending_mode_code
     public let space: BlendingSpace
 
-    public init(coverage: Coverage = .whole, least: Double = 0, mix: Double = 1, blend: ShaderBlendMode = .normal, space: BlendingSpace = .display()) {
+    public init(coverage: Coverage = .whole, least: Double = 0, mix: Double = 1, blend: Blending_mode_code = .blending_mode_code_normal, space: BlendingSpace = .display()) {
         self.coverage = coverage
         self.least = least.isFinite ? min(max(least, 0), 1) : 0
         self.mix = mix.isFinite ? min(max(mix, 0), 1) : 0
@@ -381,10 +381,10 @@ public struct EffectLimit: Equatable, Sendable {
         self.space = space
     }
 
-    internal func record(at time: Double, fit: Coverage.ImageFit? = nil) -> LimitUniforms {
+    internal func record(at time: Double, fit: Coverage.ImageFit? = nil) -> shader_limit {
         var shape = coverage.record(at: time)
         shape.kind = fit.map(\.kind) ?? shape.kind
-        return LimitUniforms(coverage: shape, mix: Float(mix), blending: space.blending(blend), least: Float(least))
+        return shader_limit(coverage: shape, mix: Float(mix), blending: space.blending(blend), least: Float(least))
     }
 
     internal func prepare(
@@ -404,7 +404,7 @@ public struct EffectLimit: Equatable, Sendable {
         let picture = try graph.effectTexture(like: destination, format: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
         let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
         try draw(picture, working, &graph)
-        let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
+        let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
         let presented = context.destination.stored(in: destination.pixelFormat).displayEncoding
         let pass = EffectLibrary.pass(
             "limited_image", textures: [destination, source, mask.texture, picture], buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
@@ -424,9 +424,8 @@ public struct Limited<Base: Effect>: Effect {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Effect {
-    public func limited(to coverage: Coverage = .whole, least: Double = 0, mix: Double = 1, blend: ShaderBlendMode = .normal, space: BlendingSpace = .display()) -> Limited<Self> {
-        Limited(base: self, limit: EffectLimit(coverage: coverage, least: least, mix: mix, blend: blend, space: space))
-    }
+    public func limited(to coverage: Coverage = .whole, least: Double = 0, mix: Double = 1, blend: Blending_mode_code = .blending_mode_code_normal, space: BlendingSpace = .display()) -> Limited<Self>
+    { Limited(base: self, limit: EffectLimit(coverage: coverage, least: least, mix: mix, blend: blend, space: space)) }
 }
 
 // --- [LIMITED_VIEWS]
@@ -505,7 +504,7 @@ extension Coverage.Raster {
         return try isWhole ? (texture, override ?? fit) : (baked(raster, over: destination, session: session, into: &graph), .stretch)
     }
 
-    private func baked(_ raster: BlurRaster, over destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    private func baked(_ raster: shader_blur_raster, over destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let mask = try session.resources(of: Self.self, for: (destination.width, destination.height), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: destination.width, height: destination.height, pixelFormat: .rgba16Float, label: "Effects.Coverage.Raster")
         }
@@ -513,7 +512,7 @@ extension Coverage.Raster {
         return mask
     }
 
-    internal func record(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> BlurRaster {
+    internal func record(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> shader_blur_raster {
         try RenderingError.require(
             texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
             .pixelFormat(texture.pixelFormat))
@@ -526,13 +525,13 @@ extension Coverage.Raster {
             case .signedDistance(let width) where width.isFinite && width > 0: width
             case .signedDistance: throw .unmet(.parameters)
             }
-        return BlurRaster(
+        return shader_blur_raster(
             extent: SIMD4(Float(pixelExtent.minX), Float(pixelExtent.minY), Float(pixelExtent.width), Float(pixelExtent.height)), fit: (override ?? fit).kind, channel: channel, feather: feather)
     }
 }
 
 extension MTLPixelFormat {
-    internal var defaultCoverageChannel: TextureChannel {
+    internal var defaultCoverageChannel: shader_texture_channel {
         switch self {
         case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: .red
         default: .alpha

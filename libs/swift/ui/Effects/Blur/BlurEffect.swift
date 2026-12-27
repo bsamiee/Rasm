@@ -48,14 +48,14 @@ public enum BlurEffect: Sendable {
         public var radius: CGFloat = 12
         public var applyKarisFilter: Bool = true
         public var passes: Int = 2
-        public var edge: BlurEdge = .normalize
+        public var edge: shader_blur_edge = .normalize
 
         private func count(in budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }
 
         public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let reach = BlurEffect.reach(radius)
             let octaves = 1 + log2(max(1, reach / Float(context.pixelLength))).rounded(.up)
-            let record = KawaseBlur(radius: reach, stages: min(Float(count(in: budget)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
+            let record = shader_kawase_blur(radius: reach, stages: min(Float(count(in: budget)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
             return EffectDraw(BlurFunction.kawase, record, reach: .square(record.radius))
         }
 
@@ -69,7 +69,7 @@ public enum BlurEffect: Sendable {
         public var radius: CGFloat = 8
         public var sigma: CGFloat? = nil
         public var axis: GaussianAxis = .both
-        public var edge: BlurEdge = .transparent
+        public var edge: shader_blur_edge = .transparent
 
         public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
             let axes = systemSigma == nil ? axis.spatialOrder : [axis]
@@ -84,9 +84,9 @@ public enum BlurEffect: Sendable {
 
         private var systemSigma: CGFloat? { axis == .both && edge == .transparent && BlurEffect.reach(radius) >= 2 * deviation ? CGFloat(deviation) : nil }
 
-        private func record(along axis: GaussianAxis, budget: EffectBudget) -> FieldBlur {
+        private func record(along axis: GaussianAxis, budget: EffectBudget) -> shader_field_blur {
             let reach = BlurEffect.reach(radius)
-            return FieldBlur(
+            return shader_field_blur(
                 radius: Varying(Double(reach)).record(at: 0), direction: SIMD2(axis.direction), deviation: deviation / max(reach, .leastNormalMagnitude), taps: Float(max(1, budget.maxBlurTaps)),
                 edge: edge)
         }
@@ -111,7 +111,7 @@ public enum BlurEffect: Sendable {
 
     @MemberwiseInit(.public) public struct Progressive: SurfaceBlurEffect {
         public var radius: Varying
-        public var edge: BlurEdge = .normalize
+        public var edge: shader_blur_edge = .normalize
         public var deviation: CGFloat = 0.5
 
         public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
@@ -123,8 +123,9 @@ public enum BlurEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw { draw(along: .both, in: size, context: context, budget: budget) }
 
-        private func record(along axis: GaussianAxis, context: EffectContext, budget: EffectBudget) -> FieldBlur {
-            FieldBlur(radius: radius.record(at: context.time), direction: SIMD2(axis.direction), deviation: Float(min(max(deviation, 0.01), 1)), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        private func record(along axis: GaussianAxis, context: EffectContext, budget: EffectBudget) -> shader_field_blur {
+            shader_field_blur(
+                radius: radius.record(at: context.time), direction: SIMD2(axis.direction), deviation: Float(min(max(deviation, 0.01), 1)), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
         }
 
         private func draw(along axis: GaussianAxis, in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
@@ -153,8 +154,8 @@ public enum BlurEffect: Sendable {
         public var degradesOnReduceTransparency: Bool { true }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func record(radius: CGFloat, budget: EffectBudget) -> BackdropBlur {
-            BackdropBlur(
+        private func record(radius: CGFloat, budget: EffectBudget) -> shader_backdrop_blur {
+            shader_backdrop_blur(
                 radius: BlurEffect.reach(radius), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: brightness.isFinite ? Float(max(0, brightness)) : 1,
                 falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(max(1, budget.maxBlurTaps)))
         }
@@ -186,10 +187,10 @@ public enum BlurEffect: Sendable {
         public var roundness: CGFloat = 1
         public var taper: CGFloat = 0
         public var dispersion: CGFloat = 0
-        public var edge: BlurEdge = .clamp
+        public var edge: shader_blur_edge = .clamp
 
-        private func record(in budget: EffectBudget) -> DirectionalBlur {
-            DirectionalBlur(
+        private func record(in budget: EffectBudget) -> shader_directional_blur {
+            shader_directional_blur(
                 travel: BlurEffect.signed(travel) * angle.direction, center: SIMD2(Float(center.x), Float(center.y)), zoom: BlurEffect.signed(zoom), spin: BlurEffect.signed(spin),
                 order: Float(min(max(order, 0), 8)), roundness: Float(min(max(roundness, 0), 1)), taper: Float(min(max(taper, 0), 1)), dispersion: Float(min(max(dispersion, 0), 1)),
                 taps: Float(max(1, budget.maxBlurTaps)), edge: edge)

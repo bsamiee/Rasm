@@ -120,7 +120,7 @@ public struct EffectDraw: Sendable {
     private let colors: [SIMD4<Float>]
     private let images: [Image]
     private let reach: CGSize
-    private let limit: (record: LimitUniforms, image: Image?)?
+    private let limit: (record: shader_limit, image: Image?)?
     private let inlineFailure: InlinePass.Requirement?
 
     public init(
@@ -149,7 +149,7 @@ public struct EffectDraw: Sendable {
 
     private init(
         library: ShaderLibrary, textureFunction: TextureFunction?, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize,
-        limit: (record: LimitUniforms, image: Image?)?, inlineFailure: InlinePass.Requirement?
+        limit: (record: shader_limit, image: Image?)?, inlineFailure: InlinePass.Requirement?
     ) {
         self.library = library
         self.textureFunction = textureFunction
@@ -215,7 +215,7 @@ public struct EffectDraw: Sendable {
             case let shader?: shader
             case nil: throw RenderingError.unmet(.effectCase)
             }
-        let frame = EffectFrame(context, in: destination.pixelFormat, size: record.count)
+        let frame = shader_effect_frame(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let bindings = Pass.bindings([destination, source, texture, mask?.texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(mask?.record ?? Self.whole)])
         let pass = Pass(shader.name, bindings: bindings, library: shader.library, constants: constants)
@@ -233,7 +233,7 @@ extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self 
 
 extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }
 
-extension EffectFrame {
+extension shader_effect_frame {
     internal init(_ context: EffectContext, in format: MTLPixelFormat, size: Int) {
         self.init(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: format).displayEncoding, size: Int32(size))
     }

@@ -15,14 +15,14 @@ public struct ColorMatch: Sendable {
         public var clipping: Float = 0.98
     }
 
-    public var settings: ColorMatchParameters
+    public var settings: Color_match
     public var protection: (any MTLTexture)?
     private let lattice: any MTLTexture
 
     // --- [FITTING]
 
     public static func fit(
-        source: any MTLTexture, references: [any MTLTexture], by fit: Fit = Fit(), settings: ColorMatchParameters = .standard, protection: (any MTLTexture)? = nil
+        source: any MTLTexture, references: [any MTLTexture], by fit: Fit = Fit(), settings: Color_match = .standard, protection: (any MTLTexture)? = nil
     ) throws(RenderingError) -> (match: Self, passes: [Pass]) {
         try ImageGPU.requireCompatible(references, source)
         try RenderingError.require(0...256 ~= fit.rounds, .capacity(fit.rounds, limit: 256))
@@ -33,7 +33,7 @@ public struct ColorMatch: Sendable {
         let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
         let rounds = max(fit.rounds, 1)
         let matched = (0..<rounds).flatMap { round in
-            let record = Pass.Argument.value(ColorMatchRound(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))
+            let record = Pass.Argument.value(Color_match_round(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))
             return [
                 ImageGPU.kernel("color_match_curve", into: curve, reading: [source, references[round % references.count], tables[round % 2]], buffers: [record], grid: whole),
                 ImageGPU.kernel("color_match_displaced", into: tables[(round + 1) % 2], reading: [tables[round % 2], curve], buffers: [record])
@@ -46,16 +46,17 @@ public struct ColorMatch: Sendable {
     // --- [APPLYING]
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let shares = [settings.strength, settings.tone, settings.color, settings.neutralProtection, settings.protection]
+        let shares = [settings.strength, settings.tone, settings.color, settings.neutral_protection, settings.protection]
         try ImageGPU.match([source], target, sampling: [lattice] + [protection].compactMap(\.self))
-        try RenderingError.require(shares.allSatisfy { share in 0...1 ~= share } && [settings.limit, settings.neutralReach, settings.protectedReach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
+        try RenderingError.require(
+            shares.allSatisfy { share in 0...1 ~= share } && [settings.limit, settings.neutral_reach, settings.protected_reach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
         return [ImageGPU.kernel("color_match_applied", into: target, reading: [source, lattice, protection], buffers: [.value(settings)])]
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ColorMatchParameters {
+extension Color_match {
     public static let standard = Self(
-        strength: 0.65, tone: 1, color: 1, limit: 0.25, neutralProtection: 0.75, neutralReach: 0.03, protectedColor: .init(x: 0.7, y: 0.05, z: 0.06), protectedReach: 0.1, protection: 0.75)
+        strength: 0.65, tone: 1, color: 1, limit: 0.25, neutral_protection: 0.75, neutral_reach: 0.03, protected_color: .init(x: 0.7, y: 0.05, z: 0.06), protected_reach: 0.1, protection: 0.75)
 }

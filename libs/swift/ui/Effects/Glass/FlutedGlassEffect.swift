@@ -14,7 +14,7 @@ public import SwiftUI
     public var angle: Angle = .zero
     public var blur: CGFloat = 1.5
     public var highlight: Float = 0.48
-    public var glass: LensGlass = LensGlass(curve: dielectric_n_bk7.index, index: 1.52, spread: 0)
+    public var glass: metal_lens_glass = metal_lens_glass(curve: dielectric_n_bk7.index, index: 1.52, spread: 0)
     public var preservesText: Float = 0.7
     public var strength: Float = 1
     public var phase: Double = 0
@@ -33,9 +33,9 @@ public import SwiftUI
         let body = lighting.glass(
             in: context, lens: glass.held, reflectance: pointwiseMax(reflectance, .zero) * min(max(highlight, 0), 1), transmission: .clear, thickness: thickness, lift: thickness,
             frost: Float(max(blur, 0)), opacity: min(max(strength, 0), 1))
-        let record = FlutedGlass(
+        let record = shader_fluted_glass(
             glass: body.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound), crown: min(max(crown, 0), 1),
-            pitch: Float(max(pitch, context.pixelLength)), phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), crossBlur: max(0, crossBlur),
+            pitch: Float(max(pitch, context.pixelLength)), phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), cross_blur: max(0, crossBlur),
             valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(shoulder, 0), 1))
         return EffectDraw(GlassFunction.fluted, record, payload: body.lamps, reach: body.reach())
     }

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,9 +26,9 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
-#include "../../shading/strewing.h"
 #include "../coatings/dye.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,11 +42,11 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
     const Surface_location at = held.stock;
     const float strand = 3.0F * fiber;
     const Dual<2> noise = gradient_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
-    const Dual<2> wound(noise.value, at.differential(float3(noise.slope / strand, 0.0F)));
+    const Dual<2> wound = noise.pulled_back(metal::float2x2(at.dx.xy / strand, at.dy.xy / strand));
     const auto rolled = [&](const Pills over, const Strewn<2> pill) -> Pills {
-        const float2 center(pill.local[0].value, pill.local[1].value);
-        const float lump = 1.0F + raggedness * (gradient_noise(branch(seed, 3U))(center + 9.0F * pill.draw.xy).value - 0.5F);
-        const Dual<2> inside = 1.0F - (squared(pill.local[0]) + squared(pill.local[1])) * (1.0F / (lump * lump));
+        const Dual<2> peer = gradient_noise(branch(seed, 3U))(pill.local.value() + 9.0F * pill.draw.xy);
+        const Dual<2> lump = 1.0F + raggedness * (composed<2>(peer, pill.local) - 0.5F);
+        const Dual<2> inside = 1.0F - length_squared(pill.local) / squared(lump);
         const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };
         const float cover = coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
@@ -63,7 +63,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
 }
 
 inline auto material_folds::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_sample sample = lines(straight_guide(held.stock, 0.0F));
+    const Tooled_relief sample = lines.drawn<material_strand_candidates, Tooled_relief>(straight_guide(held.stock, 0.0F));
     const Surface_state worn = redyed(held, [&](const float3 own) { return own * (1.0F - wear * metal::saturate(sample.height.value / metal::max(metal::abs(lines.depth), FLT_MIN))); });
     return worn.raised(sample.height).with<&Surface_state::surface>(roughened(worn.surface, sample.spread, held.stock));
 }

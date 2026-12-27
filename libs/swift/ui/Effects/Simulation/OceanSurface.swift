@@ -59,15 +59,15 @@ internal import Synchronization
     private var isValid: Bool {
         let reals = [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread, sea.sizes.z, sea.minimumWindSpeed, choppiness, foamHalfLife, foamDrift.x, foamDrift.y]
         let isSized =
-            (OceanMotion.radix...OceanMotion.longestSide).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
+            (ocean_motion.radix...ocean_motion.longestSide).contains(sea.resolution) && sea.resolution.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z
         let isWindy = sea.minimumWindSpeed > 0 && sea.peakEnhancement >= 1 && sea.directionalSpread >= 0 && (0...1).contains(sea.isotropicShare)
         return reals.allSatisfy(\.isFinite) && isSized && isWindy && sea.fetch > 0 && sea.depth > 0 && choppiness >= 0 && foamHalfLife >= 0
     }
 
     private func field(session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let side = sea.resolution
-        let bands = OceanSea.bandCount
-        let maps = OceanMotion.mapCount
+        let bands = ocean_sea.bandCount
+        let maps = ocean_motion.mapCount
         let field = try session.resources(of: Self.self, for: (sea, foamHalfLife > 0), in: graph) { allocator throws(RenderingError) in
             func layered(_ slices: Int, _ label: String, _ format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
                 try allocator.texture(width: side, height: side, pixelFormat: format, label: label, slices: slices)
@@ -75,9 +75,9 @@ internal import Synchronization
             let foam: TextureExchange? = try foamHalfLife > 0 ? TextureExchange(layered(bands, "Ocean foam 0", .r16Float), layered(bands, "Ocean foam 1", .r16Float)) : nil
             return try Field(spectrum: layered(bands, "Ocean spectrum", .rgba32Float), waves: layered(maps, "Ocean wave maps"), foam: foam)
         }
-        let parameters = OceanSea(
-            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: sea.fetch, depth: sea.depth, minimumWindSpeed: sea.minimumWindSpeed,
-            peakEnhancement: sea.peakEnhancement, directionalSpread: sea.directionalSpread, isotropicShare: sea.isotropicShare, seed: sea.seed)
+        let parameters = ocean_sea(
+            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: sea.fetch, depth: sea.depth, minimum_wind_speed: sea.minimumWindSpeed,
+            peak_enhancement: sea.peakEnhancement, directional_spread: sea.directionalSpread, isotropic_share: sea.isotropicShare, seed: sea.seed)
         let grid = Pass.Grid.threads(MTLSize(width: side, height: side, depth: bands))
         try field.spectrum.fill(in: &graph, label: "Effects.Ocean.spectrum", [EffectLibrary.pass("ocean_spectrum", textures: field.spectrum.textures, buffers: [.value(parameters)], grid: grid)])
         return field
@@ -87,11 +87,11 @@ internal import Synchronization
         let seconds = Float(time)
         try RenderingError.require(isValid && seconds.isFinite && breakingCompression.lowerBound < breakingCompression.upperBound, .parameters)
         let field = try field(session: session, into: &graph)
-        let sizes = PackedFloat3(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z)
-        let butterflies = sea.resolution / OceanMotion.radix
+        let sizes = packed_float3(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z)
+        let butterflies = sea.resolution / ocean_motion.radix
         let group = MTLSize(width: butterflies, height: min(sea.resolution, max(1, 32 / butterflies)), depth: 1)
         let lines = Pass.Grid.threads(MTLSize(width: butterflies, height: sea.resolution, depth: field.waves.arrayLength), threadsPerThreadgroup: group)
-        let motion = OceanMotion(sizes: sizes, time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: choppiness)
+        let motion = ocean_motion(sizes: sizes, time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: choppiness)
         func transform(_ kernel: String, _ textures: [any MTLTexture], _ buffers: [Pass.Argument] = []) -> Pass {
             let scratch = 2 * sea.resolution * group.height * MemoryLayout<SIMD4<Float>>.stride
             let bindings = Pass.bindings(textures, buffers: buffers).merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }
@@ -105,7 +105,7 @@ internal import Synchronization
                 let foam = field.foam.map { pair in graph.exchange(pair) }.map { held, next in
                     let elapsed = last.map { drawn in time - drawn } ?? 0
                     let retention = Float(exp2(-elapsed / Double(foamHalfLife)))
-                    let record = OceanCrests(
+                    let record = ocean_crests(
                         sizes: sizes, displacement: SIMD2<Float>(SIMD2<Double>(foamDrift) * elapsed), breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound),
                         retention: retention)
                     let grid = Pass.Grid.threads(MTLSize(width: next.width, height: next.height, depth: next.arrayLength))
@@ -123,7 +123,7 @@ internal import Synchronization
 
     public func encode(
         to output: any MTLTexture, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, sky: ClearSky? = nil,
-        clouds: (shading: any MTLTexture, record: CloudLayerUniforms)? = nil, context: EffectContext = .idle
+        clouds: (shading: any MTLTexture, record: metal_cloud_layer)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
         let (field, spread) = try evolved(at: time, session: session, into: &graph)
         let sky = try sky.map { sky throws(RenderingError) in try sky.radiance(session: session, into: &graph) }
@@ -136,15 +136,15 @@ internal import Synchronization
         let spray = context.resolveLinearSRGB(foamColor)
         let ground = context.resolveLinearSRGB(bedColor)
         let encoding = context.destination.stored(in: output.pixelFormat).displayEncoding
-        let parameters = OceanSurfaceUniforms(
+        let parameters = shader_ocean_surface(
             camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes,
             observer: SIMD3(observer.x, observer.y, Float(signOf: observer.z, magnitudeOf: max(abs(observer.z), 0.01))), sun: sun, water: SIMD3(water.x, water.y, water.z),
             bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
-            breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0), foamCoverage: min(max(foam, 0), 1),
-            roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: sea.depth, horizon: Float(sin(horizonSoftness.radians)),
+            breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0), foam_coverage: min(max(foam, 0), 1),
+            roughness: min(max(waterRoughness, 0.015), 1), refractive_index: refractiveIndex, depth: sea.depth, horizon: Float(sin(horizonSoftness.radians)),
             asymmetry: min(max(scatteringAsymmetry, -0.99), 0.99), foam_scale: max(foamScale, 0.001), foam_relief: max(foamRelief, 0), encoding: encoding)
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
-        let buffers = [Pass.Argument.value(parameters)] + (sky.map { sky in [.value(sky.air), .value(clouds?.record ?? CloudLayerUniforms())] } ?? [])
+        let buffers = [Pass.Argument.value(parameters)] + (sky.map { sky in [.value(sky.air), .value(clouds?.record ?? metal_cloud_layer())] } ?? [])
         let textures = [output, field.waves, sky?.scattering, spread, sky?.optics.depth] + field.spectrum.textures + [clouds?.shading]
         let pass = EffectLibrary.pass(function, textures: textures, buffers: buffers)
         try EffectLibrary.encode([pass], into: &graph)

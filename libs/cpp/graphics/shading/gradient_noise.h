@@ -283,6 +283,11 @@ template <typename Point>
 
 static inline auto noise_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
 
+template <int N>
+static inline auto noise_visibility(const Dual<N> span) -> Dual<N> {
+    return 1.0F - smoothstep(0.5F, 1.0F, span);
+}
+
 // --- [IMPULSES]
 
 template <bool Tiled, int Rank, typename T, typename Step>

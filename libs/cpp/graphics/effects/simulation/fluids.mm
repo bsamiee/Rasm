@@ -247,27 +247,29 @@ auto simulation_fluid::driven(double start) const -> float {
 auto simulation_fluid::framed(Schedule& schedule) -> std::expected<void, Failure> {
     const auto start = static_cast<double>(frame) * static_cast<double>(resolution.frame);
     std::optional<std::array<id<MTLTexture> _Nullable, 4>> spare;
-    return entered(schedule)
-        .and_then([&] {
-            spare = spared(frame + 1U);
-            const auto crossed = std::fmax(speed, driven(start)) * static_cast<float>(resolution.refinement) * resolution.frame;
-            const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(crossed / resolution.courant), 1.0F, static_cast<float>(resolution.steps)));
-            const auto interval = resolution.frame / static_cast<float>(steps);
-            return each(std::views::indices(steps), [&](std::uint32_t step) { return stepped(schedule, start + step * static_cast<double>(interval), interval); });
+    return schedule
+        .finish([&] {
+            return entered(schedule)
+                .and_then([&] {
+                    spare = spared(frame + 1U);
+                    const auto crossed = std::fmax(speed, driven(start)) * static_cast<float>(resolution.refinement) * resolution.frame;
+                    const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(crossed / resolution.courant), 1.0F, static_cast<float>(resolution.steps)));
+                    const auto interval = resolution.frame / static_cast<float>(steps);
+                    return each(std::views::indices(steps), [&](std::uint32_t step) { return stepped(schedule, start + step * static_cast<double>(interval), interval); });
+                })
+                .and_then([&] { return schedule.fill(Range{.buffer = fastest}); })
+                .and_then([&] {
+                    const fluid_step coming{.domain = domain, .interval = resolution.frame};
+                    return schedule.run(Pass{
+                        .kernel = {.name = "fluid_speed"},
+                        .grid = levels.front().cells,
+                        .textures = {velocity, acceleration, quantity, scene->fuel ? reaction : nil, levels.front().pressure},
+                        .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}},
+                        .weight = static_cast<double>(count_of(extent(quantity))) / static_cast<double>(count_of(levels.front().cells))
+                    });
+                })
+                .and_then([&] { return spare ? copied(schedule, state(), *spare) : std::expected<void, Failure>{}; });
         })
-        .and_then([&] { return schedule.fill(Range{.buffer = fastest}); })
-        .and_then([&] {
-            const fluid_step coming{.domain = domain, .interval = resolution.frame};
-            return schedule.run(Pass{
-                .kernel = {.name = "fluid_speed"},
-                .grid = levels.front().cells,
-                .textures = {velocity, acceleration, quantity, scene->fuel ? reaction : nil, levels.front().pressure},
-                .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}},
-                .weight = static_cast<double>(count_of(extent(quantity))) / static_cast<double>(count_of(levels.front().cells))
-            });
-        })
-        .and_then([&] { return spare ? copied(schedule, state(), *spare) : std::expected<void, Failure>{}; })
-        .and_then([&] { return schedule.finish(); })
         .and_then([&] {
             const auto measured = *static_cast<const float*>(fastest.contents);
             return std::isfinite(measured) ? std::expected<float, Failure>{measured} : failure(Cause::diverged, "the flow grew without bound");
@@ -304,7 +306,7 @@ auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> std
     const auto nearest = kept ? kept->first : 0U;
     const bool stands = scene != nullptr && nearest <= frame && frame <= target;
     const auto restored = [&] {
-        return (kept ? copied(schedule, kept->second.state, state()) : copied(schedule, {}, state())).and_then([&] { return schedule.finish(); }).transform([&] {
+        return schedule.finish([&] { return (kept ? copied(schedule, kept->second.state, state()) : copied(schedule, {}, state())); }).transform([&] {
             frame = nearest;
             speed = kept ? kept->second.speed : 0.0F;
             scene.reset();
@@ -318,10 +320,11 @@ auto simulation_fluid::advance(double time) -> std::expected<void, Failure> {
     const auto reached = [&] -> std::expected<void, Failure> {
         const auto target = static_cast<std::uint64_t>(wanted);
         auto schedule = library.schedule();
-        return recalled(schedule, target)
-            .and_then([&] { return each(std::views::iota(frame, target), [&](std::uint64_t) { return framed(schedule); }); })
-            .and_then([&] { return entered(schedule); })
-            .and_then([&] { return schedule.finish(); });
+        return schedule.finish([&] {
+            return recalled(schedule, target).and_then([&] { return each(std::views::iota(frame, target), [&](std::uint64_t) { return framed(schedule); }); }).and_then([&] {
+                return entered(schedule);
+            });
+        });
     };
     return valid({{.holds = wanted < std::exp2(std::numeric_limits<double>::digits), .reason = "a time is a finite number of frames"}}).and_then([&] {
         return contain(reached).transform_error([&](Failure cause) {

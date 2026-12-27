@@ -31,11 +31,11 @@ public struct ViewportCamera: Sendable {
         }
     }
 
-    public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> DepthView {
-        try DepthView(clipFromWorld: clipFromWorld, width: width, height: height, cleared: order.cleared, jitter: jitter)
+    public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> metal_depth_view {
+        try metal_depth_view(clipFromWorld: clipFromWorld, width: width, height: height, cleared: order.cleared, jitter: jitter)
     }
 
-    internal func view(of target: any MTLTexture) throws(RenderingError) -> DepthView { try view(width: target.width, height: target.height) }
+    internal func view(of target: any MTLTexture) throws(RenderingError) -> metal_depth_view { try view(width: target.width, height: target.height) }
 
     public func jittered(pixels: SIMD2<Float>, extent: SIMD2<Float>) -> Self? {
         let offset = pixels * SIMD2(2, -2) / extent
@@ -74,7 +74,7 @@ public struct ViewportPlane: Sendable {
         }
     }
 
-    var uniforms: ViewPlane { .init(origin: origin, across: xAxis, up: yAxis) }
+    var uniforms: shader_view_plane { .init(origin: origin, across: xAxis, up: yAxis) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

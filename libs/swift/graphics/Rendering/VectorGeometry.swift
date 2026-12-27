@@ -49,7 +49,7 @@ public enum VectorGeometry: Sendable {
 
     public static func buildScene(
         paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard,
-        transform: simd_float3x3 = matrix_identity_float3x3, encoding: DisplayEncoding = .linearSRGB, dither: Float = 0
+        transform: simd_float3x3 = matrix_identity_float3x3, encoding: metal_display_encoding = .linear_srgb, dither: Float = 0
     ) -> VectorScene {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
@@ -64,14 +64,14 @@ public enum VectorGeometry: Sendable {
                     return offset
                 }
             }
-            func shape(_ geometry: PreparedGeometry, stroke: UInt32 = VectorShape.absent, paint: UInt32, rule: VectorFillRule) -> VectorShape {
-                VectorShape(
-                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longestCurve: geometry.outline.longestCurve,
-                    firstCurve: intern(geometry.outline), curveCount: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: VectorShape.absent, over: VectorShape.absent,
-                    fillRule: rule, blendMode: 0, drawn: 0)
+            func shape(_ geometry: PreparedGeometry, stroke: UInt32 = vector_shape.absent, paint: UInt32, rule: vector_fill_rule) -> vector_shape {
+                vector_shape(
+                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longest_curve: geometry.outline.longestCurve,
+                    first_curve: intern(geometry.outline), curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent,
+                    fill_rule: rule, blend_mode: 0, drawn: 0)
             }
             let path = item.path
-            let masks = zip(path.clips, item.clips).reduce(VectorShape.absent) { next, clip in
+            let masks = zip(path.clips, item.clips).reduce(vector_shape.absent) { next, clip in
                 let (source, geometry) = clip
                 let empty = PreparedGeometry(origin: .zero, outline: .init(extent: .zero, points: [], contours: []))
                 var mask = shape(geometry ?? empty, paint: scene.records.append(VectorPaint(SIMD4(1, 1, 1, source.opacity))), rule: source.fillRule)
@@ -81,21 +81,21 @@ public enum VectorGeometry: Sendable {
             let width = path.strokeWidthUnit.pixelLength(of: path.strokeWidth, in: viewport)
             func outlined() -> UInt32 {
                 let stroke = scene.records.append(path.strokeStyle, width: width)
-                var line = shape(item.geometry, stroke: stroke, paint: scene.records.append(VectorPaint(path.strokeColor)), rule: .nonZero)
-                line.blendMode = UInt16(path.blendMode.rawValue)
+                var line = shape(item.geometry, stroke: stroke, paint: scene.records.append(VectorPaint(path.strokeColor)), rule: .non_zero)
+                line.blend_mode = UInt16(path.blendMode.rawValue)
                 return scene.records.append(line)
             }
-            let over = width.isFinite && width > 0 ? outlined() : VectorShape.absent
+            let over = width.isFinite && width > 0 ? outlined() : vector_shape.absent
             var body = shape(item.geometry, paint: scene.records.append(VectorPaint(path.fillColor)), rule: path.fillRule)
             body.mask = masks
             body.over = over
-            body.blendMode = UInt16(path.blendMode.rawValue)
+            body.blend_mode = UInt16(path.blendMode.rawValue)
             body.drawn = 1
             scene.records.bodies.append(scene.records.append(body))
         }
-        let view = VectorView(
+        let view = vector_view(
             transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: backgroundColor, width: viewport.x, height: viewport.y,
-            tileSize: max(configuration.tileSize, 1), shapeCount: UInt32(built.records.shapes.count), segmentCapacity: 0, tolerance: coverage.tolerance, dither: dither, encoding: encoding)
+            tile_size: max(configuration.tileSize, 1), shape_count: UInt32(built.records.shapes.count), segment_capacity: 0, tolerance: coverage.tolerance, dither: dither, encoding: encoding)
         return VectorScene(view: view, records: built.records, pathIndices: prepared.map(\.index), uniqueCount: built.offsets.count)
     }
 

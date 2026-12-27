@@ -1,7 +1,4 @@
 module ShadingLayout {
-
-    // --- [HEADERS] ---------------------------------------------------------------------
-
     header "accumulation.h"
     header "aperture.h"
     header "blend.h"
@@ -36,8 +33,5 @@ module ShadingLayout {
     header "transport.h"
     header "varying.h"
     header "visibility.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

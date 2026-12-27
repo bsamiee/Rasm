@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import Denoising
 internal import Dispatch
@@ -11,7 +12,7 @@ internal import Synchronization
 public struct Denoiser: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var libraryURL: URL? = nil
-        public var defaultQuality: DenoiseQuality = .balanced
+        public var defaultQuality: metal_denoise_quality = .balanced
         public var memoryBudgetMiB: UInt32? = nil
         public var jobLimit: Duration = .seconds(20)
     }
@@ -21,23 +22,23 @@ public struct Denoiser: Sendable {
         case ldrLinear
         case ldrSRGB
 
-        fileprivate var flags: DenoiseFlags {
+        fileprivate var flags: metal_denoise_flags {
             switch self {
             case .hdrLinear: []
-            case .ldrLinear: .ldrLinear
-            case .ldrSRGB: .ldrSRGB
+            case .ldrLinear: .ldr_linear
+            case .ldrSRGB: .ldr_srgb
             }
         }
     }
 
     @MemberwiseInit(.public) public struct Plane: Sendable {
         public let buffer: any MTLBuffer
-        public var format: DenoisePixelFormat = .float4
+        public var format: metal_pixel_format = .float4
         public var byteOffset: UInt64 = 0
         public var rowBytes: UInt64? = nil
 
-        @unsafe fileprivate var native: DenoisePlane {
-            unsafe .init(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(), byteOffset: byteOffset, rowBytes: rowBytes ?? 0, format: format, reserved: 0)
+        @unsafe fileprivate var native: metal_denoise_plane {
+            unsafe .init(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(), byte_offset: byteOffset, row_bytes: rowBytes ?? 0, format: format, reserved: 0)
         }
     }
 
@@ -54,7 +55,7 @@ public struct Denoiser: Sendable {
         public let height: Int
         public var output: Plane? = nil
         public var target: Target = .beauty()
-        public var quality: DenoiseQuality? = nil
+        public var quality: metal_denoise_quality? = nil
     }
 
     public let device: any MTLDevice
@@ -81,7 +82,7 @@ public struct Denoiser: Sendable {
 
     @concurrent public func denoise(
         image: any MTLTexture, into output: any MTLTexture, using renderer: Renderer, albedo: (any MTLTexture)? = nil, normal: (any MTLTexture)? = nil, cleanAuxiliary: Bool = false,
-        encoding: ColorEncoding = .hdrLinear, inputScale: Float? = nil, quality: DenoiseQuality? = nil
+        encoding: ColorEncoding = .hdrLinear, inputScale: Float? = nil, quality: metal_denoise_quality? = nil
     ) async throws(RenderingError) {
         let inputs = [image, albedo, normal].compactMap(\.self)
         try ImageGPU.requireMatchingExtent(inputs, output)
@@ -89,8 +90,8 @@ public struct Denoiser: Sendable {
         try RenderingError.require(([output] + inputs).allSatisfy { !$0.isFramebufferOnly && $0.storageMode != .memoryless }, .framebufferAccess)
         try RenderingError.require(output.pixelFormat == image.pixelFormat, .pixelFormat(output.pixelFormat))
         try RenderingError.require(albedo != nil || (normal == nil && !cleanAuxiliary), .parameters)
-        let layout = try inputs.map { texture throws(RenderingError) -> (format: DenoisePixelFormat, row: Int, bytes: Int) in
-            switch DenoisePixelFormat(texture: texture.pixelFormat) {
+        let layout = try inputs.map { texture throws(RenderingError) -> (format: metal_pixel_format, row: Int, bytes: Int) in
+            switch metal_pixel_format(texture: texture.pixelFormat) {
             case let format?:
                 let row = texture.width * format.bytesPerPixel
                 return (format, row, row * texture.height)
@@ -141,13 +142,13 @@ public struct Denoiser: Sendable {
     }
 }
 
-public final class IlluminationFilter: Sendable {
+@safe public final class IlluminationFilter: Sendable {
     @MemberwiseInit(.public) public struct Layer: Sendable {
         public let light: any MTLTexture
         public var albedo: (any MTLTexture)? = nil
 
         fileprivate var textures: [any MTLTexture] { [light, albedo].compactMap(\.self) }
-        @unsafe fileprivate var native: LightLayer {
+        @unsafe fileprivate var native: metal_light_layer {
             unsafe .init(light: Unmanaged.passUnretained(light as AnyObject).toOpaque(), albedo: albedo.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() })
         }
     }
@@ -163,17 +164,16 @@ public final class IlluminationFilter: Sendable {
 
     public let device: any MTLDevice
     private let runtime: DenoiserRuntime
-    private let address: Mutex<UInt>
+    private let handle: metal_illumination_filter
 
     public init(device: any MTLDevice, libraryURL: URL? = nil) throws(RenderingError) {
         let runtime = try DenoiserRuntime.load(explicitURL: libraryURL)
-        let filter = try unsafe runtime.filter(device: device)
         self.device = device
         self.runtime = runtime
-        self.address = Mutex(UInt(bitPattern: filter))
+        unsafe handle = try runtime.make { filter, error in unsafe runtime.interface.illumination_filter_create(Unmanaged.passUnretained(device as AnyObject).toOpaque(), filter, error) }
     }
 
-    deinit { address.withLock { held in unsafe OpaquePointer(bitPattern: held).map { filter in unsafe runtime.destroy(filter: filter) } ?? () } }
+    deinit { withExtendedLifetime((runtime, device)) { unsafe runtime.interface.illumination_filter_destroy(handle) } }
 
     public func encode(
         _ diffuse: Layer, specular: Layer? = nil, depth: any MTLTexture, normal: any MTLTexture, motion: (any MTLTexture)? = nil, into output: any MTLTexture, settings: Settings = .init(),
@@ -181,25 +181,20 @@ public final class IlluminationFilter: Sendable {
     ) throws(RenderingError) {
         let inputs = diffuse.textures + (specular?.textures ?? []) + [depth, normal] + [motion].compactMap(\.self)
         try ImageGPU.requireMatchingExtent(inputs, output)
-        try RenderingError.require(([output] + inputs).allSatisfy { $0.device === device } && commands.device === device, .sameDevice)
+        try RenderingError.require(output.device === device && commands.device === device, .sameDevice)
         try RenderingError.require((Int(metal_illumination_fewest_rounds)...Int(metal_illumination_most_rounds)).contains(settings.rounds), .parameters)
-        let request = unsafe IlluminationRequest(
-            commands: Unmanaged.passUnretained(commands as AnyObject).toOpaque(), layers: (diffuse.native, specular?.native ?? .init()),
-            linearDepth: Unmanaged.passUnretained(depth as AnyObject).toOpaque(), worldNormal: Unmanaged.passUnretained(normal as AnyObject).toOpaque(),
-            pixelsMoved: motion.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, output: Unmanaged.passUnretained(output as AnyObject).toOpaque(), inputScale: settings.inputScale,
-            depthTolerance: settings.depthTolerance, normalExponent: settings.normalExponent, luminanceTolerance: settings.luminanceTolerance, renewal: settings.renewal,
-            rounds: UInt32(settings.rounds))
-        try address.withLock { held throws(RenderingError) in
-            switch unsafe OpaquePointer(bitPattern: held) {
-            case let filter?: try unsafe runtime.encode(filter, request: request)
-            case nil: throw .unavailable(.denoiser)
-            }
-        }
-        commands.addCompletedHandler { [inputs, output] _ in withExtendedLifetime((inputs, output)) {} }
+        let request = unsafe metal_illumination_request(
+            commands: Unmanaged.passUnretained(commands as AnyObject).toOpaque(), diffuse: diffuse.native, specular: specular?.native ?? .init(),
+            linear_depth: Unmanaged.passUnretained(depth as AnyObject).toOpaque(), world_normal: Unmanaged.passUnretained(normal as AnyObject).toOpaque(),
+            pixels_moved: motion.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, output: Unmanaged.passUnretained(output as AnyObject).toOpaque(),
+            input_scale: settings.inputScale, depth_tolerance: settings.depthTolerance, normal_exponent: settings.normalExponent, luminance_tolerance: settings.luminanceTolerance,
+            renewal: settings.renewal, rounds: UInt32(settings.rounds))
+        defer { withExtendedLifetime((self, commands, inputs, output)) {} }
+        try withUnsafePointer(to: request) { pointer throws(RenderingError) in try unsafe runtime.perform { error in unsafe runtime.interface.illumination_filter_encode(handle, pointer, error) } }
     }
 }
 
-extension DenoisePixelFormat {
+extension metal_pixel_format {
     fileprivate init?(texture format: MTLPixelFormat) {
         switch format {
         case .rgba32Float: self = .float4
@@ -223,36 +218,30 @@ extension DenoisePixelFormat {
     }
 }
 
-private final class DenoiserHandle: Sendable {
+@safe private final class DenoiserHandle: Sendable {
     private let runtime: DenoiserRuntime
     private let queue: any MTLCommandQueue
     private let worker = DispatchQueue(label: String(reflecting: DenoiserHandle.self), qos: .userInitiated)
-    private let address: UInt
+    private let handle: metal_denoiser
     private let schedule: FrameSchedule
 
     init(runtime: DenoiserRuntime, queue: any MTLCommandQueue, limit: Duration) throws(RenderingError) {
-        let raw = try unsafe runtime.create(commandQueue: queue)
-        self.address = UInt(bitPattern: raw)
+        unsafe handle = try runtime.make { denoiser, error in unsafe runtime.interface.create(interfaceDigestForDenoising, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), denoiser, error) }
         self.runtime = runtime
         self.queue = queue
         schedule = FrameSchedule(depth: 1, limit: limit, access: .process)
     }
 
-    deinit {
-        switch unsafe OpaquePointer(bitPattern: address) {
-        case let raw?: unsafe runtime.retire(raw)
-        case nil: ()
-        }
-    }
+    deinit { unsafe runtime.retire(handle) }
 
-    func run(_ job: Denoiser.Job, quality: DenoiseQuality, memoryBudgetMiB: UInt32?) async throws(RenderingError) {
+    func run(_ job: Denoiser.Job, quality: metal_denoise_quality, memoryBudgetMiB: UInt32?) async throws(RenderingError) {
         try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB) }
     }
 
-    private func execute(_ job: Denoiser.Job, quality: DenoiseQuality, memoryBudgetMiB: UInt32?) throws(RenderingError) {
-        let (kind, flags, inputScale, albedo, normal): (DenoiseKind, DenoiseFlags, Float, Denoiser.Plane?, Denoiser.Plane?) =
+    private func execute(_ job: Denoiser.Job, quality: metal_denoise_quality, memoryBudgetMiB: UInt32?) throws(RenderingError) {
+        let (kind, flags, inputScale, albedo, normal): (metal_denoise_kind, metal_denoise_flags, Float, Denoiser.Plane?, Denoiser.Plane?) =
             switch job.target {
-            case .beauty(let albedo, let normal, let clean, let encoding, let scale): (.beauty, encoding.flags.union(clean ? .cleanAux : []), scale ?? 0, albedo, normal)
+            case .beauty(let albedo, let normal, let clean, let encoding, let scale): (.beauty, encoding.flags.union(clean ? .clean_aux : []), scale ?? 0, albedo, normal)
             case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : [], scale ?? 0, nil, nil)
             case .albedo: (.albedo, [], 0, nil, nil)
             case .normal: (.normal, [], 0, nil, nil)
@@ -264,34 +253,28 @@ private final class DenoiserHandle: Sendable {
             case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
             default: throw .unmet(.parameters)
             }
-        try withExtendedLifetime(job) { () throws(RenderingError) in
-            let request = unsafe DenoiseRequest(
-                image: job.image.native, output: job.output?.native ?? .init(), albedo: albedo?.native ?? .init(), normal: normal?.native ?? .init(), width: width, height: height,
-                inputScale: inputScale, kind: kind, quality: quality, flags: flags, memoryBudgetMiB: memoryBudgetMiB ?? .max, reserved: 0)
-            switch unsafe OpaquePointer(bitPattern: address) {
-            case let raw?:
-                try unsafe runtime.execute(raw, request: request)
-                try unsafe runtime.sync(raw)
-            case nil: throw .unavailable(.denoiser)
-            }
-        }
+        defer { withExtendedLifetime((self, job)) {} }
+        let request = unsafe metal_denoise_request(
+            image: job.image.native, output: job.output?.native ?? .init(), albedo: albedo?.native ?? .init(), normal: normal?.native ?? .init(), width: width, height: height, input_scale: inputScale,
+            kind: kind, quality: quality, flags: flags, memory_budget_mib: memoryBudgetMiB ?? .max, reserved: 0)
+        try withUnsafePointer(to: request) { pointer throws(RenderingError) in try unsafe runtime.perform { error in unsafe runtime.interface.execute(handle, pointer, error) } }
+        try unsafe runtime.perform { error in unsafe runtime.interface.sync(handle, error) }
     }
 }
 
 @safe private final class DenoiserRuntime: Sendable {
-    private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
+    private static let cachedDefault = AtomicLazyReference<DenoiserRuntime>()
     private static let libraryName = "librasm-denoising.dylib"
-
     private let library: NativeLibrary
-    private let interface: DenoiserInterface
+    let interface: metal_denoiser_interface
 
-    private init?(_ library: NativeLibrary) {
-        let read = unsafe library.symbol("metal_denoiser_interface_read", as: (@convention(c) () -> UnsafePointer<DenoiserInterface>).self)
-        switch read?() {
-        case let table? where unsafe table.pointee.digest == denoisingInterfaceDigest:
+    private init?(library: NativeLibrary, resolve: metal_denoiser_interface_resolver) {
+        defer { withExtendedLifetime(library) {} }
+        switch unsafe resolve(interfaceDigestForDenoising) {
+        case let table?:
             self.library = library
             self.interface = unsafe table.pointee
-        case nil, .some: return nil
+        case nil: return nil
         }
     }
 
@@ -299,14 +282,9 @@ private final class DenoiserHandle: Sendable {
         switch explicitURL {
         case let url?: try open(candidates: [url.path(percentEncoded: false)])
         case nil:
-            try cachedDefault.withLock { held throws(RenderingError) in
-                switch held {
-                case let existing?: return existing
-                case nil:
-                    let loaded = try open(candidates: defaultCandidates())
-                    held = loaded
-                    return loaded
-                }
+            switch cachedDefault.load() {
+            case let runtime?: runtime
+            case nil: cachedDefault.storeIfNil(try open(candidates: defaultCandidates()))
             }
         }
     }
@@ -318,57 +296,49 @@ private final class DenoiserHandle: Sendable {
     }
 
     private static func open(candidates: [String?]) throws(RenderingError) -> DenoiserRuntime {
-        let resolved = candidates.lazy.compactMap { NativeLibrary($0) }.compactMap(DenoiserRuntime.init).first
+        let resolved = candidates.firstNonNil { path in
+            unsafe NativeLibrary.resolve("metal_denoiser_interface_resolve", as: metal_denoiser_interface_resolver.self, in: path).flatMap { resolved in
+                unsafe DenoiserRuntime(library: resolved.library, resolve: resolved.function)
+            }
+        }
         return switch resolved {
         case let runtime?: runtime
         case nil: throw .unavailable(.denoiser)
         }
     }
 
-    @unsafe func create(commandQueue: any MTLCommandQueue) throws(RenderingError) -> OpaquePointer {
-        var denoiser: OpaquePointer?
-        var error: OpaquePointer?
-        let queuePointer = unsafe Unmanaged.passUnretained(commandQueue as AnyObject).toOpaque()
-        let status = unsafe interface.create(denoisingInterfaceDigest, queuePointer, &denoiser, &error)
-        try unsafe check(status, error: error)
-        return switch unsafe denoiser {
-        case let handle?: unsafe handle
+    @unsafe func make<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<metal_error?>) -> metal_status) throws(RenderingError) -> Handle {
+        var handle: Handle?
+        try unsafe perform { error in unsafe call(&handle, error) }
+        return switch handle {
+        case let made?: made
         case nil: throw .unavailable(.denoiser)
         }
     }
 
-    @unsafe func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
-        var error: OpaquePointer?
-        let status = withUnsafePointer(to: request) { pointer in unsafe interface.execute(denoiser, pointer, &error) }
-        try unsafe check(status, error: error)
-    }
-
-    @unsafe func sync(_ denoiser: OpaquePointer) throws(RenderingError) {
-        var error: OpaquePointer?
-        let status = unsafe interface.sync(denoiser, &error)
-        try unsafe check(status, error: error)
-    }
-
-    @unsafe private func check(_ status: DenoiseStatus, error: OpaquePointer?) throws(RenderingError) {
-        defer { unsafe interface.destroyError(error) }
-        switch status {
-        case .done: ()
-        default:
-            let text = unsafe error.map { unsafe String(cString: interface.errorMessage($0)) }.flatMap { $0.isEmpty ? nil : $0 }
-            let underlying = text.map { NSError(domain: "Denoising", code: Int(status.rawValue), userInfo: [NSLocalizedDescriptionKey: $0]) }
-            let failure: RenderingError.DenoiseFailure =
-                switch status {
-                case .invalid: .invalidRequest
-                case .unsupported: .unsupportedHardware
-                case .outOfMemory: .outOfMemory
-                case .endless: .timedOut
-                case .failed, .done: .executionFailed
-                }
+    @unsafe func perform(_ call: (UnsafeMutablePointer<metal_error?>) -> metal_status) throws(RenderingError) {
+        var error: metal_error?
+        defer { withExtendedLifetime(library) { unsafe interface.error_destroy(error) } }
+        let status = unsafe call(&error)
+        let failure: RenderingError.DenoiseFailure? =
+            switch status {
+            case .done: nil
+            case .invalid: .invalidRequest
+            case .unsupported: .unsupportedHardware
+            case .out_of_memory: .outOfMemory
+            case .endless: .timedOut
+            case .failed: .executionFailed
+            }
+        switch failure {
+        case nil: ()
+        case let failure?:
+            let text = unsafe String(cString: interface.error_message_read(error))
+            let underlying = text.isEmpty ? nil : NSError(domain: "Denoising", code: Int(status.rawValue), userInfo: [NSLocalizedDescriptionKey: text])
             throw .denoisingFailed(failure, underlying)
         }
     }
 
-    @unsafe func retire(_ denoiser: OpaquePointer) {
+    @unsafe func retire(_ denoiser: metal_denoiser) {
         let context = unsafe Unmanaged.passRetained(self).toOpaque()
         unsafe interface.retire(denoiser, context) { context in
             switch unsafe context {
@@ -378,22 +348,4 @@ private final class DenoiserHandle: Sendable {
         }
         withExtendedLifetime(self) {}
     }
-
-    @unsafe func filter(device: any MTLDevice) throws(RenderingError) -> OpaquePointer {
-        var error: OpaquePointer?
-        let made = unsafe interface.createIlluminationFilter(Unmanaged.passUnretained(device as AnyObject).toOpaque(), &error)
-        try unsafe check(made == nil ? .unsupported : .done, error: error)
-        return switch unsafe made {
-        case let filter?: unsafe filter
-        case nil: throw .unavailable(.denoiser)
-        }
-    }
-
-    @unsafe func encode(_ filter: OpaquePointer, request: IlluminationRequest) throws(RenderingError) {
-        var error: OpaquePointer?
-        let status = withUnsafePointer(to: request) { pointer in unsafe interface.encodeIlluminationFilter(filter, pointer, &error) }
-        try unsafe check(status, error: error)
-    }
-
-    @unsafe func destroy(filter: OpaquePointer) { unsafe interface.destroyIlluminationFilter(filter) }
 }

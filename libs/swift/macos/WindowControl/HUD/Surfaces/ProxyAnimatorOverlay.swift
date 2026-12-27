@@ -45,7 +45,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     var transform: CGAffineTransform {
         let (source, target, travel) = (proxy.bounds, proxy.targetBounds, CGFloat(shaderProgress))
         let scale = (x: max(target.width, 1) / max(source.width, 1), y: max(target.height, 1) / max(source.height, 1))
-        return proxy.flags.contains(.reduceMotion)
+        return proxy.flags.contains(.reduce_motion)
             ? .identity
             : CGAffineTransform(translationX: (target.midX - source.midX) * travel, y: (source.midY - target.midY) * travel).scaledBy(x: 1 + (scale.x - 1) * travel, y: 1 + (scale.y - 1) * travel)
     }
@@ -74,7 +74,7 @@ private struct ProxyScene {
     let motion: FrameMotion
     let started: CFTimeInterval
 
-    func passes(at time: CFTimeInterval, flags: OverlayFlags) -> [HUDPass] {
+    func passes(at time: CFTimeInterval, flags: overlay_flags) -> [HUDPass] {
         let progress = motion.progress(after: .seconds(time - started))
         return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.at(progress).instance(in: canvas)], flags: flags), texture: sample) }
     }
@@ -174,11 +174,11 @@ private struct ProxyAnimationView: View {
     let animation: ProxyAnimation
 
     var body: some View {
-        let motion: OverlayFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
+        let motion: overlay_flags = motionPolicy.permitsMotion ? [] : .reduce_motion
         let scene = animation.scene
         let present: @MainActor @Sendable () -> Void = { [animation] in animation.isPresented = animation.scene != nil }
         HUDMetalCanvas(cadence: scene == nil ? .demand : .display, onPresentation: scene == nil || animation.isPresented ? nil : present) { _, context, _ in
-            let flags: OverlayFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
+            let flags: overlay_flags = [.continuous_corners, motion, context.reduceTransparency ? .reduce_transparency : []]
             return scene?.passes(at: context.frameTiming?.presentationTimestamp ?? CACurrentMediaTime(), flags: flags) ?? []
         }.allowsHitTesting(false)
     }

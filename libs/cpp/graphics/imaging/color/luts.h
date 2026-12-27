@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/color.h"
-#include "../../shading/sampling.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/sampling.h"
 #include "steps.h"
 #include "transfers.h"
 #endif
@@ -221,10 +221,10 @@ inline auto agx_log(const float3 light) -> float3 {
     const Log_curve_parameters curve = {
         .log2_slope = packed_float3(logarithmic_slope),
         .log_side_offset = packed_float3(-logarithmic_slope * metal::log2(black)),
-        .lin_side_slope = packed_float3(1.0F),
-        .lin_side_offset = packed_float3(0.0F),
+        .linear_side_slope = packed_float3(1.0F),
+        .linear_side_offset = packed_float3(0.0F),
         .has_camera = 1U,
-        .lin_side_break = packed_float3(black),
+        .linear_side_break = packed_float3(black),
         .linear_slope = packed_float3(logarithmic_slope / (black * M_LN2_F))
     };
     return log_curve_applied(curve, light, Inverted);

@@ -327,7 +327,7 @@ CustomChecks:
             Message: "`gnu::constructor` or `gnu::destructor`, run the work from the interface's opening entry"
     - Name: function-name
       Query: |-
-          let imported functionDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
+          let imported functionDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(hasAttr("attr::ExternalSourceSymbol"), unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
           match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(cxxMethodDecl()), unless(cxxDeductionGuideDecl()), unless(isTemplateInstantiation()), unless(imported), unless(hasName("::LLVMFuzzerTestOneInput")), unless(matchesName("::operator([^[:alnum:]_]|$)")), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("function")
       Diagnostic: [{ BindName: function, Message: 'Function name off `snake_case`, rename it in `snake_case`' }]
     - Name: leading-return
@@ -389,7 +389,7 @@ CustomChecks:
           let layout allOf(hasAncestor(linkageSpecDecl(unless(has(userFn)))), unless(hasAncestor(functionDecl())))
           let unit anyOf(layout, hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let c anyOf(linked, unit)
-          let named namedDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(matchesName("[)]$")))
+          let named namedDecl(unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol")), unless(isImplicit()), unless(matchesName("[)]$")))
           let declared hasAncestor(translationUnitDecl(has(linkageSpecDecl(unless(isExpansionInSystemHeader()), has(tagDecl(declaresSameEntityAsBoundNode("type")))))))
           let prefixed matchesName("::[A-Z]{3,}([A-Z][a-z0-9]+)+$")
           let category objcCategoryDecl(hasDescendant(typeLoc(loc(qualType(hasDeclaration(tagDecl(declaresSameEntityAsBoundNode("named"))))))))
@@ -424,7 +424,7 @@ CustomChecks:
       Diagnostic: [{ BindName: alias, Message: 'This declaration gives an existing value a second name, read the original declaration directly' }]
     - Name: variable-name
       Query: |-
-          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
+          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(hasAttr("attr::ExternalSourceSymbol"), unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
           match varDecl(hasGlobalStorage(), unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(imported), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("variable")
       Diagnostic: [{ BindName: variable, Message: 'Variable name off `snake_case`, rename it in `snake_case`' }]
 
@@ -495,7 +495,7 @@ CustomChecks:
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
           let indirect typeLoc(anyOf(pointerTypeLoc(), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()))))
           let pointee anyOf(hasParent(indirect), hasParent(qualifiedTypeLoc(hasParent(indirect))))
-          match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader())).bind("entry")
+          match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol"))).bind("entry")
           match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:

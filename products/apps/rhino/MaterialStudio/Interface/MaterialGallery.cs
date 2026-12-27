@@ -24,13 +24,12 @@ namespace MaterialStudio.Interface;
 internal static class MaterialGallery {
     private sealed record Variety(MaterialStage Stage, MaterialPreset Preset) {
         internal Key Key { get; } = new Key.Named(Preset.Name).Under(new Key.Named(Stage.Name));
-        internal string Family { get; } = MaterialForm.Titled(Stage.Name);
         internal string Name { get; } = MaterialForm.Titled(Preset.Name);
         internal Fin<MaterialFinish> Read() => MaterialDesign.From(Stage, Preset).Map(static design => new MaterialFinish(design));
 
         internal Item<Variety> Item(DocumentUnits units) => new(Name) {
-            Section = Family,
-            Terms = [Family, $"{Family} {Name}", Stage.Name, Preset.Name, .. Preset.Source.ToSeq(), .. Preset.Names.Values.Select(MaterialForm.Titled)],
+            Section = Stage.Name,
+            Terms = [Stage.Name, $"{Stage.Name} {Name}", Preset.Name, .. Preset.Source.ToSeq(), .. Preset.Names.Values.Select(MaterialForm.Titled)],
             Note = Conversions.Present(Stage.Width > 0f, units.Format(UnitsNet.Length.FromMeters(Stage.Width))),
             Picture = Some<ItemPicture>(new ItemPicture.Live(Key, size => IO.lift(Read).Bind(finish => Picture(finish.Design, size, material_view_flags.whole)))),
         };
@@ -125,7 +124,7 @@ internal static class MaterialGallery {
             .Bind(found => IO.lift(found.Map(static image => (ImageSource)image).ToFin(Fault.Of(RhinoReason.Missing, material.Name))));
 
     private static Seq<string> Terms(MaterialDesign design)
-        => [.. design.Steps.Bind(static step => MaterialForm.Titled(step.Stage.Name).Cons(step.Base.Map(MaterialForm.Titled).ToSeq() + step.Name.ToSeq())),
+        => [.. design.Steps.Bind(static step => step.Stage.Name.Cons(step.Base.Map(MaterialForm.Titled).ToSeq() + step.Name.ToSeq())),
             .. design.Images, .. design.Origin.ToSeq()];
 
     private static ItemPicture.Live Live(MaterialCatalog catalog, MaterialFinish finish, material_view_flags view, Option<uint> hash)
@@ -133,7 +132,7 @@ internal static class MaterialGallery {
             .Bind(design => Picture(design, size, view)));
 
     private static IO<ImageSource> Picture(MaterialDesign design, SKSizeI size, material_view_flags view)
-        => MaterialBake.InBackground(MaterialLibrary.Default.Bind(library => {
+        => MaterialBake.InBackground(IO.lift(design.Library).Bind(library => {
             int side = int.Max(size.Width, size.Height);
             return library.Pictured(design, side, static lease => MetalImages.Backed(lease, s_linear), MaterialLibrary.QuickSheet with {
                 views = view,

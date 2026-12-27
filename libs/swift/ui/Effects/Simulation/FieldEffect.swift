@@ -79,19 +79,19 @@ internal enum ProceduralFunction: String, EffectFunction {
         let side = max(1, min(pixels.x, pixels.y))
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
-        let frame = PackedFloat3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
+        let frame = metal_packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
         let sway = bend?.noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let turns = context.time * (vortex?.turnsPerSecond ?? 0)
         let extinction = matter.extinction ?? SIMD3(repeating: -1)
-        let record = ImagingLayout.CloudLayer(
-            colors: .init(), glow: .init(), cover: VaryingParameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time), bend: sway,
-            frame: frame, within: PackedFloat3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
-            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: ImagingLayout.CloudLayer.self), bendReach: Float(bend?.reach ?? 0), vortexRadius: Float(max(vortex?.radius ?? 0, 0)),
-            vortexTwist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortexTunnel: Float(vortex?.tunnel ?? 0), vortexTurns: Float(turns - turns.rounded(.down)),
-            vortexArms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)), envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0),
-            contrast: Float(max(0, contrast)), extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), towardLight: light,
-            shadow: matter.shadow, bank: max(0, matter.bank))
+        let record = ImagingLayout.Cloud_picture(
+            colors: .init(), glow: .init(), cover: metal_varying_parameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time),
+            bend: sway, frame: frame, within: metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: ImagingLayout.Cloud_picture.self), bend_reach: Float(bend?.reach ?? 0),
+            vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
+            vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
+            envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
+            extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), toward_light: light, shadow: matter.shadow, bank: max(0, matter.bank))
         let (ink, shine) = (ColorDrawing.Table([palette]), ColorDrawing.Table([glow.map(context.resolveLinearSRGB)]))
         let step = ColorDrawing.Step(record, tables: [ink, shine]) { [isLit = !glow.isEmpty] device throws(RenderingError) in
             .cloud(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
@@ -170,8 +170,8 @@ internal enum ProceduralFunction: String, EffectFunction {
 
 @MemberwiseInit(.public) public struct PlasmaBands: ColorEffect {
     public var frequency: CGFloat = 5.5
-    public var kind: WaveKind = .bands
-    public var profile: WaveProfile = .sine
+    public var kind: metal_wave_type_code = .bands
+    public var profile: metal_wave_profile_code = .sine
     public var distortion: CGFloat = 4.14
     public var angle: Angle = .degrees(45)
     public var phase: Float = 0
@@ -208,14 +208,14 @@ internal enum ProceduralFunction: String, EffectFunction {
         case hexagon
         case triangle
 
-        fileprivate var record: ImagingLayout.GridPattern {
+        fileprivate var record: ImagingLayout.Grid_pattern_code {
             switch self {
-            case .grid: .lines
-            case .dots: .dots
-            case .checker: .checker
-            case .brick: .brick
-            case .hexagon: .hexagon
-            case .triangle: .triangle
+            case .grid: .grid_pattern_code_lines
+            case .dots: .grid_pattern_code_dots
+            case .checker: .grid_pattern_code_checker
+            case .brick: .grid_pattern_code_brick
+            case .hexagon: .grid_pattern_code_hexagon
+            case .triangle: .grid_pattern_code_triangle
             }
         }
     }
@@ -250,14 +250,14 @@ internal enum ProceduralFunction: String, EffectFunction {
         EffectDraw(ProceduralFunction.patternGrid, record(in: size.extent / Float(context.pixelLength)), colors: palette(in: context))
     }
 
-    private func record(in pixels: SIMD2<Float>) -> GridLayer {
+    private func record(in pixels: SIMD2<Float>) -> Grid_layer {
         let side = max(1, pixels.min())
         let row = Float(max(.ulpOfOne, spacing)) * side
-        return GridLayer(
-            frame: PackedFloat3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2)), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: GridLayer.self),
-            pattern: pattern.record, rowHeight: row, brickWidth: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offsetFrequency: max(0, offsetPeriod),
-            squash: Float(max(.ulpOfOne, squash)), squashFrequency: max(0, squashPeriod), mortarSize: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: 1,
-            colorSpread: Float(colorSpread.unit))
+        return Grid_layer(
+            frame: metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2)),
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
+            brick_width: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_frequency: max(0, offsetPeriod), squash: Float(max(.ulpOfOne, squash)),
+            squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: 1, color_spread: Float(colorSpread.unit))
     }
 
     public func encode(
@@ -307,33 +307,33 @@ internal enum ProceduralFunction: String, EffectFunction {
         return copies == nil ? ink : ink + [ink[0]]
     }
 
-    private func style(frame: PackedFloat3x2, band: Float) -> ShapeLayer {
+    private func style(frame: metal_packed_float3x2, band: Float) -> Shape_layer {
         let rim = Float(max(0, rimWidth))
-        return ShapeLayer(
-            frame: frame, gate: .field(octaves: edgeOctaves), seed: SeedParameters(seed: Int32(bitPattern: edgeSeed), period: 0, stream: ShapeLayer.self), band: band, outlineOffset: -rim / 2,
-            outlineWidth: rim, roughness: Float(max(0, edgeRoughness)), inverted: 0, roughnessFrequency: max(0, edgeFrequency))
+        return Shape_layer(
+            frame: frame, gate: .field(octaves: edgeOctaves), seed: metal_seed_parameters(seed: Int32(bitPattern: edgeSeed), period: 0, stream: Shape_layer.self), band: band, outline_offset: -rim / 2,
+            outline_width: rim, roughness: Float(max(0, edgeRoughness)), inverted: 0, roughness_frequency: max(0, edgeFrequency))
     }
 
-    private func merged(in pixels: SIMD2<Float>, context: EffectContext) -> MergedShape {
+    private func merged(in pixels: SIMD2<Float>, context: EffectContext) -> shader_shape {
         let center = context.interaction.location(resting: secondaryCenter)
         let side = max(1, pixels.min())
-        let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
-        return MergedShape(
-            style: style(frame: frame, band: 1 / side), halfSize: SIMD2(Float(panel.width.unit), Float(panel.height.unit)) * pixels / (2 * side), corner: Float(max(0, cornerRadius)),
-            disc: (SIMD2(Float(center.x), Float(center.y)) - 0.5) * pixels / side, discRadius: Float(max(0, secondaryRadius)), melting: Float(max(.ulpOfOne, morphSmoothness)),
+        let frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+        return shader_shape(
+            style: style(frame: frame, band: 1 / side), half_size: SIMD2(Float(panel.width.unit), Float(panel.height.unit)) * pixels / (2 * side), corner: Float(max(0, cornerRadius)),
+            disc: (SIMD2(Float(center.x), Float(center.y)) - 0.5) * pixels / side, disc_radius: Float(max(0, secondaryRadius)), melting: Float(max(.ulpOfOne, morphSmoothness)),
             fill: Float(fillOpacity.unit))
     }
 
-    private func population(of copies: Scatter, in size: CGSize, context: EffectContext) -> (record: PopulationField, outline: DistanceFieldInstruction) {
+    private func population(of copies: Scatter, in size: CGSize, context: EffectContext) -> (record: shader_population_field, outline: metal_field_instruction_parameters) {
         var placed = copies
         placed.attitude.turn.x += Float(turn.radians)
         placed.variation.x += log2(1 + Float(sizeSpread.unit))
-        let outline = DistanceFieldInstruction.roundedBox(half: SIMD2(Float(panel.width.unit), Float(panel.height.unit)), corner: Float(max(0, cornerRadius)))
-        let record = PopulationField(
+        let outline = metal_field_instruction_parameters.roundedBox(half: SIMD2(Float(panel.width.unit), Float(panel.height.unit)), corner: Float(max(0, cornerRadius)))
+        let record = shader_population_field(
             elements: placed.record(at: context.time, stream: ShapeComposer.self), clusters: .init(), cluster: .init(),
-            sprite: PopulationSprite(
-                program: DistanceFieldHeader(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))), radius: hypot(outline.reach.x, outline.reach.y),
-                softness: 0, additivity: 0, colors: 2))
+            sprite: population_sprite(
+                program: metal_field_program_parameters(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))),
+                radius: hypot(outline.reach.x, outline.reach.y), softness: 0, additivity: 0, colors: 2))
         return (record, outline)
     }
 
@@ -350,11 +350,12 @@ internal enum ProceduralFunction: String, EffectFunction {
             let shape = merged(in: SIMD2(Float(source.width), Float(source.height)), context: context)
             let (across, down, origin) = shape.style.frame.rows
             let program = try ImageDistanceProgram([
-                DistanceFieldInstruction(operation: .box, frame: shape.style.frame, first: SIMD4(shape.halfSize.x, shape.halfSize.y, shape.corner, 0), second: .zero),
-                DistanceFieldInstruction(operation: .ellipse, frame: PackedFloat3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.discRadius, shape.discRadius, 2, 0), second: .zero),
-                DistanceFieldInstruction(operation: .union, frame: .identity, first: SIMD4(shape.melting, 0, 0, 0), second: .zero)
+                metal_field_instruction_parameters(operation: .box, frame: shape.style.frame, first: SIMD4(shape.half_size.x, shape.half_size.y, shape.corner, 0), second: .zero),
+                metal_field_instruction_parameters(
+                    operation: .ellipse, frame: metal_packed_float3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.disc_radius, shape.disc_radius, 2, 0), second: .zero),
+                metal_field_instruction_parameters(operation: .union, frame: .identity, first: SIMD4(shape.melting, 0, 0, 0), second: .zero)
             ])
-            let distances = try session.resources(of: MergedShape.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+            let distances = try session.resources(of: shader_shape.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg32Float, label: "Effects.Shape")
             }
             let ink = colors(in: context)
@@ -431,14 +432,14 @@ internal enum ProceduralFunction: String, EffectFunction {
         return next
     }
 
-    private func uniforms(context: EffectContext, budget: EffectBudget) throws(RenderingError) -> ReactionDiffusionUniforms {
+    private func uniforms(context: EffectContext, budget: EffectBudget) throws(RenderingError) -> shader_reaction_diffusion_uniforms {
         try RenderingError.require(feedRate.follows?.readsPicture != true && killRate.follows?.readsPicture != true, .requiredInput)
         let feed = Varying(min(max(feedRate.value, 0), 1), follows: feedRate.follows, least: feedRate.least).record(at: context.time)
         let kill = Varying(min(max(killRate.value, 0), 1), follows: killRate.follows, least: killRate.least).record(at: context.time)
         let diffusion = SIMD2(Float(max(0, diffusionA)), Float(max(0, diffusionB)))
         let stable = 1 / max(1, max(diffusion.x, diffusion.y) + feed.value + kill.value)
         let elapsed = Float(max(0, rate) * (context.frameTiming?.elapsed ?? 1.0 / 60))
-        return ReactionDiffusionUniforms(feedRate: feed, killRate: kill, diffusionA: diffusion.x, diffusionB: diffusion.y, deltaTime: budget.isPaused ? 0 : min(elapsed, stable))
+        return shader_reaction_diffusion_uniforms(feed_rate: feed, kill_rate: kill, diffusion_a: diffusion.x, diffusion_b: diffusion.y, delta_time: budget.isPaused ? 0 : min(elapsed, stable))
     }
 }
 
@@ -477,8 +478,8 @@ internal enum ProceduralFunction: String, EffectFunction {
         EffectDraw(ProceduralFunction.lightning, record(in: size, pixel: Float(context.pixelLength), at: context.time), colors: colors(in: context))
     }
 
-    private func record(in size: CGSize, pixel: Float, at time: Double) -> LightningUniforms {
-        let levels = Int(BoltLimit.levels.rawValue)
+    private func record(in size: CGSize, pixel: Float, at time: Double) -> shader_lightning {
+        let levels = Int(Bolt_limit.bolt_limit_levels.rawValue)
         let extent = SIMD2(Float(size.width), Float(size.height))
         let unit = 1 / max(1, min(extent.x, extent.y))
         let first = SIMD2(Float(start.x), Float(start.y)) * extent
@@ -490,23 +491,23 @@ internal enum ProceduralFunction: String, EffectFunction {
         let horizontal = SIMD2(direction.y, -direction.x)
         let row = SIMD2(horizontal.x, -direction.x) * unit
         let column = SIMD2(horizontal.y, -direction.y) * unit
-        let frame = PackedFloat3x2(rows: (row * pixel, column * pixel, -row * center.x - column * center.y))
+        let frame = metal_packed_float3x2(rows: (row * pixel, column * pixel, -row * center.x - column * center.y))
         let clock = max(0, flashesPerSecond) * time
         let turn = clock.isFinite ? clock : 0
         let event = floor(turn)
         let stroke = (turn - event) * Double(max(1, strokes))
         let pulse = Float(1 - (stroke - floor(stroke)))
-        let path = BoltPath(
+        let path = Bolt_path(
             length: length * unit * 0.5, thickness: max(0, thickness), displacement: max(0, jitter), reach: max(0, branchReach), spread: Float(spread.radians), taper: min(max(taper, 0), 1), clock: 0,
-            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: BoltPath.self),
+            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: Bolt_path.self),
             roughness: min(max(roughness, 0), 1), chance: min(max(branchChance, 0), 1))
         let halo = glowStops == nil ? 0 : max(0, glowReach)
         let gain = glowStops.map { exp2(min(max($0, -24), 24)) } ?? 0
         let falloff = max(0.01, glowFalloff)
         let peak = exp2(min(max(radiance, -24), 24)) * pulse
         let support = path.thickness * 0.5 + halo * max(1, log(max(1, peak * gain * Float(UInt16.max))) / falloff)
-        return LightningUniforms(
-            path: path, field: BoltField(frame: frame, reach: halo / falloff, gain: gain), support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse),
+        return shader_lightning(
+            path: path, field: Bolt_field(frame: frame, reach: halo / falloff, gain: gain), support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse),
             branches: path.reach > 0 && path.taper > 0 && path.chance > 0 ? UInt32(min(max(branches, 0), (1 << levels) - 1)) : 0)
     }
 
@@ -515,7 +516,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
         let settings = record(in: context.size(of: destination), pixel: Float(context.pixelLength), at: context.time)
-        let frame = EffectFrame(context, in: destination.pixelFormat, size: MemoryLayout<LightningUniforms>.size)
+        let frame = shader_effect_frame(context, in: destination.pixelFormat, size: MemoryLayout<shader_lightning>.size)
         let (width, height) = (destination.width, destination.height)
         let active = settings.path.length > 0 && settings.path.thickness > 0 && settings.radiance > 0
         let field: (any MTLTexture)? =
@@ -525,7 +526,7 @@ internal enum ProceduralFunction: String, EffectFunction {
             } : nil
         let bolt: [Pass] =
             try field.map { texture throws(RenderingError) in
-                try ImageShapeLayer.bolt(settings.path, field: BoltField(frame: settings.field.frame, reach: 0, gain: 0), branches: Int(settings.branches), into: texture)
+                try ImageShapeLayer.bolt(settings.path, field: Bolt_field(frame: settings.field.frame, reach: 0, gain: 0), branches: Int(settings.branches), into: texture)
             } ?? []
         let space = context.destination.stored(in: destination.pixelFormat).linear
         let palette = colors(in: context).map { ink in
@@ -542,11 +543,11 @@ internal enum ProceduralFunction: String, EffectFunction {
 
 extension CGFloat { fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
 
-extension PackedFloat3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
+extension metal_packed_float3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
 
-extension PopulationSprite {
+extension population_sprite {
     internal init(
-        program: DistanceFieldHeader = .init(), style: ShapeLayer = .init(), lens: PopulationLens = .init(), wind: PopulationWind = .init(), radius: Float = 1, softness: Float = 0,
+        program: metal_field_program_parameters = .init(), style: Shape_layer = .init(), lens: population_lens = .init(), wind: population_wind = .init(), radius: Float = 1, softness: Float = 0,
         thinness: Float = 0.04, additivity: Float = 0, crowding: Float = 0, colors: UInt32
     ) {
         self.init(
@@ -576,7 +577,7 @@ extension SurfaceEffect where Self == Lightning {
     public static var branchyLightning: Self { Self(jitter: 0.22, roughness: 0.65, branches: 15, branchChance: 0.65, spread: .radians(0.74)) }
 }
 
-extension NoiseSourceParameters {
+extension metal_noise_source_parameters {
     static func field(octaves: Double, scale: CGFloat = 1, evolution: Double = 0, roughness: Float = 0.5) -> Self {
         let size = max(scale, 0.001)
         let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: roughness))
@@ -584,10 +585,11 @@ extension NoiseSourceParameters {
     }
 }
 
-extension FogLayer {
+extension Fog_layer {
     public init(
-        view: DepthView, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
-        up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0, forward: Float = 0.76, variation: Float = 0, noise: NoiseSourceParameters? = nil, seed: UInt32 = 0
+        view: metal_depth_view, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
+        up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0, forward: Float = 0.76, variation: Float = 0, noise: metal_noise_source_parameters? = nil,
+        seed: UInt32 = 0
     ) throws(RenderingError) {
         let height = scaleHeightMeters ?? .infinity
         let vertical = (up * up).sum().squareRoot()
@@ -597,12 +599,12 @@ extension FogLayer {
                 && forward > -1 && forward < 1 && density >= 0 && (-1...1).contains(least), .parameters)
         let extent = SIMD2(Float(view.camera.lens.width), Float(view.camera.lens.height))
         let side = max(1, extent.min())
-        let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(-extent.x, extent.y) / (2 * side)))
+        let frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(-extent.x, extent.y) / (2 * side)))
         let normal = up / vertical
         let light = sunGlow > 0 ? sun / solar : .zero
         self.init(
             density: .init(coverage: .init(), value: density, least: least), view: view, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
-            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: FogLayer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Fog_layer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
             variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward)
     }
 }

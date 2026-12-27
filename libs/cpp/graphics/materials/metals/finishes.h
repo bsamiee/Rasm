@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -54,7 +54,14 @@ typedef struct material_abrasion {
     float pressure PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings of the depth between passes of the belt or wheel") USUAL(0.0F, 0.5F);
     float pass PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Width of a pass") USUAL(0.005F, 0.15F);
     float lap PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a pass over which its pressure eases into that of the next") USUAL(0.1F, 0.5F);
+    float loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fraction of the clean metal's reflected light lost on the worked area, 0 for a bright finish");
     uint32_t grades PARAMETER(parameter_unit_one, 0, material_abrasion_grades, "Grades of grit from the widest grooves down, 0 leaving none");
+#ifdef __METAL_VERSION__
+    auto alignment() const -> float {
+        const float axial = safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F);
+        return metal::saturate(axial * axial);
+    }
+#endif
 } material_abrasion;
 
 typedef struct material_lay {
@@ -76,28 +83,29 @@ typedef struct ROLE(finish, 0.1F) material_finish {
     material_lay lay;
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness inside the finest mark") USUAL(0.03F, 0.6F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings of that roughness between patches") USUAL(0.0F, 0.3F);
-    float mottle_size PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between patches across the lay, 3 times that along it") USUAL(0.005F, 0.1F);
+    float mottle_size PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between patches across the lay, up to 3 times that along a single direction of work") USUAL(0.005F, 0.1F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a wider lobe scatters");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the finish leaves open, 0 smearing the grains under");
     uint32_t seed MEANING("Draw of the workpiece");
 #ifdef __METAL_VERSION__
     auto swell(const struct Surface_location at) const -> Dual<2>;
-    auto worked(const struct Surface_state held, const Dual<2> waves) const -> struct Surface_state;
+    auto worked(const struct Surface_state held, const Dual<2> waves, const float grain = 0.0F) const -> struct Surface_state;
 #endif
     STAGE
 } material_finish;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
-#include "../../shading/strewing.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/strewing.h"
 
-struct Tooled_relief {
-    Dual<2> height;
-    float3 spread;
-
-    friend auto operator+(const Tooled_relief a, const Tooled_relief b) -> Tooled_relief { return {a.height + b.height, a.spread + b.spread}; }
+struct Abrasive_contact {
+    Tooled_relief relief{};
+    float3 transverse = 0.0F;
+    float2 area = 0.0F;
+    Dual<2> untouched = 1.0F;
+    float intact = 1.0F;
 };
 
 struct Tool_path {
@@ -114,11 +122,11 @@ static inline auto even_spread(const Surface_location at, const float power) -> 
     return 0.5F * power * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy));
 }
 
+static inline auto directional_spread(const float2 slope, const float power) -> float3 { return power * float3(slope * slope, slope.x * slope.y); }
+
 static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
-    const Dual<2> along = lay.along / (wavelength * stretch);
-    const Dual<2> across = lay.across / wavelength;
-    const float4 noise = gradient_noise_slope(float2(along.value, across.value), field);
-    return Dual<2>(noise.w, noise.x * along.slope + noise.y * across.slope) * noise_visibility(metal::max(metal::length(across.slope), metal::length(along.slope)));
+    const Dual_vector<2, 2> point{{{lay.along / (wavelength * stretch), lay.across / wavelength}}};
+    return gradient_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
 }
 
 static inline auto undulating(const Strand_guide lay, const material_undulation wave, const uint field) -> Dual<2> {
@@ -140,63 +148,72 @@ static inline auto tool_path(const material_lay lay, const Surface_location at, 
         const float radius = metal::min(lay.spot, float(material_spot_overlap) * lay.pitch);
         const uint side = 2U * Steps<material_spot_overlap + 1>(metal::ceil(radius / lay.pitch + lay.wander)).count + 1U;
         const auto key = [&](const float2 cell) { return pcg(uint3(as_type<uint2>(int2(cell)), field)); };
-        const auto middle = [&](const float2 cell) { return lay.center + lay.pitch * (cell + 0.5F + lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F)); };
-        const float2 top = fold(Steps<widest * widest>(side * side), float2(-INFINITY), [&](const uint index, const float2 held) {
-            const float2 cell = origin + float2(index % side, index / side) - float(side / 2U);
-            const bool later = cell.y > held.y || (cell.y == held.y && cell.x > held.x);
-            return later && metal::distance(at.point.xy, middle(cell)) < radius ? cell : held;
-        });
+        const auto middle = [&](const float2 cell) { return lay.center + lay.pitch * (cell + 0.5F + (lay.wander > 0.0F ? lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F) : float2(0.0F))); };
+        const float2 top = fold(
+            Steps<widest * widest>(side * side),
+            float2(-INFINITY),
+            [&](const uint index, const float2 held) {
+                const float2 cell = origin + float(side / 2U) - float2(index % side, index / side);
+                return metal::distance_squared(at.point.xy, middle(cell)) < radius * radius ? cell : held;
+            },
+            [](const float2 held) { return !metal::isfinite(held.x); });
         const float2 cell = metal::isfinite(top.x) ? top : origin;
+        const float2 center = middle(cell);
         const uint own = key(cell).x;
-        return {round_guide(at, middle(cell)), leaning(middle(cell), own), own};
+        return {round_guide(at, center), lay.tilt > 0.0F ? leaning(center, own) : Dual<2>(), own};
     };
     const auto laned = [&]() -> Tool_path {
         const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
         const uint key = branch(field, as_type<uint>(int(lane)));
         const float2 heading = bearing(lay.angle);
         const float2 middle = lay.sweep * unit_draws(pcg(uint3(key, 0U, 0U))).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
-        return {swept_guide(Surface_location{at.point - float3(middle, 0.0F), at.dx, at.dy}, lay.angle - M_PI_2_F, lay.sweep), leaning(middle, key), key};
+        return {swept_guide(Surface_location{at.point - float3(middle, 0.0F), at.dx, at.dy}, lay.angle - M_PI_2_F, lay.sweep), lay.tilt > 0.0F ? leaning(middle, key) : Dual<2>(), key};
     };
     const Tool_path path = lay.spot > 0.0F    ? (lay.pitch > 0.0F ? spotted() : Tool_path{round_guide(at, lay.center), Dual<2>(0.0F), field})
                            : lay.sweep > 0.0F ? laned()
                                               : Tool_path{feed, Dual<2>(0.0F), field};
-    return {path.guide.steered(undulating(feed, lay.waver, branch(path.key, 2U))), path.level, path.key};
+    return lay.waver.amplitude > 0.0F ? Tool_path{path.guide.steered(undulating(feed, lay.waver, branch(path.key, 2U))), path.level, path.key} : path;
 }
 
 // --- [TOOLS]
 
 static inline auto struck(const material_blows blow, const Surface_location at, const uint field) -> Tooled_relief {
-    constexpr float sharpest = 64.0F;
-
-    struct Struck {
-        Dual<2> load;
-        float3 spread;
-    };
-
     const float steepest = metal::abs(blow.slope);
-    const float rate = metal::min(1.0F / blow.softness, 4.0F * sharpest / (steepest * blow.size));
-    const float crowded = blow.clustering > 0.0F ? normal_survival(1.0F) + metal::exp(blow.clustering * (0.5F * blow.clustering - 1.0F)) * normal_survival(blow.clustering - 1.0F) : 1.0F;
-    const float power = 0.5F * steepest * steepest * (1.0F - blow.spread + blow.spread * blow.spread / 3.0F);
+    const float rate = safe_div(1.0F, blow.softness);
+    const auto joined = [&](const Dual<2> first, const Dual<2> second) {
+        const bool deeper = second.value > first.value;
+        const Dual<2> high = select(first, second, deeper);
+        const Dual<2> low = select(second, first, deeper);
+        const auto rounded = [&]() -> Dual<2> {
+            const float2 scaled = metal::exp(float2(low.value - high.value, -high.value) * rate);
+            const float total = 1.0F + (scaled.x - scaled.y);
+            const float2 weights = float2(1.0F, scaled.x) / total;
+            const float2 slope = weights.x * high.slope + weights.y * low.slope;
+            const auto bend = [&](const Dual<2> dent) { return dent.curvature + Dual<2>::outer(dent.slope, (dent.slope - slope) * rate); };
+            return {high.value + blow.softness * metal::log(total), slope, weights.x * bend(high) + weights.y * bend(low)};
+        };
+        return rate > 0.0F && low.value > 0.0F ? rounded() : high;
+    };
     const auto landed = [&](const Strewn<2> dent) {
         const float2 middle = (at.point.xy - dent.local.value() * dent.radius) / blow.cluster;
         return dent.draw.z < metal::exp(blow.clustering * (gradient_noise_slope(middle, branch(field, 64U)).w / noise_deviation - 1.0F));
     };
-    const auto sunk = [&](const Struck before, const Strewn<2> dent) -> Struck {
+    const auto sunk = [&](const Tooled_relief before, const Strewn<2> dent) -> Tooled_relief {
         const Dual<2> inside = 1.0F - dot(dent.local, dent.local);
         const float deep = 0.5F * steepest * dent.radius * (1.0F - blow.spread * dent.draw.y);
-        return inside.value > 0.0F && (blow.clustering <= 0.0F || landed(dent)) ? Struck{before.load + exp(inside * (deep * rate)) - 1.0F, before.spread} : before;
-    };
-    const auto gathered = [&](const Struck before, const Struck drawn, const Strewn_level grade) -> Struck {
-        return {before.load + drawn.load * grade.seen, before.spread + even_spread(at, power * (1.0F - metal::exp(-grade.share * crowded)) * (1.0F - grade.seen * grade.seen))};
+        return inside.value > 0.0F && (blow.clustering <= 0.0F || landed(dent)) ? Tooled_relief{joined(before.height, inside * deep), before.spread} : before;
     };
     const auto dented = [&]() -> Tooled_relief {
-        const Struck all = strewn<2>(
-            Strewing{.share = blow.share, .size = blow.size, .least = blow.least, .falloff = blow.abundance, .levels = blow.grades}, at, field, Struck{Dual<2>(0.0F), float3(0.0F)}, sunk, gathered);
-        const Dual<2> total = all.load + 1.0F;
-        const float side = -metal::copysign(1.0F / rate, blow.slope);
-        return {total.mapped(side * metal::log(total.value), side / total.value, -side / (total.value * total.value)), all.spread};
+        const float crowded = blow.clustering > 0.0F ? normal_survival(1.0F) + metal::exp(blow.clustering * (0.5F * blow.clustering - 1.0F)) * normal_survival(blow.clustering - 1.0F) : 1.0F;
+        const float power = 0.5F * steepest * steepest * (1.0F - blow.spread + blow.spread * blow.spread / 3.0F);
+        const auto gathered = [&](const Tooled_relief before, const Tooled_relief drawn, const Strewn_level grade) -> Tooled_relief {
+            return {joined(before.height, drawn.height * grade.seen), before.spread + even_spread(at, power * shading::removed_share(grade.share * crowded) * grade.hidden())};
+        };
+        const Tooled_relief all =
+            strewn<2>(Strewing{.share = blow.share, .size = blow.size, .least = blow.least, .falloff = blow.abundance, .levels = blow.grades}, at, field, Tooled_relief{}, sunk, gathered);
+        return {blow.slope > 0.0F ? -all.height : all.height, all.spread};
     };
-    return blow.share > 0.0F && steepest > 0.0F ? dented() : Tooled_relief{Dual<2>(0.0F), float3(0.0F)};
+    return blow.grades > 0U && blow.share > 0.0F && steepest > 0.0F ? dented() : Tooled_relief{};
 }
 
 static inline auto cut_by(const material_cut cut, const Strand_guide path, const uint field) -> Tooled_relief {
@@ -215,64 +232,126 @@ static inline auto cut_by(const material_cut cut, const Strand_guide path, const
     const auto pass_at = [&](const uint index) -> Dual<2> {
         const Strand_guide guide = guide_of(index / 3U);
         const float line = metal::floor(guide.across.value / cut.feed) + float(index % 3U) - 1.0F;
-        const float tooth = teeth > 0.0F ? line - teeth * metal::floor(line / teeth) : line;
+        const auto runout = [&] {
+            const float tooth = teeth > 0.0F ? line - teeth * metal::floor(line / teeth) : line;
+            return cut.runout * unit_draws(pcg(uint4(as_type<uint>(int(tooth)), index / 3U, field, 0U))).x;
+        };
         const Dual<2> side = guide.across - (line + 0.5F) * cut.feed;
-        const Dual<2> profile = (sqrt(side * side + tip * tip) - tip) * cut.flank + cut.runout * unit_draws(pcg(uint4(as_type<uint>(int(tooth)), index / 3U, field, 0U))).x;
+        const Dual<2> profile = (sqrt(squared(side) + tip * tip) - tip) * cut.flank + (cut.runout > 0.0F ? runout() : 0.0F);
         const auto shaken = [&] {
             const float waves = math_tau / cut.chatter_wavelength;
             const Dual<2> phase = guide.along * (guide.closed ? math_tau * metal::round(waves * metal::abs(guide.across.value)) : waves) + math_tau * cut.chatter_shift * line;
+            const Dual<2> visible = noise_visibility(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
             const float sine = metal::sin(phase.value);
-            return phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * cut.chatter * noise_visibility(metal::length(phase.slope) / math_tau));
+            return visible.value > 0.0F ? phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * cut.chatter * visible) : Dual<2>();
         };
         return cut.chatter > 0.0F ? profile + shaken() : profile;
     };
-    const Passes found = fold(Steps<6>(3U * sets), Passes{Dual<2>(cut.land > 0.0F ? cut.land : INFINITY), Dual<2>(INFINITY)}, [&](const uint index, const Passes held) {
-        const Dual<2> next = pass_at(index);
-        return next.value < held.first.value ? Passes{next, held.first} : next.value < held.second.value ? Passes{held.first, next} : held;
-    });
-    const Dual<2> gap = found.second - found.first;
-    const float metres = metal::length(path.across.slope);
-    const Dual<2> beside = gap * safe_div(metres, metal::length(gap.slope) * cut.burr_width);
-    const Dual<2> lip = cut.burr > 0.0F && beside.value < 1.0F ? coverage(beside * 2.0F - 1.0F, 2.0F) * cut.burr : Dual<2>(0.0F);
+    const Dual<2> metres = sqrt(path.across.without_unresolved_variance().slope_energy());
+    const Dual<2> visible = noise_visibility(2.0F * metres / cut.feed);
+    const auto machined = [&] {
+        const Passes found = fold(Steps<6>(3U * sets), Passes{Dual<2>(cut.land > 0.0F ? cut.land : INFINITY), Dual<2>(INFINITY)}, [&](const uint index, const Passes held) {
+            const Dual<2> next = pass_at(index);
+            return next.value < held.first.value ? Passes{next, held.first} : next.value < held.second.value ? Passes{held.first, next} : held;
+        });
+        const auto lip = [&] {
+            const Dual<2> gap = found.second - found.first;
+            const Dual<2> beside = gap * safe_div(metres, sqrt(gap.without_unresolved_variance().slope_energy()) * cut.burr_width);
+            return beside.value < 1.0F ? coverage(beside * 2.0F - 1.0F, 2.0F) * cut.burr : Dual<2>();
+        };
+        return (cut.burr > 0.0F ? found.first + lip() : found.first) * visible;
+    };
     const float half_feed = 0.5F * cut.feed / tip;
     const float power = cut.flank * cut.flank * (1.0F - metal::atan(half_feed) / half_feed);
-    const float visible = noise_visibility(2.0F * metres / cut.feed);
-    const auto lie = [&](const uint set) {
-        const float2 grade = guide_of(set).across.slope;
-        return float3(grade * grade, grade.x * grade.y) / float(sets);
-    };
-    const float3 spread = (lie(0U) + (sets > 1U ? lie(1U) : float3(0.0F))) * (power * (1.0F - visible * visible));
-    return {(found.first + lip) * visible, spread};
+    const auto lie = [&](const uint set) { return directional_spread(guide_of(set).across.slope, 1.0F / float(sets)); };
+    const float3 spread = (lie(0U) + (sets > 1U ? lie(1U) : float3(0.0F))) * (power * (1.0F - visible.value * visible.value));
+    return {visible.value > 0.0F ? machined() : Dual<2>(), spread};
 }
 
-static inline auto abraded(const material_abrasion abrasion, const Tool_path path) -> Tooled_relief {
-    const auto pressure = [&] {
-        const float place = path.guide.across.value / abrasion.pass;
-        const auto pressed = [&](const float strip) { return triangular_quantile(unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(strip))), path.key, 3U))).x); };
-        return metal::exp2(abrasion.pressure * metal::mix(pressed(place), pressed(place + 1.0F), smootherstep(1.0F - abrasion.lap, 1.0F, metal::fract(place))));
-    };
-    const float press = abrasion.pressure > 0.0F && abrasion.pass > 0.0F ? pressure() : 1.0F;
-    const float spacing = metal::max(2.0F * abrasion.grooves.width_spread, 1.0F);
+template <uint Passes>
+static inline auto abraded(const material_abrasion abrasion, const Tool_path path, const float film) -> Abrasive_contact {
+    const material_strands grit = abrasion.grooves;
+    const float spacing = metal::max(2.0F * grit.width_spread, 1.0F);
     const uint grades = abrasion.abundance > 0.0F ? abrasion.grades : metal::min(abrasion.grades, 1U);
-    const Strand_sample cuts = fold(Steps<material_abrasion_grades>(grades), Strand_sample{}, [&](const uint grade, const Strand_sample sum) {
+    const float order = abrasion.alignment();
+    const auto heading = [&](const uint pass) { return grit.orientation + (float(pass) - 0.5F * float(Passes - 1U)) * grit.crossing; };
+    const auto key = [&](const uint pass) { return pass == 0U ? path.key : branch(path.key, pass); };
+    const auto normal = [&](const uint pass) { return rotation(heading(pass))[1]; };
+    const auto pressure = [&](const uint pass) {
+        constexpr float triangular_variance = 1.0F / 6.0F;
+        constexpr float overlap = 9.0F / 35.0F;
+        const float2 axis = normal(pass);
+        const Dual<2> across = path.guide.closed ? path.guide.across : path.guide.along * axis.x + path.guide.across * axis.y;
+        const Dual<2> place = across / abrasion.pass + 0.5F * abrasion.lap;
+        const Dual<2> visible = noise_visibility(sqrt(place.without_unresolved_variance().slope_energy()));
+        const auto pressed = [&] {
+            const float join = metal::rint(place.value);
+            const Dual<2> blend = coverage(join - place, abrasion.lap);
+            const auto strip = [&](const float index) { return Dual<2>(triangular_quantile(unit_draws(pcg(uint3(as_type<uint>(int(index)), key(pass), 3U))).x)); };
+            return mix(strip(join - 1.0F), strip(join), blend) * visible;
+        };
+        const float unseen = triangular_variance * (1.0F - overlap * abrasion.lap) * (1.0F - visible.value * visible.value);
+        const Dual<2> belt = (visible.value > 0.0F ? pressed() : Dual<2>()) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen);
+        const auto pad = [&] {
+            const Dual<2> patch = undulating(path.guide, abrasion.pass, 1.0F, branch(key(pass), 4U));
+            return belt * metal::sqrt(order) + patch * (metal::sqrt(triangular_variance * (1.0F - order)) / noise_deviation);
+        };
+        const Dual<2> load = (path.guide.closed || order >= 1.0F ? belt : pad()) * (M_LN2_F * abrasion.pressure);
+        return exp(load + 0.5F * load.variance);
+    };
+    const bool varying = abrasion.pressure > 0.0F && abrasion.pass > 0.0F;
+    const Dual<2> first = varying ? pressure(0U) : Dual<2>(1.0F);
+    const Dual<2> second = varying && Passes > 1U ? pressure(1U) : first;
+    const float core = metal::rsqrt(metal::max(Strand_section::conserving * grit.displaced, 1.0F));
+    const auto metric = path.guide.metric();
+    const float isotropic = 0.5F * (metal::length_squared(metric[0]) + metal::length_squared(metric[1]));
+    return fold(Steps<material_abrasion_grades>(grades), Abrasive_contact{}, [&](const uint grade, const Abrasive_contact before) {
         const float scale = metal::exp2(-spacing * float(grade));
-        material_strands grooves = abrasion.grooves;
-        grooves.length *= scale;
-        grooves.width *= scale;
-        grooves.depth *= scale;
-        grooves.curvature /= scale;
-        grooves.curvature_spread /= scale;
-        grooves.density *= grade > 0U ? metal::powr(abrasion.abundance, float(grade)) : 1.0F;
-        grooves.seed = pcg(uint3(grooves.seed, path.key, grade)).x;
-        const Strand_sample marks = grooves.drawn<material_strand_candidates, true>(path.guide);
-        const float erased = grooves.effaced * sum.coverage();
-        const float retained = 1.0F - erased;
-        const float variance = erased * grooves.effaced * sum.clear;
-        const float2 slope = marks.height.slope;
-        const float3 spread = marks.spread * (retained * retained + variance) + variance * float3(slope * slope, slope.x * slope.y);
-        return sum + Strand_sample{marks.height * retained, spread, marks.clear};
+        const float density = grit.density * (grade > 0U ? metal::powr(abrasion.abundance, float(grade)) : 1.0F) / float(Passes);
+        return fold(Steps<Passes>(), before, [&](const uint index, const Abrasive_contact held) -> Abrasive_contact {
+            const uint pass = Passes - index - 1U;
+            const Dual<2> load = pass == 0U ? first : second;
+            const auto grooves = with<&material_strands::length,
+                &material_strands::width,
+                &material_strands::depth,
+                &material_strands::curvature,
+                &material_strands::curvature_spread,
+                &material_strands::orientation,
+                &material_strands::crossing,
+                &material_strands::density,
+                &material_strands::seed>(grit,
+                grit.length * scale,
+                grit.width * scale,
+                grit.depth * scale,
+                grit.curvature / scale,
+                grit.curvature_spread / scale,
+                heading(pass),
+                0.0F,
+                density,
+                pcg(uint3(grit.seed, key(pass), grade)).x);
+            const Strand_contact marks = grooves.template drawn<material_strand_candidates / Passes, Strand_contact, true>(path.guide);
+            const Dual<2> erased = grit.effaced * (1.0F - held.untouched);
+            const Dual<2> retained = 1.0F - erased;
+            const float variance = erased.value * grit.effaced * held.untouched.value;
+            const Dual<2> height = marks.height * load;
+            const float3 spread = marks.spread * (squared(load).value * (retained.value * retained.value + variance)) + directional_spread(height.slope, variance);
+            const auto scoured = [&] {
+                const float pixel = metal::sqrt(metal::mix(isotropic, metal::length_squared(metric * normal(pass)), order));
+                const float depth = -grooves.depth * load.value;
+                const float through = depth > film ? core * metal::sqrt(1.0F - metal::sqrt(film / depth)) : 0.0F;
+                const float visible = noise_visibility(pixel / grooves.width);
+                const float removed = through * marks.coverage();
+                return visible > 0.0F ? metal::mix(removed, coverage(height + film).value, visible) : removed;
+            };
+            return {
+                held.relief + Tooled_relief{height * retained, spread},
+                pass > 0U ? held.transverse + spread : held.transverse,
+                held.area + float2(1U - pass, pass) * (marks.coverage() * retained.value),
+                held.untouched * Dual<2>(marks.clear, -marks.edge),
+                film > 0.0F && grooves.depth < 0.0F ? held.intact * (1.0F - scoured()) : held.intact
+            };
+        });
     });
-    return {cuts.height * press, cuts.spread * (press * press)};
 }
 
 // --- [FINISH]
@@ -282,27 +361,58 @@ inline auto material_finish::swell(const Surface_location at) const -> Dual<2> {
     return unrolled<0, material_undulation_count>(Dual<2>(0.0F), [&](const int index, const Dual<2> sum) { return sum + undulating(straight, undulations[index], branch(seed, 1U + uint(index))); });
 }
 
-inline auto material_finish::worked(const Surface_state held, const Dual<2> waves) const -> Surface_state {
+inline auto material_finish::worked(const Surface_state held, const Dual<2> waves, const float grain) const -> Surface_state {
+    struct Dents {
+        Tooled_relief relief;
+        float facets;
+    };
+
     constexpr float patch_stretch = 3.0F;
     const Surface_location at = held.stock;
-    const Strand_guide straight = straight_guide(at, lay.angle);
-    const Tool_path path = tool_path(lay, at, branch(seed, 0U));
-    const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{path.level + waves, float3(0.0F)}, [&](const uint index, const Tooled_relief sum) {
-        return sum + struck(blows[index], at, branch(seed, 8U + index));
-    });
-    const Tooled_relief machined = cut.feed > 0.0F ? dents + cut_by(cut, path.guide, path.key) : dents;
-    const Tooled_relief relief = abrasion.grades > 0U && abrasion.grooves.density > 0.0F ? machined + abraded(abrasion, path) : machined;
-
-    const float smooth = metal::saturate(roughness * metal::exp2(mottle * undulating(straight, mottle_size, patch_stretch, branch(seed, 16U)).value));
-    const float facets = fold(Steps<material_blow_causes>(), 0.0F, [&](const uint index, const float most) {
+    const material_strands grit = abrasion.grooves;
+    const bool brushing = abrasion.grades > 0U && grit.depth != 0.0F && grit.active();
+    const bool tilted = lay.tilt > 0.0F && (lay.spot > 0.0F ? lay.pitch > 0.0F : lay.sweep > 0.0F);
+    const Tool_path path = brushing || cut.feed > 0.0F || tilted ? tool_path(lay, at, branch(seed, 0U)) : Tool_path{};
+    const Dents dents = fold(Steps<material_blow_causes>(), Dents{{path.level + waves, even_spread(at, grain * grain)}, 0.0F}, [&](const uint index, const Dents sum) -> Dents {
         const material_blows blow = blows[index];
-        return blow.slope != 0.0F ? metal::max(most, blow.share / (M_PI_4_F * blow.size * blow.size)) : most;
+        const float facets = blow.slope != 0.0F ? metal::max(sum.facets, blow.share / (M_PI_4_F * blow.size * blow.size)) : sum.facets;
+        return {sum.relief + struck(blow, at, branch(seed, 8U + index)), facets};
     });
-    const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
-        held.surface, smooth, float2(0.0F), haze, haze_spread);
-    return held.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(roughened(surface, relief.spread, at), facets, smooth).raised(relief.height);
+    const Tooled_relief machined = cut.feed > 0.0F ? dents.relief + cut_by(cut, path.guide, path.key) : dents.relief;
+    const float film = held.surface.film_thickness * 1.0e-6F;
+    const auto brushed = [&] { return grit.crossing > 0.0F ? abraded<2U>(abrasion, path, film) : abraded<1U>(abrasion, path, film); };
+    const Abrasive_contact contact = brushing ? brushed() : Abrasive_contact{};
+    const Tooled_relief relief = machined + contact.relief;
+    const auto mottled = [&] {
+        const float stretch = metal::mix(1.0F, patch_stretch, abrasion.alignment() * metal::abs(metal::cos(grit.crossing)));
+        const Dual<2> patches = undulating(straight_guide(at, lay.angle + grit.orientation), mottle_size, stretch, branch(seed, 16U)) * mottle;
+        return metal::saturate(roughness * metal::exp2(patches.value + 2.0F * M_LN2_F * patches.variance));
+    };
+    const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
+    const float removed = held.surface.conductor.a > 0.0F ? (1.0F - contact.intact) * metal::min(held.oxide, 1.0F - held.surface.conductor.a) : 0.0F;
+    const float4 conductor = held.surface.conductor + float4(0.0F, 0.0F, 0.0F, removed);
+    const float reflected = held.surface.conductor_weight * (conductor.a > 0.0F ? 1.0F - abrasion.loss * (1.0F - contact.untouched.value) : 1.0F);
+    const auto surface = with<&metal_surface_properties::roughness,
+        &metal_surface_properties::anisotropy,
+        &metal_surface_properties::haze,
+        &metal_surface_properties::haze_spread,
+        &metal_surface_properties::haze_crossing,
+        &metal_surface_properties::conductor,
+        &metal_surface_properties::conductor_weight,
+        &metal_surface_properties::film_weight>(held.surface, smooth, float2(0.0F), haze, haze_spread, 0.0F, conductor, reflected, held.surface.film_weight * contact.intact);
+    const auto crossed = [&] {
+        const float share = safe_div(contact.area.y, contact.area.x + contact.area.y);
+        const auto pass = [&](const float3 spread, const float area) { return roughened(surface, machined.spread + safe_div(spread, float3(area)), at); };
+        return phase_mixed(pass(contact.relief.spread - contact.transverse, 1.0F - share), pass(contact.transverse, share), share);
+    };
+    const auto finished = brushing && grit.crossing > 0.0F ? crossed() : roughened(surface, relief.spread, at);
+    return held.with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::glint_density, &Surface_state::glint_roughness>(finished, held.oxide - removed, dents.facets, smooth)
+        .raised(relief.height);
 }
 
-inline auto material_finish::operator()(const Surface_state held) const -> Surface_state { return worked(held, swell(held.stock)); }
+inline auto material_finish::operator()(const Surface_state held) const -> Surface_state {
+    const float grain = held.surface.roughness * held.surface.roughness * etch * held.surface.conductor.a;
+    return worked(held, swell(held.stock), grain);
+}
 
 #endif

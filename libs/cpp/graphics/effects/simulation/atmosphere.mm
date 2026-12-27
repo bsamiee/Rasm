@@ -148,7 +148,7 @@ auto render_atmosphere(const simulation_library& library, const atmosphere_scene
             }
         };
         auto schedule = library.schedule();
-        return schedule.run(passes).and_then([&] { return schedule.finish(); });
+        return schedule.finish(schedule.run(passes));
     });
 }
 
@@ -229,7 +229,7 @@ auto render_fog(const simulation_library& library, const atmosphere_fog& fog, st
             };
         }));
         auto schedule = library.schedule();
-        return schedule.run(passes).and_then([&] { return schedule.finish(); });
+        return schedule.finish(schedule.run(passes));
     };
     return allocate_textures(device, wanted).and_then([&](const auto& made) { return buffer(device, lit).and_then([&](id<MTLBuffer> lights) { return encoded(made, lights); }); });
 }

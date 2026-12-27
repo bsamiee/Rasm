@@ -9,19 +9,19 @@ internal import simd
 
 @MemberwiseInit(.public) public struct ImagePresentation: Sendable {
     public struct ColorMapping: Sendable {
-        public var source: PixelEncoding
-        public var destination: PixelEncoding
+        public var source: metal_pixel_encoding
+        public var destination: metal_pixel_encoding
         public var highlights: HighlightMapping?
         public var frame: UInt32
 
-        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil, frame: UInt32 = 0) {
+        public init(from source: metal_pixel_encoding, to destination: metal_pixel_encoding, highlights: HighlightMapping? = nil, frame: UInt32 = 0) {
             self.source = source
             self.destination = destination
             self.highlights = highlights
             self.frame = frame
         }
 
-        fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor {
+        fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> Present_color {
             let allowed: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
             let peaks: (source: Float, destination: Float) =
                 switch highlights {
@@ -39,8 +39,9 @@ internal import simd
                 case .rgb10a2Unorm, .bgr10a2Unorm: 1023
                 default: 0
                 }
-            return PresentationColor(
-                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak, levels: levels, frame: frame)
+            return Present_color(
+                source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), source_peak: peaks.source, destination_peak: peak, levels: levels, frame: frame
+            )
         }
     }
 
@@ -50,7 +51,7 @@ internal import simd
     public var flipped: Bool = false
     public var softwareInterpolation: Bool = false
     public var blend: PipelineBlendMode = .premultipliedAlpha
-    public var halfPlane: HalfPlane? = nil
+    public var halfPlane: Present_half_plane? = nil
     public var clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
 
     public func passes(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> [Pass] {
@@ -69,11 +70,11 @@ internal import simd
     }
 
     public func projected(
-        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [], color: ColorMapping? = nil,
+        _ source: any MTLTexture, into target: any MTLTexture, projection: Present_projected_uniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [], color: ColorMapping? = nil,
         load: MTLLoadAction = .clear
     ) throws(RenderingError) -> [Pass] {
         let conversion = try colorRecord(color, from: source, to: target)
-        let cuts = try Self.cuts(planes, through: projection.worldToClip)
+        let cuts = try Self.cuts(planes, through: projection.world_to_clip)
         switch depth {
         case let depth?:
             try RenderingError.require(depth.device === source.device, .sameDevice)
@@ -84,7 +85,7 @@ internal import simd
         let grid: (columns: UInt32, rows: UInt32) = depth == nil ? (1, 1) : (projection.columns, projection.rows)
         try RenderingError.require(
             grid.columns > 0 && grid.rows > 0 && UInt64(grid.columns) * UInt64(grid.rows) <= UInt64(UInt32.max / 6)
-                && (depth == nil ? projection.sheetDepth.isFinite && projection.sheetDepth > 0 : projection.silhouetteThreshold >= 0), .parameters)
+                && (depth == nil ? projection.sheet_depth.isFinite && projection.sheet_depth > 0 : projection.silhouette_threshold >= 0), .parameters)
         var record = projection
         record.columns = grid.columns
         record.rows = grid.rows
@@ -101,7 +102,7 @@ internal import simd
         ]
     }
 
-    private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [SIMD4<Float>] {
+    private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: metal_packed_float4x4) throws(RenderingError) -> [SIMD4<Float>] {
         try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
         let (x, y, z, w) = worldToClip.rows
         let fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
@@ -110,7 +111,7 @@ internal import simd
         return clipped
     }
 
-    private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {
+    private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> Present_color? {
         try RenderingError.require(source.device === target.device, .sameDevice)
         try RenderingError.require(source.textureType == .type2D, .textureType(.type2D))
         try ImageGPU.requireDisjoint([source], from: target)
@@ -122,15 +123,15 @@ internal import simd
         }
     }
 
-    private func uniforms(for source: any MTLTexture, color: PresentationColor?, sections: Int = 0) throws(RenderingError) -> PresentationUniforms {
-        let plane = halfPlane ?? HalfPlane()
+    private func uniforms(for source: any MTLTexture, color: Present_color?, sections: Int = 0) throws(RenderingError) -> Present_uniforms {
+        let plane = halfPlane ?? Present_half_plane()
         try RenderingError.require(
             (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
                 && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
         let filterable = source.device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
-        return PresentationUniforms(
-            opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, sections: UInt32(sections), halfPlane: plane, clip: clip,
-            color: color ?? PresentationColor())
+        return Present_uniforms(
+            opacity: opacity, flipped: flipped ? 1 : 0, software_linear: softwareInterpolation || !filterable ? 1 : 0, sections: UInt32(sections), half_plane: plane, clip: clip,
+            color: color ?? Present_color())
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
@@ -144,10 +145,10 @@ internal import simd
 }
 
 public enum ImageGuide: Sendable {
-    case depth(DepthCoding)
+    case depth(metal_depth_coding)
     case normals
 
-    public static func depth(metersPerUnit scale: Float) -> Self { .depth(DepthCoding(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
+    public static func depth(metersPerUnit scale: Float) -> Self { .depth(metal_depth_coding(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
@@ -168,7 +169,7 @@ public enum ImageGuide: Sendable {
         public var color: SIMD3<Float>
     }
 
-    public var ambient: ReferenceScene
+    public var ambient: Reference_scene
     public var highlights: [Highlight] = []
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {

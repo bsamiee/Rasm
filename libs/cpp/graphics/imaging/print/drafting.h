@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/lines.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/lines.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

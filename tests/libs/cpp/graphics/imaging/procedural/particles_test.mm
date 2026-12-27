@@ -28,7 +28,7 @@ TEST_CASE("Particle layers walk a sorted mote row as wide as a texture to its la
         layer.focal = 1.0F;
         layer.radiance = 1.0F;
         layer.band = band;
-        layer.colors_count = 1U;
+        layer.color_count = 1U;
         const auto colors = image.solid({1.0F, 0.75F, 0.5F, 1.0F});
         const auto rule = image.solid({0.5F, 1.0F, 0.0F, 0.0F});
         const auto quadrature = image.solid({0.0F, 2.0F, 0.0F, 0.0F});

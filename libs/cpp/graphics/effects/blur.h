@@ -7,10 +7,10 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/lens/lens.h"
-#include "../shading/color.h"
-#include "../shading/parameter.h"
 #include "coverage.h"
+#include "graphics/imaging/lens/lens.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/parameter.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -141,12 +141,12 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 #endif
 
 #ifdef __METAL_VERSION__
-#include "../shading/filter.h"
-#include "../shading/hash.h"
-#include "../shading/motion_blur.h"
-#include "../shading/primitives.h"
-#include "../shading/random/sequences.h"
-#include "../shading/spectra.h"
+#include "graphics/shading/filter.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/motion_blur.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

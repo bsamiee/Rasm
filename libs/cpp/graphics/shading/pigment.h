@@ -35,7 +35,12 @@ struct Band_spectrum {
 
     static auto reflecting(const float3 color) -> Band_spectrum;
 
-    auto color() const -> float3;
+    template <typename Response>
+    static auto sampled(const Response response) -> Band_spectrum {
+        return {response(Wavelengths{.length = float4(0.430F, 0.455F, 0.485F, 0.515F)}), response(Wavelengths{.length = float4(0.545F, 0.575F, 0.605F, 0.640F)})};
+    }
+
+    auto color(const Band_spectrum light = 1.0F) const -> float3;
 
     auto emerging(const float index) const -> Band_spectrum;
 
@@ -83,12 +88,14 @@ inline auto Band_spectrum::reflecting(const float3 color) -> Band_spectrum {
     return {shorter * color, longer * color};
 }
 
-inline auto Band_spectrum::color() const -> float3 {
+inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
     constexpr metal::float4x3 blue(
         float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
     constexpr metal::float4x3 red(
         float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
-    return metal::saturate(blue * shorter + red * longer);
+    const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
+    const float3 white = blue * light.shorter + red * light.longer;
+    return metal::saturate(safe_div(received, white));
 }
 
 // --- [INTERFACE]

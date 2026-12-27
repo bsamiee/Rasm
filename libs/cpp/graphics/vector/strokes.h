@@ -2,9 +2,9 @@
 
 #ifdef __METAL_VERSION__
 
-#include "../shading/fields.h"
-#include "../shading/hash.h"
 #include "bezier.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/hash.h"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

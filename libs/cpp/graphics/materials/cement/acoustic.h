@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
 #include "../aggregates/matrix.h"
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "graphics/shading/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,31 +13,43 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
     material_matrix body MEANING("Pressed fibers with their coat");
     material_spots fissures MEANING("Long pits torn into the wet face");
     material_spots pinholes MEANING("Holes needled into it to let sound in");
-    material_constituent rail MEANING("Enameled metal of the frame, its relief the height it stands above the gap");
-    material_constituent fitting MEANING("Cover of a lamp or vent that takes the place of a tile");
-    float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 100000.0F, "Light a fitting gives") USUAL(0.0F, 6000.0F);
+    material_constituent rail MEANING("Enamel on the frame, its relief the height above the gap, the backing showing where no rail is stated");
+    material_constituent fitting MEANING("Lamp or vent cover, finished like the frame where none is stated, its relief measured from the tile face");
+    float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 100000.0F, "Luminance of the light leaving the cover, tinted by its color") USUAL(0.0F, 6000.0F);
     simd_float2 fittings PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Tiles from one fitting to the next, along and up, 0 for none") USUAL(0.0F, 12.0F);
     STAGE
 } material_acoustic_tile;
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/primitives.h"
 #include "../composition.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_acoustic_tile::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state tile = tiles(held);
-    const float2 place = metal::floor((held.site.point.xy - tiles.origin) / (tiles.size + tiles.joint));
-    const bool fitted = metal::all(fittings > 0.0F) && metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
-    const auto covered = [&] {
-        return tile.with<&Surface_state::surface, &Surface_state::constituent>(with<&metal_surface_properties::emission>(surfaced(fitting), float4(float3(fitting.color), luminance)), 2U);
+    const Laid_unit laid = tiles.laid(held);
+    const Surface_state tile = laid.state;
+    const auto fitted = [&] {
+        const Unit_module grid = tiles.module(held.period);
+        const float2 place = metal::floor(laid.center / (grid.pitch * grid.stretch));
+        return metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
     };
-    const Surface_state face = fitted ? covered() : tile >> body >> fissures >> pinholes;
-    const Dual<2> open = coverage(-tile.edge);
-    const auto framed = [&] { return blended(face, tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(surfaced(rail), held.site, 1U).raised(rail.relief), open); };
-    return open.value > 0.0F ? framed() : face;
+    const auto frame = [&] { return stated(rail) ? surfaced(rail) : held.surface; };
+    const auto covered = [&] {
+        const auto cover = stated(fitting) ? surfaced(fitting) : frame();
+        const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(rec709_luma(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
+        const auto panel = with<&metal_surface_properties::emission>(cover, float4(tint, luminance));
+        return tile.with<&Surface_state::surface, &Surface_state::constituent>(panel, 2U).raised(fitting.relief);
+    };
+    const Dual<2> open = unit_coverage(-tile.edge);
+    const auto framed = [&] { return tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(frame(), held.site, 1U).raised(rail.relief); };
+    const auto faced = [&] {
+        const Surface_state face = metal::all(fittings > 0.0F) && fitted() ? covered() : tile >> body >> fissures >> pinholes;
+        return open.value > 0.0F ? blended(face, framed(), open) : face;
+    };
+    return laid.clipped(open.value < 1.0F ? faced() : framed());
 }
 
 #endif

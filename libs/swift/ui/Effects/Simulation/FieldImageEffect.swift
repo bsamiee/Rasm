@@ -39,7 +39,7 @@ public enum FieldImageEffect: ComputeEffect {
         try RenderingError.require(max(mask.width, mask.height) < Int(UInt16.max), .parameters)
         let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, session: session, in: graph, reach: reach)
         let channel = UInt32(1) << mask.pixelFormat.defaultCoverageChannel.rawValue
-        let record = FloodSeedParameters(threshold: threshold, first: channel, second: channel, complement: 1)
+        let record = Flood_seeds(threshold: threshold, first: channel, second: channel, complement: 1)
         let seed = Pass("flood_seeds", bindings: Pass.bindings([seedTarget, mask], buffers: [.value(record)]), library: .rendering)
         return (field, [seed] + flood)
     }
@@ -105,7 +105,7 @@ public enum FieldImageEffect: ComputeEffect {
 
     public var width: Varying = 2
     public var maxDistance: CGFloat = 8
-    public var position: StrokePosition = .outside
+    public var position: shader_stroke_position = .outside
     public var alphaThreshold: Float = 0.5
     public var color: Color? = nil
 
@@ -134,7 +134,7 @@ public enum FieldImageEffect: ComputeEffect {
         let ink = EffectContext.convertLinearDisplayP3(context.resolveColor(color, fallback: \.accent), to: destinationSpace)
         let premultiplied = SIMD4(ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w)
         let outline = record(at: context.time, range: 0)
-        let frame = EffectFrame(context, in: destination.pixelFormat, size: MemoryLayout<AlphaOutlineUniforms>.size)
+        let frame = shader_effect_frame(context, in: destination.pixelFormat, size: MemoryLayout<shader_alpha_outline>.size)
         try RenderingError.require(frame.pixel > 0 && frame.pixel.isFinite, .parameters)
         let reach = min(outline.reach, 0.5 * (1 + abs(outline.alignment)) * outline.width.value)
         let texels = Int(ceil(min(Float(max(source.width, source.height)), reach / frame.pixel + 1)))
@@ -150,13 +150,13 @@ public enum FieldImageEffect: ComputeEffect {
             Float(width.value).isFinite && width.value >= 0 && width.least.isFinite && Float(maxDistance).isFinite && maxDistance >= 0 && (0...1).contains(alphaThreshold), .parameters)
     }
 
-    private func record(at time: Double, range: Float) -> AlphaOutlineUniforms {
+    private func record(at time: Double, range: Float) -> shader_alpha_outline {
         let alignment: Float =
             switch position {
             case .inside: -1
             case .center: 0
             case .outside: 1
             }
-        return AlphaOutlineUniforms(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
+        return shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
     }
 }

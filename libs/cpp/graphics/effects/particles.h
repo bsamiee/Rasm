@@ -3,13 +3,13 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "../shading/primitives.h"
+#include "graphics/shading/primitives.h"
 #else
 #include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
-#include "../shading/color.h"
+#include "graphics/shading/color.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

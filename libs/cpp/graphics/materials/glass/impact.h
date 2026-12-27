@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ inline auto material_impact::operator()(const Surface_state held) const -> Surfa
         const Surface_location at = held.site;
         const float pixel = at.footprint();
         const Strand_guide polar = round_guide(at, float2(center));
-        const Dual<2> radius = max(polar.across, FLT_MIN);
+        const Dual<2> radius = polar.across;
         const float count = float(spokes);
         const auto bounded = [&](const Dual<2> place, const float around, const uint stream) {
             const auto named = [&](const int index) { return around > 0.0F ? index - int(around) * int(metal::floor(float(index) / around)) : index; };
@@ -52,7 +52,8 @@ inline auto material_impact::operator()(const Surface_state held) const -> Surfa
             const int index = whole - int(stands(whole) > place.value) + int(stands(whole + 1) <= place.value);
             return Border{place - stands(index), stands(index + 1) - place, named(index)};
         };
-        const Dual<2> octave = log(radius * (1.0F / first)) * (1.0F / metal::log(growth));
+        const float interval = metal::log(growth);
+        const Dual<2> octave = log(max(radius, first) / first) / interval;
         const Surface_location run{float3(octave.value, 0.0F, 0.0F), float3(octave.slope.x, 0.0F, 0.0F), float3(octave.slope.y, 0.0F, 0.0F)};
         const Dual<2> strayed = straying > 0.0F ? undulation(run, float3(1.0F), branch(seed, 1U)) * straying : Dual<2>(0.0F);
         const Border sector = bounded(polar.along * count + strayed, count, branch(seed, 2U));
@@ -62,15 +63,19 @@ inline auto material_impact::operator()(const Surface_state held) const -> Surfa
         const float left = metal::exp(-radius.value / reach);
         const auto kept = [&](const uint key, const float share) { return float(unit_draws(uint2(key)).x < share); };
         const float arc = math_tau / count;
-        const auto line = [&](const Dual<2> away, const float gap) { return mix(Dual<2>(metal::min(opening / gap, 1.0F)), coverage(away - 0.5F * opening), noise_visibility(pixel / gap)); };
+        const auto line = [&](const Dual<2> away, const float gap) {
+            const Dual<2> resolved = band_coverage(away, 0.5F * opening);
+            return gap > 0.0F ? mix(Dual<2>(metal::min(opening / gap, 1.0F)), resolved, noise_visibility(pixel / gap)) : Dual<2>(float(opening > 0.0F));
+        };
         const auto edge_of = [&](const Border border, const Dual<2> scale) { return min(border.below, border.above) * scale; };
         const bool near_next = sector.above.value < sector.below.value;
         const uint spoke_key = branch(branch(seed, 4U), uint(near_next ? (sector.index + 1) % int(spokes) : sector.index));
+        const uint ring_key = branch(sector_key, as_type<uint>(band.index + int(band.above.value < band.below.value)));
         const Dual<2> beside = edge_of(sector, radius * arc);
-        const Dual<2> across = edge_of(band, radius * metal::log(growth));
+        const Dual<2> across = edge_of(band, radius * interval);
         const Dual<2> spoke = line(beside, radius.value * arc) * kept(spoke_key, 2.0F * left);
-        const Dual<2> ring = line(across, radius.value * metal::log(growth)) * kept(shard, rings * left);
-        const Dual<2> cracked = max(spoke, ring);
+        const Dual<2> ring = line(across, radius.value * interval) * kept(ring_key, rings * left) * coverage(first - radius);
+        const Dual<2> cracked = spoke + ring - spoke * ring;
         const Dual<2> rim = radius - hole * (1.0F + 0.5F * unevenness * (2.0F * unit_draws(uint2(sector_key, 1U)).x - 1.0F));
         const float powder = crushed > 0.0F ? metal::exp(-metal::max(rim.value, 0.0F) / crushed) : 0.0F;
         const float2 leaned = tilt * left * normal_quantile(unit_draws(pcg(uint4(shard, seed, 5U, 0U))).xy);

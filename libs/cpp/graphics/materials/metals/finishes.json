@@ -4,9 +4,26 @@
         "belt": { "length": 0.06, "length_spread": 1.0, "width": 0.00012, "width_spread": 1.0, "depth": -3e-6, "depth_spread": 1.2, "curvature_spread": 0.1, "orientation_spread": 0.03, "density": 0.14, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "long_belt": { "base": "belt", "length": 0.3, "width": 0.00014, "depth": -3.6e-6, "curvature_spread": 0.0, "orientation_spread": 0.002, "taper": 0.4 },
         "roll": { "length": 0.8, "length_spread": 1.0, "width": 8e-5, "width_spread": 1.0, "depth": -2.6e-6, "depth_spread": 1.0, "orientation_spread": 0.0005, "density": 0.14, "density_spread": 0.5, "taper": 0.5, "displaced": 0.3, "effaced": 0.7, "seed": 1 },
-        "pad": { "length": 0.02, "length_spread": 1.0, "width": 0.0001, "width_spread": 1.0, "depth": -2.4e-6, "depth_spread": 1.2, "curvature": 10.0, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.1, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
+        "pad": { "length": 0.02, "length_spread": 1.0, "width": 0.0001, "width_spread": 1.0, "depth": -1.3e-6, "depth_spread": 1.2, "curvature": 10.0, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.1, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "wheel": { "length": 0.035, "length_spread": 1.0, "width": 0.00012, "width_spread": 1.0, "depth": -3.2e-6, "depth_spread": 1.2, "orientation_spread": 0.01, "density": 0.14, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "crossed": { "length": 0.05, "length_spread": 1.0, "width": 0.00014, "width_spread": 1.0, "depth": -3.2e-6, "depth_spread": 1.2, "curvature_spread": 0.3, "orientation_spread": 0.03, "crossing": 1.5708, "density": 0.14, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
+        "crossed": {
+            "length": 0.05,
+            "length_spread": 1.0,
+            "width": 0.00014,
+            "width_spread": 1.0,
+            "depth": -1.7e-6,
+            "depth_spread": 1.2,
+            "curvature_spread": 0.3,
+            "orientation": 0.78539816,
+            "orientation_spread": 0.03,
+            "crossing": 1.57079633,
+            "density": 0.14,
+            "density_spread": 0.5,
+            "taper": 0.5,
+            "displaced": 0.5,
+            "effaced": 0.7,
+            "seed": 1
+        },
         "sleeks": { "length": 0.012, "length_spread": 1.5, "width": 8e-6, "width_spread": 1.0, "depth": -8e-8, "depth_spread": 1.5, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.005, "density_spread": 1.0, "taper": 0.8, "displaced": 0.5, "seed": 1 }
     },
     "material_finish": {
@@ -87,8 +104,34 @@
             "haze_spread": 0.3,
             "seed": 15
         },
-        "crosshatched": { "undulations": [{ "name": "sheet", "base": "sheet" }], "abrasion": { "grooves": "crossed", "abundance": 2.5, "pressure": 0.2, "pass": 0.05, "lap": 0.4, "grades": 4 }, "roughness": 0.16, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3, "seed": 16 },
-        "angel_hair": { "undulations": [{ "name": "sheet", "base": "sheet" }], "abrasion": { "grooves": "pad", "abundance": 2.5, "pass": 1.0, "grades": 4 }, "roughness": 0.18, "mottle": 0.1, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3, "seed": 17 },
+        "crosshatched": {
+            "undulations": [
+                { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
+                { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
+                { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
+            ],
+            "abrasion": { "grooves": "crossed", "abundance": 2.5, "pressure": 0.32, "pass": 0.05, "lap": 0.4, "loss": 0.74, "grades": 4 },
+            "roughness": 0.19,
+            "mottle": 0.48,
+            "mottle_size": 0.008,
+            "haze": 0.04,
+            "haze_spread": 0.16,
+            "seed": 16
+        },
+        "angel_hair": {
+            "undulations": [
+                { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 },
+                { "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 },
+                { "amplitude": 8e-6, "wavelength": 0.12, "stretch": 1.5 }
+            ],
+            "abrasion": { "grooves": "pad", "abundance": 2.5, "pressure": 0.24, "pass": 0.04, "loss": 0.36, "grades": 4 },
+            "roughness": 0.21,
+            "mottle": 0.45,
+            "mottle_size": 0.009,
+            "haze": 0.1,
+            "haze_spread": 0.3,
+            "seed": 17
+        },
         "bead_blasted": {
             "undulations": [{ "name": "sheet", "base": "sheet" }],
             "blows": [{ "share": 3.0, "size": 0.00016, "least": 0.35, "slope": 0.22, "spread": 0.6, "softness": 8e-7, "abundance": 1.0, "grades": 2, "cluster": 0.02 }],

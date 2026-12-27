@@ -2,12 +2,12 @@
 
 #include <stddef.h>
 
-#include "../../shading/color.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../paints.h"
-#include "../paths.h"
 #include "graphics/pacing/pace.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/vector/paints.h"
+#include "graphics/vector/paths.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,7 +28,7 @@ typedef enum vector_status : uint32_t {
     vector_status_unsupported,
     vector_status_missing,
     vector_status_out_of_memory,
-    vector_status_stalled MEANING("A command ran past the patience of the pace and still holds the GPU. Every later call returns this too")
+    vector_status_stalled MEANING("GPU work may still be using the supplied resources. A queue that refuses new submissions remains unavailable")
 } vector_status;
 
 typedef struct vector_error vector_error;

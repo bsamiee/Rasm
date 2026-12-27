@@ -20,7 +20,7 @@ public struct MaterialEditor: View {
     @Binding private var text: String
     @State private var revision: UInt = 0
     @State private var meters: Float?
-    @State private var view = MaterialViewFlags.whole.rawValue
+    @State private var view = material_view_flags.whole.rawValue
     @State private var prepared: Result<MaterialProgram, RenderingError>?
     private let library: MaterialLibrary
     private let directory: URL?
@@ -40,12 +40,12 @@ public struct MaterialEditor: View {
             VStack {
                 HStack {
                     Picker(selection: $view) {
-                        Text("Face", bundle: .module).tag(MaterialViewFlags.whole.rawValue)
-                        Text("Grazing", bundle: .module).tag(MaterialViewFlags.grazing.rawValue)
-                        Text("Close-up", bundle: .module).tag(MaterialViewFlags.macro.rawValue)
-                        Text("Sphere", bundle: .module).tag(MaterialViewFlags.sphere.rawValue)
-                        Text("Cube", bundle: .module).tag(MaterialViewFlags.cube.rawValue)
-                        Text("Contact sheet", bundle: .module).tag(MaterialViewFlags.usual.rawValue)
+                        Text("Face", bundle: .module).tag(material_view_flags.whole.rawValue)
+                        Text("Grazing", bundle: .module).tag(material_view_flags.grazing.rawValue)
+                        Text("Close-up", bundle: .module).tag(material_view_flags.macro.rawValue)
+                        Text("Sphere", bundle: .module).tag(material_view_flags.sphere.rawValue)
+                        Text("Cube", bundle: .module).tag(material_view_flags.cube.rawValue)
+                        Text("Contact sheet", bundle: .module).tag(material_view_flags.usual.rawValue)
                     } label: {
                         Text("View", bundle: .module)
                     }
@@ -63,7 +63,7 @@ public struct MaterialEditor: View {
                 case .success(let program):
                     let width = Binding(get: { meters ?? program.width }, set: { meters = $0 })
                     TextField(value: width, format: .number) { Text("Width (m)", bundle: .module) }
-                    MaterialPreview(program, spanning: width.wrappedValue, views: MaterialViewFlags(rawValue: view), by: studio)
+                    MaterialPreview(program, spanning: width.wrappedValue, views: material_view_flags(rawValue: view), by: studio)
                     DisclosureGroup {
                         ScrollView {
                             VStack(alignment: .leading) {

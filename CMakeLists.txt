@@ -71,7 +71,6 @@ if(BUILD_TESTING)
     add_subdirectory(tests/support/cpp/msl)
     add_subdirectory(tests/libs/cpp/data/handles)
     add_subdirectory(tests/libs/cpp/graphics/limits/functions)
-    add_subdirectory(tests/libs/cpp/graphics/limits/stages)
     add_subdirectory(tests/libs/cpp/graphics/materials/documents)
     add_subdirectory(tests/benchmarks/cpp/data/handles)
 endif()
@@ -145,4 +144,10 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         add_subdirectory(tests/benchmarks/cpp/rhino/render)
         add_subdirectory(tests/benchmarks/cpp/rhino/viewport)
     endif()
+endif()
+
+# --- [MATERIAL_LIMITS] ------------------------------------------------------------------
+
+if(BUILD_TESTING)
+    add_subdirectory(tests/libs/cpp/graphics/limits/stages)
 endif()

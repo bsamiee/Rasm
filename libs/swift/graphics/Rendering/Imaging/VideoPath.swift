@@ -4,7 +4,7 @@ public import ImagingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension VideoPath {
+extension Video_path {
     public static let generationLimit = 8
 
     public func advanced(by time: Double) -> Self {
@@ -42,7 +42,7 @@ extension VideoPath {
             return [stage("tape_record", along: path, grid: rows), stage("tape_play", along: path, grid: rows)]
         }
         let phase = stage("video_phase", along: self, grid: .threadgroups(MTLSize(width: 1, height: height, depth: 1), threadsPerThreadgroup: line))
-        let modulation = standard.carrier.system == .secam && wiring != .component ? [phase] : []
+        let modulation = standard.carrier.system == .video_color_system_secam && wiring != .video_wiring_component ? [phase] : []
         let reception = ["video_encode", "video_transmit", "video_demodulate", "video_decode", "video_synchronize"].map { kernel in stage(kernel, along: self, grid: rows) }
         let scan: (any MTLTexture, any MTLTexture) -> Pass =
             secondField.map { later in { input, output in ImageGPU.kernel("video_scan_fields", into: output, reading: [input, later], buffers: [.value(self)]) } } ?? stage("video_scan", along: self)

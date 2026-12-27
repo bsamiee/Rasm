@@ -1,11 +1,10 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../cement/terrazzo.h" // IWYU pragma: keep
 #include "../stage.h"
-#include "../structure/layering.h"
 #include "../structure/strands.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "log.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,6 +41,8 @@ typedef struct ROLE(substance, 0.5F) material_plywood {
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/layering.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STRAND_BOARD]
@@ -54,26 +55,32 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
         const float scale = layer > 0.0F ? metal::max(core_grading, 0.1F) : 1.0F;
         const float heading = crossing * float(int(layer) & 1);
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(chips, chips.length * scale, chips.width * scale, branch(chips.seed, uint(layer)));
-        const Strand_sample flake = strands(straight_guide(at, heading));
+        const Strand_guide guide = straight_guide(at, heading);
+        const Strand_sample flake = strands(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(pcg(uint4(flake.element, wood.seed, 0U, 0U)));
-            const float2 fiber = safe_normalize((surface_axes(at) * float3(flake.direction(at), 0.0F)).xy);
-            const float2 axis = metal::length_squared(fiber) > 0.0F ? fiber : bearing(heading);
-            const float2 cross(-axis.y, axis.x);
-            const float2 lean = bearing(slicing * (2.0F * draw.x - 1.0F));
-            const auto frame = metal::transpose(metal::float3x3(float3(axis, 0.0F), float3(cross * lean.x, lean.y), float3(-cross * lean.y, lean.x)));
-            const Surface_location seated = frame * Surface_location{at.point + float3(0.0F, 0.0F, layer * ply), at.dx, at.dy};
-            const Surface_location cut{seated.point + float3(chips.length * draw.y, 0.0F, distance * (0.5F + draw.z)), seated.dx, seated.dy};
-            const Surface_state sliced = wood(held.with<&Surface_state::stock, &Surface_state::element>(cut, flake.element));
+            const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
+            const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
+            const auto lean = rotation(slicing * (2.0F * draw.x - 1.0F));
+            const float span = wood.stem.branches.count > 0U ? metal::max(strands.length, wood.stem.branches.spacing) : strands.length;
+            const Dual<2> down(at.point.z + layer * ply, float2(at.dx.z, at.dy.z));
+            const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, down}}};
+            const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, distance * (0.5F + draw.z)};
+            const Surface_state sliced = wood.grown(held, cut).state;
             const float3 toned = deep_reflectance(absorption_ratio(sliced.surface.base.rgb) * lognormal(shade, normal_quantile(draw.w)), float3(1.0F));
             const auto surface = roughened(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.spread, at);
-            const float share = metal::saturate(flake.coverage());
-            const Dual<2> height = mix(below.height, sliced.height + flake.height - (layer - mat) * ply, Dual<2>(share));
-            return below.replaced(surface, share, sliced.constituent).raised(height - below.height).with<&Surface_state::element>(share > 0.5F ? flake.element : below.element);
+            const Dual<2> share = saturate(flake.area());
+            const Surface_state top = sliced.raised(flake.height - (layer - mat) * ply);
+            return below.replaced(surface, share, sliced.constituent)
+                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::element, &Surface_state::pores>(mix(below.height, top.height, share),
+                    mix(below.coat, top.coat, share),
+                    below.dominated_by(surface, share.value) ? flake.element : below.element,
+                    mix(below.pores, top.pores, share));
         };
         return flake.coverage() > 0.0F ? exposed() : below;
     };
-    const Surface_state glue = held.with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(float3(resin), resin_roughness), uint(material_wood_joint));
+    const Surface_state glue =
+        held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(dielectric_surface(float3(resin), resin_roughness), uint(material_wood_joint), 0.0F);
     return laid(ply > 0.0F ? laid(glue.raised(Dual<2>(-ply)), mat + 1.0F) : glue, mat);
 }
 
@@ -88,8 +95,9 @@ inline auto material_plywood::operator()(const Surface_state held) const -> Surf
         const auto heading = rotation(-turn * float(index & 1U));
         const auto into = [&](const float3 point) { return float3(heading * point.xy, point.z); };
         const Surface_location ply{into(at.point + float3(0.0F, 0.0F, upper)), into(at.dx), into(at.dy)};
-        const uint identity = branch(held.element ^ seed, index);
-        return wood(veneer(held.with<&Surface_state::stock, &Surface_state::element>(ply, identity))).with<&Surface_state::stock>(at);
+        const uint identity = branch(held.element ^ seed, 2U * index);
+        const Wood_cut cut = veneer.cut(held.with<&Surface_state::stock, &Surface_state::element>(ply, identity));
+        return wood.grown(held, cut).state.with<&Surface_state::stock>(at);
     };
     const auto binder = [&](const uint glue_line) {
         const bool gapped = voids > 0.0F && separation > 0.0F;
@@ -97,7 +105,7 @@ inline auto material_plywood::operator()(const Surface_state held) const -> Surf
         const float hidden = empty.value * safe_div(gap * gap, gap * gap + adhesive * adhesive);
         return held.raised(-empty * gap)
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(
-                dielectric_surface(float3(glue), 0.8F), uint(material_wood_joint), empty.value, held.local_visibility * (1.0F - hidden), branch(held.element ^ seed, glue_line));
+                dielectric_surface(float3(glue), 0.8F), uint(material_wood_joint), empty, held.local_visibility * (1.0F - hidden), branch(held.element ^ seed, 2U * glue_line + 1U));
     };
     return section.joined(adhesive, laid, binder);
 }

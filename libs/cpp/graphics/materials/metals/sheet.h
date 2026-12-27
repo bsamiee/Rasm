@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -154,8 +154,8 @@ static_assert(sizeof(material_section) == 152U && alignof(material_section) == 4
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/strewing.h"
 #include "finishes.h"
+#include "graphics/shading/strewing.h"
 
 struct Section_sample {
     Dual<2> height;
@@ -166,12 +166,15 @@ struct Section_sample {
     float power;
 };
 
+enum class Sheet_formation : int { profile, stamp, fastener, wire, weld };
+
 struct Periodic_sheet_coordinates {
     Strand_guide guide;
     float2 count;
 
-    auto key(const float2 cell, const int stream, const uint field) const -> uint4 {
-        return hashed(int4(int2(metal::select(cell, cell - count * metal::floor(cell / metal::max(count, 1.0F)), count > 0.0F)), stream, 0), field);
+    auto key(const float2 cell, const Sheet_formation formation, const uint field, const int stream = 0) const -> uint4 {
+        const float2 wrapped = metal::select(cell, cell - count * metal::floor(cell / metal::max(count, 1.0F)), count > 0.0F);
+        return hashed(int4(lattice_at(wrapped).cell, stream, int(formation)), field);
     }
 };
 
@@ -203,6 +206,7 @@ inline auto material_section::operator()(const Dual<2> across, const float size,
         float seen;
         float area;
         float rise;
+        float turn;
         float power;
         float length;
         float reached;
@@ -273,6 +277,8 @@ inline auto material_section::operator()(const Dual<2> across, const float size,
             const float4 run = far - near;
             const float4 both = cosine(near) + cosine(far);
             const float4 slope = (sine(near) + sine(far)) / both;
+            const float start_slope = metal::dot(float2(lows.xy >= from.x && lows.xy < to), sine(near).xy / cosine(near).xy);
+            const float end_slope = metal::dot(float2(highs.xy >= from.x && highs.xy < to), sine(far).xy / cosine(far).xy);
             const float4 turned = metal::abs(sine(far) - sine(near)) / both;
             const float4 power = run * (sine(near) * sine(near) + sine(near) * sine(far) + sine(far) * sine(far)) / 3.0F;
             const float4 length = run * metal::sqrt((1.0F + slope * slope) * (1.0F + turned * turned)) * safe_div(metal::atan(turned), turned, float4(1.0F));
@@ -281,6 +287,7 @@ inline auto material_section::operator()(const Dual<2> across, const float size,
                 .seen = held.seen + metal::dot(share, run.xyz),
                 .area = held.area + metal::dot(share, area.xyz),
                 .rise = held.rise + metal::dot(share, (run * slope).xyz),
+                .turn = held.turn + (end_slope - start_slope),
                 .power = held.power + metal::dot(share, power.xyz),
                 .length = held.length + metal::dot(share, length.xyz),
                 .reached = held.reached + length.w,
@@ -297,7 +304,7 @@ inline auto material_section::operator()(const Dual<2> across, const float size,
         const float slope = all.rise / all.seen;
         const float lost = metal::max(all.power / all.seen - slope * slope / (1.0F + slope * slope), 0.0F);
         return {
-            .height = across.mapped(size * all.area / all.seen, slope) + hidden(across, lost),
+            .height = across.mapped(size * all.area / all.seen, slope, all.turn / (size * all.seen)) + hidden(across, lost),
             .girth = size * (all.reached + turns * all.whole_length),
             .stretch = all.length / all.seen,
             .place = safe_div(place - all.flat.x, all.flat.y),
@@ -315,7 +322,7 @@ inline auto material_profile::operator()(const Surface_state held) const -> Surf
         const float2 sheet(sheet_length, sheet_width);
         const Periodic_sheet_coordinates run = sheet_coordinates(held.site, angle + M_PI_2_F, sheet, held.period);
         const auto side = [&](const float index) {
-            return sheet.y * index + metal::clamp(tolerance * normal_quantile(unit_draws(run.key(float2(0.0F, index), 1, seed))).x, -0.25F * sheet.y, 0.25F * sheet.y);
+            return sheet.y * index + metal::clamp(tolerance * normal_quantile(unit_draws(run.key(float2(0.0F, index), Sheet_formation::profile, seed, 1))).x, -0.25F * sheet.y, 0.25F * sheet.y);
         };
         const float place = run.guide.across.value;
         const float nearby = metal::floor(place / sheet.y);
@@ -324,7 +331,7 @@ inline auto material_profile::operator()(const Surface_state held) const -> Surf
         const float course = metal::floor(run.guide.along.value * safe_div(1.0F, sheet.x));
         const Dual<2> across = (run.guide.across - from) * (sheet.y / (side(lane + 1.0F) - from));
         const Dual<2> down = run.guide.along - course * sheet.x;
-        const uint4 words = run.key(float2(course, lane), 0, seed);
+        const uint4 words = run.key(float2(course, lane), Sheet_formation::profile, seed);
         const Section_sample rib = section(across, 1.0F, pitch);
 
         const auto border = [](const Dual<2> inside, const float whole, const float over) { return over * whole > 0.0F ? inside.value < 0.5F * whole ? inside : inside - whole : Dual<2>(INFINITY); };
@@ -341,7 +348,7 @@ inline auto material_profile::operator()(const Surface_state held) const -> Surf
 
         const float ribs = metal::max(fasteners.stride, 1.0F);
         const float2 fixing(metal::floor(down.value * safe_div(1.0F, fasteners.spacing)), metal::rint((across.value / pitch - fasteners.place) / ribs));
-        const uint4 own = hashed(int4(int2(fixing), 0, 2), words.x);
+        const uint4 own = hashed(int4(lattice_at(fixing).cell, 0, int(Sheet_formation::fastener)), words.x);
         const float2 strayed = float2((fixing.x + 0.5F) * fasteners.spacing, (fixing.y * ribs + fasteners.place) * pitch) + fasteners.wander * normal_quantile(unit_draws(own)).xy;
         const Dual<2> radius = fasteners.radius > 0.0F ? length(down - strayed.x, across - strayed.y) : Dual<2>(INFINITY);
         const bool fixed = radius.value < fasteners.radius;
@@ -393,7 +400,7 @@ inline auto material_stamping::operator()(const Surface_state held) const -> Sur
             const float row = across + float(index >> 1U);
             const float shift = metal::fract(stagger * row);
             const float column = metal::floor(run.guide.along.value / step.x - shift) + float(index & 1U);
-            const uint4 words = run.key(float2(column, row), 0, seed);
+            const uint4 words = run.key(float2(column, row), Sheet_formation::stamp, seed);
             const float2 strayed = float2(column + shift, row) * step + tolerance * normal_quantile(unit_draws(words)).xy;
             const Dual<2> u = run.guide.along - strayed.x;
             const Dual<2> v = run.guide.across - strayed.y;
@@ -426,69 +433,98 @@ inline auto material_stamping::operator()(const Surface_state held) const -> Sur
 
 inline auto material_mesh::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint neighbors = 2U;
+    constexpr uint count = neighbors * material_mesh_directions;
 
-    struct Woven {
+    struct Wire {
         Dual<2> height;
-        Dual<2> edge;
+        Dual<2> edge = INFINITY;
+        Dual<2> area;
         Surface_location stock;
         uint key;
-        float covered;
-        float clear;
         float4 distant;
     };
 
-    const auto strand = [&](const uint index, const Woven before) {
+    const auto spaced = [&](const uint system) { return directions[system].gauge > 0.0F ? directions[system].pitch : INFINITY; };
+    const float visible = noise_visibility(2.0F * held.stock.footprint() / metal::min(spaced(0U), spaced(1U)));
+    const auto strand = [&](const uint index) {
         const uint system = index / neighbors;
         const material_mesh_direction way = directions[system];
-        const auto laid = [&]() -> Woven {
+        const auto laid = [&]() -> Wire {
             const Periodic_sheet_coordinates run =
                 sheet_coordinates(held.stock, way.angle, float2(way.wavelength, way.pitch), held.period, float2(1.0F, metal::max(metal::rint(safe_div(1.0F, way.advance)), 1.0F)));
             const float line = metal::floor(run.guide.across.value / way.pitch) + float(index % neighbors);
-            const uint4 words = run.key(float2(0.0F, line), int(system), seed);
+            const uint4 words = run.key(float2(0.0F, line), Sheet_formation::wire, seed, int(system));
             const float4 draws = unit_draws(words);
             const Section_sample path = way.path(run.guide.along + way.advance * way.wavelength * line, way.wavelength, way.wavelength);
-            const float slant = way.sway * safe_div(metal::dot(path.height.slope, run.guide.along.slope), metal::length_squared(run.guide.along.slope));
+            const float2 direction = run.guide.along.slope * safe_div(way.sway, metal::length_squared(run.guide.along.slope));
+            const float slant = metal::dot(path.height.slope, direction);
             const float narrowing = metal::rsqrt(1.0F + slant * slant);
-            const Dual<2> offset = (run.guide.across - line * way.pitch - way.tolerance * normal_quantile(draws).x - path.height * way.sway) * narrowing;
-            const Section_sample bar = way.section(offset, way.gauge);
-            const Dual<2> outside = abs(offset) - 0.5F * way.gauge;
-            const Dual<2> cover = coverage(outside);
-            const Dual<2> level = path.height * way.crimp + bar.height;
-            const bool upper = cover.value > 0.0F && (before.covered <= 0.0F || level.value > before.height.value);
-            const Dual<2> share = before.covered > 0.0F ? cover : Dual<2>(1.0F);
-            const bool shown = upper && share.value > 0.5F;
+            const float2 turning = path.height.curvature * direction * (-slant * narrowing * narrowing * narrowing);
+            const float drift = way.tolerance > 0.0F ? way.tolerance * normal_quantile(draws.x) : 0.0F;
+            const Dual<2> offset = (run.guide.across - line * way.pitch - drift - path.height * way.sway) * Dual<2>(narrowing, turning);
+            const float radius = 0.5F * way.gauge;
+            const Dual<2> area = band_coverage(offset, radius);
+            const bool first = index % neighbors == 0U;
+            const Section_sample bar = area.value > 0.0F || (first && visible < 1.0F) ? way.section(offset, way.gauge) : Section_sample{};
             const auto cutting = [&]() -> Surface_location {
                 const float2 lie = run.guide.along.slope / narrowing;
                 return {float3(run.guide.along.value + coil * draws.y, offset.value, 0.0F), float3(lie.x, offset.slope.x, 0.0F), float3(lie.y, offset.slope.y, 0.0F)};
             };
             const float bend = safe_div(path.power, way.wavelength);
             const float straightness = metal::max(1.0F - way.sway * way.sway * bend, FLT_EPSILON);
-            const float filled = index % neighbors == 0U ? metal::min(way.gauge / way.pitch * metal::rsqrt(straightness), 1.0F) : 0.0F;
-            const auto spread = [](const float2 slope) { return float3(slope * slope, slope.x * slope.y); };
-            const float3 along = spread(run.guide.along.slope);
-            const float3 across = metal::mix(along, spread(run.guide.across.slope), straightness);
+            const float filled = first ? metal::min(way.gauge / way.pitch * metal::rsqrt(straightness), 1.0F) : 0.0F;
+            const float3 along = directional_spread(run.guide.along.slope, 1.0F);
+            const float3 across = metal::mix(along, directional_spread(run.guide.across.slope, 1.0F), straightness);
             return {
-                upper ? before.height * (1.0F - share) + level * share : before.height,
-                min(before.edge, outside),
-                shown && coil > 0.0F ? cutting() : before.stock,
-                shown ? words.x : before.key,
-                metal::min(before.covered + cover.value, 1.0F),
-                before.clear * (1.0F - filled),
-                before.distant + filled * float4(across * (bar.power / way.gauge) + along * (way.crimp * way.crimp * bend), 1.0F)
+                path.height * way.crimp + bar.height,
+                abs(offset) - radius,
+                area,
+                coil > 0.0F ? cutting() : held.stock,
+                words.x,
+                filled * float4(across * (bar.power / way.gauge) + along * (way.crimp * way.crimp * bend), 1.0F)
             };
         };
-        return way.gauge > 0.0F && way.pitch > 0.0F ? laid() : before;
+        return way.gauge > 0.0F && way.pitch > 0.0F ? laid() : Wire{};
     };
-    const Woven woven = fold(Steps<neighbors * material_mesh_directions>(), Woven{Dual<2>(0.0F), Dual<2>(INFINITY), held.stock, held.element, 0.0F, 1.0F, float4(0.0F)}, strand);
+
+    struct Woven {
+        float4 levels;
+        Dual<2> height;
+        float covered;
+        float largest;
+        uint winner;
+    };
+
+    const metal::array<Wire, count> wires{{strand(0U), strand(1U), strand(2U), strand(3U)}};
+    const float4 distant = wires[0].distant + wires[neighbors].distant;
     const auto meshed = [&] {
-        const auto spaced = [&](const uint system) { return directions[system].gauge > 0.0F ? directions[system].pitch : INFINITY; };
-        const float visible = noise_visibility(2.0F * held.stock.footprint() / metal::min(spaced(0U), spaced(1U)));
-        const float opacity = held.surface.opacity * metal::mix(1.0F - woven.clear, woven.covered, visible);
-        return held.raised(woven.height * visible + hidden(woven.distant.xyz * ((1.0F - visible * visible) / woven.distant.w)))
-            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element>(
-                with<&metal_surface_properties::opacity>(held.surface, opacity), max(held.edge, woven.edge), woven.stock, woven.key);
+        const Dual<2> edge = fold(Steps<count>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> prior) { return min(prior, wires[index].edge); });
+        const float4 levels = lanes_of<int(count), float>([&](const int lane) { return wires[uint(lane)].area.value > 0.0F ? wires[uint(lane)].height.value : INFINITY; });
+        const auto crossed = [&](const uint, const Woven before) {
+            const uint index = uint(highest_lane(-before.levels));
+            const Wire wire = wires[index];
+            const float area = wire.area.value;
+            const float remaining = before.largest * (1.0F - area);
+            const bool shown = area > remaining || (area == remaining && wire.key < wires[before.winner].key);
+            return Woven{
+                metal::select(before.levels, float4(INFINITY), uint4(0U, 1U, 2U, 3U) == index),
+                area < 1.0F ? mix(before.height, wire.height, with<&Dual<2>::variance>(wire.area, area * (1.0F - area))) : wire.height,
+                metal::mix(before.covered, 1.0F, area),
+                metal::max(remaining, area),
+                shown ? index : before.winner
+            };
+        };
+        const Woven woven = fold(Steps<count>(), Woven{.levels = levels}, crossed, [](const Woven before) { return metal::any(before.levels < INFINITY); });
+        const Wire winner = wires[woven.winner];
+        const float clear = (1.0F - wires[0].distant.w) * (1.0F - wires[neighbors].distant.w);
+        const float opacity = held.surface.opacity * metal::mix(1.0F - clear, woven.covered, visible);
+        return held.raised(woven.height * visible + hidden(distant.xyz * ((1.0F - visible * visible) / distant.w)))
+            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element>(with<&metal_surface_properties::opacity>(held.surface, opacity),
+                max(held.edge, edge),
+                woven.largest > 0.0F ? winner.stock : held.stock,
+                woven.largest > 0.0F ? winner.key : held.element);
     };
-    return woven.distant.w > 0.0F ? meshed() : held;
+    return distant.w > 0.0F ? meshed() : held;
 }
 
 // --- [DENTS]
@@ -521,7 +557,7 @@ inline auto material_weld::laid(const Surface_state held, const Dual<2> plate) c
         const Periodic_sheet_coordinates run = sheet_coordinates(held.site, angle, float2(0.0F, spacing), held.period);
         const Dual<2> place = run.guide.across - origin;
         const float line = metal::rint(place.value * safe_div(1.0F, spacing));
-        const uint key = run.key(float2(0.0F, line), 0, seed).x;
+        const uint key = run.key(float2(0.0F, line), Sheet_formation::weld, seed).x;
         const auto drift = [&](const uint stream, const float over) {
             return over > 0.0F ? undulating({Dual<2>(0.5F * over), run.guide.along, false}, over, 1.0F, branch(key, stream)) : Dual<2>(0.0F);
         };

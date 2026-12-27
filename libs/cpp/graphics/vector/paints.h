@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
-#include "../shading/sampling.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 
 #ifdef __METAL_VERSION__
-#include "../shading/color.h"
-#include "../shading/fields.h"
-#include "../shading/perceptual.h"
-#include "../shading/random/sequences.h"
 #include "bezier.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/perceptual.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

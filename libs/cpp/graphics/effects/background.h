@@ -6,9 +6,9 @@
 #include <stdint.h>
 #endif
 
-#include "../imaging/procedural/patterns.h"
-#include "../shading/noise.h"
-#include "../shading/parameter.h"
+#include "graphics/imaging/procedural/patterns.h"
+#include "graphics/shading/noise.h"
+#include "graphics/shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

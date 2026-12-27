@@ -45,7 +45,7 @@ public struct SpectrogramRing: Sendable {
         try RenderingError.require(levels.device === texture.device, .sameDevice)
         try RenderingError.require(offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride, .parameters)
         let pass = EffectLibrary.pass(
-            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(SpectrogramColumn(column: UInt32(head), decibels: encoding == .decibels ? 1 : 0))],
+            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(shader_spectrogram_column(column: UInt32(head), decibels: encoding == .decibels ? 1 : 0))],
             grid: .threads(RasterVisualization.grid(bins)))
         return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
     }
@@ -62,7 +62,8 @@ public struct SpectrogramRing: Sendable {
             "spectrogram_resolve", textures: [target, texture],
             buffers: [
                 .value(
-                    Spectrogram(lowest: scale.x, span: scale.y, firstBin: low, lastBin: high, head: UInt32(head), populated: UInt32(populatedColumns), logarithmic: logarithmic, colors: ramp.count)),
+                    shader_spectrogram(
+                        lowest: scale.x, span: scale.y, first_bin: low, last_bin: high, head: UInt32(head), populated: UInt32(populatedColumns), logarithmic: logarithmic, colors: ramp.count)),
                 .array(ramp.stops, accesses: [])
             ])
     }
@@ -77,18 +78,18 @@ public enum RasterVisualization: Sendable {
         case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
         case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
 
-        internal func record(alignment: PackedFloat3x2, colors: UInt32) -> ImageComparison {
-            let difference = { (mode: ComparisonMode, tolerance: Float, gain: Float, reach: UInt8) in
-                ImageComparison(alignment: alignment, mode: mode, vertical: 0, divider: 0, tolerance: max(0, tolerance), gain: max(0, gain), reach: UInt32(reach), colors: colors)
+        internal func record(alignment: metal_packed_float3x2, colors: UInt32) -> shader_image_comparison {
+            let difference = { (mode: shader_comparison_mode, tolerance: Float, gain: Float, reach: UInt8) in
+                shader_image_comparison(alignment: alignment, mode: mode, vertical: 0, divider: 0, tolerance: max(0, tolerance), gain: max(0, gain), reach: UInt32(reach), colors: colors)
             }
             let divided = { (divider: Float, axis: Axis) in
-                ImageComparison(alignment: alignment, mode: .split, vertical: axis == .vertical ? 1 : 0, divider: divider, tolerance: 0, gain: 0, reach: 0, colors: colors)
+                shader_image_comparison(alignment: alignment, mode: .split, vertical: axis == .vertical ? 1 : 0, divider: divider, tolerance: 0, gain: 0, reach: 0, colors: colors)
             }
             return switch self {
             case .split(let divider, let axis): divided(RasterVisualization.unit(divider), axis)
             case .blink(let second): divided(second ? -1 : 2, .horizontal)
             case .perceptual(let tolerance, let gain, let reach): difference(.perceptual, tolerance, gain, reach)
-            case .signedLightness(let tolerance, let gain, let reach): difference(.signedLightness, tolerance, gain, reach)
+            case .signedLightness(let tolerance, let gain, let reach): difference(.signed_lightness, tolerance, gain, reach)
             }
         }
     }
@@ -101,7 +102,7 @@ public enum RasterVisualization: Sendable {
     public static func compare(
         _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
     ) throws(RenderingError) -> [Pass] {
-        let columns = PackedFloat3x2(rows: (SIMD2(alignment[0].x, alignment[0].y), SIMD2(alignment[1].x, alignment[1].y), SIMD2(alignment[2].x, alignment[2].y)))
+        let columns = metal_packed_float3x2(rows: (SIMD2(alignment[0].x, alignment[0].y), SIMD2(alignment[1].x, alignment[1].y), SIMD2(alignment[2].x, alignment[2].y)))
         let record = mode.record(alignment: columns, colors: ramp.count)
         let most = Int(shader_comparison_most_reach)
         try RenderingError.require(Int(record.reach) <= most, .capacity(Int(record.reach), limit: most))
@@ -114,7 +115,7 @@ public enum RasterVisualization: Sendable {
         }
         switch record.mode {
         case .split: return [compared(reference, candidate)]
-        case .perceptual, .signedLightness:
+        case .perceptual, .signed_lightness:
             let first = try perceived(reference)
             let second = try perceived(candidate)
             return [first.pass, second.pass, compared(first.texture, second.texture)]
@@ -126,10 +127,10 @@ public enum RasterVisualization: Sendable {
         missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
     ) throws(RenderingError) -> Pass {
         let scale = try domain.axis()
-        let config = HeatCells(
-            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), cornerRadius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatchPitch: max(1, hatchPitch),
-            hatchAngle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) : 0, hatchWidth: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
-            hatchPhase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0, colors: ramp.count)
+        let config = shader_heat_cells(
+            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
+            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
+            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0, colors: ramp.count)
         return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: [])])
     }
 
@@ -143,11 +144,11 @@ public enum RasterVisualization: Sendable {
         let most = Int(shader_most_terrain_lights)
         try RenderingError.require(lights.count <= most, .capacity(lights.count, limit: most))
         let sources = lights.filter { light in light.weight > 0 }.map { light in
-            TerrainLightUniforms(toward: PackedFloat3(x: light.toward.x, y: light.toward.y, z: light.toward.z), weight: light.weight)
+            shader_terrain_light(toward: packed_float3(x: light.toward.x, y: light.toward.y, z: light.toward.z), weight: light.weight)
         }
-        let record = Hillshade(rise: slopeScale, strength: unit(strength), ambient: unit(ambient), aspect: unit(aspectWeight), lights: UInt32(sources.count), colors: ramp.count)
+        let record = shader_hillshade(rise: slopeScale, strength: unit(strength), ambient: unit(ambient), aspect: unit(aspectWeight), lights: UInt32(sources.count), colors: ramp.count)
         return EffectLibrary.pass(
-            "hillshade", textures: [target, terrain], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [TerrainLightUniforms()] : sources, accesses: [])])
+            "hillshade", textures: [target, terrain], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [shader_terrain_light()] : sources, accesses: [])])
     }
 
     public static func lineConvolution(
@@ -169,12 +170,12 @@ public enum RasterVisualization: Sendable {
         let tile = Int(shader_convolution_tile)
         let noise = try scratch(on: target.device, .r8Unorm, width: tile, height: tile, label: "ConvolutionNoise")
         let field = try scratch(on: target.device, .rgba16Float, width: vectors.width, height: vectors.height, label: "ConvolutionField")
-        let record = LineConvolution(
+        let record = shader_line_convolution(
             grain: extent(target) / (max(0.5, noiseScale) * Float(tile)), length: max(0, length), drift: turn / Float(tile), contrast: max(0, contrast), tint: unit(tintVariation),
             steps: UInt32(count), axes: axes, colors: ramp.count)
         return [
             EffectLibrary.pass("convolution_noise", textures: [noise], buffers: [.value(seed)]),
-            EffectLibrary.pass("convolution_field", textures: [field, vectors], buffers: [.value(ConvolutionField(lowest: scale.x, span: scale.y, axes: axes))]),
+            EffectLibrary.pass("convolution_field", textures: [field, vectors], buffers: [.value(shader_convolution_field(lowest: scale.x, span: scale.y, axes: axes))]),
             EffectLibrary.pass("line_convolution", textures: [target, field, noise], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(weights, accesses: [])])
         ]
     }

@@ -45,11 +45,11 @@ internal readonly record struct DistanceProgram(Seq<metal_field_instruction_para
             return under.Append(operation, amount, over);
         }));
 
-    private static Trampoline<DistanceProgram> Leaf(metal_distance_field_code code, Matrix3x2 frame, Vector4 first = default, Vector4 second = default)
-        => Trampoline.Pure(new DistanceProgram([new metal_field_instruction_parameters { code = code, frame = frame, first = first, second = second }], 1));
+    private static Trampoline<DistanceProgram> Leaf(metal_distance_field_code operation, Matrix3x2 frame, Vector4 first = default, Vector4 second = default)
+        => Trampoline.Pure(new DistanceProgram([new metal_field_instruction_parameters { operation = operation, frame = frame, first = first, second = second }], 1));
 
-    private Trampoline<DistanceProgram> Append(metal_distance_field_code code, float amount = 0f, DistanceProgram over = default) {
-        metal_field_instruction_parameters instruction = new() { code = code, frame = Matrix3x2.Identity, first = new Vector4(amount, 0f, 0f, 0f) };
+    private Trampoline<DistanceProgram> Append(metal_distance_field_code operation, float amount = 0f, DistanceProgram over = default) {
+        metal_field_instruction_parameters instruction = new() { operation = operation, frame = Matrix3x2.Identity, first = new Vector4(amount, 0f, 0f, 0f) };
         DistanceProgram result = new((Steps + over.Steps).Add(instruction), int.Max(Depth, 1 + over.Depth));
         return Trampoline.More(() => Trampoline.Pure(result));
     }

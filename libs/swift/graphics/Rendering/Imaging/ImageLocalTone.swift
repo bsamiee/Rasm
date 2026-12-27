@@ -19,7 +19,7 @@ internal import MemberwiseInit
         public var veil: Veil = .measured
         public var minimumTransmission: Float = 0.1
         public var airTolerance: Float = 0.25
-        public var measurement: AirlightParameters = AirlightParameters(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
+        public var measurement: Airlight = Airlight(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
 
         fileprivate var isMeasured: Bool {
             switch veil {
@@ -38,7 +38,7 @@ internal import MemberwiseInit
                 try ImageGPU.match([distances], target)
                 try RenderingError.require(density.isFinite && density >= 0, .parameters)
                 let share = try ImageGPU.surface(target, format: .r16Float)
-                return (share, [ImageGPU.kernel("depth_veil", into: share, reading: [distances], buffers: [.value(DepthVeilParameters(density: density))])])
+                return (share, [ImageGPU.kernel("depth_veil", into: share, reading: [distances], buffers: [.value(Depth_veil(density: density))])])
             }
         }
     }
@@ -70,11 +70,11 @@ internal import MemberwiseInit
         let veil = min(max(1, halvings - 6), levels)
         let pairs = (references + 1) / 2
         let air = haze?.air ?? SIMD3(repeating: 1)
-        let base = LocalToneParameters(
+        let base = Local_tone(
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), pivot: log2f(pivot), contrast: .init(x: contrast.x, y: contrast.y), lift: .init(x: lift.x, y: lift.y), reach: reach,
-            detail: .init(x: detail.x, y: detail.y), edge: edge, noise: noise, firstReference: range.lowerBound, referenceSpacing: edge, references: UInt32(references), gain: 0, coarsest: 0,
-            measuredAir: haze != nil && haze?.air == nil ? 1 : 0, veilLevel: UInt32(veil), veilPower: 4,
-            haze: .init(air: .init(x: air.x, y: air.y, z: air.z), strength: haze?.strength ?? 0, minimumTransmission: haze?.minimumTransmission ?? 1, airTolerance: haze?.airTolerance ?? 0))
+            detail: .init(x: detail.x, y: detail.y), edge: edge, noise: noise, first_reference: range.lowerBound, reference_spacing: edge, references: UInt32(references), gain: 0, coarsest: 0,
+            measured_air: haze != nil && haze?.air == nil ? 1 : 0, veil_level: UInt32(veil), veil_power: 4,
+            haze: .init(air: .init(x: air.x, y: air.y, z: air.z), strength: haze?.strength ?? 0, minimum_transmission: haze?.minimumTransmission ?? 1, air_tolerance: haze?.airTolerance ?? 0))
         func record(at level: Int) -> Pass.Argument {
             var record = base
             (record.gain, record.coarsest) = (gains.indices.contains(level) ? gains[level] : 0, level == levels ? 1 : 0)
@@ -116,13 +116,13 @@ internal import MemberwiseInit
         try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
         let grid = (width: 1 + (target.width - 1) / downsample, height: 1 + (target.height - 1) / downsample)
         let reach = UInt32(clamping: 1 + (radius - 1) / downsample)
-        let light = Pass.Argument.value(GuideLightParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), external: guide == nil ? 0 : 1))
+        let light = Pass.Argument.value(Guide_light(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), external: guide == nil ? 0 : 1))
         let pairs = try (channels == 1 ? [1, 1] : [3, 2]).map { layers throws(RenderingError) in
             (try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float), try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float))
         }
         let (moments, fit) = (pairs[0], pairs[1])
         func averaged(_ input: any MTLTexture, _ output: any MTLTexture, column: UInt32, tolerance: Float = 0) -> Pass {
-            ImageGPU.kernel("guided_average", into: output, reading: [input], buffers: [.value(GuidedAverageParameters(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
+            ImageGPU.kernel("guided_average", into: output, reading: [input], buffers: [.value(Guided_average(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
         }
         return [
             ImageGPU.kernel("guided_moments", into: moments.0, reading: [source, guide ?? source], buffers: [light], grid: .threads(grid)), averaged(moments.0, moments.1, column: 0),

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 #include "motif.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,15 +28,14 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/dual.h"
-#include "../../shading/gradient_noise.h"
-#include "../../shading/noise.h"
 #include "../structure/strands.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/noise.h"
 
 struct Sequin {
     Dual<2> rise = 0.0F;
-    float cover = 0.0F;
-    float order = -INFINITY;
+    Dual<2> cover = 0.0F;
     uint4 key = 0U;
 };
 
@@ -53,42 +52,46 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
     const float below = metal::ceil(radius / pitch.y);
     const uint rows = uint(metal::clamp(2.0F * below + 1.0F, 1.0F, float(rows_most)));
     const float lowest = metal::floor(y.value / pitch.y) - float(rows / 2U);
-    const Sequin top = fold(Steps<across_most * rows_most>(seen > 0.0F ? across_most * rows : 0U), Sequin{}, [&](const uint index, const Sequin over) {
-        const float row = lowest + float(index / across_most);
-        const float shift = 0.5F * (row - 2.0F * metal::floor(0.5F * row));
-        const float column = metal::rint(x.value / pitch.x - shift) + float(index % across_most) - 1.0F;
-        const uint4 key = hashed(int4(int(column), int(row), 0, 0), seed);
-        const float4 draw = normal_quantile(unit_draws(key));
-        const Dual<2> u = x - (column + shift) * pitch.x;
-        const Dual<2> v = y - row * pitch.y;
-        const Dual<2> reach = length(u, v);
-        const Dual<2> pierced = length(u, v - seat * radius);
-        const Dual<2> outside = max(reach - radius, hole * radius - pierced);
-        const float cover = coverage(outside).value;
-        const auto walled = [&] {
-            const float sector = math_tau / float(facets);
-            const float middle = sector * metal::rint(metal::precise::atan2(v.value, u.value) / sector);
-            return facets > 0U ? u * metal::cos(middle) + v * metal::sin(middle) : reach;
-        };
-        const auto lying = [&]() -> Sequin {
-            const Dual<2> rise = u * (lean * draw.x) + v * (lean * draw.y - overlap) + (cup != 0.0F ? walled() * cup : Dual<2>(0.0F)) + thickness;
-            return {rise, cover, row, key};
-        };
-        const auto sewn = [&] { return !figure.drawn() || figure.share(float2((column + shift) * pitch.x, row * pitch.y)) > 0.5F; };
-        return cover > 0.0F && row > over.order && sewn() ? lying() : over;
-    });
+    const Sequin top = fold(
+        Steps<across_most * rows_most>(seen > 0.0F ? across_most * rows : 0U),
+        Sequin{},
+        [&](const uint index, const Sequin over) {
+            const float row = lowest + float(rows - 1U - index / across_most);
+            const float shift = 0.5F * (row - 2.0F * metal::floor(0.5F * row));
+            const float column = metal::rint(x.value / pitch.x - shift) + float(index % across_most) - 1.0F;
+            const Dual<2> u = x - (column + shift) * pitch.x;
+            const Dual<2> v = y - row * pitch.y;
+            const Dual<2> reach = length(u, v);
+            const Dual<2> pierced = length(u, v - seat * radius);
+            const Dual<2> outside = max(reach - radius, hole * radius - pierced);
+            const Dual<2> cover = coverage(outside);
+            const auto walled = [&] {
+                const float sector = math_tau / float(facets);
+                const float middle = sector * metal::rint(metal::precise::atan2(v.value, u.value) / sector);
+                return u * metal::cos(middle) + v * metal::sin(middle);
+            };
+            const auto lying = [&]() -> Sequin {
+                const uint4 key = hashed(int4(int(column), int(row), 0, 0), seed);
+                const float2 draw = normal_quantile(unit_draws(key.xy));
+                const Dual<2> rise = u * (lean * draw.x) + v * (lean * draw.y - overlap) + (cup != 0.0F && facets > 0U ? walled() : reach) * cup + thickness;
+                return {rise, cover, key};
+            };
+            const auto sewn = [&] { return !figure.drawn() || figure.share(float2((column + shift) * pitch.x, row * pitch.y)).value > 0.5F; };
+            return cover.value > 0.0F && sewn() ? lying() : over;
+        },
+        [](const Sequin over) { return over.cover.value <= 0.0F; });
     const float filled = M_PI_F * radius * radius * (1.0F - hole * hole) / (pitch.x * pitch.y);
-    const float area = figure.drawn() ? figure.inside(at.point.xy, at.footprint()) : 1.0F;
-    const float cover = metal::mix((1.0F - metal::exp(-filled)) * area, top.cover, seen);
+    const Dual<2> area = figure.drawn() && seen < 1.0F ? figure.inside(at.point.xy, at.footprint()).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy)) : Dual<2>(1.0F);
+    const Dual<2> cover = mix(shading::removed_share(filled) * area, top.cover, seen);
     const float hidden = 2.0F * lean * lean + cup * cup;
-    const float tone = metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key))).x);
+    const float tone = seen * shade > 0.0F ? metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key)).x)) : 1.0F;
     const auto plain = dielectric_surface(metal::saturate(float3(color) * tone), roughness);
     const auto disc = with<&metal_surface_properties::conductor, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
         plain, float4(plain.base.rgb, metallic), float(film > 0.0F), film, film_ior);
     const Dual<2> leaned(
         top.rise.value * seen, top.rise.slope * seen, top.rise.curvature * seen, 0.0F, (1.0F - seen * seen) * hidden * 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
     const Surface_state sewn = held.replaced(disc, cover, held.constituent + 1U).raised(leaned * cover);
-    return sewn.with<&Surface_state::element>(cover > 0.5F ? top.key.x : held.element);
+    return sewn.with<&Surface_state::element>(cover.value > 0.5F ? top.key.x : held.element);
 }
 
 #endif

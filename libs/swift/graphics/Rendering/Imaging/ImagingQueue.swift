@@ -24,9 +24,9 @@ public struct ImageTexture: Sendable {
     public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
     public let orientation: CGImagePropertyOrientation
-    public let alpha: PixelAlpha
+    public let alpha: metal_pixel_alpha
 
-    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: PixelAlpha) {
+    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: metal_pixel_alpha) {
         self.texture = texture
         self.colorSpace = colorSpace
         self.orientation = orientation

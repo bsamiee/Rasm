@@ -1,70 +1,8 @@
 module CDarwin {
-
-    // --- [MODULES] ---------------------------------------------------------------------
-
-    module Backtrace {
-
-        // --- [HEADERS]
-
-        header "backtrace.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
-
-    module DiskArbitration {
-
-        // --- [HEADERS]
-
-        header "disk_arbitration.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
-
-    module IOMessage {
-
-        // --- [HEADERS]
-
-        header "io_message.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
-
-    module PowerSources {
-
-        // --- [HEADERS]
-
-        header "power_sources.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
-
-    module Quarantine {
-
-        // --- [HEADERS]
-
-        header "quarantine.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
-
-    module Responsibility {
-
-        // --- [HEADERS]
-
-        header "responsibility.h"
-
-        // --- [EXPORTS]
-
-        export *
-    }
+    module Backtrace { header "backtrace.h" export * }
+    module DiskArbitration { header "disk_arbitration.h" export * }
+    module IOMessage { header "io_message.h" export * }
+    module PowerSources { header "power_sources.h" export * }
+    module Quarantine { header "quarantine.h" export * }
+    module Responsibility { header "responsibility.h" export * }
 }

@@ -16,13 +16,13 @@ internal import simd
         public var places: Scatter
         public var members: Double
         public var place: UnitPoint? = nil
-        public var shape: ClusterParameters = .open
+        public var shape: metal_cluster_parameters = .open
 
-        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: ClusterParameters = .globular) -> Self {
+        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: metal_cluster_parameters = .globular) -> Self {
             Self(places: Scatter(spacing: 16 * max(1, radius), size: Varying(radius), density: 1, evenness: 1), members: members, place: place, shape: shape)
         }
 
-        fileprivate func record(in size: CGSize, at time: Double) -> ScatterUniforms {
+        fileprivate func record(in size: CGSize, at time: Double) -> shader_scatter {
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
@@ -91,7 +91,7 @@ internal import simd
         return ramp + [context.resolveColor(nebulaColor, fallback: \.accent)]
     }
 
-    private func record(in size: CGSize, pixels: SIMD2<Float>, context: EffectContext, masks: (density: Bool, size: Bool, gain: Bool), colors: Int) -> (scatter: ScatterUniforms, sky: StarfieldLayer) {
+    private func record(in size: CGSize, pixels: SIMD2<Float>, context: EffectContext, masks: (density: Bool, size: Bool, gain: Bool), colors: Int) -> (scatter: shader_scatter, sky: Starfield_layer) {
         func finite(_ value: Double) -> Float { Float(value).isFinite ? Float(value) : 0 }
         func bounded(_ value: Double, _ range: ClosedRange<Float> = 0...Float.greatestFiniteMagnitude) -> Float { min(max(finite(value), range.lowerBound), range.upperBound) }
         let time = context.time.isFinite ? context.time : 0
@@ -102,18 +102,18 @@ internal import simd
         scatter.elements.variation = pointwiseMax(scatter.elements.variation, stated)
         scatter.elements.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * scatter.elements.spacing } ?? scatter.elements.separation
         let haloShare = bounded(halo, 0...1)
-        let light = StarParameters(
-            population: PopulationParameters(elements: scatter.elements, clusters: clusters?.record(in: size, at: time).elements ?? .init(), cluster: clusters?.shape ?? .init()), instrument: .init(),
-            streak: drifted(exposure), zenith: .init(x: 0, y: finite(view.radians), z: finite(zenith.radians)),
-            extinction: .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z))), flight: finite(flight * exposure), instrumentRadius: 0,
-            halo: haloShare, haloRadius: bounded(haloRadius), haloFalloff: bounded(haloFalloff, 1.01...8), spikes: bounded(spikes, 0...(1 - haloShare)), spikeLength: bounded(rayLength),
-            spikeWidth: bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), spikeCount: Float(min(max(0, points), 64)), spikeAngle: finite(rotation.radians.remainder(dividingBy: 2 * .pi)),
-            twinkle: abs(finite(twinkle)), twinkleRate: abs(finite(rate)), twinkleColor: bounded(twinkleColor, 0...1), shutter: Float(exposure),
-            floor: bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude), crowding: bounded(crowding))
+        let light = metal_star_parameters(
+            population: metal_population_parameters(elements: scatter.elements, clusters: clusters?.record(in: size, at: time).elements ?? .init(), cluster: clusters?.shape ?? .init()),
+            instrument: .init(), streak: drifted(exposure), zenith: .init(x: 0, y: finite(view.radians), z: finite(zenith.radians)),
+            extinction: .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z))), flight: finite(flight * exposure), instrument_radius: 0,
+            halo: haloShare, halo_radius: bounded(haloRadius), halo_falloff: bounded(haloFalloff, 1.01...8), spikes: bounded(spikes, 0...(1 - haloShare)), spike_length: bounded(rayLength),
+            spike_width: bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), spike_count: Float(min(max(0, points), 64)),
+            spike_angle: finite(rotation.radians.remainder(dividingBy: 2 * .pi)), twinkle: abs(finite(twinkle)), twinkle_rate: abs(finite(rate)), twinkle_color: bounded(twinkleColor, 0...1),
+            shutter: Float(exposure), floor: bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude), crowding: bounded(crowding))
         let side = max(1, pixels.min())
-        let sky = StarfieldLayer(
-            stars: light, frame: PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side))),
-            within: PackedFloat3x2(rows: (SIMD2(1 / max(1, pixels.x), 0), SIMD2(0, 1 / max(1, pixels.y)), .zero)), starColorCount: UInt32(colors - 1),
+        let sky = Starfield_layer(
+            stars: light, frame: metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side))),
+            within: metal_packed_float3x2(rows: (SIMD2(1 / max(1, pixels.x), 0), SIMD2(0, 1 / max(1, pixels.y)), .zero)), starColorCount: UInt32(colors - 1),
             nebula: .field(octaves: Double(bounded(cloudOctaves, 1...Float.greatestFiniteMagnitude)), scale: CGFloat(finite(Double(cloudSize)))), nebulaDensity: bounded(cloudCover, 0...1),
             nebulaGain: nebula.map { stops in finite(exp2(stops)) } ?? 0, dust: bounded(dust), dimming: bounded(dimming, 0...1), dustBand: dustRange, extinction: extinction,
             nebulaPower: bounded(nebulaPower), densityAlignment: (bounded(nebulaAlignment, 0...1), bounded(dustAlignment, 0...1)))
@@ -123,7 +123,7 @@ internal import simd
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let colors = colors(in: context)
         let drawn = record(in: size, pixels: SIMD2(Float(size.width), Float(size.height)), context: context, masks: (false, false, false), colors: colors.count)
-        let record = StarfieldUniforms(
+        let record = shader_starfield(
             density: drawn.scatter.density, size: drawn.scatter.size, gain: drawn.scatter.gain, attractor: drawn.scatter.attractor, sky: drawn.sky, colors: UInt32(colors.count))
         return EffectDraw(ProceduralFunction.starfield, record, colors: colors, images: stars.pictures(in: size), reach: stars.needsLight ? size : .zero)
     }
@@ -192,12 +192,12 @@ extension Scatter {
     }
 }
 
-extension ClusterParameters {
-    public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knotRadius: 0.2, edge: 0.35, knotCount: 0)
-    public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knotRadius: 0.22, edge: 0.5, knotCount: 4)
+extension metal_cluster_parameters {
+    public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
+    public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
 
-extension ClusterParameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension metal_cluster_parameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension SurfaceEffect where Self == Starfield {
     public static var starfield: Self { Self() }

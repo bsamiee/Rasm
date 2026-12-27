@@ -100,7 +100,7 @@ private let fieldCatalog: KeyValuePairs<String, any ComputeEffect> = [
 
 private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
 
-private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
+private let strokePositions: KeyValuePairs<String, shader_stroke_position> = ["inside": .inside, "center": .center, "outside": .outside]
 
 private let pyramidReductions: KeyValuePairs<String, PyramidReduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
 

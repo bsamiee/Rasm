@@ -70,7 +70,7 @@ internal static class Particles {
                 emitter = particles.Emitter, launch = particles.Launch, rim = particles.Rim, cat_eye = particles.CatEye,
                 drop_range = particles.DropRange, gravity = particles.Gravity,
                 band = (uint)band, covering = particles.Covering.Flag,
-                colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
+                color_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
             };
     }
 }

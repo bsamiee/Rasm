@@ -127,8 +127,8 @@ Swift-owned Metal sources sit in their module's `Metal/` folder. Load `default.m
 ## [08]-[COMPANION_TARGETS]
 
 Targets SwiftPM declares by kind serve library modules and sit in the category of the field they serve:
-- C-family targets hold sources at target root, and public headers, `module.modulemap`, and `.apinotes` in `include/`, which SwiftPM reads by default
-- Header-only C modules are `.systemLibrary` targets at their module map's folder
+- A compiled Clang target publishes `include/` by default. Set `publicHeadersPath` when public headers already have a common root. Keep private headers outside the exported set
+- A `.systemLibrary` target starts at the folder containing `module.modulemap`. Its headers describe existing declarations. The module map alone supplies no implementation
 - Platform symbols no SDK module exports take one header-only `.systemLibrary` per platform, so its clients link no private framework
 - Private framework calls share one weak-linked Objective-C++ `<Platform>SPI` target (`include/module.modulemap` and `.apinotes`), kept `internal`
 - Modules declaring macros take one `.macro` target in their category folder, as each macro target builds an executable linking swift-syntax

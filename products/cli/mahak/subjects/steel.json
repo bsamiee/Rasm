@@ -4,9 +4,9 @@
         "title": "Brushed Steel Metal_13386_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "chromium" },
-            { "stage": "finish", "base": "hairline" },
-            { "stage": "scratches", "base": "ticks" }
+            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_finish", "base": "hairline" },
+            { "stage": "material_scratches", "base": "ticks" }
         ]
     },
     {
@@ -14,8 +14,8 @@
         "title": "Crosshatched Steel Metal_13389_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "chromium" },
-            { "stage": "finish", "base": "crosshatched" }
+            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_finish", "base": "crosshatched" }
         ]
     },
     {
@@ -23,20 +23,20 @@
         "title": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "profile", "base": "riveted_bands" },
-            { "stage": "painted_metal", "base": "distressed_black" }
+            { "stage": "material_profile", "base": "riveted_bands" },
+            { "stage": "material_painted_metal", "base": "distressed_black" }
         ]
     },
-    { "name": "hammered", "title": "Hammered Steel_Textures", "width": 0.4, "formed": [{ "stage": "treated_metal", "base": "forged_steel" }] },
+    { "name": "hammered", "title": "Hammered Steel_Textures", "width": 0.4, "formed": [{ "stage": "material_treated_metal", "base": "forged_steel" }] },
     {
         "name": "medieval-forged",
         "title": "Medieval Metal 3_Textures",
         "width": 0.5,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "scuffed" },
-            { "stage": "tarnish", "base": "blued" },
-            { "stage": "corrosion", "base": "flash_rust" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "scuffed" },
+            { "stage": "material_tarnish", "base": "blued" },
+            { "stage": "material_corrosion", "base": "flash_rust" }
         ]
     },
     {
@@ -44,18 +44,18 @@
         "title": "Pitted Cast Steel Metal_13388_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "chromium" },
-            { "stage": "finish", "base": "cast_pitted" }
+            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_finish", "base": "cast_pitted" }
         ]
     },
-    { "name": "polished", "title": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "metal", "base": "plated_chromium" }] },
+    { "name": "polished", "title": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "plated_chromium" }] },
     {
         "name": "sandblasted",
         "title": "Sandblasted Steel Metal_13392_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "chromium" },
-            { "stage": "finish", "base": "grit_blasted" }
+            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_finish", "base": "grit_blasted" }
         ]
     },
     {
@@ -63,8 +63,8 @@
         "title": "Scratched Polished Steel Metal_13391_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "chromium" },
-            { "stage": "finish", "base": "scuffed" }
+            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_finish", "base": "scuffed" }
         ]
     }
 ]

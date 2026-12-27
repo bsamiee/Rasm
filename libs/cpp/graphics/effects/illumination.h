@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../shading/lights.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
+#include "graphics/shading/lights.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -30,8 +30,8 @@ static_assert(sizeof(shader_illumination) == 84U && alignof(shader_illumination)
 #endif
 
 #ifdef __METAL_VERSION__
-#include "../shading/fields.h"
-#include "../shading/microfacet.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/microfacet.h"
 #include "material.h"
 
 struct Illumination {

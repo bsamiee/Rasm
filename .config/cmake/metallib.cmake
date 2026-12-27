@@ -128,9 +128,10 @@ function(target_metallib target)
             OUTPUT "${listing}"
             COMMAND "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${own}/digest" "${folder}/listing.sh" "${listing}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
             DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${own}/digest" ${program}
+            CODEGEN
             VERBATIM
         )
-        add_custom_target(${target}_listing ALL DEPENDS "${listing}")
+        add_custom_target(${target}_listing ALL DEPENDS "${listing}" SOURCES "${listing}")
         add_dependencies(${target} ${target}_listing)
     endif()
 

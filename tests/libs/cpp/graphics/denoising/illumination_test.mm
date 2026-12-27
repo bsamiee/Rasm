@@ -47,7 +47,8 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
         const auto depth = plane(MTLPixelFormatR32Float, [](std::size_t at) static { return at < side ? std::numeric_limits<float>::infinity() : 5.0F; });
         const auto normal = plane(MTLPixelFormatRGBA32Float, [](std::size_t) static { return std::array<float, 4>{0.0F, 0.0F, 1.0F, 0.0F}; });
         const id<MTLTexture> output = checked(gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
-        const std::unique_ptr<metal_illumination_filter, std::constant_wrapper<metal_illumination_filter_destroy>> filter{metal_illumination_filter_create((__bridge void*)gpu.device(), nullptr)};
+        std::unique_ptr<metal_illumination_filter, std::constant_wrapper<metal_illumination_filter_destroy>> filter;
+        REQUIRE(metal_illumination_filter_create((__bridge void*)gpu.device(), std::out_ptr(filter), nullptr) == metal_status_done);
         REQUIRE(filter != nullptr);
         std::ranges::for_each(std::views::indices(frames), [&](std::size_t frame) {
             const auto noisy = [&](std::size_t layer, auto reflectance) {
@@ -61,7 +62,8 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
             const id<MTLCommandBuffer> commands = [queue commandBuffer];
             const metal_illumination_request request{
                 .commands = (__bridge void*)commands,
-                .layers = {{.light = (__bridge void*)diffuse, .albedo = (__bridge void*)albedo}, {.light = paired ? (__bridge void*)specular : nullptr, .albedo = nullptr}},
+                .diffuse = {.light = (__bridge void*)diffuse, .albedo = (__bridge void*)albedo},
+                .specular = {.light = paired ? (__bridge void*)specular : nullptr, .albedo = nullptr},
                 .linear_depth = (__bridge void*)depth,
                 .world_normal = (__bridge void*)normal,
                 .pixels_moved = nullptr,

@@ -4,10 +4,10 @@
         "title": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "profile", "base": "corrugated" },
-            { "stage": "alloy", "base": "zinc" },
-            { "stage": "finish", "base": "grit_blasted" },
-            { "stage": "corrosion", "base": "white_rust" }
+            { "stage": "material_profile", "base": "corrugated" },
+            { "stage": "material_alloy", "base": "zinc" },
+            { "stage": "material_finish", "base": "grit_blasted" },
+            { "stage": "material_corrosion", "base": "white_rust" }
         ]
     },
     {
@@ -15,8 +15,8 @@
         "title": "Crosshatched Zinc Metal_13373_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "zinc" },
-            { "stage": "finish", "base": "crosshatched" }
+            { "stage": "material_alloy", "base": "zinc" },
+            { "stage": "material_finish", "base": "crosshatched" }
         ]
     }
 ]

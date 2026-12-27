@@ -146,7 +146,7 @@ auto shown(id value) -> std::string {
     return made != nil ? text_of([[NSString alloc] initWithData:made encoding:NSUTF8StringEncoding]) : std::string{};
 }
 
-auto json_string(const std::string& text) -> std::string { return shown(key_of(text)); }
+auto json_string(std::string_view text) -> std::string { return shown(key_of(text)); }
 
 auto parsed(std::string_view text) -> std::expected<id, Refusal> {
     NSError* error = nil;
@@ -440,28 +440,24 @@ struct Record_decoder {
                                                                .transform(keep);
     }
 
-    auto choose(const Record_definition& part, const material_parameter& control, const Record_slice& spot, const std::string& place, NSString* name) -> std::expected<void, Refusal> {
-        const auto prefix = part.enumerations[static_cast<std::size_t>(std::ranges::distance(part.parameters.data(), &control))] + "_";
+    auto choose(const material_parameter& control, const Record_slice& spot, const std::string& place, const std::string& name) -> std::expected<void, Refusal> {
         const auto cases = viewed(control.cases, control.case_count);
-        const auto found = std::ranges::find(cases, prefix + text_of(name), [](const material_case& held) static { return std::string{held.name}; });
+        const auto found = std::ranges::find(cases, name, &material_case::name);
         const auto entry = [&] -> std::expected<void, Refusal> {
-            wanted.push_back({.path = spot.path, .place = place, .name = text_of(name), .offset = spot.offset, .scalar = control.scalar});
+            wanted.push_back({.path = spot.path, .place = place, .name = name, .offset = spot.offset, .scalar = control.scalar});
             return {};
         };
         const auto chosen = [&] -> std::expected<void, Refusal> {
             graphics::materials::store(std::span{stage.record}.subspan(spot.offset), control.scalar, static_cast<double>(found->value));
             return {};
         };
-        return control.case_count == 0U && control.scalar != material_scalar_float32 ? entry()
-               : found != cases.end() ? chosen()
-                                      : refused(place,
-                                            control.case_count > 0U ? std::format("is {}, none of {:n:s}", json_string(text_of(name)), cases | std::views::transform([&](const material_case& held) {
-                                                return std::string_view{held.name}.substr(prefix.size());
-                                            }))
-                                                                    : std::format("is {}, no number", json_string(text_of(name))));
+        return found != cases.end()                        ? chosen()
+               : !cases.empty()                            ? refused(place, std::format("is {}, none of {:n:s}", json_string(name), cases | std::views::transform(&material_case::name)))
+               : control.scalar == material_scalar_float32 ? refused(place, std::format("is {}, no number", json_string(name)))
+                                                           : entry();
     }
 
-    auto set(const Record_definition& part, const material_parameter& control, const Record_slice& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
+    auto set(const material_parameter& control, const Record_slice& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
         const auto size = material_scalar_size(control.scalar);
         const auto lanes = spot.size / size;
         NSDictionary<NSString*, id>* const law = as<NSDictionary*>(value);
@@ -469,7 +465,7 @@ struct Record_decoder {
         const auto lane = [&](std::size_t index, id item) {
             const auto path = std::format("{}[{}]", spot.path, index);
             const auto at = std::format("{}[{}]", place, index);
-            return index < lanes ? set(part, control, {.path = path, .offset = spot.offset + index * size, .size = size}, at, item) : refused(at, "is no lane");
+            return index < lanes ? set(control, {.path = path, .offset = spot.offset + index * size, .size = size}, at, item) : refused(at, "is no lane");
         };
         const auto fixed = [&] -> std::expected<void, Refusal> {
             return number(value, place, control.scalar).transform([&](double held) { graphics::materials::store(std::span{stage.record}.subspan(spot.offset), control.scalar, held); });
@@ -478,7 +474,7 @@ struct Record_decoder {
             release(spot);
             return law != nil                    ? vary(law, control, spot, place)
                    : lanes > 1U                  ? refused(place, std::format("needs {} numbers, not {}", lanes, shown(value)))
-                   : as<NSString*>(value) != nil ? choose(part, control, spot, place, value)
+                   : as<NSString*>(value) != nil ? choose(control, spot, place, text_of(value))
                                                  : fixed();
         };
         const auto changes = pairs(law);
@@ -550,7 +546,7 @@ struct Record_decoder {
                                            : replace_entries();
     }
 
-    auto give(const Record_definition& part, const Record_field& field, const std::string& path, std::size_t offset, const std::string& place, id value) -> std::expected<void, Refusal> {
+    auto give(const Record_field& field, const std::string& path, std::size_t offset, const std::string& place, id value) -> std::expected<void, Refusal> {
         const auto spot = [&](const material_parameter& control) {
             return Record_slice{.path = joined(path, control.path), .offset = offset + control.offset, .size = std::size_t{control.lanes} * material_scalar_size(control.scalar)};
         };
@@ -563,7 +559,7 @@ struct Record_decoder {
             const auto first = spot(*field.controls.front());
             const auto last = spot(*field.controls.back());
             const auto element = [&](std::size_t index, id item) {
-                return index < field.controls.size() ? set(part, *field.controls[index], spot(*field.controls[index]), std::format("{}[{}]", place, index), item) : refused(place, "is no entry");
+                return index < field.controls.size() ? set(*field.controls[index], spot(*field.controls[index]), std::format("{}[{}]", place, index), item) : refused(place, "is no entry");
             };
             const Record_slice all{.path = joined(path, field.key), .offset = first.offset, .size = last.offset + last.size - first.offset};
             const auto replaced = [&] {
@@ -578,7 +574,7 @@ struct Record_decoder {
         };
         return !field.members.empty() ? field.many ? entries(field, path, offset, place, value) : single()
                : field.many           ? row()
-                                      : set(part, *field.controls.front(), spot(*field.controls.front()), place, value);
+                                      : set(*field.controls.front(), spot(*field.controls.front()), place, value);
     }
 
     auto state(const Record_definition& part, const Record_slice& spot, const std::string& place, id value) -> std::expected<void, Refusal> {
@@ -587,7 +583,7 @@ struct Record_decoder {
         const auto change = [&](const Json_member& row) {
             const auto found = std::ranges::find(members, row.key, &Record_field::key);
             const auto at = joined(place, row.key);
-            return found != members.end() ? give(part, *found, spot.path, spot.offset, at, row.value) : refused(at, std::format("is no field of {}", part.name));
+            return found != members.end() ? give(*found, spot.path, spot.offset, at, row.value) : refused(at, std::format("is no field of {}", part.name));
         };
         auto* const source = as<NSString*>(stated[@"source"]);
         const auto changes = [&] {
@@ -655,10 +651,6 @@ struct Stage_decoder {
         return found != stages.end() ? static_cast<std::uint32_t>(std::ranges::distance(stages.begin(), found) + 1) : 0U;
     }
 
-    auto listed(const std::string& name) const -> std::optional<const Record_definition&> {
-        return library.get().listing(name).or_else([&] { return library.get().listing("material_" + name); });
-    }
-
     auto surface(id _Nullable value, std::uint32_t absent, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
         auto* const list = as<NSArray*>(value);
         const auto held = named(text_of(as<NSString*>(value)));
@@ -670,7 +662,7 @@ struct Stage_decoder {
 
     auto stage(id value, std::uint32_t before, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
         NSDictionary<NSString*, id>* const node = as<NSDictionary*>(value);
-        const auto known = listed(text_of(as<NSString*>(node[@"stage"])));
+        const auto known = library.get().listing(text_of(as<NSString*>(node[@"stage"])));
         const auto name = text_of(as<NSString*>(node[@"name"]));
         const auto made = [&](std::uint32_t start, std::uint32_t second) {
             Design_stage held{.stage = known->name, .record = std::vector<std::byte>(known->size), .name = name, .before = start, .second = second, .place = place, .on = node[@"on"] != nil};
@@ -766,10 +758,9 @@ struct Record_encoder {
         return block('{', rows, '}', indent);
     }
 
-    auto value(const Record_definition& listed, const material_parameter& control, std::size_t offset, std::size_t indent) const -> std::string {
+    auto value(const material_parameter& control, std::size_t offset, std::size_t indent) const -> std::string {
         const auto at = offset + control.offset;
         const auto size = material_scalar_size(control.scalar);
-        const auto prefix = listed.enumerations[static_cast<std::size_t>(std::ranges::distance(listed.parameters.data(), &control))].size() + 1U;
         const auto cases = viewed(control.cases, control.case_count);
         const auto over = [&](std::size_t lane) {
             return std::ranges::find_if(
@@ -778,9 +769,7 @@ struct Record_encoder {
         const auto fixed = [&](std::size_t lane) {
             const auto found = graphics::materials::loaded(std::span{stage.get().record}.subspan(offset), control, lane);
             const auto choice = std::ranges::find_if(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> found); });
-            return choice != cases.end()                       ? json_string(std::string{choice->name}.substr(prefix))
-                   : control.scalar == material_scalar_float32 ? written(static_cast<float>(found))
-                                                               : std::format("{:.0f}", found);
+            return choice != cases.end() ? json_string(choice->name) : control.scalar == material_scalar_float32 ? written(static_cast<float>(found)) : std::format("{:.0f}", found);
         };
         const auto lane = [&](std::size_t index) {
             const auto held = over(index);
@@ -819,10 +808,8 @@ struct Record_encoder {
                 indent);
         };
         const auto row = [&](const Record_field& field) {
-            return block('[',
-                field.controls | std::views::transform([&](const material_parameter* control) { return value(listed, *control, offset, indent + step); }) | std::ranges::to<std::vector>(),
-                ']',
-                indent);
+            return block(
+                '[', field.controls | std::views::transform([&](const material_parameter* control) { return value(*control, offset, indent + step); }) | std::ranges::to<std::vector>(), ']', indent);
         };
         auto made = base != stage.get().bases.end() ? std::vector{stated("base", json_string(base->second))} : std::vector<std::string>{};
         const auto source = stage.get().sources.find(path);
@@ -831,7 +818,7 @@ struct Record_encoder {
             return stated(field.key,
                 !field.members.empty() ? field.many ? list(field) : part(*field.members.front(), indent)
                 : field.many           ? row(field)
-                                       : value(listed, *field.controls.front(), offset, indent));
+                                       : value(*field.controls.front(), offset, indent));
         }));
         return made;
     }
@@ -850,8 +837,7 @@ auto assemble_design(const Library& library, std::vector<Design_stage> stages, s
                 return found != chains.end() ? self(found->second, indent + step) : node == 0U ? std::string{"[]"} : json_string(stages[node - 1U].name);
             };
             const auto& listed = *library.listing(stage->stage);
-            const auto name = stage->stage.starts_with("material_") ? stage->stage.substr(std::string_view{"material_"}.size()) : stage->stage;
-            std::vector<std::string> rows{stated("stage", json_string(name))};
+            std::vector<std::string> rows{stated("stage", json_string(stage->stage))};
             rows.append_range(given(!stage->name.empty(), "name", [&] { return json_string(stage->name); }));
             rows.append_range(given(stage->on, "on", [&] { return surface("on", stage->before); }));
             rows.append_range(given(stage->second != 0U, "with", [&] { return surface("with", stage->second); }));
@@ -1152,10 +1138,10 @@ auto material_design_destroy(material_design* _Nullable design) noexcept -> void
 
 // --- [PROGRAM]
 
-auto material_program_create_design(material_library* library,
-    const material_design* design,
+auto material_design_compile(const material_design* design,
     void* _Nullable const* _Nullable textures,
     size_t texture_count,
+    void* _Nullable backing,
     material_program* _Nullable* _Nonnull program,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
@@ -1171,13 +1157,12 @@ auto material_program_create_design(material_library* library,
                 const auto& [image, texture] = binding;
                 nodes[image.node].varying[image.varying].field.image = texture;
             });
-            return graphics::materials::compile_program(*library->state, std::move(nodes), design->formed)
+            return graphics::materials::compile_program(*design->library, std::move(nodes), design->formed, (__bridge id)backing)
                 .transform([&](auto compiled) { *program = compiled.release(); })
                 .transform_error([](Failure held) static { return Refusal{std::move(held)}; });
         };
-        return design->library != library->state                                                     ? refused({}, "the design belongs to another material library")
-               : texture_count != design->images.size() || textures_by_image.size() != texture_count ? refused({}, "the design takes one texture for each image")
-               : absent != textures_by_image.end()                                                   ? missing()
-                                                                                                     : compile();
+        return texture_count != design->images.size() || textures_by_image.size() != texture_count ? refused({}, "the design takes one texture for each image")
+               : absent != textures_by_image.end()                                                 ? missing()
+                                                                                                   : compile();
     }));
 }

@@ -555,7 +555,7 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
         .and_then([&] { return exposure.geometry.empty() ? values::all() : show_geometry(); })
         .and_then([&] { return values::document_of(exposure.document.get().RuntimeSerialNumber()); })
         .and_then([&](CRhinoDoc& document) { return target.draw(document, exposure.source, exposure.camera, shot.display, shown, exposure.sections); })
-        .and_then([&](CRhinoDib& pixels) { return values::read_dib_pixels(pixels, store); });
+        .and_then([&](CRhinoDib& pixels) { return values::read_dib_pixels(pixels, std::nullopt, std::cref(store)); });
 }
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image> {

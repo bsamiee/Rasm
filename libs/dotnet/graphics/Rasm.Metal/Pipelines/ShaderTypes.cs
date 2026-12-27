@@ -112,66 +112,38 @@ public static partial class ShaderTypes {
         }
     }
 
-    public static metal_noise_source_parameters Parameters(this NoiseBasis basis)
-        => (basis switch {
-            NoiseBasis.Perlin perlin => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.perlin,
-                octaves = perlin.Noise.Octaves.Parameters(),
-                distortion = perlin.Noise.Distortion,
-                dimensions = perlin.Noise.Dimensions.Key,
-                perlin = new() {
-                    fractal = perlin.Noise.Fractal.Code,
-                    offset = perlin.Noise.Offset, gain = perlin.Noise.Gain,
-                },
+    public static metal_noise_source_parameters Parameters(this NoiseBasis basis) {
+        return basis switch {
+            NoiseBasis.Perlin(var noise) => Source(metal_noise_basis_code.perlin, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
+                perlin = new() { fractal = noise.Fractal.Code, offset = noise.Offset, gain = noise.Gain },
             },
-            NoiseBasis.Voronoi voronoi => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.voronoi,
-                octaves = voronoi.Noise.Octaves.Parameters(),
-                dimensions = voronoi.Noise.Dimensions.Key,
-                voronoi = new() {
-                    feature = voronoi.Noise.Feature.Code,
-                    exponent = voronoi.Noise.Exponent, randomness = voronoi.Noise.Randomness, smoothness = voronoi.Noise.Smoothness,
-                },
+            NoiseBasis.Voronoi(var noise) => Source(metal_noise_basis_code.voronoi, noise.Dimensions, noise.Octaves.Parameters()) with {
+                voronoi = new() { feature = noise.Feature.Code, exponent = noise.Exponent, randomness = noise.Randomness, smoothness = noise.Smoothness },
             },
-            NoiseBasis.Gabor gabor => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.gabor,
-                dimensions = gabor.Noise.Dimensions.Key,
-                gabor = new() {
-                    frequency = gabor.Noise.Frequency, anisotropy = gabor.Noise.Anisotropy,
-                    orientation = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
-                },
+            NoiseBasis.Gabor(var noise) => Source(metal_noise_basis_code.gabor, noise.Dimensions) with {
+                gabor = new() { frequency = noise.Frequency, anisotropy = noise.Anisotropy, orientation = (float)double.Ieee754Remainder(noise.Orientation.Radians, double.Tau) },
             },
-            NoiseBasis.Magic magic => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.magic, distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, magic = new() { depth = (uint)magic.Noise.Depth },
+            NoiseBasis.Magic(var noise) => Source(metal_noise_basis_code.magic, NoiseDimensions.Three, distortion: noise.Distortion) with {
+                magic = new() { depth = (uint)noise.Depth },
             },
-            NoiseBasis.Wave wave => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.wave,
-                octaves = wave.Noise.Octaves.Parameters(),
-                distortion = wave.Noise.Distortion,
-                dimensions = wave.Noise.Dimensions.Key,
-                wave = new() {
-                    type = wave.Noise.WaveType.Code,
-                    profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
-                },
+            NoiseBasis.Wave(var noise) => Source(metal_noise_basis_code.wave, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
+                wave = new() { type = noise.WaveType.Code, profile = noise.Profile.Code, phase = (float)noise.Phase.Radians, detail_scale = noise.DetailScale },
             },
-            NoiseBasis.Shard shard => new metal_noise_source_parameters {
-                basis = metal_noise_basis_code.shard,
-                octaves = shard.Noise.Octaves.Parameters(),
-                distortion = shard.Noise.Distortion,
-                dimensions = shard.Noise.Dimensions.Key,
-                shard = new() { sharpness = shard.Noise.Sharpness, count = (uint)shard.Noise.Count },
+            NoiseBasis.Shard(var noise) => Source(metal_noise_basis_code.shard, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
+                shard = new() { sharpness = noise.Sharpness, count = (uint)noise.Count },
             },
-            NoiseBasis.White white => new metal_noise_source_parameters { basis = metal_noise_basis_code.white, dimensions = white.Dimensions.Key },
-        }) with { scale_x = 1f, scale_y = 1f };
+            NoiseBasis.White(var dimensions) => Source(metal_noise_basis_code.white, dimensions),
+        };
+
+        static metal_noise_source_parameters Source(metal_noise_basis_code code, NoiseDimensions dimensions, metal_octaves_parameters octaves = default, float distortion = 0f)
+            => new() { basis = code, dimensions = dimensions.Key, octaves = octaves, distortion = distortion, scale_x = 1f, scale_y = 1f };
+    }
 
     internal static Log_curve_parameters Parameters(this LogCurve curve)
-        => new() {
-            log_side_offset = curve.LogSideOffset, lin_side_slope = curve.LinSideSlope, lin_side_offset = curve.LinSideOffset,
-            has_camera = curve.Camera.IsSome.Flag,
-            lin_side_break = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
-            linear_slope = curve.Camera.Map(static camera => camera.LinearSlope).IfNone(Vector3.Zero),
-            log2_slope = curve.LogSideSlope / float.Log2(curve.Base),
-        };
+        => curve.Camera.Fold(new Log_curve_parameters {
+            log2_slope = curve.LogSideSlope / float.Log2(curve.Base), log_side_offset = curve.LogSideOffset,
+            linear_side_slope = curve.LinSideSlope, linear_side_offset = curve.LinSideOffset,
+        }, static (parameters, camera) => parameters with { has_camera = true.Flag, linear_side_break = camera.LinSideBreak, linear_slope = camera.LinearSlope });
 
     internal static Dynamic_range_parameters Parameters(this DynamicRange range) => new() { white = (float)range.WhiteLuminance, peak = (float)range.MaxLuminance };
 

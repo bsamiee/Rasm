@@ -1,12 +1,13 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using BitFaster.Caching;
-using BitFaster.Caching.Lru;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rasm.Imaging;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -42,8 +43,6 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     private sealed record Frame(MaterialDesign Design, MaterialDetail Detail, MaterialBake Bake);
 
-    private static readonly ICache<string, Fin<MaterialDesign>> s_designs = new ConcurrentLruBuilder<string, Fin<MaterialDesign>>()
-        .WithCapacity(256).WithAtomicGetOrAdd().Build();
     private static readonly Atom<Option<TimeProvider>> s_clock = Atom(Option<TimeProvider>.None);
 
     private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
@@ -83,11 +82,18 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
         new IconResource.Embedded(typeof(MetalMaterial).Assembly, "material.svg"),
         new MaterialFinish(toSeq(MaterialListing.Current.Stages).Find(static stage => stage.Role is material_role.substance && !stage.Presets.IsEmpty)
             .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static stage => MaterialDesign.From(stage, stage.Presets[0])).ThrowIfFail())) {
+        Context = Some<Func<MaterialFinish, MaterialFinish, MaterialFinish>>(static (held, finish) =>
+            held.Reading.Previous.Exists(previous => ReferenceEquals(previous, finish.Design)) ? held
+                : held with { Reading = (Some(finish.Design), Sources(finish.Design), None) }),
         Fields = [
-            ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(),
-                static (finish, text) => s_designs.GetOrAdd(text, MaterialDesign.From).Map(design => finish with { Design = design })),
+            ContentField.Of<MaterialFinish, string>("shaders", static finish => Conversions.Unset(Sources(finish.Design)),
+                static (finish, sources) => finish with {
+                    Reading = (finish.Reading.Previous.Filter(previous => Conversions.Present(sources) == finish.Reading.Shaders
+                        && previous.Library.ToOption().ForAll(static library => !library.IsClosed)), Conversions.Present(sources), None),
+                }),
             ContentField.Of<MaterialFinish, string>("origin", static finish => Conversions.Unset(finish.Design.Origin),
-                static (finish, directory) => Conversions.Present(directory).Map(path => finish with { Design = finish.Design.At(path) }).IfNone(finish)),
+                static (finish, directory) => finish with { Reading = finish.Reading with { Origin = Conversions.Present(directory) } }),
+            ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(), Reconstructed),
             ContentField.Of<MaterialFinish, double>("scale", static finish => finish.Scale, static (finish, value) => finish with { Scale = value }),
             ContentField.Of<MaterialFinish, double>("across", static finish => finish.Across, static (finish, value) => finish with { Across = value }),
             ContentField.Of<MaterialFinish, double>("up", static finish => finish.Up, static (finish, value) => finish with { Up = value }),
@@ -122,8 +128,31 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     // --- [DESIGNS]
 
+    private static Option<string> Sources(MaterialDesign design)
+        => design.Library.ToOption().Filter(static library => !library.ShaderLibraries.IsEmpty)
+            .Map(static library => JsonSerializer.Serialize<IEnumerable<string>>(library.ShaderLibraries));
+
+    private static Fin<MaterialFinish> Reconstructed(MaterialFinish finish, string text) {
+        (Option<MaterialDesign> previous, Option<string> sources, Option<string> origin) = finish.Reading;
+        return previous.Match(Some: Read, None: () => sources.Match(Some: Reopen, None: () => Read(finish.Design)))
+            .Map(static design => new MaterialFinish(design));
+
+        Fin<MaterialDesign> Reopen(string shaders)
+            => from paths in DictionaryCodec.Decoded(nameof(MaterialLibrary.ShaderLibraries), () => JsonSerializer.Deserialize<string[]>(shaders))
+               from standard in finish.Design.Library
+               from design in Session.Run(Scopes.Transfer(MaterialLibrary.Open(standard.Device, shaderLibraries: toSeq(paths)), Parse))
+               select design;
+
+        IO<MaterialDesign> Parse(MaterialLibrary library) => IO.lift(() => library.Design(text, origin));
+
+        Fin<MaterialDesign> Read(MaterialDesign design)
+            => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design
+                : design.Library.Match(Succ: library => library.Design(text, origin),
+                    Fail: _ => MaterialDesign.From(text).Map(read => origin.Map(read.At).IfNone(read)));
+    }
+
     public static string Titled(MaterialDesign design)
-        => design.Steps.Head.Map(static step => string.Join(", ", MaterialForm.Titled(step.Stage.Name).Cons(step.Base.Map(MaterialForm.Titled).ToSeq())))
+        => design.Steps.Head.Map(static step => string.Join(", ", step.Stage.Name.Cons(step.Base.Map(MaterialForm.Titled).ToSeq())))
             .IfNone(static () => LocalText.Of(Definition.Caption).Local);
 
     public static string FindAsset(RhinoDoc doc, string original)
@@ -145,7 +174,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
             from material in IO.lift(() => Conversions.Cast<MetalMaterial>(content, finish))
             from preview in IO.lift(() => {
                 material.DefaultPreviewSize = Quantities.As(finish.Width, doc.ModelUnits);
-                material.Tags = string.Join(';', finish.Design.Steps.Map(static step => MaterialForm.Titled(step.Stage.Name)).Distinct());
+                material.Tags = string.Join(';', finish.Design.Steps.Map(static step => step.Stage.Name).Distinct());
             })
             from stated in material.Binding.Change(_ => finish)
             select (RenderMaterial)material).OnMainThread;
@@ -194,7 +223,10 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     protected override void OnMakeCopy(ref RenderContent newContent) {
         base.OnMakeCopy(ref newContent);
-        _ = Optional(newContent as MetalMaterial).Iter(copy => ignore(copy._shown.Swap(_ => _shown.Value)));
+        _ = Optional(newContent as MetalMaterial).Iter(copy => {
+            _ = copy.Binding.Context.Swap(_ => Binding.Context.Value);
+            _ = copy._shown.Swap(_ => _shown.Value);
+        });
     }
 
     private IO<Unit> Follow(MaterialDesign design)
@@ -212,8 +244,9 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
             None: () => IO.pure(request.Design))).OnMainThread;
 
     private IO<Unit> Followed(Request request)
-        => Resolved(request).Bind(design => Seq(MaterialDetail.Moving, MaterialDetail.Resting).IterM(detail =>
-            when(IO.lift(() => Current(request)), MaterialBake.Of(design, detail).Bind(bake => Shown(request, bake, detail))).As()));
+        => Resolved(request).Bind(design => MaterialBake.InBackground(MaterialBake.Read(design).Bind(source =>
+            Seq(MaterialDetail.Moving, MaterialDetail.Resting).IterM(detail =>
+                when(IO.lift(() => Current(request)), source.Bake(detail).Bind(bake => Shown(request, bake, detail))).As()))));
 
     private IO<Unit> Completed(Request request)
         => _requested.SwapIO(active => active.Filter(held => !ReferenceEquals(held, request))).Map(unit);
@@ -246,25 +279,30 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
 
     // --- [PARAMETERS]
 
+    private Option<(MaterialFinish Finish, MaterialStep Step, MaterialParameter Parameter)> Control(string name)
+        => Fields.ContainsField(name) ? None
+            : from finish in Binding.Read().ToOption()
+              from held in finish.Design.Control(name)
+              select (finish, held.Step, held.Parameter);
+
     public override object? GetParameter(string parameterName)
-        => (from held in Binding.State.Design.Control(parameterName)
+        => (from held in Control(parameterName)
             from lanes in held.Step.Lanes(held.Parameter)
             from shown in Read(held.Parameter, lanes)
             select shown).IfNone(() => base.GetParameter(parameterName));
 
-    public override bool SetParameter(string parameterName, object value) {
-        MaterialDesign design = Binding.State.Design;
-        return design.Control(parameterName).Match(
-            Some: held => Lanes(held.Parameter, value switch { Variant variant => variant.AsObject(), _ => value })
-                .Bind(held.Parameter.Encode).Bind(node => design.Edit(parameterName, node))
-                .Match(Succ: next => base.SetParameter(Design, next.To()), Fail: static _ => false),
+    public override bool SetParameter(string parameterName, object value)
+        => Control(parameterName).Match(
+            Some: held => Encode(held.Parameter, value switch { Variant variant => variant.AsObject(), _ => value })
+                .Bind(node => held.Finish.Design.Edit(parameterName, node))
+                .Match(Succ: next => base.SetParameter(Design, next.To())
+                    && Binding.Retain(held.Finish with { Design = next }).Return(anything: true), Fail: static _ => false),
             None: () => base.SetParameter(parameterName, value));
-    }
 
     private static Option<object> Read(MaterialParameter parameter, Arr<double> lanes)
         => (parameter, lanes) switch {
             ( { Color: true }, { Count: 3 or 4 }) => ValueKind.Unicolour.Read(MaterialParameter.ReadColor(lanes)),
-            ( { Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map<object>(parameter.Named),
+            ( { Cases.IsEmpty: false }, _) => parameter.Choice(lanes[0]).Map<object>(static name => name),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
             (_, { Count: 3 }) => new Vector3d(lanes[0], lanes[1], lanes[2]),
@@ -272,10 +310,14 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialFinis
             _ => None,
         };
 
+    private static Fin<JsonNode> Encode(MaterialParameter parameter, object? value)
+        => value switch {
+            string name => parameter.Encode(name),
+            _ => Lanes(parameter, value).Bind(parameter.Encode),
+        };
+
     private static Fin<Arr<double>> Lanes(MaterialParameter parameter, object? value)
         => value switch {
-            string name => parameter.Case(name)
-                .Map(static held => Array<double>(held.Value)).ToFin(Fault.Of(ImagingReason.Missing, name)),
             Color color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(new Color4f(color))),
             Color4f color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(color)),
             Vector2d vector => Array(vector.X, vector.Y),

@@ -42,7 +42,7 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
     }
 
     private init(
-        _ id: String, _ service: TCCServiceIdentifier, title: LocalizedStringResource, pane: String, status: @escaping @Sendable () -> Status? = { nil }, request: (@Sendable () async -> Void)? = nil
+        _ id: String, _ service: tcc_service_identifier, title: LocalizedStringResource, pane: String, status: @escaping @Sendable () -> Status? = { nil }, request: (@Sendable () async -> Void)? = nil
     ) { self.init(id, title: title, pane: pane, service: service.name as String?, status: { status() ?? Status(preflighting: service.name) }, request: request) }
 
     public var description: String { id }
@@ -57,7 +57,7 @@ extension Permission: Hashable {
 }
 
 extension Permission.Status {
-    fileprivate init(_ access: TCCAccessPreflightResult) {
+    fileprivate init(_ access: tcc_access_preflight_result) {
         self =
             switch access {
             case .granted: .granted
@@ -127,7 +127,7 @@ extension Permission {
         Self(
             applications.isEmpty ? "accessibility" : "accessibility of \(applications.sorted().joined(separator: ", "))", .accessibility,
             title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
-            status: { accessibilityStatus(isTrusted: isTrusted(for: applications), isNamed: !applications.isEmpty, stored: Status(preflighting: TCCServiceIdentifier.accessibility.name)) },
+            status: { accessibilityStatus(isTrusted: isTrusted(for: applications), isNamed: !applications.isEmpty, stored: Status(preflighting: tcc_service_identifier.accessibility.name)) },
             request: { _ = isTrusted(for: applications, prompting: true) })
     }
 
@@ -148,17 +148,17 @@ extension Permission {
     }
 
     public static let postEvent = Self(
-        "postEvent", .postEvent, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", status: { Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) },
+        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", status: { Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) },
         request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
 
     public static let listenEvent = Self(
-        "listenEvent", .listenEvent, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
+        "listenEvent", .listen_event, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
         status: { Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
 
     // --- [CAPTURE]
 
     public static let screenCapture = Self(
-        "screenCapture", .screenCapture, title: LocalizedStringResource("Screen & System Audio Recording", bundle: .module), pane: "Privacy_ScreenCapture",
+        "screenCapture", .screen_capture, title: LocalizedStringResource("Screen & System Audio Recording", bundle: .module), pane: "Privacy_ScreenCapture",
         status: { CGPreflightScreenCaptureAccess() ? .granted : nil }, request: { _ = CGRequestScreenCaptureAccess() })
 
     public static let camera = Self(
@@ -171,7 +171,7 @@ extension Permission {
 
     // --- [APPLICATIONS]
 
-    public static let appleEvents = Self("appleEvents", .appleEvents, title: LocalizedStringResource("Automation", bundle: .module), pane: "Privacy_Automation")
+    public static let appleEvents = Self("appleEvents", .apple_events, title: LocalizedStringResource("Automation", bundle: .module), pane: "Privacy_Automation")
 
     public static let pasteboard = Self(
         "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard", status: { Status(NSPasteboard.general.accessBehavior) },
@@ -185,7 +185,7 @@ extension Permission {
         })
 
     public static let developerTool = Self(
-        "developerTool", .developerTool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { Status(EPDeveloperTool().authorizationStatus) },
+        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { Status(EPDeveloperTool().authorizationStatus) },
         request: {
             let tool = EPDeveloperTool()
             _ = await tool.requestAccess()
@@ -194,14 +194,14 @@ extension Permission {
 
     // --- [FILES]
 
-    public static let fullDiskAccess = Self("fullDiskAccess", .systemPolicyAllFiles, title: LocalizedStringResource("Full Disk Access", bundle: .module), pane: "Privacy_AllFiles")
-    public static let desktopFolder = folder("desktopFolder", .systemPolicyDesktopFolder, .desktopDirectory)
-    public static let documentsFolder = folder("documentsFolder", .systemPolicyDocumentsFolder, .documentsDirectory)
-    public static let downloadsFolder = folder("downloadsFolder", .systemPolicyDownloadsFolder, .downloadsDirectory)
-    public static let networkVolumes = folder("networkVolumes", .systemPolicyNetworkVolumes)
-    public static let removableVolumes = folder("removableVolumes", .systemPolicyRemovableVolumes)
+    public static let fullDiskAccess = Self("fullDiskAccess", .system_policy_all_files, title: LocalizedStringResource("Full Disk Access", bundle: .module), pane: "Privacy_AllFiles")
+    public static let desktopFolder = folder("desktopFolder", .system_policy_desktop_folder, .desktopDirectory)
+    public static let documentsFolder = folder("documentsFolder", .system_policy_documents_folder, .documentsDirectory)
+    public static let downloadsFolder = folder("downloadsFolder", .system_policy_downloads_folder, .downloadsDirectory)
+    public static let networkVolumes = folder("networkVolumes", .system_policy_network_volumes)
+    public static let removableVolumes = folder("removableVolumes", .system_policy_removable_volumes)
 
-    private static func folder(_ id: String, _ service: TCCServiceIdentifier, _ folder: URL? = nil) -> Self {
+    private static func folder(_ id: String, _ service: tcc_service_identifier, _ folder: URL? = nil) -> Self {
         Self(
             id, service, title: LocalizedStringResource("Files & Folders", bundle: .module), pane: "Privacy_FilesAndFolders",
             request: folder.map { folder in { @Sendable () async -> Void in _ = Result { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } } })

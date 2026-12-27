@@ -9,12 +9,12 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/lines.h"
-#include "../shading/parameter.h"
-#include "../shading/primitives.h"
-#include "../shading/projections.h"
-#include "../shading/visibility.h"
 #include "coverage.h"
+#include "graphics/shading/lines.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
+#include "graphics/shading/visibility.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

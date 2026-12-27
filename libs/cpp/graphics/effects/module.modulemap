@@ -1,9 +1,6 @@
 module EffectsLayout {
     use ImagingLayout
     use ShadingLayout
-
-    // --- [HEADERS] ---------------------------------------------------------------------
-
     header "coverage.h"
     header "illumination.h"
     header "light.h"
@@ -40,8 +37,5 @@ module EffectsLayout {
     header "simulation/potential.h"
     header "environment/volumes.h"
     header "environment/water.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

@@ -7,9 +7,9 @@
 #include <stdint.h>
 #endif
 
-#include "../shading/optics.h"
-#include "../shading/parameter.h"
 #include "coverage.h"
+#include "graphics/shading/optics.h"
+#include "graphics/shading/parameter.h"
 #include "illumination.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -146,7 +146,7 @@ static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U)
 #endif
 
 #ifdef __METAL_VERSION__
-#include "../shading/blend.h"
+#include "graphics/shading/blend.h"
 
 struct Lit_matter {
     float4 matter;

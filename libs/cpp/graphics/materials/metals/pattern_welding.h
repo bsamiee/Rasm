@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/layering.h"
 #include "alloys.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.08F) material_pattern_weld {
-    material_layering billet MEANING("Layers of 2 steels forged together, its beds alternating between them, folded by the hammer and cut by the ground face");
+    material_layering billet MEANING("Two steels forged in alternating beds, folded and ground across. Laminae thinner than a bed alternate again inside it, reversing order between beds");
     simd_float4 darkened COLOR("Share of its light the steel an acid darkens keeps, linear Rec.709");
     float etch PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Depth the acid takes from that steel") USUAL(0.000002F, 0.00005F);
     float undercut PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width over which the step between the steels rounds off") USUAL(0.000005F, 0.0001F);
@@ -27,16 +27,21 @@ typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_pattern_weld::operator()(const Surface_state substrate) const -> Surface_state {
-    const Layer layer = billet.bed(restored(billet, substrate.stock), Layer_grading::of());
-    const bool etches = (layer.index & 1) != 0;
-    const Dual<2> beyond = along(layer.contact, substrate.stock) * (etches ? -1.0F : 1.0F);
-    const Dual<2> etched_share = mix(Dual<2>(0.5F), coverage(beyond, undercut), layer.resolved);
-    const auto dark = [&](metal_surface_properties steel) {
-        steel.conductor.rgb *= darkened.rgb;
-        steel.roughness = metal::max(roughness, steel.roughness);
-        return steel;
+    const Strata_point at = restored(billet, substrate.stock);
+    const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
+    const Stratigraphy_sample stack = laminated ? billet(at, Layer_grading::of(), Layer_grading::of()) : Stratigraphy_sample{.bed = billet.bed(at, Layer_grading::of())};
+    const auto contrast = [&](const Layer band, const material_rhythm rhythm) {
+        const float width = rhythm.gradation * rhythm.thickness / (1.0F + metal::abs(rhythm.fading));
+        const float shift = width * rhythm.fading * (band.nearest == band.index ? 1.0F : -1.0F);
+        const Dual<2> across = coverage(along(band.contact, substrate.stock) - shift, metal::length(float2(undercut, 2.0F * width)));
+        return (1.0F - 2.0F * across) * along((band.index & 1) != 0 ? -band.resolved : band.resolved, substrate.stock);
     };
-    return substrate.replaced(dark(substrate.surface), etched_share, substrate.constituent + 1U).raised(etched_share * -etch).with<&Surface_state::element>(layer.key);
+    const Dual<2> order = contrast(stack.bed, billet.beds);
+    const Dual<2> etched_share = 0.5F * (1.0F - (laminated ? order * contrast(stack.lamina, billet.laminae) : order));
+    const uint key = laminated ? branch(stack.bed.key, stack.lamina.key) : stack.bed.key;
+    const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
+        substrate.surface, substrate.surface.conductor * float4(darkened.rgb, 1.0F), metal::max(roughness, substrate.surface.roughness));
+    return substrate.replaced(dark, etched_share, substrate.constituent + 1U).raised(etched_share * -etch).with<&Surface_state::element>(key);
 }
 
 inline auto material_pattern_welded_steel::operator()(const Surface_state substrate) const -> Surface_state { return substrate >> steel >> pattern; }

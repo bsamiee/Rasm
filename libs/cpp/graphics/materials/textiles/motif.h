@@ -1,10 +1,12 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/numerics/iteration.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/filtered_fields.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,7 +29,7 @@ typedef struct material_weave_figure {
         return float(places) / float(material_weave_figure_side * material_weave_figure_side);
     }
 
-    auto share(const float2 at) const -> float {
+    auto share(const float2 at) const -> Dual<2> {
         const float2 turn = metal::fract(at / extent);
         const float2 place = (straight != 0U ? turn : 1.0F - metal::abs(2.0F * turn - 1.0F)) * float(material_weave_figure_side);
         const float2 local = metal::fract(place) - 0.5F;
@@ -37,14 +39,29 @@ typedef struct material_weave_figure {
             return uint3(straight != 0U ? near & (material_weave_figure_side - 1) : metal::clamp(near, 0, material_weave_figure_side - 1));
         };
         const metal::float2x3 across = metal::transpose(weights);
+        const auto rates = metal::transpose(metal::float3x2(local - 0.5F, -2.0F * local, local + 0.5F));
+        const uint3 columns = beside(place.x);
         const uint3 lines = beside(place.y);
-        return fold(Steps<3U>(), 0.0F, [&](const uint line, const float sum) { return sum + across[1][line] * metal::dot(across[0], float3((uint3(rows[lines[line]]) >> beside(place.x)) & 1U)); });
+        constexpr float3 bends(1.0F, -2.0F, 1.0F);
+        const Dual<2> field = fold(Steps<3U>(), Dual<2>(), [&](const uint line, const Dual<2> sum) {
+            const float3 ink = float3((uint3(rows[lines[line]]) >> columns) & 1U);
+            const float filled = metal::dot(across[0], ink);
+            const float slope = metal::dot(rates[0], ink);
+            const float mixed = rates[1][line] * slope;
+            const metal::float2x2 curvature(across[1][line] * metal::dot(bends, ink), mixed, mixed, bends[line] * filled);
+            return sum + Dual<2>(across[1][line] * filled, float2(across[1][line] * slope, rates[1][line] * filled), curvature);
+        });
+        const float2 scale = straight != 0U ? float2(1.0F) : -2.0F * metal::sign(2.0F * turn - 1.0F);
+        return field.pulled_back(Dual<2>::diagonal(scale * float(material_weave_figure_side) / extent));
     }
 
-    auto inside(const float2 at, const float width) const -> float {
+    auto inside(const Dual<2> ink, const float width) const -> Dual<2> {
         const float blended = metal::smoothstep(0.25F, 1.0F, width / metal::min(extent.x, extent.y));
-        const auto resolved = [&] { return metal::smoothstep(-0.5F, 0.5F, (share(at) - 0.5F) / metal::max(width / cell(), 1.0F)); };
-        return blended >= 1.0F ? inked() : blended > 0.0F ? metal::mix(resolved(), inked(), blended) : resolved();
+        const float span = metal::max(width / cell(), 1.0F);
+        const Dual<2> resolved = smoothstep(-0.5F, 0.5F, (ink - 0.5F) / span);
+        return blended > 0.0F ? mix(resolved, inked(), blended) : resolved;
     }
+
+    auto inside(const float2 at, const float width) const -> Dual<2> { return width >= metal::min(extent.x, extent.y) ? Dual<2>(inked()) : inside(share(at), width); }
 #endif
 } material_weave_figure;

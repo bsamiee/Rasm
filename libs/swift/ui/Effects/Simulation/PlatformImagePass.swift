@@ -87,8 +87,8 @@ public enum PlatformImagePass: Sendable {
         let (state, nextState) = graph.exchange(cache.state)
         let (distance, nextDistance) = graph.exchange(cache.distance)
         let share = min(max(0, historyWeight), 1)
-        let settings = AccumulationParameters(
-            interval: 1, halfLife: share < 1 ? -1 / log2(max(share, .leastNormalMagnitude)) : .infinity, response: 3, clip: 1.25, certainty: 3, separation: 0, turn: .infinity)
+        let settings = metal_accumulation(
+            interval: 1, half_life: share < 1 ? -1 / log2(max(share, .leastNormalMagnitude)) : .infinity, response: 3, clip: 1.25, certainty: 3, separation: 0, turn: .infinity)
         let resolved: [(any MTLTexture)?] = [destination, nextMean, nextState, nextDistance, cache.sample, motion, position, mean, state, distance, reprojection?.objectIDs]
         let passes = [
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [distance]),

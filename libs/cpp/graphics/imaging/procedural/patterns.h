@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../../shading/hash.h"
-#include "../../shading/noise.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/noise.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/color.h"
-#include "../../shading/fields.h"
-#include "../../shading/lines.h"
-#include "../../shading/perceptual.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/lines.h"
+#include "graphics/shading/perceptual.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

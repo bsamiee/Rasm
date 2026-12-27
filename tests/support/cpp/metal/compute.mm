@@ -329,7 +329,7 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
         const auto slices = layout.slices.value_or(1U);
         const auto planes = layout.volume ? extent.depth : slices;
         const auto block = pixel_format_layout(format, MTLBlitOptionNone).block;
-        const auto source = pixel_transfer_footprint(block, MTLSizeMake(extent.width, extent.height, planes), 0U, 0U);
+        const auto source = pixel_transfer_footprint(block, MTLSizeMake(extent.width, extent.height, planes), 0U, {.packing = pixel_plane_packing_tight});
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
         descriptor.textureType = layout.volume ? MTLTextureType3D : layout.slices ? MTLTextureType2DArray : MTLTextureType2D;
         descriptor.depth = extent.depth;
@@ -1035,7 +1035,7 @@ auto Compute_harness::texture_readback(id<MTLTexture> _Nullable texture, MTLRegi
     const bool subresource = level < texture.mipmapLevelCount && (slice ? type == MTLTextureType2DArray && *slice < texture.arrayLength : type == MTLTextureType2D || type == MTLTextureType3D);
     return require(readable && subresource, Compute_failure::readback, "Expected a CPU-readable mip or slice on the harness device").and_then([&] -> std::expected<Texture_readback, Compute_error> {
         const auto layout = pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone);
-        const auto transfer = pixel_transfer_footprint(layout.block, region.size, 0U, 0U);
+        const auto transfer = pixel_transfer_footprint(layout.block, region.size, 0U, {.packing = pixel_plane_packing_tight});
         const auto fits = [level](NSUInteger origin, NSUInteger size, NSUInteger full, size_t block) {
             const auto limit = std::max(1UL, full >> level);
             return origin <= limit && size <= limit - origin && origin % block == 0U && (size % block == 0U || size == limit - origin);

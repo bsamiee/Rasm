@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../../imaging/procedural/shapes.h"
-#include "../../shading/aperture.h"
-#include "../../shading/fields.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/scatter.h"
+#include "graphics/imaging/procedural/shapes.h"
+#include "graphics/shading/aperture.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/scatter.h"
 #ifdef __METAL_VERSION__
-#include "../../shading/instantiation.h"
+#include "graphics/shading/instantiation.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

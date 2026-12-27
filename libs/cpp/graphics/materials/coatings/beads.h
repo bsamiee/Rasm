@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/strewing.h"
 #include "../weathering/handling.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -49,11 +49,16 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const float empty = cut + draft * hole;
     const auto sample_bead = [&](const Bead_sample before, const Strewn<2> bead) {
         const bool torn = bead.draw.y < lost;
-        const Dual<2> distance = length(bead.local);
-        const Dual<2> ball = sqrt(max(1.0F - squared(distance), 0.0F));
-        const Dual<2> cover = coverage((distance - metal::sqrt(torn ? hole : disc)) * bead.radius);
-        const Dual<2> rise = (torn ? -ball - draft : ball - draft) * cover * bead.radius;
-        return Bead_sample{metal::abs(rise.value) > metal::abs(before.rise.value) ? rise : before.rise, metal::max(before.cover, torn ? 0.0F : cover.value), before.seen};
+        const float region = torn ? hole : disc;
+        const auto cap = [&] {
+            const Disc_moments rim = disc_moments(with<&Strewn<2>::local>(bead, bead.local * metal::rsqrt(region)));
+            const Dual<2> cover = rim.covered().without_unresolved_variance();
+            const Dual<2> square = rim.bowl() * region + cover * (1.0F - region);
+            const Dual<2> ball = sqrt(max(square * cover, 0.0F));
+            const Dual<2> rise = ((torn ? -ball : ball) - draft * cover) * bead.radius;
+            return Bead_sample{metal::abs(rise.value) > metal::abs(before.rise.value) ? rise : before.rise, metal::max(before.cover, torn ? 0.0F : cover.value), before.seen};
+        };
+        return region > 0.0F ? cap() : before;
     };
     const auto combine_bead_sizes = [&](const Bead_sample before, const Bead_sample drawn, const Strewn_level level) {
         const Dual<2> sockets = level.bowls(metal::sqrt(lost) * (1.0F + draft));
@@ -65,15 +70,15 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
         const Bead_sample found =
             strewn<2>(Strewing{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
         const auto returned = with<&metal_surface_properties::conductor,
+            &metal_surface_properties::conductor_weight,
             &metal_surface_properties::edge,
             &metal_surface_properties::roughness,
             &metal_surface_properties::haze,
             &metal_surface_properties::haze_spread,
-            &metal_surface_properties::retroreflection>(
-            held.surface, float4(metal::mix(held.surface.base.rgb, held.surface.conductor.rgb, held.surface.conductor.a), 1.0F), packed_float3(1.0F), cone, skirt, skirt_spread, 1.0F);
+            &metal_surface_properties::retroreflection>(held.surface, float4(surface_color(held.surface), 1.0F), 1.0F, packed_float3(1.0F), cone, skirt, skirt_spread, 1.0F);
         return held.raised(found.rise).replaced(overlaid(returned, float3(1.0F), ior, metal::mix(1.0F, roughness, metal::saturate(found.seen / share)), size), found.cover, held.constituent + 1U);
     };
-    return share > 0.0F ? apply_beads() : held;
+    return size * share > 0.0F ? apply_beads() : held;
 }
 
 #endif

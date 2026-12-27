@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../shading/parameter.h"
+#include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "domain.h"
 #endif

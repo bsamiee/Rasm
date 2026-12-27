@@ -99,7 +99,7 @@ Declaration rules:
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
-- Targets loading a CMake shared library through a system module take `InterfaceDigestPlugin`, which writes its digest (`denoisingInterfaceDigest`)
+- `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
@@ -169,6 +169,10 @@ Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageF
 
 Scope limits are 1,000 in library targets and 10,000 in suites and `TestSupport`, where the limit counts the code `#expect` and `#require` write around an expression. Both macros take a comparison as it is written.
 
+The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. The C++ source in `VectorLayout` uses Clang’s nullability extension to share annotated declarations with Swift. Only that target opts out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+
+The package passes `-no-parallel-scan` to the Swift frontend. Each invocation scans its Clang dependencies serially because concurrent module queries can abort while writing to the in-process module cache. Independent targets and compilation jobs still run in parallel.
+
 Targets with Swift Build resource accessors omit `-warn-soft-deprecated`, since the generated Foundation calls trigger future deprecations.
 
 Package, build, and test settings in force:
@@ -176,7 +180,7 @@ Package, build, and test settings in force:
 | [INDEX] | [SETTING]                                        | [FILE]                    | [ENABLES]                                                |
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default isolation of app library `Relay`      |
-|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for Objective-C++     |
+|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++     |
 |  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | One relocatable compilation cache for every checkout     |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
@@ -349,8 +353,8 @@ Add shaders to a target:
 4. Run `nx sync`
 
 Add a C module:
-1. Place the module map in the module's folder, adding `<Module>.apinotes` for refinements its header cannot state
-2. Write a `.systemLibrary` row for headers alone, or a `.target` taking `cSettings` and `cxxSettings` for compiled sources
+1. For a compiled `.target`, use `include/` or set `publicHeadersPath` to the public header root. Give a `.systemLibrary` the directory that contains its map
+2. Use SwiftPM’s generated map for a conventional layout. Write a map at the header root for selective membership, submodules or a system library. Put any `<Module>.apinotes` beside it
 3. Add the row to `layouts` where a public Swift signature names its types, else to `internalTargets` under `[NATIVE]`
 4. Declare the module as a direct dependency of each target that imports its types
 5. Run `nx sync`
@@ -417,7 +421,7 @@ Cases that cost sessions time:
 - Modules reaching a macro compiled once per checkout -> expect it, as SwiftPM links each macro with an absolute `PackageFrameworks` rpath
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2y` in each manifest reaching C modules and in `app.xcconfig`
 - `unsupported operator in a literal expression` on a raw value -> write the folded literal, as `InferSendableFromCaptures` blocks operators there
-- C++ standard set through `cxxLanguageStandard` -> keep `-std=c++2d` in `MacOSSPI` `unsafeFlags`
+- A compiled Clang target using the wrong dialect -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
 - Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line

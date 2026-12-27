@@ -22,7 +22,7 @@ def formed($book; $record; $place; $node): . as $held
         "\($place).\($stated.key)" as $at | $stated.value as $value | $book.fields[$record][$stated.key] as $field
         | .[$stated.key] |= if $stated.key == "name" then $value
             elif $field == null then refused($at; "is no field of \($record)")
-            elif $field.cases != null then $value | if IN($field.cases[]) then . else refused($at; "is \(tojson), none of \($field.cases | join(", "))") end
+            elif $field.cases != null then $value | if type == "string" and $field.cases[.] != null then . else refused($at; "is \(tojson), none of \($field.cases | keys_unsorted | join(", "))") end
             elif $field.lanes == 1 then $value | if type == "string" and $field.scalar != "float32" then . else number($field; $at) end
             elif $field.lanes != null then $value | if constant($book; $field.type) then {constant: .} elif type == "array" and (length == $field.lanes or ($field.count != null and length < $field.lanes)) then map(number($field; $at)) else refused($at; "needs \($field.lanes) numbers, not \($value | tojson)") end
             elif $field.count == null then formed($book; $field.type; $at; $value)
@@ -32,14 +32,14 @@ def formed($book; $record; $place; $node): . as $held
             end)
     | .source = ($node.source // .source);
 
-def resolved($book): $book.documents | to_entries[] | select($book.fields[.key] != null) | .key as $record | .value | to_entries[] | .key as $name | .value as $node
-    | null | formed($book; $record; "\($record).\($name)"; $node) | {record: $record, name: $name, source, value: .};
+def resolved($book): $book.documents | to_entries[] | .key as $record | .value | to_entries[] | .key as $name | .value as $node
+    | null | formed($book; $record; "\($record).\($name)"; $node) | {record: $record, name: $name, symbol: "\($record)_\($name)", source, value: .};
 
 def written($fields; $record; $place; $lists): . as $value | if .constant != null then .constant else
     ([$fields[$record] | to_entries[] | select(.value.scalar == null and .value.cases == null and .value.count != null) | $value[.key] // empty | map(.name)] + $lists) as $lists
     | [$fields[$record] | to_entries[] | .key as $name | .value as $field | "\($place).\($name)" as $at | $value[$name] | select(. != null)
         | def entry: . as $wanted | first($lists[] | index([$wanted]) // empty) // refused($at; "names \($wanted), no entry around it") | number($field; $at);
-          def text: if type == "object" and .constant != null then .constant elif $field.cases != null then "\($field.type)_\(.)" elif $field.scalar == "float32" then tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end
+          def text: if type == "object" and .constant != null then .constant elif $field.cases != null then $field.cases[.] elif $field.scalar == "float32" then tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end
               elif $field.scalar != null then (if type == "string" then entry else . end) | if $field.scalar == "int32" then tojson else "\(.)U" end
               else written($fields; $field.type; if .name then "\($at).\(.name)" else $at end; $lists) end;
           ".\($name) = " + if type == "array" then "{" + (map(text) | (($field.lanes // 1) / ($field.count // 1)) as $wide | if $field.count != null and $wide > 1 then [range(0; length; $wide) as $first | "{" + (.[$first:$first + $wide] | join(", ")) + "}"] else . end | join(", ")) + "}" else text end]

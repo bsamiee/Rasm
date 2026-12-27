@@ -4,13 +4,13 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <print>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,24 +46,18 @@ auto measured_folder(const std::filesystem::path& root, const std::string& name)
 }
 
 auto remeasure(const std::filesystem::path& file, const std::filesystem::path& root) -> std::expected<void, std::string> {
-    return test::appearance::read_references(file)
-        .or_else([](const std::string&) static { return std::expected<Reference_library, std::string>{Reference_library{}}; })
-        .and_then([&](Reference_library references) {
-            auto names = references.pairings
-                         | std::views::values
-                         | std::views::transform([](const test::appearance::Pairing& pairing) static { return std::array{pairing.look, pairing.shine.value_or(pairing.look)}; })
-                         | std::views::join
-                         | std::ranges::to<std::vector<std::string>>();
-            std::ranges::sort(names);
-            const auto repeated = std::ranges::unique(names);
-            names.erase(repeated.begin(), repeated.end());
-            references.surfaces.clear();
-            std::ranges::for_each(names, [&](const std::string& name) {
-                const auto found = measured_folder(root, name);
-                found ? void(references.surfaces.emplace(name, *found)) : std::println(stderr, "{}", found.error());
-            });
-            return test::appearance::write_references(file, references);
-        });
+    return test::appearance::read_references(file).and_then([&](Reference_library references) {
+        const auto names = references.pairings
+                           | std::views::values
+                           | std::views::transform([](const test::appearance::Pairing& pairing) static { return std::array{pairing.look, pairing.shine.value_or(pairing.look)}; })
+                           | std::views::join
+                           | std::ranges::to<std::set<std::string>>();
+        references.surfaces.clear();
+        const auto measure = [&](std::expected<void, std::string> previous, const std::string& name) {
+            return std::move(previous).and_then([&] { return measured_folder(root, name); }).transform([&](const test::appearance::Appearance& found) { references.surfaces.emplace(name, found); });
+        };
+        return std::ranges::fold_left(names, std::expected<void, std::string>{}, measure).and_then([&] { return test::appearance::write_references(file, references); });
+    });
 }
 
 auto print_sheet(const std::filesystem::path& file, std::string_view filter, std::span<const std::filesystem::path> beside) -> std::expected<void, std::string> {

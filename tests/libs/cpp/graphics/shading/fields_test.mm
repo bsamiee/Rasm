@@ -43,9 +43,9 @@ struct Field_record {
 static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) == 16 && offsetof(Field_record, reserved) == 76);
 
 constexpr auto primitive =
-    [](metal_distance_field_code code, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {
+    [](metal_distance_field_code operation, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {
         return metal_field_instruction_parameters{
-            .code = code, .frame = std::bit_cast<metal_packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)
+            .operation = operation, .frame = std::bit_cast<metal_packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)
         };
     };
 
@@ -94,7 +94,7 @@ TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-co
     std::ranges::for_each(std::views::zip(cases, actual), [](const auto& entry) static {
         const auto [geometry, got] = entry;
         const auto [instruction, point, expected] = geometry;
-        CAPTURE(instruction.code, point, expected);
+        CAPTURE(instruction.operation, point, expected);
         CHECK_THAT(got, Catch::Matchers::RangeEquals(expected, test::Tolerance{3e-5}));
     });
 }

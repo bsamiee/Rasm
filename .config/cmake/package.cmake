@@ -45,46 +45,98 @@ endfunction()
 
 function(verify_headers target scope sets)
     list(REMOVE_ITEM sets msl_headers clang_module)
-    if(NOT sets)
-        return()
+    if(sets)
+        set_target_properties(${target} PROPERTIES VERIFY_${scope}_HEADER_SETS ON ${scope}_HEADER_SETS_TO_VERIFY "${sets}")
     endif()
-    set_target_properties(${target} PROPERTIES VERIFY_${scope}_HEADER_SETS ON ${scope}_HEADER_SETS_TO_VERIFY "${sets}")
-    get_property(type TARGET ${target} PROPERTY TYPE)
-    foreach(set IN LISTS sets)
+endfunction()
+
+function(header_commands target owned exported)
+    get_property(sources TARGET ${target} PROPERTY SOURCES)
+    set(producer "")
+    foreach(source IN LISTS sources)
+        get_source_file_property(language "${source}" TARGET_DIRECTORY ${target} LANGUAGE)
+        list(APPEND producer "${language}")
+    endforeach()
+    set(cpp CXX)
+    if(OBJCXX IN_LIST producer AND NOT CXX IN_LIST producer)
+        set(cpp OBJCXX)
+    endif()
+    foreach(set IN LISTS owned exported)
+        set(scope INTERFACE)
+        if(set IN_LIST owned)
+            set(scope PRIVATE)
+        endif()
         get_property(headers TARGET ${target} PROPERTY HEADER_SET_${set})
+        list(FILTER headers INCLUDE REGEX "\\.h(pp)?$")
         foreach(header IN LISTS headers)
-            get_property(stated SOURCE "${header}" PROPERTY LANGUAGE)
-            if(NOT stated AND header MATCHES "\\.h$")
-                set_property(SOURCE "${header}" PROPERTY LANGUAGE C)
-            elseif(NOT stated AND type STREQUAL INTERFACE_LIBRARY)
-                set_property(SOURCE "${header}" PROPERTY LANGUAGE CXX)
+            cmake_path(ABSOLUTE_PATH header NORMALIZE)
+            get_source_file_property(language "${header}" TARGET_DIRECTORY ${target} LANGUAGE)
+            if(NOT language)
+                set(language ${cpp})
+                if(header MATCHES "\\.h$")
+                    set(language C)
+                endif()
+                set_property(SOURCE "${header}" TARGET_DIRECTORY ${target} PROPERTY LANGUAGE ${language})
+            endif()
+            list(APPEND ${scope}_${language} "${header}")
+        endforeach()
+    endforeach()
+
+    set(dialects c c++ objective-c objective-c++)
+    set(languages C CXX OBJC OBJCXX)
+    foreach(language dialect IN ZIP_LISTS languages dialects)
+        foreach(scope IN ITEMS PRIVATE INTERFACE)
+            if(${scope}_${language})
+                string(REGEX REPLACE "^OBJ" "" family "${language}")
+                set(standard "${CMAKE_${language}${CMAKE_${family}_STANDARD}_STANDARD_COMPILE_OPTION}")
+                cmake_language(
+                    EVAL CODE
+                        "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL database_headers [[${target}]] ${scope} ${language} [[${${scope}_${language}}]] [[-x${dialect}-header;${standard}]])"
+                )
             endif()
         endforeach()
-        list(FILTER headers INCLUDE REGEX "\\.hpp$")
-        if(headers)
-            list(TRANSFORM headers REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
-            cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL database_headers [[${target}]] ${set} [[${headers}]])")
-        endif()
     endforeach()
 endfunction()
 
-function(database_headers target set headers)
-    set(language CXX)
-    if(CMAKE_OBJCXX_COMPILER_LOADED)
-        set(language OBJCXX)
-    endif()
-    set_property(SOURCE ${headers} PROPERTY LANGUAGE ${language})
-    set(entries ${target}_${set}_database)
-    add_library(${entries} OBJECT EXCLUDE_FROM_ALL ${headers})
+function(
+    database_headers
+    target
+    scope
+    language
+    headers
+    options
+)
+    set(entries ${target}_${scope}_${language}_database)
+    add_library(${entries} OBJECT EXCLUDE_FROM_ALL)
+    target_sources(${entries} PRIVATE FILE_SET SOURCES FILES ${headers})
+    set_property(FILE_SET SOURCES TARGET ${entries} PROPERTY LANGUAGE ${language})
+    set_property(FILE_SET SOURCES TARGET ${entries} PROPERTY COMPILE_OPTIONS "${options}")
     get_property(type TARGET ${target} PROPERTY TYPE)
-    set(scope "")
-    if(type STREQUAL INTERFACE_LIBRARY)
-        set(scope INTERFACE_)
+    if(NOT type STREQUAL INTERFACE_LIBRARY)
+        foreach(
+            property
+            IN
+            ITEMS
+                COMPILE_DEFINITIONS
+                COMPILE_FEATURES
+                COMPILE_OPTIONS
+                INCLUDE_DIRECTORIES
+                LINK_LIBRARIES
+                DISABLE_PRECOMPILE_HEADERS
+                PRECOMPILE_HEADERS
+                PRECOMPILE_HEADERS_REUSE_FROM
+                POSITION_INDEPENDENT_CODE
+                ${language}_VISIBILITY_PRESET
+        )
+            get_property(stated TARGET ${target} PROPERTY ${property})
+            if(DEFINED stated)
+                set_property(TARGET ${entries} PROPERTY ${property} "${stated}")
+            endif()
+        endforeach()
     endif()
-    foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
-        get_property(stated TARGET ${target} PROPERTY ${scope}${property})
-        set_property(TARGET ${entries} PROPERTY ${property} "${stated}")
-    endforeach()
+    if(scope STREQUAL INTERFACE)
+        target_link_libraries(${entries} PRIVATE ${target})
+    endif()
 endfunction()
 
 # --- [INTERFACE_DIGEST]
@@ -215,13 +267,16 @@ function(package_member)
         endif()
         if(CMAKE_CXX_CLANG_TIDY)
             get_property(owned TARGET ${target} PROPERTY HEADER_SETS)
+            list(REMOVE_ITEM exported ${owned})
             verify_headers(${target} PRIVATE "${owned}")
             if(type STREQUAL INTERFACE_LIBRARY)
                 target_compile_options(${target} INTERFACE "$<BUILD_LOCAL_INTERFACE:${compile}>")
             endif()
             if(NOT type STREQUAL SHARED_LIBRARY)
-                list(REMOVE_ITEM exported ${owned})
                 verify_headers(${target} INTERFACE "${exported}")
+            endif()
+            if(owned OR (exported AND NOT type STREQUAL SHARED_LIBRARY))
+                header_commands(${target} "${owned}" "${exported}")
             endif()
         elseif(type STREQUAL SHARED_LIBRARY)
             list(APPEND shared ${target})

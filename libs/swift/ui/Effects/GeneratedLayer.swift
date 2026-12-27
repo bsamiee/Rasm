@@ -27,7 +27,7 @@ internal enum GeneratedLayer {
     }
 
     static func encode<Owner>(
-        _ owner: Owner.Type, population: PopulationField, outline: Data, colors: [SIMD4<Float>], pictures: (any MTLTexture)?, over source: any MTLTexture, into destination: any MTLTexture,
+        _ owner: Owner.Type, population: shader_population_field, outline: Data, colors: [SIMD4<Float>], pictures: (any MTLTexture)?, over source: any MTLTexture, into destination: any MTLTexture,
         context: EffectContext, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
@@ -35,16 +35,17 @@ internal enum GeneratedLayer {
         let palette = try EffectLibrary.table(.init([colors.map { color in EffectContext.convertLinearDisplayP3(color, to: space) }]), on: device)
         let pixels = SIMD2(Float(source.width), Float(source.height))
         let side = max(1, pixels.min())
-        var record = PopulationLayer(population: PopulationParameters(elements: population.elements.elements, clusters: population.clusters, cluster: population.cluster), sprite: population.sprite)
-        record.sprite.frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
-        record.sprite.within = PackedFloat3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, side / pixels.y), SIMD2(repeating: 0.5)))
+        var record = Population_layer(
+            population: metal_population_parameters(elements: population.elements.elements, clusters: population.clusters, cluster: population.cluster), sprite: population.sprite)
+        record.sprite.frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+        record.sprite.within = metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, side / pixels.y), SIMD2(repeating: 0.5)))
         record.sprite.extent = pixels
         let maps = try coverages(of: population.elements, pictures: pictures, like: source, context: context, session: session, graph: &graph)
-        let handles: [(WritableKeyPath<PopulationLayer, TextureTableHandle>, (any MTLTexture)?)] = [
+        let handles: [(WritableKeyPath<Population_layer, metal_table_texture>, (any MTLTexture)?)] = [
             (\.population.elements.density.coverage, maps[0]), (\.population.elements.size.coverage, maps[1]), (\.population.elements.gain.coverage, maps[2]),
             (\.population.elements.attractor.coverage, maps[3])
         ]
-        handles.forEach { path, texture in texture.map { held in record[keyPath: path] = TextureTableHandle(handle: held.gpuResourceID._impl) } }
+        handles.forEach { path, texture in texture.map { held in record[keyPath: path] = metal_table_texture(handle: held.gpuResourceID._impl) } }
         let bytes = Data(elements: [record])
         let data = bytes + Data(count: (16 - bytes.count % 16) % 16) + outline
         let reads = maps.compactMap { map in map.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
@@ -54,7 +55,7 @@ internal enum GeneratedLayer {
     }
 
     static func coverages(
-        of scatter: ScatterUniforms, pictures: (any MTLTexture)?, like source: any MTLTexture, context: EffectContext, session: ComputeEffectSession, graph: inout PassGraph
+        of scatter: shader_scatter, pictures: (any MTLTexture)?, like source: any MTLTexture, context: EffectContext, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> [(any MTLTexture)?] {
         let numbers = [scatter.elements.density, scatter.elements.size, scatter.elements.gain, scatter.elements.attractor]
         return try zip([scatter.density, scatter.size, scatter.gain, scatter.attractor], numbers).enumerated().map { index, pair throws(RenderingError) -> (any MTLTexture)? in
@@ -72,7 +73,7 @@ internal enum GeneratedLayer {
     }
 }
 
-extension DistanceFieldInstruction {
+extension metal_field_instruction_parameters {
     internal static func roundedBox(half: SIMD2<Float>, corner: Float) -> Self { Self(operation: .box, frame: .identity, first: SIMD4(half.x, half.y, corner, 0), second: .zero) }
 
     internal var reach: SIMD2<Float> { SIMD2(first.x, first.y) }
@@ -80,6 +81,6 @@ extension DistanceFieldInstruction {
     internal var payload: Data {
         let held = Data(elements: [self])
         let padded = held + Data(count: (16 - held.count % 16) % 16)
-        return Data(elements: [ImageStepHeader(stride: UInt32(MemoryLayout<ImageStepHeader>.stride + padded.count), reserved: (0, 0, 0))]) + padded
+        return Data(elements: [metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + padded.count), reserved: (0, 0, 0))]) + padded
     }
 }

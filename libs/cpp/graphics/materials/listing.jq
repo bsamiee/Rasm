@@ -2,60 +2,66 @@ include "declarations";
 include "presets";
 
 records as $records
-| roles as $roles
 | enumerations as $enumerations
-| book($documents) as $book
+| roles($enumerations) as $roles
+| book($records; $enumerations) as $book
 | [resolved($book)] as $resolved
-| (presets + ($resolved | map({type: .record, name: "\(.record)_\(.name)", source, names: (.record as $record | [.value | called($book.fields; $record; "")] | from_entries)}))) as $presets
-| scalars as $scalars
+| ([$book.constants[][]] + [$resolved[] | {type: .record, name, symbol, source, names: (.record as $record | [.value | called($book.fields; $record; "")] | from_entries)}]) as $presets
+| $book.scalars as $scalars
 | def measured: {measured: "NUMBER(\(.))"};
 def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))"};
-def cases: [.[] | .name | {name: ., value: measured}];
+def cases: [.cases[]? | {name, value: (.symbol | measured)}];
+def bound: .type.qualType as $type | constant | if . != null and $type == "float" then "(float)(\(.))" | measured else . end;
+def range_of($enum): if .lane == "float" or $enum != null then {} else {least: ("LEAST(\(.lane))" | measured), most: ("MOST(\(.lane))" | measured)} end;
 def limits: (annotations(5) // annotations(4)) as $limits
     | {meaning: (if $limits == null then annotations(1) as $words | if $words == null then "" else $words[0] | literal end else $limits[3] | literal end)}
-        + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: {measured: "UNIT(\($limits[0] | constant))"}, least: ($limits[1] | constant), most: ($limits[2] | constant)} end)
+        + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: {measured: "UNIT(\($limits[0] | constant))"}, least: ($limits[1] | bound), most: ($limits[2] | bound)} end)
     | with_entries(select(.value != null));
+def places($path): "\($path)\(.name)\(if .count == null then "" else range(.count) | "[\(.)]" end)";
 def controls($root; $type; $path): ($records[$type] // error("no record \($type) for \($path)"))[]
-    | held as $held
-    | (if $held.count == null then "" else range($held.count | tonumber) | "[\(.)]" end) as $index
-    | "\($path)\(.name)\($index)" as $place
+    | places($path) as $place
     | if .name == "reserved" then empty
       elif .name | IN("base", "name", "source", "stage", "with", "on") then error("\($type).\(.name) is a word of the preset documents")
-      elif $scalars[$held.name] == null and $enumerations[$held.name] == null then controls($root; $held.name; "\($place).")
-      elif $scalars[$held.name][0] == "float32" and (annotations(5) // annotations(4)) == null then error("\($type).\(.name) states no limits")
-      else ($scalars[$held.name] // ["uint32", 1]) as $scalar | annotations(2) as $usual
-          | ($scalars[$held.name][0] | range_of) + {path: $place, offset: ("offsetof(\($root), \($place))" | measured), scalar: $scalar[0], lanes: $scalar[1], cases: ($enumerations[$held.name] // [] | cases), color: (annotations(5) != null)} + limits
-              + (if $enumerations[$held.name] == null then {} else {enumeration: $held.name} end)
-              + (if $usual == null then {} else {usual_least: ($usual[0] | constant), usual_most: ($usual[1] | constant)} | with_entries(select(.value != null)) end)
+      elif $scalars[.type] == null and $enumerations[.type] == null then controls($root; .type; "\($place).")
+      elif $scalars[.type].lane == "float" and (annotations(5) // annotations(4)) == null then error("\($type).\(.name) states no limits")
+      else $enumerations[.type] as $enum | annotations(2) as $usual
+          | ($scalars[.type] // $scalars[$enum.underlying // ""] // error("\($root).\($place) uses enum \(.type) with unsupported underlying type \($enum.underlying // "implicit")")) as $scalar
+          | $scalar + ($scalar | range_of($enum)) + {path: $place, offset: ("offsetof(\($root), \($place))" | measured), color: (annotations(5) != null)} + limits
+              + (if $enum == null then {} else {enumeration: {type, flags: $enum.flags, extensible: $enum.extensible}, cases: ($enum | cases)} end)
+              + (if $usual == null then {} else {usual_least: ($usual[0] | bound), usual_most: ($usual[1] | bound)} | with_entries(select(.value != null)) end)
       end;
-def members($root; $type; $path): $records[$type][]
-    | held as $held
-    | select($records[$held.name] != null and $scalars[$held.name] == null)
-    | "\($path)\(.name)\(if $held.count == null then "" else range($held.count | tonumber) | "[\(.)]" end)" as $place
-    | {path: $place, offset: ("offsetof(\($root), \($place))" | measured), part: $held.name}, members($root; $held.name; "\($place).");
-def lanes_of($place): . as $scalar | {float32: "float", uint32: "uint32_t", int32: "int32_t", uint16: "uint16_t", uint8: "uint8_t"}[$scalar.scalar] as $type | [range($scalar.lanes) | lane($type; $place; .)];
+def members($root; $type; $path): $records[$type][] | select($records[.type] != null and $scalars[.type] == null)
+    | places($path) as $place
+    | {path: $place, offset: ("offsetof(\($root), \($place))" | measured), part: .type}, members($root; .type; "\($place).");
+def lanes_of($place): . as $control | [range(.lanes) | lane($control.lane; $place; .)];
 def described: . as $name | [controls($name; $name; "")] as $controls | {
     name: $name,
     size: ("sizeof(\($name))" | measured),
     parameters: $controls,
     parts: [members($name; $name; "")],
-    presets: [$presets[] | select(.type == $name) | .name as $preset | ({source, names} | with_entries(select(.value != null and .value != {}))) + {name: ($preset | ltrimstr("\($name)_") | ltrimstr("material_")), values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
+    presets: [$presets[] | select(.type == $name) | .symbol as $preset | ({name, source, names} | with_entries(select(.value != null and .value != {}))) + {values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
 };
+def layout($functions): . as $record | if $records[.] == null then {} else {
+    size: ("sizeof(\($record))" | measured), alignment: ("alignof(\($record))" | measured),
+    fields: [$records[$record] | to_entries[] | .key as $index | .value
+        | {name, offset: ((if $scalars[$record] != null then "\($index) * sizeof(\(.type))" else "offsetof(\($record), \(.name))" end) | measured)}
+          + (if $record == "material_interface" then {kind: "function"} + ($functions[.name] // error("no declaration for material_\(.name)"))
+             else {kind: "field", type, pointer, count: (.count // 1)} end)]
+} end;
 [declared("TypedefDecl")[].name | capture("^material_(?<form>formed|joined)_(?<name>\\w+)$")] as $published
-| [$published[] | .form as $form | .name | ($roles[.] // error("\(.) states no ROLE")) as $role | described + {surfaces: (if $form == "joined" then 2 else 1 end), role: ($role[0] | constant | $enumerations.material_role[.].name | ltrimstr("material_role_")), width: ($role[1] | constant)}] as $stages
+| [$published[] | .form as $form | .name | described + ($roles[.] // error("\(.) states no ROLE")) + {surfaces: (if $form == "joined" then 2 else 1 end)}] as $stages
 | {
     digest: $listing,
-    constants: ($resolved | map("PRESET \(.record) \(.record)_\(.name) = \(.record as $record | .name as $name | .value | written($book.fields; $record; "\($record).\($name)"; []));")),
+    constants: ($resolved | map("PRESET \(.record) \(.symbol) = \(.record as $record | .name as $name | .value | written($book.fields; $record; "\($record).\($name)"; []));")),
     stages: $stages,
     parts: ([$stages[].parts[].part] | unique | map(select(. as $part | any($published[]; .name == $part) | not) | described)),
-    channels: [$enumerations.material_property // [] | .[] | (.name | ltrimstr("material_property_")) as $name | annotations(2) as $channel | annotations(3) as $exchange
+    channels: [$enumerations.material_property.cases[]? | annotations(2) as $channel | annotations(3) as $exchange
         | ($exchange // [] | .[1:] | map(literal) | map(select(. != ""))) as $inputs
-        | {name: $name, property: (.name | measured), derived: ("\(.name) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // $name)} + limits
+        | {name, property: (.symbol | measured), derived: ("\(.symbol) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // .name)} + limits
         | .unformed = (. as $row | [range($row.lanes) | lane("float"; "unformed"; $row.source + .)])]
-} + (interface($records) as $interface | if $interface == [] then {} else {interface: {
+} + (functions as $functions | interface($records; $functions) as $interface | if $interface == [] and $stages == [] then {} else {interface: {
     digest: $digest,
-    records: ($interface | map(select($records[.] != null and $scalars[.] == null) | . as $record | {key: $record, value: {size: ("sizeof(\($record))" | measured), fields: [$records[$record][] | .name as $field | held as $held | ($scalars[$held.name] // [if $enumerations[$held.name] != null then "uint32" else $held.name end, 1]) as $scalar | {
-        name: $field, offset: ("offsetof(\($record), \($field))" | measured), type: $scalar[0], pointer: ($held.pointer != null), count: (if $held.pointer != null then 1 else $scalar[1] * ($held.count // "1" | tonumber) end)
-    }]}}) | from_entries),
-    cases: ($interface | map(select($enumerations[.] != null) | . as $type | {key: $type, value: ($enumerations[$type] | map({key: (.name | ltrimstr("\($type)_")), value: (.name | measured)}) | from_entries)}) | from_entries)
+    records: ($interface | INDEX(.[] | select(in($records)); .) | map_values(layout($functions))),
+    scalars: ($interface - ($records | keys) - ["void", "char", "bool", "size_t"] | INDEX(.) | map_values({measured: "SCALAR(\(.))"})),
+    cases: ($interface + ["material_role", "material_scalar", "material_field_kind"] | INDEX(.[] | select(in($enumerations)); .) | map_values($enumerations[.] | cases | INDEX(.name) | map_values(.value)))
 }} end)

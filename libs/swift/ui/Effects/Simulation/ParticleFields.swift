@@ -65,7 +65,7 @@ internal import simd
         let stepKey = SIMD2(seed, frame)
         let passes = [
             EffectLibrary.seed(
-                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? ScatterUniforms())]),
+                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? shader_scatter())]),
             EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass("trail_agents", textures: [trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
             EffectLibrary.pass("trail_agents_diffuse", textures: [destination, next, trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
@@ -96,7 +96,7 @@ internal import simd
     public var roughness: Float = Float(1.0 / 13).squareRoot()
     public var environment: Float = 0.36
     public var onset: Float = 0.5
-    public var glass: LensGlass = LensGlass(curve: dielectric_water.index, index: 0, spread: 0)
+    public var glass: metal_lens_glass = metal_lens_glass(curve: dielectric_water.index, index: 0, spread: 0)
 
     public func encode(
         source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,
@@ -109,8 +109,8 @@ internal import simd
             lightDirection.y, lightDirection.z, roughness
         ]
         try RenderingError.require(
-            cellSize > 0 && 1...min(Int(Int32.max) / liquidMassUnits, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0
-                && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
+            cellSize > 0 && 1...min(Int(Int32.max) / shader_liquid_mass_units, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0
+                && deltaTime >= 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
         try RenderingError.require(substeps <= 64, .capacity(Int(substeps), limit: 64))
         let side = Float(min(destination.width, destination.height))
         let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
@@ -135,7 +135,7 @@ internal import simd
         let body = MaterialLighting(roughness: roughness, environment: environment, lights: [lamp]).glass(
             in: .idle, lens: glass.held, transmission: .init(transmittance: simd_mix(.one, SIMD3(tint.x, tint.y, tint.z), SIMD3(repeating: min(max(tint.w, 0), 1))), recessOpacity: 0),
             thickness: depth, lift: depth)
-        let liquid = LiquidSurface(glass: body.record, cell: scale.x, restDensity: restDensity, onset: min(max(onset, 0), 1))
+        let liquid = shader_liquid_surface(glass: body.record, cell: scale.x, rest_density: restDensity, onset: min(max(onset, 0), 1))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawn * side), .value(seed)])
         let accumulate = [

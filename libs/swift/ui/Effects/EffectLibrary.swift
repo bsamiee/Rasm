@@ -114,7 +114,7 @@ public enum EffectLibrary: Sendable {
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
             )
         }
-        let imported = linear.input.map { texture in pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImport(origin: .zero, encoding: color.displayEncoding))]) }
+        let imported = linear.input.map { texture in pass("blur_import_source", textures: [texture, source], buffers: [.value(shader_blur_import(origin: .zero, encoding: color.displayEncoding))]) }
         let presented = linear.output.map { texture in pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)]) }
         let filtering = try passes(linear.input ?? source, linear.output ?? destination, &graph)
         try encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)

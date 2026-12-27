@@ -7,7 +7,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Pipelines;
 using Rasm.Testing;
-using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Metal.Materials.Tests;
@@ -48,7 +47,7 @@ public sealed class MaterialProgramTests : IDisposable {
     }
 
     [Fact]
-    public async Task ABakeInTheCallersEncoderIsRefusedUntilTimedAndThenWritesTheSame() {
+    public async Task ABakeInTheCallersCommandBufferIsRefusedUntilTimedAndThenWritesTheSame() {
         CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
         using MaterialProgram program = await MaterialProgram.Compiled(_library, _encoder.Textures, MaterialSurface.Of(s_authored)).RunAsync(token);
@@ -67,8 +66,7 @@ public sealed class MaterialProgramTests : IDisposable {
 
     private IO<Unit> Encoded(MaterialProgram program, MaterialBaking baking)
         => (from command in use(IO.lift(() => Optional(_encoder.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, nameof(_encoder.Queue)))))
-            let pass = command.ComputeCommandEncoder
-            from encoded in program.Encode(command, pass, baking).Ensuring(IO.lift(pass.EndEncoding))
+            from encoded in program.Encode(command, baking)
             from completed in PassEncoder.Completed(command)
             select completed).Bracket();
 

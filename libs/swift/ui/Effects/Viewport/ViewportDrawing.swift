@@ -28,12 +28,12 @@ extension ViewportLineSegment {
         public var phase: Float = 0
         public var cap: Cap = .round
 
-        fileprivate var uniforms: DraftStroke {
+        fileprivate var uniforms: shader_draft_stroke {
             let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return DraftStroke(color: color, first: first, second: second, width: max(0, width), phase: phase, reach: cap.shape.reach, rounding: cap.shape.rounding)
+            return shader_draft_stroke(color: color, first: first, second: second, width: max(0, width), phase: phase, reach: cap.shape.reach, rounding: cap.shape.rounding)
         }
     }
 
@@ -58,11 +58,11 @@ extension ViewportLineSegment {
 
         fileprivate var strokes: Int { min(max(1, passes), 3) }
 
-        fileprivate func draw(into lines: inout DraftLines) {
+        fileprivate func draw(into lines: inout shader_draft_lines) {
             (lines.overshoot, lines.wobble) = (max(0, overshoot), max(0, wobble))
             (lines.pressure, lines.grain) = (held(pressure, in: 0...1), held(paperGrain, in: 0...1))
-            (lines.frequency, lines.endPressure) = (1 / max(1e-6, wobbleWavelength), held(endPressure, in: 0...1))
-            (lines.pressureExponent, lines.seed) = (max(1e-4, pressureExponent), seed)
+            (lines.frequency, lines.end_pressure) = (1 / max(1e-6, wobbleWavelength), held(endPressure, in: 0...1))
+            (lines.pressure_exponent, lines.seed) = (max(1e-4, pressureExponent), seed)
         }
     }
 }
@@ -75,12 +75,12 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
         let depth = hidden?.depth
         try target.requireExtent(of: [depth].compactMap(\.self))
         let strokes = pencil?.strokes ?? 1
-        var settings = DraftLines()
+        var settings = shader_draft_lines()
         (settings.camera, settings.passes) = (try camera.view(of: target), UInt32(strokes))
         (settings.visible, settings.hidden) = (stroke.uniforms, (hidden?.stroke ?? stroke).uniforms)
-        (settings.endPressure, settings.pressureExponent, settings.frequency) = (1, 1, 1)
+        (settings.end_pressure, settings.pressure_exponent, settings.frequency) = (1, 1, 1)
         (settings.bias, settings.fade) = (max(0, hidden?.depthBias ?? 0), held(hidden?.fade ?? 0, in: 0...1))
-        settings.fadeDepth = max(1e-7, hidden?.fadeDepth ?? 0)
+        settings.fade_depth = max(1e-7, hidden?.fadeDepth ?? 0)
         pencil?.draw(into: &settings)
         let lines = Pass.RenderCommand.draw(
             .viewport("viewport_draft_vertex", "viewport_draft_fragment", constants: [0: .bool(depth != nil), 1: .bool(pencil != nil)]),
@@ -111,9 +111,9 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         try validate(over: positions, into: target)
         let winding = try graph.texture(.viewportPlane(like: target, format: .r32Float, usage: [.renderTarget, .shaderRead], storage: .private), label: "Viewport.Winding")
         let settings = Pass.Argument.value(
-            SectionCut(
+            shader_section_cut(
                 camera: try camera.view(of: target), plane: plane.uniforms, color: material.color, ink: material.ink, bias: max(0, surfaceBias), spacing: max(0, material.spacing),
-                angle: material.angle, hatchWidth: max(0, material.hatchWidth), border: UInt32(min(max(0, material.cutWidth), 64))))
+                angle: material.angle, hatch_width: max(0, material.hatchWidth), border: UInt32(min(max(0, material.cutWidth), 64))))
         let crossings = Pass.RenderCommand.draw(
             .viewport("viewport_mesh_vertex", "viewport_section_winding", blends: [.additive]), .primitives(.triangle, vertexCount: count), vertexBindings: [.buffer(1): .buffer(buffer)],
             sharedBindings: [.buffer(0): settings])
@@ -132,8 +132,8 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
-        let settings = Xray(
-            camera: try camera.view(of: target), density: max(0, density), rimExponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),
+        let settings = shader_xray(
+            camera: try camera.view(of: target), density: max(0, density), rim_exponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),
             others: held(focus?.othersDensity ?? 1, in: 0...1), focus: focus?.object ?? .max, bias: max(0, depthBias))
         let tested = RenderState(depthStencil: try viewportDepthState(on: target.device), depthClip: .clamp)
         let accumulate = Pass.RenderCommand.draw(
@@ -154,9 +154,9 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         try validate(over: depth, into: target)
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
         let settings = Pass.Argument.value(
-            GlassLayers(
-                camera: try camera.view(of: target), tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: held(tailDepthFalloff, in: 0...Float.greatestFiniteMagnitude),
-                tailOpacity: held(tailOpacity, in: 0...1), reserved: 0))
+            shader_glass_layers(
+                camera: try camera.view(of: target), tint: tint, depth_bias: max(0, depthBias), tail_depth_falloff: held(tailDepthFalloff, in: 0...Float.greatestFiniteMagnitude),
+                tail_opacity: held(tailOpacity, in: 0...1), reserved: 0))
         let tested = RenderState(depthStencil: try viewportDepthState(on: target.device), depthClip: .clamp)
         let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)
         let layers: [Pass.RenderCommand] = [

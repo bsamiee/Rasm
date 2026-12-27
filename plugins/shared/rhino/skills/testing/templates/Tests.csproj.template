@@ -161,7 +161,7 @@
         <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="$(MSBuildProjectName) output holds assemblies Rhino includes (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', ')); rebuild with Rhino installed at '$(RhinoApplication)'" />
     </Target>
 
-    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;$(MSBuildProjectFullPath)"
+    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;modal_window_ordering.h;$(MSBuildProjectFullPath)"
             Outputs="$(IntermediateOutputPath)libbackground.dylib"
             Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == '' and '$(DesignTimeBuild)' != 'true'">
         <MakeDir Directories="$(IntermediateOutputPath)" />

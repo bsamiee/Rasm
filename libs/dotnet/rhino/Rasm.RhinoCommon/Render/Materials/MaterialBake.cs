@@ -62,20 +62,31 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     private static XxHash128 Digest() => new XxHash128()
         .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
-        .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId)
-        .Text(MaterialListing.Current.Digest);
+        .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId);
 
-    public static IO<UInt128> Identity(MaterialDesign design, int texels)
-        => design.AssetDigest.Map(assets => Digest().Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId)
-            .Text(design.To()).Digest(assets).Integer(texels).GetCurrentHashAsUInt128());
+    internal sealed class Source(MaterialDesign design, MaterialLibrary library, UInt128 assets) {
+        private readonly UInt128 _digest = Digest().Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId)
+            .Digest(library.ShaderDigest).Text(design.To()).Digest(assets).GetCurrentHashAsUInt128();
+
+        internal UInt128 Key(int texels) => new XxHash128().Digest(_digest).Integer(texels).GetCurrentHashAsUInt128();
+
+        internal IO<MaterialBake> Bake(MaterialDetail detail)
+            => Kept(Key(detail.Texels), detail, library.Baked(design, Some(design.Width), detail.Texels, MaterialTexture.Properties));
+    }
+
+    internal static IO<Source> Read(MaterialDesign design)
+        => from library in IO.lift(design.Library)
+           from assets in design.AssetDigest
+           select new Source(design, library, assets);
+
+    public static IO<UInt128> Identity(MaterialDesign design, int texels) => Read(design).Map(source => source.Key(texels));
 
     public static IO<MaterialBake> Of(MaterialDesign design, MaterialDetail detail, Option<RhinoDoc> document = default)
         => document.Match(Some: doc => MetalMaterial.Resolve(design, doc), None: () => IO.pure(design))
-            .Bind(resolved => InBackground(Identity(resolved, detail.Texels).Bind(key => Kept(key, detail,
-                MaterialLibrary.Default.Bind(library => library.Baked(resolved, Some(resolved.Width), detail.Texels, MaterialTexture.Properties))))));
+            .Bind(resolved => InBackground(Read(resolved).Bind(source => source.Bake(detail))));
 
     public static IO<PhysicalMaterial> Import(MaterialMaps maps)
-        => InBackground(from key in IO.lift(() => Digest().Text(nameof(MaterialMaps)).ExtentValue(maps.Extent)
+        => InBackground(from key in IO.lift(() => Digest().Text(MaterialListing.Current.Digest).Text(nameof(MaterialMaps)).ExtentValue(maps.Extent)
                 .Integer(maps.Window.X).Integer(maps.Window.Y).Integer(maps.Window.Width).Integer(maps.Window.Height)
                 .Bytes(MemoryMarshal.AsBytes([maps.Uniform]))
                 .Sequence(toSeq(maps.Planes), static (held, plane) => held.Integer((int)plane.Channel.Property).Bytes(MemoryMarshal.AsBytes(plane.Pixels.Block)))

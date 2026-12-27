@@ -9,6 +9,8 @@
         "water": { "absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179 }
     },
     "material_face": {
+        "poured": { "swell": { "height": 0.0007, "width": 0.045 }, "roughness": 0.3 },
+        "buffed": { "swell": { "height": 0.0001, "width": 0.03 }, "roughness": 0.12 },
         "floated": { "swell": { "height": 8e-7, "width": 0.06 }, "draw": 5.0 },
         "rolled": { "swell": { "height": 2e-5, "width": 0.03 }, "draw": 1.0 },
         "reeded": { "figures": [{ "pitch": [0.0127, 0.0], "depth": 0.0016, "rounding": 0.1, "spread": 0.01 }], "swell": { "height": 2e-5, "width": 0.03 } },
@@ -59,7 +61,7 @@
     },
     "material_clefts": {
         "quenched": {
-            "cracks": { "walls": { "amplitude": 0.002, "reach": 0.03, "hurst": 0.8, "ductility": 0.4 }, "across": 0.05, "along": 0.05, "down": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "divisions": 8, "division": 0.85 },
+            "cracks": { "network": { "walls": { "amplitude": 0.002, "reach": 0.03, "hurst": 0.8, "ductility": 0.4 }, "across": 0.05, "along": 0.05, "down": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "divisions": 8, "division": 0.85 } },
             "depth": 0.0045,
             "air": 0.35,
             "hackle": 0.0048,
@@ -67,6 +69,28 @@
             "fraying": 0.65,
             "contrast": 1.0,
             "groove": 0.0004
+        },
+        "healed": { "base": "quenched", "cracks": "calcite_veins", "depth": 0.006, "air": 0.06, "groove": 0.00004 }
+    },
+    "material_layering": {
+        "agate": {
+            "folds": [
+                { "name": "major", "amplitude": 0.008, "wavelength": 0.07, "hinge": 0.09, "persistence": 0.08, "cuspation": 0.7, "roughness": 0.35, "calm": 0.4, "octaves": 3 },
+                { "name": "minor", "amplitude": 0.11, "wavelength": 0.34, "hinge": 0.4, "persistence": 0.24, "cuspation": 0.35, "roughness": 0.4, "calm": 0.2, "octaves": 3 },
+                { "name": "crenulation", "amplitude": 0.16, "wavelength": 1.3, "hinge": 1.4, "persistence": 1.4, "octaves": 1 }
+            ],
+            "beds": { "thickness": 1.0, "extent": 10.0 },
+            "laminae": { "thickness": 0.0022, "variation": 1.0, "correlation": 0.3, "extent": 22.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.7, "doublings": 6, "seed": 5 },
+            "inclination": 1.35,
+            "azimuth": 2.4,
+            "seed": 61
+        },
+        "flowstone": {
+            "base": "agate",
+            "folds": { "major": { "amplitude": 0.005, "wavelength": 0.055, "persistence": 0.045, "calm": 0.5 }, "minor": { "amplitude": 0.085, "wavelength": 0.37, "persistence": 0.32, "vergence": 0.35 }, "crenulation": { "amplitude": 0.32, "wavelength": 1.5, "persistence": 1.1, "bearing": 0.32 } },
+            "beds": { "thickness": 0.058, "variation": 0.73, "correlation": 0.23, "extent": 9.0, "pinching": 0.85, "gradation": 0.55, "fading": 0.5, "doublings": 4, "seed": 19 },
+            "laminae": { "thickness": 0.004, "variation": 0.85, "extent": 32.0, "pinching": 1.25, "gradation": 0.65, "doublings": 5 },
+            "inclination": 1.05
         }
     },
     "material_zoning": {
@@ -79,7 +103,19 @@
             "cloud": 0.004,
             "stretch": 5.0,
             "hurst": 0.6
-        }
+        },
+        "flowstone": { "base": "agate", "layers": { "base": "flowstone", "beds": { "thickness": 0.012 }, "laminae": { "thickness": 0.0012 }, "foreset": 0.22, "tangency": 0.6, "wander": 0.4 }, "second": { "ior": 1.6 }, "skin": 0.0005, "onset": 0.002, "closing": 0.55 }
     },
-    "material_solid": { "agate": { "matrix": { "absorption": [9.0, 14.0, 24.0], "scattering": [180.0, 200.0, 230.0], "ior": 1.54 }, "zoning": "agate", "thickness": 0.01 } }
+    "material_solid": {
+        "agate": { "matrix": { "absorption": [9.0, 14.0, 24.0], "scattering": [180.0, 200.0, 230.0], "ior": 1.54 }, "zoning": "agate", "thickness": 0.01 },
+        "onyx": {
+            "matrix": { "absorption": [9.0, 14.0, 24.0], "scattering": [53.5, 64.125, 65.2857], "ior": 1.6 },
+            "zoning": "flowstone",
+            "inclusions": [{ "base": "stones", "color": [0.2, 0.14, 0.08], "content": 0.002, "diameter": 0.0016, "clustering": 0.8, "cluster": 0.015 }],
+            "clefts": ["healed"],
+            "faces": ["buffed", "buffed"],
+            "thickness": 0.012
+        },
+        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "height": 0.0001, "width": 0.012 }, "thickness": 0.022 }
+    }
 }

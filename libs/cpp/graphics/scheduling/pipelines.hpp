@@ -53,11 +53,31 @@ struct Kernel {
 // --- [COMPILED_PIPELINES]
 
 struct Cost {
-    double seconds{};
     double measured{};
-    double minimum{};
+    double seconds{};
+    double rate{};
+    bool isolate{};
 
     auto estimate(double work) const -> double;
+    auto same_size(double work) const -> bool;
+    auto observed(double work, double elapsed) const -> Cost;
+};
+
+class Timing {
+public:
+    auto read() const -> Cost {
+        const std::unique_lock held{lock_};
+        return cost_;
+    }
+
+    auto update(std::invocable<Cost> auto learn) -> void {
+        const std::unique_lock held{lock_};
+        cost_ = std::invoke(std::move(learn), cost_);
+    }
+
+private:
+    Cost cost_{};
+    mutable std::mutex lock_{};
 };
 
 class Pipeline {
@@ -66,7 +86,7 @@ public:
 
     auto state() const -> id<MTLComputePipelineState> { return state_; }
 
-    auto cost() const -> Cost { return timing_.read(); }
+    auto timing() const -> const std::shared_ptr<Timing>& { return timing_; }
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 
@@ -79,33 +99,13 @@ public:
     auto needs_scratch() const -> bool { return needs_scratch_; }
 
 private:
-    friend class Machine;
-    friend class Schedule;
-
-    class Timing {
-    public:
-        auto read() const -> Cost {
-            const std::unique_lock held{lock_};
-            return cost_;
-        }
-
-        auto update(std::invocable<Cost> auto learn) -> void {
-            const std::unique_lock held{lock_};
-            cost_ = std::invoke(std::move(learn), cost_);
-        }
-
-    private:
-        Cost cost_{};
-        mutable std::mutex lock_{};
-    };
-
     id<MTLComputePipelineState> state_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
     std::bitset<buffer_slots> buffers_{};
     std::bitset<texture_slots> textures_{};
     bool needs_scratch_{};
-    mutable Timing timing_{};
+    std::shared_ptr<Timing> timing_{std::make_shared<Timing>()};
 };
 
 class Pipelines {

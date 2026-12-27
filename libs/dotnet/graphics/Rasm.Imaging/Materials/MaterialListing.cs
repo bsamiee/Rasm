@@ -20,21 +20,22 @@ public sealed record MaterialChannel(
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
-public sealed record MaterialCase(string Name, uint Value);
+public sealed record MaterialCase(string Name, long Value);
 
 public sealed record MaterialParameter(
-    string Path, int Offset, string Meaning, parameter_unit Unit, string Code, material_scalar Scalar, int Lanes, bool Color, ImmutableArray<MaterialCase> Cases) {
+    string Path, int Offset, string Meaning, parameter_unit Unit, string Code, material_scalar Scalar, int Lanes, bool Color) {
     public Option<string> Enumeration { get; init; }
-    public Option<float> Least { get; init; }
-    public Option<float> Most { get; init; }
-    public Option<float> UsualLeast { get; init; }
-    public Option<float> UsualMost { get; init; }
+    public ImmutableArray<MaterialCase> Cases { get; init; } = [];
+    public Option<double> Least { get; init; }
+    public Option<double> Most { get; init; }
+    public Option<double> UsualLeast { get; init; }
+    public Option<double> UsualMost { get; init; }
 
     public bool CanVary => Cases.IsEmpty && Scalar is material_scalar.float32 or material_scalar.int32 or material_scalar.uint32;
 
-    public string Named(MaterialCase held) => held.Name[Enumeration.Map(static name => name.Length + 1).IfNone(0)..];
+    public Option<MaterialCase> Case(string name) => toSeq(Cases).Find(held => string.Equals(held.Name, name, StringComparison.Ordinal));
 
-    public Option<MaterialCase> Case(string name) => toSeq(Cases).Find(held => string.Equals(Named(held), name, StringComparison.Ordinal));
+    public Option<string> Choice(double value) => toSeq(Cases).Find(held => held.Value == value).Map(static held => held.Name);
 
     public static Unicolour ReadColor(Arr<double> lanes)
         => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
@@ -44,13 +45,16 @@ public sealed record MaterialParameter(
         var rgb => [rgb.X, rgb.Y, rgb.Z],
     };
 
+    public Fin<JsonNode> Encode(string name)
+        => Case(name).Map<JsonNode>(static held => JsonValue.Create(held.Name)).ToFin(Fault.Of(ImagingReason.Missing, name));
+
     public Fin<JsonNode> Encode(Arr<double> lanes)
         => Fault.Unless(lanes.Count == Lanes && lanes.ForAll(lane => double.IsFinite(lane)
             && (Scalar is material_scalar.float32 || double.IsInteger(lane))
             && (Cases.IsEmpty || Cases.Any(item => item.Value == lane))
             && Least.ForAll(least => lane >= least) && Most.ForAll(most => lane <= most)), ImagingReason.Range, (Path, lanes))
             .Map(_ => lanes switch {
-                [var value] => toSeq(Cases).Find(held => held.Value == value).Match(Some: held => Named(held), None: () => Encode(value)),
+                [var value] => Choice(value).Match(Some: static name => JsonValue.Create(name), None: () => Encode(value)),
                 _ => new JsonArray([.. lanes.Map(Encode)]),
             });
 

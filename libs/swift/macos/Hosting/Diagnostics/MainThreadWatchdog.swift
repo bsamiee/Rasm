@@ -48,10 +48,10 @@ public struct MainThreadWatchdog: Sendable {
     }
 
     private func backtrace() -> [StackFrame] {
-        let addresses = unsafe [UInt](unsafeUninitializedCapacity: max(0, configuration.maximumFrames)) { buffer, count in
-            count = unsafe thread_suspended_backtrace(thread, stackEnd, buffer.baseAddress, buffer.count)
-        }
-        return addresses.map(StackFrame.init(address:))
+        var addresses = [UInt](repeating: 0, count: max(0, configuration.maximumFrames))
+        var buffer: MutableSpan<UInt>? = addresses.mutableSpan
+        let count = thread_suspended_backtrace(thread, stackEnd, &buffer)
+        return addresses.prefix(count).map(StackFrame.init(address:))
     }
 }
 

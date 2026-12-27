@@ -1,15 +1,16 @@
 #pragma once
 
-#include "../../shading/pigment.h"
-#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "../weathering/fronts.h"
+#include "graphics/shading/pigment.h"
+#include "graphics/shading/primitives.h"
 #include "strokes.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/strewing.h"
 #include "../weathering/handling.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/strewing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -34,6 +35,9 @@ typedef struct material_film {
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Index of refraction of the binder");
     float hunger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss lost where a thirsty ground drinks the binder of a thin film");
     float chalking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder weather took from the face, which leaves loose pigment in pale patches");
+    float mottling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of each pigment's concentration relative to the binder") USUAL(0.0F, 0.5F);
+    float roughness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of roughness as the surface dries") USUAL(0.0F, 0.3F);
+    float mottle_size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between patches of the drying film, 0 for even drying") USUAL(0.001F, 0.2F);
 } material_film;
 
 typedef struct material_runs {
@@ -59,7 +63,7 @@ typedef struct material_blisters {
     float mouth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a broken blister opened to");
     float burst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the blisters that broke open");
 #ifdef __METAL_VERSION__
-    auto operator()(const struct Surface_location at, const uint seed) const -> struct Film_rim;
+    auto operator()(const struct Surface_location at, const metal::float3x3 bend, const uint seed) const -> struct Film_rim;
 #endif
 } material_blisters;
 
@@ -85,9 +89,8 @@ typedef struct ROLE(finish, 0.2F) material_coating {
     material_loss loss;
     STAGE
 #ifdef __METAL_VERSION__
-    auto applied(const struct Surface_state held, const struct Surface_state attacked, const struct Coating_exposure weather) const -> struct Coating_sample;
-    auto applied(const struct Surface_state bare, const Dual<2> leveled, const struct Surface_state attacked, const struct Coating_exposure weather) const -> struct Coating_sample;
-    auto over(const struct Surface_state bare, const Dual<2> leveled, const struct Surface_state attacked) const -> struct Surface_state;
+    auto applied(const struct Surface_state bare, const Dual<2> leveled, const struct Surface_state attacked, const Dual<2> wear, const struct Coating_exposure weather) const -> struct Coating_sample;
+    auto over(const struct Surface_state bare, const Dual<2> leveled, const Dual<2> wear) const -> struct Surface_state;
     template <typename Ground>
     auto over(const struct Surface_state held, const Ground ground) const -> struct Surface_state;
 #endif
@@ -98,6 +101,7 @@ typedef struct ROLE(finish, 0.2F) material_coating {
 struct Film_rim {
     Dual<2> intact_distance = INFINITY;
     Dual<2> lift;
+    Dual<2> intact = 1.0F;
 };
 
 struct Leveled_substrate {
@@ -107,89 +111,134 @@ struct Leveled_substrate {
 
 struct Coating_damage {
     Film_rim rim;
-    Fractured crack;
-    float crazing_weight;
+    Dual<2> opened;
+    Dual<2> crazing_weight;
 };
 
 struct Coating_exposure {
     material_fronts fronts;
     float dose;
     float edge_delay;
+    bool shared = false;
 
-    auto depth(const Surface_state held) const -> Dual<2> { return dose > 0.0F ? fronts(held, dose, edge_delay).depth : Dual<2>(-INFINITY); }
+    auto operator()(const Surface_state held, const Dual<2> rate, const float resistance) const -> Front {
+        const Dual<2> elapsed = dose * rate - safe_div(resistance, fronts.sites.speed);
+        return dose > 0.0F && elapsed.value > 0.0F ? fronts(held, elapsed, edge_delay) : Front{};
+    }
 };
 
 struct Coating_sample {
     Surface_state surface;
-    float coverage;
+    Dual<2> coverage;
+    Dual<2> opened = 0.0F;
+    Surface_location stock;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LEVELING]
 
-static inline auto softened(const Dual<2> a, const Dual<2> b, const float radius) -> Dual<2> {
-    const Dual<2> gap = a - b;
-    return (a + b + sqrt(squared(gap) + radius * radius)) * 0.5F;
-}
-
 static inline auto widened(const Surface_state held, const float scale) -> Surface_state {
     const auto wider = [&](const Surface_location at) { return Surface_location{at.point, at.dx * scale, at.dy * scale}; };
-    return held.with<&Surface_state::site, &Surface_state::stock>(wider(held.site), wider(held.stock));
+    const auto expanded = [scale](const Dual<2> field) { return field.pulled_back(metal::float2x2(scale)); };
+    const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn>(
+        held.surroundings, expanded(held.surroundings.loose), expanded(held.surroundings.water), expanded(held.surroundings.worn));
+    return held.with<&Surface_state::surroundings,
+        &Surface_state::site,
+        &Surface_state::stock,
+        &Surface_state::height,
+        &Surface_state::coat,
+        &Surface_state::edge,
+        &Surface_state::bed,
+        &Surface_state::gap,
+        &Surface_state::pores>(
+        around, wider(held.site), wider(held.stock), expanded(held.height), expanded(held.coat), expanded(held.edge), expanded(held.bed), expanded(held.gap), expanded(held.pores));
 }
 
 template <typename Ground>
 static inline auto leveled(const Surface_state held, const float leveling, const Surface_state bare, const Ground ground) -> Leveled_substrate {
-    const float scale = metal::max(0.5F * leveling / held.site.footprint(), 1.0F);
-    const auto smoothed = [&] {
-        const auto normalize = metal::float2x2(1.0F / scale);
-        const Dual<2> wide = ground(widened(held, scale)).coat.pulled_back(normalize);
-        const Dual<2> reshaped = wide + held.coat - held.coat.pulled_back(normalize);
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(reshaped, wide.variance, wide.slope_covariance);
-    };
+    const float scale = metal::max(safe_div(0.5F * leveling, held.site.footprint()), 1.0F);
+    const auto smoothed = [&] { return ground(widened(held, scale)).coat.pulled_back(metal::float2x2(1.0F / scale)); };
     return {bare, scale > 1.0F ? smoothed() : bare.coat};
 }
 
-static inline auto sample_film_thickness(const material_film film, const Surface_state bare, const Dual<2> swell, const uint seed) -> Dual<2> {
+static inline auto leveled(const Surface_state held, const material_film film) -> Leveled_substrate {
+    const auto smoothed = [&] {
+        const float radius = 0.5F * M_1_PI_F * film.leveling;
+        const Surface_shape shape = held.shape(radius);
+        const float2 broad = held.site.differential(surface_axes(held.site) * float3(shape.slope, 0.0F));
+        const float weight = metal::min(radius / held.surroundings.finest, 1.0F);
+        const Dual<2> fill(-0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (broad - held.coat.slope) * (weight * weight));
+        const float fraction = metal::precise::tanh(fill.value / film.thickness);
+        const float rate = 1.0F - fraction * fraction;
+        return held.coat + fill.mapped(film.thickness * fraction, rate, -2.0F * fraction * rate / film.thickness);
+    };
+    return {held, film.thickness * film.leveling > 0.0F && held.surroundings.finest > 0.0F ? smoothed() : held.coat};
+}
+
+static inline auto lognormal_deviation(const float spread) -> float { return metal::sqrt(metal::log(1.0F + spread * spread)); }
+
+static inline auto film_variation(const Unit_fields& places, const Dual<2> pixel, const int lane, const float deviation) -> Dual<2> {
+    const float rate = places.field.blur_rate[lane] * places.scale - 0.5F * deviation * places.field.seen_rate;
+    const Dual<2> centered = places[lane] + pixel.mapped(-0.5F * deviation * places.field.seen, rate);
+    return exp(deviation * centered);
+}
+
+static inline auto sample_film_thickness(const material_film film, const Surface_state bare, const Unit_fields& places, const Dual<2> pixel, const uint seed) -> Dual<2> {
     const float4 draws = unit_draws(int4(as_type<int>(bare.element), 0, 0, 0), seed);
     const auto edged = [&] {
         constexpr float faded = -32.0F;
-        const float place = metal::clamp(bare.edge.value / film.drainage, faded, 0.0F);
-        const float thinned = (1.0F - film.cling) * metal::exp(place);
-        const float leaned = film.gathering * (1.0F + metal::dot(safe_normalize(bare.edge.slope), bearing(math_tau * draws.x)));
-        const float gathered = leaned * metal::exp(1.0F + place);
-        return bare.edge.mapped(1.0F - thinned - gathered * place, place > faded && place < 0.0F ? -(thinned + gathered * (1.0F + place)) / film.drainage : 0.0F);
+        const Dual<2> place = min(max(bare.edge, faded * film.drainage), 0.0F) * (1.0F / film.drainage);
+        const auto normal = slope_field(bare.site, bare.edge);
+        const Dual<2> lean = safe_div(dot(normal, bearing(math_tau * draws.x)), length(normal));
+        const Dual<2> thinned = (1.0F - film.cling) * exp(place);
+        const Dual<2> gathered = film.gathering * (1.0F + lean) * exp(1.0F + place);
+        return 1.0F - thinned - gathered * place;
     };
-    const float poured = metal::max(1.0F + film.batch * normal_quantile(draws.y), film.cling);
-    return exp(swell * film.unevenness) * (film.drainage > 0.0F ? edged() : Dual<2>(1.0F)) * poured;
+    const float poured = film.batch > 0.0F ? Unevenness<float>{normal_quantile(draws.y)}(lognormal_deviation(film.batch)) : 1.0F;
+    const Dual<2> amount = film.unevenness * film.reach > 0.0F ? film_variation(places, pixel, 0, lognormal_deviation(film.unevenness)) : Dual<2>(1.0F);
+    return amount * (film.drainage > 0.0F ? edged() : Dual<2>(1.0F)) * poured;
 }
 
 // --- [RUNS]
 
 inline auto material_runs::operator()(const Surface_location at, const uint seed) const -> Dual<2> {
-    const float margin = metal::min(0.5F * safe_div(width, spacing), 0.5F);
+    constexpr uint most_columns = 1U + uint(0.1F / 0.001F);
+    const float margin = 0.5F * metal::min(width, spacing);
     const float2 down = bearing(fall);
     const float2 aside(-down.y, down.x);
     const float2 cell(length + 2.0F * width, spacing);
     const Dual<2> lower = plane_axis(at, down);
     const Dual<2> side = plane_axis(at, aside);
-    const float2 place = float2(lower.value, side.value) / cell;
-    return fold(Steps<6U>(), Dual<2>(), [&](const uint index, const Dual<2> held) {
-        const int column = int(metal::floor(place.y)) + int(index / 2U) - 1;
+    const float2 point(lower.value, side.value);
+    const auto place = lattice_at(point / cell);
+    const float2 local = metal::fma(-place.origin, cell, point);
+    const float overlap = 0.5F * width - margin;
+    const float first = metal::floor((local.y - overlap) / spacing);
+    const float last = metal::floor((local.y + overlap) / spacing);
+    return fold(Steps<most_columns>(last - first + 1.0F), Dual<2>(), [&](const uint index, const Dual<2> held) {
+        const int offset = int(first) + int(index);
+        const int column = place.neighbor(int2(0, offset)).y;
         const float shift = drawn(int4(column, 0, 0, 0), seed).x;
-        const int row = int(metal::floor(place.x + shift)) - int(index % 2U);
+        const float along = metal::fma(shift, cell.x, local.x);
+        const float origin = metal::floor(along / cell.x);
+        const int row = place.neighbor(int2(int(origin), 0)).x;
         const float4 draw = drawn(int4(column, row, 0, 1), seed);
         const auto ran = [&] {
             const float size = metal::exp2(-spread * draw.y);
             const float extent = length * draw.z * size;
-            const Dual<2> travel = lower - ((float(row) - shift) * cell.x + width);
+            const Dual<2> travel = lower.mapped(metal::fma(-origin, cell.x, along) - width, 1.0F);
             const Dual<2> beyond = max(travel - extent, 0.0F);
             const Dual<2> drop = exp(min(travel - extent, 0.0F) * (0.5F / (width * size)));
-            const Dual<2> radius = mix(trail, 1.0F, drop) * (0.5F * width * size);
-            const Dual<2> from = side - (float(column) + metal::mix(margin, 1.0F - margin, draw.w)) * cell.y;
-            const Dual<2> inside = max(1.0F - (squared(from) + squared(beyond)) / squared(radius), 0.0F);
-            const Dual<2> fed = saturate(travel * (1.0F / metal::max(0.5F * extent, width)));
-            return max(held, squared(inside) * fed * mix(trail, 1.0F, drop) * (rise * size));
+            const Dual<2> taper = mix(trail, 1.0F, drop) * size;
+            const Dual<2> radius = taper * (0.5F * width);
+            const Dual<2> from = side.mapped(metal::fma(-float(offset), spacing, local.y) - metal::mix(margin, spacing - margin, draw.w), 1.0F);
+            const Dual<2> distance = squared(from) + squared(beyond);
+            const auto inside = [&] {
+                const Dual<2> fed = saturate(travel * (1.0F / metal::max(0.5F * extent, width)));
+                return max(held, squared(1.0F - distance / squared(radius)) * fed * taper * rise);
+            };
+            return travel.value > 0.0F && distance.value < radius.value * radius.value ? inside() : held;
         };
         return draw.x < share ? ran() : held;
     });
@@ -197,9 +246,25 @@ inline auto material_runs::operator()(const Surface_location at, const uint seed
 
 // --- [LAYER]
 
-static inline auto mixture(const material_film film) -> Pigment {
-    return fold(Steps<uint(material_film_colorants)>(), Pigment{}, [&](const uint index, const Pigment held) {
-        return film.colorants[index].share > 0.0F ? held + Pigment::from(film.colorants[index], film.ior) : held;
+struct Film_mixture {
+    Pigment pigment;
+    Dual<2> scattering;
+};
+
+static inline auto mixture(const material_film film, const Unit_fields& drying, const Dual<2> pixel, const Dual<2> thickness) -> Film_mixture {
+    const float3 shares = lanes_of<material_film_colorants, float>([&](const int index) { return film.colorants[index].share; });
+    const auto density = Dual_vector<material_film_colorants, 2>::made(
+        [&](const int lane) { return film.mottle_size * film.mottling * shares[lane] > 0.0F ? film_variation(drying, pixel, lane, film.mottling) : Dual<2>(1.0F); });
+    const float solids = metal::dot(shares, float3(1.0F));
+    const float binder = metal::max(1.0F - solids, 0.0F);
+    const Dual<2> amount = thickness * ((binder + solids) / (binder + dot(density, shares)));
+    return fold(Steps<uint(material_film_colorants)>(), Film_mixture{}, [&](const uint index, const Film_mixture held) {
+        const auto added = [&] {
+            const Pigment body = Pigment::from(film.colorants[index], film.ior);
+            const Dual<2> depth = amount * density[int(index)];
+            return Film_mixture{held.pigment + body * depth.value, held.scattering + depth * body.scattering.longer.x};
+        };
+        return shares[index] > 0.0F ? added() : held;
     });
 }
 
@@ -207,7 +272,7 @@ static inline auto shade_film(const material_film film, const Pigment layer, con
     -> metal_surface_properties {
     const float bound = 1.0F - chalked;
     const float starved = film.hunger * metal::exp(-2.0F * safe_div(thickness, film.thickness));
-    const float3 ground = metal::saturate(metal::mix(bare.surface.base.rgb * bare.surface.base.a, bare.surface.conductor.rgb, bare.surface.conductor.a));
+    const float3 ground = metal::saturate(surface_color(bare.surface));
     const float3 body = layer.over(Band_spectrum::reflecting(ground)).emerging(metal::mix(1.0F, film.ior, bound)).color();
     const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
     const auto veil = with<&metal_surface_properties::diffuse_roughness,
@@ -230,142 +295,215 @@ static inline auto shade_film(const material_film film, const Pigment layer, con
 
 // --- [LOSS]
 
-inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Film_rim {
-    const float ragged = unit_fields(at, radius, brownian, branch(seed, 1U))[0].value / farthest_deviation;
-    const auto lifted = [&](const Film_rim held, const Strewn<2> place) {
-        const Dual<2> distance = length(place.local);
-        const Dual<2> dome = max(1.0F - squared(distance), 0.0F);
-        const Dual<2> open = (distance - mouth * (0.5F + 0.5F * place.draw.y) * (1.0F + ragged)) * place.radius;
-        return Film_rim{place.draw.z < burst ? min(held.intact_distance, open) : held.intact_distance, max(held.lift, squared(dome) * (rise * place.radius / radius))};
+inline auto material_blisters::operator()(const Surface_location at, const metal::float3x3 bend, const uint seed) const -> Film_rim {
+    constexpr float narrowest = 0.5F;
+    const Dual<2> pixel = at.footprint(bend);
+    const auto ragged = [&] {
+        const auto places = unit_fields(at, radius, brownian, branch(seed, 1U));
+        const Dual<2> jagged = places[0] + pixel.mapped(0.0F, places.field.blur_rate.x * places.scale);
+        return saturate(mouth * (1.0F + jagged / farthest_deviation));
     };
-    return strewn<2>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)},
-        at,
-        seed,
-        Film_rim{},
-        lifted,
-        [](const Film_rim before, const Film_rim found, const Strewn_level level) { return Film_rim{min(before.intact_distance, found.intact_distance), before.lift + found.lift * level.seen}; });
+    const Dual<2> mouth_radius = mouth * burst > 0.0F ? ragged() : Dual<2>();
+    const float slope = rise / radius;
+    const auto lifted = [&](const Film_rim held, const Strewn<2> place) {
+        const auto local = Dual_vector<2, 2>::made([&](const int axis) {
+            const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
+            return with<&Dual<2>::curvature>(place.local[axis], curvature * (1.0F / place.radius));
+        });
+        const Dual<2> radial_square = length_squared(local);
+        const Dual<2> dome = max(1.0F - radial_square, 0.0F);
+        const Dual<2> opening = mouth_radius * metal::mix(narrowest, 1.0F, place.draw.y);
+        const bool torn = place.draw.z < burst && opening.value > 0.0F;
+        const auto hole = [&] {
+            const auto normalized = local * (1.0F / opening);
+            return disc_moments(normalized[0], normalized[1]).covered();
+        };
+        return Film_rim{
+            torn ? min(held.intact_distance, (sqrt(radial_square) - opening) * place.radius) : held.intact_distance,
+            max(held.lift, squared(dome) * (slope * place.radius)),
+            torn ? held.intact * (1.0F - hole()) : held.intact
+        };
+    };
+    const auto merged = [&](const Film_rim before, const Film_rim found, const Strewn_level level) {
+        const Dual<2> rim = min(before.intact_distance, found.intact_distance);
+        const auto unresolved = [&] {
+            constexpr float4 orders(3.0F, 5.0F, 7.0F, 9.0F);
+            const float4 moments = burst * (1.0F - metal::powr(float4(narrowest), orders)) / (orders * (1.0F - narrowest));
+            const Dual<2> area = squared(mouth_radius);
+            const Dual<2> volume = 1.0F - area * (3.0F * moments.x - area * (3.0F * moments.y - area * moments.z));
+            const float square = area.value * area.value;
+            const float energy = 1.0F - square * (6.0F * moments.y - area.value * (8.0F * moments.z - 3.0F * area.value * moments.w));
+            const Dual<2> seen = noise_visibility(pixel / level.size);
+            const Dual<2> mean = (level.share * level.radius * slope / 3.0F) * (1.0F - seen) * volume;
+            const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
+            const Dual<2> holes = area * (level.share * moments.x);
+            const float passed = metal::exp(-holes.value);
+            const float removed = shading::removed_share(holes.value, passed);
+            const Dual<2> missing = with<&Dual<2>::variance>(holes.mapped(removed, passed, -passed) * (1.0F - seen), removed * passed * level.hidden());
+            const Dual<2> intact = 1.0F - missing - (1.0F - found.intact) * seen;
+            return Film_rim{rim, before.lift + found.lift * seen + mean + at.hidden(power, level.seen), before.intact * intact};
+        };
+        return level.seen < 1.0F ? unresolved() : Film_rim{rim, before.lift + found.lift, before.intact * found.intact};
+    };
+    return strewn<2>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
 }
 
-static inline auto sample_film_damage(const thread material_coating& coat, const Surface_state bare, const Surface_state attacked, const Dual<2> thickness, const Coating_exposure weather)
+static inline auto sample_film_damage(const thread material_coating& coat, const Fractured crack, const Surface_state attacked, const Dual<2> thickness, const Coating_exposure weather)
     -> Coating_damage {
     const material_loss loss = coat.loss;
     const thread material_fractures& set = coat.cracks;
-    const Fracture_frame frame = framed(set, bare.site);
-    const Fractured whole{.edge = INFINITY, .stock = bare.site, .gathering = frame.gathering};
-    const bool divided = set.divisions > 0U;
-    const auto cracked = [&] { return network(set, frame, whole, [&](const Fracture at, const Fractured held) { return opened(set, frame, at, set.rounding * at.length, held); }); };
-    const Divided<Fractured> plate = divided ? cracked() : Divided<Fractured>{Piece{}, whole};
-    const float4 pose = drawn(int4(as_type<int>(plate.piece.identity), 0, 0, 0), branch(coat.seed, 5U));
-    const float broken = divided ? loss.breakage : 0.0F;
+    const bool divided = set.network.divides();
+    const float4 pose = drawn(int4(as_type<int>(crack.piece), 0, 0, 0), branch(coat.seed, 5U));
     const bool exposed = loss.dose > 0.0F || weather.dose > 0.0F;
-    const Coating_exposure local{loss.fronts, loss.dose, 0.0F};
-    const auto damaged = [&](const Surface_state at) { return max(local.depth(at), weather.depth(at)); };
-    const auto worn = [&] {
-        const float speed = metal::max(local.dose > 0.0F ? local.fronts.sites.speed : 0.0F, weather.dose > 0.0F ? weather.fronts.sites.speed : 0.0F);
-        return (thickness * safe_div(1.0F, coat.film.thickness) - 1.0F) * (loss.refuge * speed) - damaged(attacked);
+    const float broken = divided ? loss.breakage * noise_visibility(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
+    const auto anchor = [&] {
+        const float3 normal = set.network.attitude()[2];
+        const auto shift = [&](const float3 offset) { return broken * (set.network.down > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
+        const auto site = attacked.site;
+        return attacked.with<&Surface_state::site>(Surface_location{site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)});
     };
-    const auto shed = [&] {
-        const Surface_location middle{frame.axes * (plate.piece.center * set.size()), bare.site.dx, bare.site.dy};
-        return loss.scatter * normal_quantile(pose.x) - damaged(attacked.with<&Surface_state::site>(middle)).value;
+    const auto ground = broken > 0.0F ? anchor() : attacked;
+    const Dual<2> excess = (thickness - coat.film.thickness) / max(thickness, coat.film.thickness);
+    const Dual<2> rate = exp(excess * (-loss.refuge * (1.0F - broken)));
+    const float resistance = broken * loss.scatter * normal_quantile(pose.x);
+    const Front local = Coating_exposure{loss.fronts, loss.dose, 0.0F}(ground, rate, resistance);
+    const Front outside = weather(ground, rate, resistance);
+    const bool same = loss.fronts.seed == weather.fronts.seed;
+    const Dual<2> opened = same ? max(local.covered, outside.covered) : outside.covered;
+    const Dual<2> intact = same ? Dual<2>(1.0F) : 1.0F - local.covered;
+    const Dual<2> front = exposed ? -max(local.depth, outside.depth) : Dual<2>(INFINITY);
+    const Dual<2> ahead = max(front, 0.0F);
+    const Dual<2> rim = min(crack.edge, front);
+    const auto lifted = [&] {
+        const auto toward = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(crack.center[axis] - attacked.site.point[axis], -float2(attacked.site.dx[axis], attacked.site.dy[axis])); });
+        const Dual<2> facing = 0.5F + 0.5F * dot(toward, bearing(math_tau * pose.y)) / sqrt(length_squared(toward) + set.motion.curl_reach * set.motion.curl_reach);
+        return exposed && loss.scatter > 0.0F ? facing * exp(ahead * (-1.0F / loss.scatter)) : facing;
     };
-    const auto remaining = [&] { return (broken < 1.0F ? worn() * (1.0F - broken) : Dual<2>()) + (broken > 0.0F ? shed() * broken : 0.0F); };
-    const Dual<2> margin = exposed ? remaining() : Dual<2>(INFINITY);
-    const float ahead = metal::max(margin.value, 0.0F);
-    const Dual<2> front = broken >= 1.0F ? Dual<2>(margin.value > 0.0F ? INFINITY : -INFINITY) : margin;
-    const Dual<2> rim = min(plate.state.edge, front);
     const auto curled = [&] {
-        const float facing = 0.5F + 0.5F * metal::dot(plate.state.normal.xy, bearing(math_tau * pose.y));
-        const float loose = metal::exp(-safe_div(ahead, loss.scatter, exposed ? INFINITY : 0.0F));
-        return exp(max(rim, 0.0F) * -safe_div(1.0F, set.curl_reach)) * (set.curl * (divided ? loose * facing : 1.0F));
+        const Dual<2> lift = exp(max(rim, 0.0F) * (-1.0F / set.motion.curl_reach)) * set.motion.curl;
+        return divided ? lift * lifted() : lift;
     };
     return {
-        {front, set.curl * set.curl_reach > 0.0F && metal::isfinite(rim.value) ? curled() : Dual<2>()},
-        with<&Fractured::piece>(plate.state, plate.piece.identity),
-        loss.crazing > 0.0F && exposed ? metal::exp(-ahead / loss.crazing) : 1.0F
+        {front, set.motion.curl * set.motion.curl_reach > 0.0F && metal::isfinite(rim.value) ? curled() : Dual<2>(), weather.shared ? intact : intact * (1.0F - opened)},
+        weather.shared ? opened : Dual<2>(),
+        loss.crazing > 0.0F && exposed ? exp(ahead * (-1.0F / loss.crazing)) : Dual<2>(1.0F)
     };
 }
 
 static inline auto retracted_film_profile(const Dual<2> inside, const float radius) -> Dual<2> {
-    const Dual<2> depth = 1.0F - saturate(inside * (1.0F / radius));
-    return sqrt(max(1.0F - squared(depth), 0.0F));
+    const Dual<2> depth = saturate(inside * (1.0F / radius));
+    return sqrt(depth.mapped(depth.value * (2.0F - depth.value), 2.0F * (1.0F - depth.value), -2.0F));
 }
 
-static inline auto uncovered(const Dual<2> inside) -> Dual<2> { return inside.value == INFINITY ? Dual<2>(1.0F) : inside.value == -INFINITY ? Dual<2>() : coverage(-inside); }
+struct Film_section {
+    Dual<2> area;
+    Dual<2> thickness;
+
+    static auto remaining(const Dual<2> depth, const Dual<2> width) -> Film_section {
+        const auto partial = [&] {
+            const Dual<2> position = depth / width + 0.5F;
+            const float t = position.value;
+            const float inverse = 1.0F / (3.0F - 2.0F * t);
+            const float square = inverse * inverse;
+            const Dual<2> mean = position.mapped(t * (1.0F - 0.5F * t) * inverse, (3.0F - t * (3.0F - t)) * square, 3.0F * square * inverse);
+            return Film_section{smoothstep(0.0F, 1.0F, position), width * mean};
+        };
+        return depth.value <= -0.5F * width.value ? Film_section{} : depth.value >= 0.5F * width.value ? Film_section{1.0F, depth} : partial();
+    }
+
+    auto grooved(const Dual<2> gap, const Film_section floor) const -> Film_section {
+        const Dual<2> lower = gap * floor.area;
+        const Dual<2> kept = (1.0F - gap) * area + lower;
+        return gap.value >= 1.0F          ? floor
+               : floor.area.value >= 1.0F ? Film_section{1.0F, mix(thickness, floor.thickness, gap)}
+                                          : Film_section{kept, lower.value > 0.0F ? mix(thickness, floor.thickness, lower / kept) : thickness};
+    }
+};
 
 // --- [COATING]
 
-inline auto material_coating::applied(const Surface_state bare, const Dual<2> leveled, const Surface_state attacked, const Coating_exposure weather) const -> Coating_sample {
+inline auto material_coating::applied(const Surface_state bare, const Dual<2> leveled, const Surface_state attacked, const Dual<2> wear, const Coating_exposure weather) const -> Coating_sample {
     constexpr float spread_hurst = 0.8F;
     constexpr float hidden = 1.0F / 256.0F;
     const material_coating coat = *this;
     const float pixel = bare.site.footprint();
-    const auto uneven_places = [&] { return unit_fields(bare.site, film.reach, spread_hurst, branch(seed, 1U)); };
-    const Unit_fields places = film.unevenness * film.reach > 0.0F ? uneven_places() : Unit_fields{};
-    const Stroke_sample hand = strokes.laid(bare.site, film.leveling);
-    const Dual<2> laid =
-        leveled + sample_film_thickness(film, bare, places[0], branch(seed, 6U)) * hand.load * film.thickness + hand.rise + (runs.share > 0.0F ? runs(bare.site, branch(seed, 2U)) : Dual<2>());
-    const float least = film.cling * film.cling * film.thickness;
-    const Dual<2> full = softened(laid, bare.coat + least, least) - bare.coat;
+    const Fractured crack = cracks.network.active() ? fractures(cracks, bare.site) : Fractured{.edge = INFINITY, .stock = bare.site};
+    const Dual<2> blur = crack.stock.footprint(crack.bend);
+    const auto uneven_places = [&] { return unit_fields(crack.stock, film.reach, spread_hurst, branch(seed, 1U)); };
+    const Unit_fields places = film.unevenness * film.reach > 0.0F ? uneven_places() : Unit_fields{.field = {.seen = 0.0F}};
+    const Stroke_sample hand = strokes.laid(crack.stock, film.leveling);
+    const Dual<2> fill = leveled.without_unresolved_variance() - bare.coat.without_unresolved_variance();
+    const Dual<2> laid = fill + sample_film_thickness(film, bare, places, blur, branch(seed, 6U)) * hand.load * film.thickness + hand.rise
+                         + (runs.share * runs.rise * runs.width * runs.spacing > 0.0F ? runs(crack.stock, branch(seed, 2U)) : Dual<2>());
+    const float least = film.cling * film.thickness;
+    const Dual<2> full = smooth_maximum(laid, Dual<2>(least), metal::min(least, film.thickness - least));
 
-    const Coating_damage tear = sample_film_damage(coat, bare, attacked, full, weather);
-    const Film_rim blister = blisters.share > 0.0F ? blisters(bare.site, branch(seed, 4U)) : Film_rim{};
+    const Coating_damage tear = sample_film_damage(coat, crack, attacked, full, weather);
+    const Film_rim blister = blisters.share * blisters.radius > 0.0F ? blisters(crack.stock, crack.bend, branch(seed, 4U)) : Film_rim{};
     const Dual<2> inside = min(tear.rim.intact_distance, blister.intact_distance);
-    const Dual<2> shoulder = min(inside, tear.crack.edge);
+    const Dual<2> shoulder = min(inside, crack.edge);
     const Dual<2> unworn = full * (loss.rolling > 0.0F && metal::isfinite(shoulder.value) ? retracted_film_profile(shoulder, loss.rolling) : Dual<2>(1.0F));
-    const Dual<2> left = max(unworn - bare.surroundings.worn, 0.0F);
-    const bool through = loss.cut <= 0.0F || loss.cut >= left.value;
-    const Dual<2> gap = metal::isfinite(tear.crack.edge.value) ? coverage(tear.crack.edge) * tear.crazing_weight : Dual<2>();
-    const Dual<2> thickness = through ? left : left - gap * loss.cut;
-    const Dual<2> survived = bare.surroundings.worn.value > 0.0F ? uncovered(unworn - bare.surroundings.worn) : Dual<2>(1.0F);
-    const Dual<2> attached = uncovered(inside) * survived * hand.cover * (1.0F - loss.chipping * bare.wear);
-    const Dual<2> kept = through ? attached * (1.0F - gap) : attached;
+    const Dual<2> left = unworn - bare.surroundings.worn;
+    const Dual<2> span = length(gradient(left.without_unresolved_variance()));
+    const Film_section uncut = bare.surroundings.worn.value > 0.0F ? Film_section::remaining(left, span) : Film_section{1.0F, unworn};
+    const Dual<2> slit = metal::isfinite(crack.edge.value) ? saturate(crack.within(crack.opening, metal::sqrt(metal::max(crack.edge.slope_variance(), 0.0F)))) : Dual<2>();
+    const Dual<2> gap = (slit + (1.0F - slit) * crack.unseen) * tear.crazing_weight;
+    const Film_section cut = loss.cut > 0.0F && gap.value > 0.0F ? Film_section::remaining(left - loss.cut, span) : Film_section{};
+    const Film_section remaining = uncut.grooved(gap, cut);
+    const Dual<2> binding = tear.rim.intact * blister.intact * hand.cover * (1.0F - loss.chipping * wear);
+    const Dual<2> attached = binding * uncut.area;
+    const Dual<2> kept = binding * remaining.area;
 
-    const Pigment layer = mixture(film) * thickness.value;
-    const float clear = metal::saturate((metal::exp(-2.0F * layer.scattering.longer.x) - hidden) / (1.0F - hidden));
+    const bool varied = film.mottle_size > 0.0F && film.mottling + film.roughness_spread > 0.0F;
+    const Unit_fields drying = varied ? unit_fields(crack.stock, film.mottle_size, brownian, branch(seed, 3U)) : Unit_fields{.field = {.seen = 0.0F}};
+    const Film_mixture layer = mixture(film, drying, blur, remaining.thickness);
+    const Dual<2> clear = saturate((exp(-2.0F * layer.scattering) - hidden) / (1.0F - hidden));
     const Dual<2> rise = tear.rim.lift * tear.crazing_weight + blister.lift;
-    const float opaque = kept.value * (1.0F - clear);
-    const float smoothed = metal::mix(1.0F, leveling_response(film.leveling, 2.0F * pixel), kept.value);
+    const Dual<2> opaque = kept * (1.0F - clear);
+    const float response = leveling_response(film.leveling, 2.0F * pixel);
+    const float smoothed = metal::mix(1.0F, response * response, kept.value);
     const Dual<2> ground = with<&Dual<2>::slope_covariance>(bare.coat, bare.coat.slope_covariance * smoothed);
-    const Dual<2> top = ground + (thickness + rise) * kept;
-    const Dual<2> substance = mix(bare.height, ground + thickness, kept * (1.0F - clear)) + rise * kept;
+    const Dual<2> top = ground + (remaining.thickness + rise) * kept;
+    const Dual<2> substance = mix(bare.height, ground + remaining.thickness, opaque) + rise * kept;
 
-    const float shadowed = attached.value * gap.value * metal::saturate(safe_div(pixel, 2.0F * tear.crack.opening)) * safe_div(left.value, left.value + tear.crack.opening);
-    const float chalked = metal::saturate(film.chalking * metal::exp(film.unevenness * places[1].value));
-    const auto coated = [&] { return phase_mixed(bare.surface, shade_film(film, layer, bare, thickness.value, clear, chalked, hand.spread / hand.cover.value), kept.value); };
-    const auto stained = [&](const metal_surface_properties surface) {
-        const Filled seam = filled(coat.cracks, tear.crack);
-        const float4 tint(metal::mix(float3(1.0F), seam.kept, tear.crazing_weight), 1.0F);
-        const auto toned = with<&metal_surface_properties::base, &metal_surface_properties::coat>(surface, surface.base * tint, surface.coat * tint);
-        const auto inlaid = phase_mixed(toned, surfaced(seam.body), seam.opacity * seam.share.value * tear.crazing_weight);
-        return seam.margin.value > 0.0F ? phase_mixed(inlaid, surfaced(seam.residue), seam.margin.value * tear.crazing_weight) : inlaid;
+    const float shadowed = attached.value * gap.value * metal::saturate(safe_div(pixel, 2.0F * crack.opening.value)) * safe_div(uncut.thickness.value, uncut.thickness.value + crack.opening.value);
+    const float chalked = metal::saturate(film.chalking * places.field.uneven(1)(film.unevenness));
+    const auto coated = [&] {
+        const float spread = film.roughness_spread;
+        const float width = film.roughness * metal::exp(spread * (drying.field.standard().w - 2.0F * spread * drying.field.seen));
+        const auto finish = with<&material_film::roughness>(film, metal::saturate(width));
+        return phase_mixed(bare.surface, shade_film(finish, layer.pigment, bare, remaining.thickness.value, clear.value, chalked, hand.spread / hand.cover.value), kept.value);
     };
     const auto face = kept.value > 0.0F ? coated() : bare.surface;
-    const bool seamed = cracks.divisions > 0U && metal::isfinite(tear.crack.edge.value) && tear.rim.intact_distance.value > 0.0F;
-    const float open = 1.0F - kept.value;
-    const Surface_state sealed = bare.with<&Surface_state::pores, &Surface_state::oxide, &Surface_state::deposit>(bare.pores * open, bare.oxide * open, bare.deposit * open);
-    return {
+    const Dual<2> open = 1.0F - kept;
+    const Surface_state sealed = bare.with<&Surface_state::pores, &Surface_state::oxide, &Surface_state::deposit>(bare.pores * open, bare.oxide * open.value, bare.deposit * open.value);
+    const auto painted =
         sealed.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::glint_density, &Surface_state::constituent, &Surface_state::local_visibility>(
-            seamed ? stained(face) : face, substance, top, bare.glint_density * (1.0F - opaque), bare.constituent + uint(kept.value > 0.5F), bare.local_visibility * (1.0F - shadowed)),
-        kept.value
+            face, substance, top, bare.glint_density * (1.0F - opaque.value), bare.constituent + uint(kept.value > 0.5F), bare.local_visibility * (1.0F - shadowed));
+    const auto stained = [&] {
+        const Filled seam = filled(coat.cracks, crack, 0.0F);
+        const Dual<2> present = tear.crazing_weight * attached;
+        const Dual<2> filling = seam.rise * present;
+        const float4 tint(metal::mix(float3(1.0F), seam.kept, present.value), 1.0F);
+        const auto toned = with<&metal_surface_properties::base, &metal_surface_properties::coat>(face, face.base * tint, face.coat * tint);
+        const auto inlaid = phase_mixed(toned, surfaced(seam.body), seam.opacity * seam.share.value * present.value);
+        const auto sealed_face = seam.margin.value > 0.0F ? phase_mixed(inlaid, surfaced(seam.residue), seam.margin.value * present.value) : inlaid;
+        return painted.with<&Surface_state::surface>(sealed_face).raised(filling);
     };
+    const bool seamed = attached.value > 0.0F && (metal::isfinite(crack.edge.value) || crack.unseen.value > 0.0F);
+    return {seamed ? stained() : painted, kept, tear.opened, crack.stock};
 }
 
-inline auto material_coating::over(const Surface_state bare, const Dual<2> leveled, const Surface_state attacked) const -> Surface_state { return applied(bare, leveled, attacked, {}).surface; }
+inline auto material_coating::over(const Surface_state bare, const Dual<2> leveled, const Dual<2> wear) const -> Surface_state {
+    return film.thickness > 0.0F ? applied(bare, leveled, bare, wear, {}).surface : bare;
+}
 
 template <typename Ground>
 inline auto material_coating::over(const Surface_state held, const Ground ground) const -> Surface_state {
-    const Leveled_substrate under = leveled(held, film.leveling, ground(held), ground);
-    return film.thickness > 0.0F ? over(under.substrate, under.smoothed_height, under.substrate) : under.substrate;
+    const Leveled_substrate under = leveled(held, film.thickness > 0.0F ? film.leveling : 0.0F, ground(held), ground);
+    return over(under.substrate, under.smoothed_height, under.substrate.wear);
 }
 
-inline auto material_coating::applied(const Surface_state held, const Surface_state attacked, const Coating_exposure weather) const -> Coating_sample {
-    const float radius = 0.5F * M_1_PI_F * film.leveling;
-    const auto bend = metric_relief(held.site, held.coat).curvature;
-    const float2 scale = held.surroundings.finest > 0.0F ? -held.shape(radius).convexity : float2(bend[0].x, bend[1].y);
-    const float fill = 0.5F * radius * radius * (scale.x + scale.y);
-    return film.thickness > 0.0F ? applied(held, held.coat + film.thickness * metal::precise::tanh(fill / film.thickness), attacked, weather) : Coating_sample{held, 0.0F};
-}
-
-inline auto material_coating::operator()(const Surface_state held) const -> Surface_state { return applied(held, held, {}).surface; }
+inline auto material_coating::operator()(const Surface_state held) const -> Surface_state { return over(held, leveled(held, film).smoothed_height, held.wear); }
 
 #endif

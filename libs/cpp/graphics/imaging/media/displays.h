@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,10 +107,10 @@ PRESET Display_primaries display_primaries_p3 = {.red = {0.68F, 0.32F}, .green =
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/color.h"
-#include "../../shading/dual.h"
-#include "../../shading/fields.h"
-#include "../../shading/optics.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

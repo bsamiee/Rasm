@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../stage.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -31,8 +31,8 @@ typedef struct ROLE(substance, 0.3F) material_molten {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/gradient_noise.h"
-#include "../../shading/hash.h"
+#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -73,7 +73,8 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
         const float number = math_tau / (wavelength * metal::powr(shortening, -(float(index) + draw.y)));
         const float bound = number * capillary;
         const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
-        const Dual<2> phase = (x * heading.x + y * heading.y) * (number * M_1_PI_F) - (metal::fract(rate * time / math_tau) + draw.z) * 2.0F;
+        const float cycles = rate > 0.0F ? coordinate_remainder(time, math_tau / rate) * (rate / math_tau) : 0.0F;
+        const Dual<2> phase = (x * heading.x + y * heading.y) * (number * M_1_PI_F) - (cycles + draw.z) * 2.0F;
         const float step = metal::length(phase.slope);
         const float seen = noise_visibility(step);
         const float height = slope / number;

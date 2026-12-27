@@ -261,7 +261,7 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
                 .reserved = {}
             };
             auto image = std::make_unique<CRhinoDib>(bitmap.width, bitmap.height, static_cast<int>(source.pixel_size * CHAR_BIT));
-            return values::write_dib_pixels(*image, [&source](const rhino_pixels& target) { return values::copy_pixels(source, target); }).transform([&image] { return std::move(image); });
+            return values::write_dib_pixels(*image, std::bind_front(values::copy_pixels, std::cref(source))).transform([&image] { return std::move(image); });
         });
 }
 

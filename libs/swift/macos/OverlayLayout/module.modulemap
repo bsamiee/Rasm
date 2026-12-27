@@ -1,12 +1,6 @@
 module OverlayLayout {
     use EffectsLayout
     use ShadingLayout
-
-    // --- [HEADERS] ---------------------------------------------------------------------
-
     header "overlays.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

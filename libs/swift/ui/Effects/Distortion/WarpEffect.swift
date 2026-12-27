@@ -38,7 +38,7 @@ public struct WarpDrawing: Sendable {
 
     public init(_ maps: [ImageWarp.Map], share: Varying = 1, reach: SIMD2<Float>) { (self.maps, self.share, self.reach) = (maps, share, reach) }
 
-    fileprivate init(_ displacement: ImageWarp.Displacement, about center: UnitPoint = .center, wrap: TextureWrapMode = .mirror, share: Varying = 1, reach: SIMD2<Float>) {
+    fileprivate init(_ displacement: ImageWarp.Displacement, about center: UnitPoint = .center, wrap: metal_wrap_mode_code = .mirror, share: Varying = 1, reach: SIMD2<Float>) {
         self.init([.init(.displacement(center: center.vector, displacement), across: wrap, down: wrap)], share: share, reach: reach)
     }
 
@@ -61,7 +61,7 @@ public struct WarpDrawing: Sendable {
     fileprivate static func planar(_ matrix: simd_float3x3, extent: SIMD2<Float>) -> ImageWarp.Map {
         let layer = simd_float3x3(diagonal: SIMD3(extent, 1)) * matrix * simd_float3x3(diagonal: SIMD3(1 / extent, 1))
         let (x, y, z) = layer.columns
-        return .init(.planar(PackedFloat4x4(rows: (SIMD4(x.x, x.y, 0, x.z), SIMD4(y.x, y.y, 0, y.z), SIMD4(0, 0, 1, 0), SIMD4(z.x, z.y, 0, z.z)))), across: .mirror, down: .mirror)
+        return .init(.planar(metal_packed_float4x4(rows: (SIMD4(x.x, x.y, 0, x.z), SIMD4(y.x, y.y, 0, y.z), SIMD4(0, 0, 1, 0), SIMD4(z.x, z.y, 0, z.z)))), across: .mirror, down: .mirror)
     }
 }
 
@@ -74,8 +74,8 @@ public enum WarpEffect: Sendable {
         public var advection: Float = 0
         public var turn: Angle = .zero
 
-        internal var layout: NoiseOctaves {
-            NoiseOctaves(
+        internal var layout: metal_octaves_parameters {
+            metal_octaves_parameters(
                 detail: min(max(0, detail), 15), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100), advection: min(max(-10, advection), 10),
                 turn: Float(turn.radians))
         }
@@ -83,11 +83,11 @@ public enum WarpEffect: Sendable {
 
     @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
         public enum Basis: Equatable, Sendable {
-            case perlin(fractal: FractalKind = .fbm, offset: Float = 0, gain: Float = 1)
-            case voronoi(feature: VoronoiFeature = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0)
+            case perlin(fractal: metal_fractal_code = .fbm, offset: Float = 0, gain: Float = 1)
+            case voronoi(feature: metal_voronoi_feature_code = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0)
             case gabor(frequency: Float = 1, anisotropy: Float = 0, orientation: Angle = .zero)
             case magic(depth: UInt32 = 2)
-            case wave(kind: WaveKind = .bands, profile: WaveProfile = .sine, phase: Float = 0, detailScale: Float = 1)
+            case wave(kind: metal_wave_type_code = .bands, profile: metal_wave_profile_code = .sine, phase: Float = 0, detailScale: Float = 1)
             case shard(sharpness: Float = 1, count: UInt32 = 1)
             case white
 
@@ -108,13 +108,13 @@ public enum WarpEffect: Sendable {
         public var drift: CGSize = .zero
         public var evolution: CGFloat = 0
 
-        internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> NoiseSourceParameters {
+        internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> metal_noise_source_parameters {
             let turned = Double(evolution + extra) * time
-            var source = NoiseSourceParameters()
-            source.scaleX = max(.leastNormalMagnitude, Float(cell.width))
-            source.scaleY = max(.leastNormalMagnitude, Float(cell.height))
-            source.driftX = Float(Double(drift.width) * time)
-            source.driftY = Float(Double(drift.height + rise) * time)
+            var source = metal_noise_source_parameters()
+            source.scale_x = max(.leastNormalMagnitude, Float(cell.width))
+            source.scale_y = max(.leastNormalMagnitude, Float(cell.height))
+            source.drift_x = Float(Double(drift.width) * time)
+            source.drift_y = Float(Double(drift.height + rise) * time)
             source.evolution = Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned)
             source.octaves = octaves.layout
             source.distortion = max(0, distortion)
@@ -123,22 +123,22 @@ public enum WarpEffect: Sendable {
             switch basis {
             case .perlin(let fractal, let offset, let gain):
                 source.basis = .perlin
-                source.perlin = PerlinParameters(fractal: fractal, offset: offset, gain: gain)
+                source.perlin = metal_perlin_parameters(fractal: fractal, offset: offset, gain: gain)
             case .voronoi(let feature, let exponent, let randomness, let smoothness):
                 source.basis = .voronoi
-                source.voronoi = VoronoiParameters(feature: feature, exponent: max(0.01, exponent), randomness: min(max(0, randomness), 1), smoothness: min(max(0, smoothness), 1))
+                source.voronoi = metal_voronoi_parameters(feature: feature, exponent: max(0.01, exponent), randomness: min(max(0, randomness), 1), smoothness: min(max(0, smoothness), 1))
             case .gabor(let frequency, let anisotropy, let orientation):
                 source.basis = .gabor
-                source.gabor = GaborParameters(frequency: max(0.01, frequency), anisotropy: min(max(0, anisotropy), 1), orientation: Float(orientation.radians))
+                source.gabor = metal_gabor_parameters(frequency: max(0.01, frequency), anisotropy: min(max(0, anisotropy), 1), orientation: Float(orientation.radians))
             case .magic(let depth):
                 source.basis = .magic
-                source.magic = MagicParameters(depth: depth)
+                source.magic = metal_magic_parameters(depth: depth)
             case .wave(let kind, let profile, let phase, let detailScale):
                 source.basis = .wave
-                source.wave = WaveNoiseParameters(type: kind, profile: profile, phase: phase, detailScale: max(0.01, detailScale))
+                source.wave = metal_wave_noise_parameters(type: kind, profile: profile, phase: phase, detail_scale: max(0.01, detailScale))
             case .shard(let sharpness, let count):
                 source.basis = .shard
-                source.shard = ShardParameters(sharpness: max(0.02, sharpness), count: min(max(1, count), 8))
+                source.shard = metal_shard_parameters(sharpness: max(0.02, sharpness), count: min(max(1, count), 8))
             case .white: source.basis = .white
             }
             return source
@@ -146,7 +146,7 @@ public enum WarpEffect: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Wave: Equatable, Sendable {
-        public var profile: WaveProfile = .sine
+        public var profile: metal_wave_profile_code = .sine
         public var count: Int32 = 3
         public var wavelength: ClosedRange<Float> = 0.12...0.25
         public var amplitude: ClosedRange<Float> = 0.5...1
@@ -163,11 +163,11 @@ public enum WarpEffect: Sendable {
 
         public static var ripple: Self { Self() }
 
-        fileprivate func layout(elapsed: Double, rate: CGFloat) -> WaveParameters {
-            WaveParameters(
+        fileprivate func layout(elapsed: Double, rate: CGFloat) -> Wave_parameters {
+            Wave_parameters(
                 profile: profile, count: min(count, Self.counts.upperBound), wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound),
                 amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount, direction: Float(direction.radians), spread: Float(spread.radians), shift: phase - Float(elapsed * rate),
-                decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius), seed: SeedParameters(seed: seed, period: 0, stream: WaveParameters.self))
+                decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius), seed: metal_seed_parameters(seed: seed, period: 0, stream: Wave_parameters.self))
         }
     }
 
@@ -181,17 +181,18 @@ public enum WarpEffect: Sendable {
         case stereographic(sweep: Angle = .degrees(180))
         case panini(field: Angle = .degrees(60), distance: Float = 1, compression: Float = 0)
 
-        fileprivate func layout(extent: SIMD2<Float>) -> ProjectionParameters? {
+        fileprivate func layout(extent: SIMD2<Float>) -> metal_projection_parameters? {
             let validExtent = extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0
             let aspect = extent.y / extent.x
             let mirrorRatio = min(extent.x, extent.y) / (4 * extent.x)
             func parameters(
-                kind: ProjectionKind, upright: UInt32 = 0, across: TextureWrapMode = .transparentBlack, down: TextureWrapMode = .transparentBlack, center: SIMD2<Float> = .zero,
+                kind: metal_projection_code, upright: UInt32 = 0, across: metal_wrap_mode_code = .transparentBlack, down: metal_wrap_mode_code = .transparentBlack, center: SIMD2<Float> = .zero,
                 size: SIMD2<Float> = .zero, sweep: Float = 0, focalRatio: Float = 0, panini: SIMD2<Float> = .zero
-            ) -> ProjectionParameters {
-                ProjectionParameters(
+            ) -> metal_projection_parameters {
+                metal_projection_parameters(
                     kind: kind, upright: upright, width: UInt32(min(extent.x.rounded(.up), Float(UInt32.max).nextDown)), height: UInt32(min(extent.y.rounded(.up), Float(UInt32.max).nextDown)),
-                    across: across, down: down, center: center, size: size, hasDistortion: 0, distortion: LensDistortionParameters(), sweep: sweep, focalRatio: focalRatio, panini: panini, alpha: 0)
+                    across: across, down: down, center: center, size: size, has_distortion: 0, distortion: metal_lens_distortion_parameters(), sweep: sweep, focal_ratio: focalRatio, panini: panini,
+                    alpha: 0)
             }
             return switch self {
             case _ where !validExtent: nil
@@ -255,9 +256,9 @@ extension WarpEffect {
         public var drivers: EffectDriver { (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || noise.drift != .zero || noise.evolution != 0 ? .clock : []) }
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
-            let turbulence = TurbulenceParameters(
+            let turbulence = Turbulence_parameters(
                 source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: context.time), amount: SIMD2(1, Float(vertical)),
-                seed: SeedParameters(seed: seed, period: 0, stream: TurbulenceParameters.self))
+                seed: metal_seed_parameters(seed: seed, period: 0, stream: Turbulence_parameters.self))
             let reach = Float(abs(amplitude.value)) * size.extent.min() * SIMD2(1, abs(Float(vertical)))
             return WarpDrawing(.turbulence(turbulence), wrap: .clamp, share: amplitude, reach: reach)
         }
@@ -270,7 +271,7 @@ extension WarpEffect {
 
         public var drivers: EffectDriver { rate != 0 ? .clock : [] }
 
-        internal func layout(at time: Double) -> WaveParameters { waves.layout(elapsed: time, rate: rate) }
+        internal func layout(at time: Double) -> Wave_parameters { waves.layout(elapsed: time, rate: rate) }
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
             let wave = layout(at: context.time)
@@ -288,7 +289,7 @@ extension WarpEffect {
         public var center: UnitPoint = .center
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let record = TwirlParameters(angle: Float(angle.radians), radius: Float(max(0, radius)), falloff: Float(falloff), arms: arms, armOffset: Float(armOffset.radians))
+            let record = Twirl_parameters(angle: Float(angle.radians), radius: Float(max(0, radius)), falloff: Float(falloff), arms: arms, arm_offset: Float(armOffset.radians))
             let extent = size.extent
             return WarpDrawing(.twirl(record), about: center, reach: SIMD2(repeating: min(simd_length(extent), 2 * record.radius * extent.min())))
         }
@@ -301,7 +302,7 @@ extension WarpEffect {
         public var center: UnitPoint = .center
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let record = BulgeParameters(amount: Float(amount), axes: axes, radius: Float(max(0, radius)))
+            let record = Bulge_parameters(amount: Float(amount), axes: axes, radius: Float(max(0, radius)))
             let extent = size.extent
             return WarpDrawing(.bulge(record), about: center, reach: SIMD2(repeating: min(simd_length(extent), abs(record.amount) * record.radius * extent.min())))
         }
@@ -314,7 +315,7 @@ extension WarpEffect {
         public var center: UnitPoint = .center
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let record = KaleidoscopeParameters(count: max(1, mirrors), rotation: Float(rotation.radians), zoom: Float(max(0.01, zoom)))
+            let record = Kaleidoscope_parameters(count: max(1, mirrors), rotation: Float(rotation.radians), zoom: Float(max(0.01, zoom)))
             return WarpDrawing(.kaleidoscope(record), about: center, reach: size.extent)
         }
     }
@@ -350,7 +351,7 @@ extension WarpEffect {
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let amount = axes * Float(strength)
             let radius = Float(sampleRadius * context.pixelLength)
-            let record = DisplacementUniforms(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
+            let record = shader_displacement(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
             let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount)) + Float(context.pixelLength * 0.5)
             return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
                 ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: size)?.image], reach: reach) : .unchanged
@@ -365,7 +366,7 @@ extension WarpEffect {
         public func warp(in size: CGSize, pointLength: CGFloat, context _: EffectContext) -> WarpDrawing? {
             let (extent, bend) = (size.extent, Float(curl * pointLength))
             let side = extent.min()
-            let record = ImagingLayout.EdgeCurl(halfHeight: 0.5 * extent.y / side, band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: bend / side, pinch: Float(pinch))
+            let record = ImagingLayout.Edge_curl(half_height: 0.5 * extent.y / side, band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: bend / side, pinch: Float(pinch))
             return WarpDrawing(.edgeCurl(record), reach: SIMD2(extent.x * 0.5 * abs(record.pinch), abs(bend)))
         }
     }
@@ -393,7 +394,7 @@ extension WarpEffect {
             let side = size.extent.min()
             let travel = mode == .push ? SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure * pointLength) * gain) : .zero
             let reach = Float(max(context.pixelLength, radius) * pointLength)
-            let stroke = BrushStroke(
+            let stroke = Brush_stroke(
                 center: .zero, travel: travel / side, radius: reach / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
                 falloff: Float(max(1, falloff)))
             let expansion = min(simd_length(size.extent), abs(1 - exp2(stroke.pressure)) * reach + min(2, abs(stroke.turn)) * reach)
@@ -409,7 +410,7 @@ extension WarpEffect {
         public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
             let limit = 1 - CGFloat.ulpOfOne
             let (swell, turn, shift) = (Float(min(max(bulge, -limit), limit / 2)), Float(twist.radians), offset.extent)
-            let stroke = BrushStroke(center: .zero, travel: .zero, radius: 0.5, pressure: log2(1 + swell), turn: -turn, falloff: 1)
+            let stroke = Brush_stroke(center: .zero, travel: .zero, radius: 0.5, pressure: log2(1 + swell), turn: -turn, falloff: 1)
             let moved = WarpDrawing.planar(simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(shift, 1)), extent: size.extent)
             let expansion = (abs(swell) + min(2, abs(turn))) * size.extent.min() * 0.5
             return WarpDrawing([.init(.displacement(center: SIMD2(repeating: 0.5), .brush(stroke)), across: .mirror, down: .mirror), moved], reach: simd_abs(shift) * size.extent + expansion)
@@ -431,10 +432,10 @@ extension WarpEffect {
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
             let gain = Float(turn.radians)
-            let pose = PoseShakeParameters(
+            let pose = Pose_shake_parameters(
                 rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel, rotation: gain, zoom: max(zoom, 0.01), octaves: octaves.layout,
-                seed: SeedParameters(seed: seed, period: 0, stream: PoseShakeParameters.self))
-            let still = PackedFloat3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
+                seed: metal_seed_parameters(seed: seed, period: 0, stream: Pose_shake_parameters.self))
+            let still = metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
             let expansion: Float = 0.5 * simd_length(size.extent) * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
             return WarpDrawing(
                 [.init(.shake(time: Float(context.time), pose: pose, motion: still, placement: still), across: .mirror, down: .mirror)], reach: simd_abs(travel) * size.extent.min() + expansion)
@@ -449,7 +450,7 @@ extension WarpEffect {
         public var midpoint: CGFloat = 0.5
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = EffectsLayout.Emboss(
+            let record = EffectsLayout.shader_emboss(
                 facing: angle.direction, strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: Float(sampleRadius * context.pixelLength), midpoint: Float(min(max(midpoint, 0), 1)))
             return record.radius.isFinite && record.radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
                 ? EffectDraw(warp: .emboss, record, reach: simd_abs(record.facing) * record.radius) : .unchanged
@@ -552,13 +553,13 @@ extension WarpEffect {
 
         public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
             let extent = size.extent
-            let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
+            let lens = metal_lens_distortion_parameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
             let window = window(of: lens, extent: extent)
             let radius = simd_length(extent) / 2
-            func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> ProjectionParameters {
-                ProjectionParameters(
+            func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> metal_projection_parameters {
+                metal_projection_parameters(
                     kind: .rectilinear, upright: 0, width: UInt32(max(1, extent.x.rounded(.up))), height: UInt32(max(1, extent.y.rounded(.up))), across: .mirror, down: .mirror,
-                    center: SIMD2(center.x, -center.y), size: extent / radius * scale, hasDistortion: isBent ? 1 : 0, distortion: isBent ? lens : .init(), sweep: 0, focalRatio: 0, panini: .zero,
+                    center: SIMD2(center.x, -center.y), size: extent / radius * scale, has_distortion: isBent ? 1 : 0, distortion: isBent ? lens : .init(), sweep: 0, focal_ratio: 0, panini: .zero,
                     alpha: 0)
             }
             let shown = projection(center: window.center, scale: window.scale, isBent: direction == .correct)
@@ -566,7 +567,7 @@ extension WarpEffect {
             return WarpDrawing([.init(.reprojection(output: shown, input: held, rotation: SIMD4(0, 0, 0, 1)), across: .mirror, down: .mirror)], reach: extent)
         }
 
-        private func window(of lens: LensDistortionParameters, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
+        private func window(of lens: metal_lens_distortion_parameters, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
             let zoom = Float(max(0.01, zoom))
             let fit = Float(min(max(0, fit), 1))
             let base: (center: SIMD2<Float>, scale: SIMD2<Float>) = (.zero, SIMD2(repeating: 1 / zoom))
@@ -662,7 +663,7 @@ extension CoordinateWarp {
         case let warp?:
             let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: destination, context: context, session: session, into: &graph) }
             let varying = warp.share.record(at: context.time)
-            let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
+            let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
             let applies = varying.least != 1 && varying.coverage.kind != .constant
             try RenderingError.require(!applies || warp.share.follows?.readsPicture != true || image != nil, .requiredInput)
             let field: (any MTLTexture)? =
@@ -674,7 +675,7 @@ extension CoordinateWarp {
             case let field?:
                 let white = EffectLimit(least: 1).record(at: context.time)
                 let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
-                let fraction = VaryingUniforms(coverage: shape, value: 1, least: varying.least)
+                let fraction = shader_varying(coverage: shape, value: 1, least: varying.least)
                 let prepared = EffectLibrary.pass(
                     "warp_strength", textures: [field, source, applies ? image : nil, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
                 try EffectLibrary.encode([prepared], into: &graph)

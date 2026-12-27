@@ -3,7 +3,7 @@ public import ImagingLayout
 
 // --- [EDGES] ---------------------------------------------------------------------------
 
-extension AntialiasParameters: ImageKernel {
+extension Antialias: ImageKernel {
     public static let function = "antialias"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(threshold.isFinite && threshold >= 0 && search <= UInt32(edge_search_limit), .parameters) }
@@ -19,13 +19,13 @@ extension AntialiasParameters: ImageKernel {
     }
 }
 
-extension EdgeMatteParameters: SingleImageKernel {
+extension Edge_matte: SingleImageKernel {
     public static let function = "edge_matte"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(reach.isFinite && reach >= 0, .parameters) }
 }
 
-extension CoherentLineParameters: ImageKernel {
+extension Coherent_lines: ImageKernel {
     public static let function = "coherent_lines"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
@@ -45,13 +45,13 @@ extension CoherentLineParameters: ImageKernel {
 
 // --- [TONES] ---------------------------------------------------------------------------
 
-extension DebandParameters: SingleImageKernel {
+extension Deband: SingleImageKernel {
     public static let function = "deband"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([radius, threshold, dither].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
 }
 
-extension EqualizationParameters: ImageKernel {
+extension Equalization: ImageKernel {
     public static let function = "equalized"
     private static let mostTiles: UInt32 = 64
 
@@ -73,7 +73,7 @@ extension EqualizationParameters: ImageKernel {
     }
 }
 
-extension GainMapEncodingParameters: ImageKernel {
+extension Gain_encode: ImageKernel {
     public static let function = "gain_encode"
 
     public func passes(standard: any MTLTexture, alternate: any MTLTexture, into gain: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -81,7 +81,7 @@ extension GainMapEncodingParameters: ImageKernel {
     }
 }
 
-extension GainMapDecodingParameters: ImageKernel {
+extension Gain_decode: ImageKernel {
     public static let function = "gain_decode"
 
     public func passes(standard: any MTLTexture, gain: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -91,7 +91,7 @@ extension GainMapDecodingParameters: ImageKernel {
 
 // --- [PLANES] --------------------------------------------------------------------------
 
-extension ColorPlanes: ImageKernel {
+extension Color_planes: ImageKernel {
     public static let function = "color_planes_joined"
 
     public func passes(luma: any MTLTexture, chroma: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -101,7 +101,7 @@ extension ColorPlanes: ImageKernel {
     public func passes(splitting source: any MTLTexture, luma: any MTLTexture, chroma: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], luma)
         try ImageGPU.requireDisjoint([source, luma], from: chroma)
-        let limit = Int(ColorPlanesLimit.ratio.rawValue)
+        let limit = Int(Color_planes_limit.color_planes_limit_ratio.rawValue)
         try RenderingError.require([(source.width, chroma.width), (source.height, chroma.height)].allSatisfy { full, coarse in (1...limit).contains((full - 1) / coarse + 1) }, .matchingExtent)
         return [ImageGPU.kernel("color_planes_split", into: luma, alsoWriting: [chroma], reading: [source], buffers: [.value(self)])]
     }
@@ -109,15 +109,15 @@ extension ColorPlanes: ImageKernel {
 
 // --- [CODECS] --------------------------------------------------------------------------
 
-extension CodecPrediction: ImageKernel {
+extension Codec_prediction: ImageKernel {
     public static let function = "codec_prediction"
 
     public func passes(from source: any MTLTexture, before shown: (any MTLTexture)? = nil, flow: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source] + [shown, flow].compactMap(\.self), target)
-        let block = Int(CodecLimit.block.rawValue)
+        let block = Int(Codec_limit.codec_limit_block.rawValue)
         let vectors = try flow.map { flow throws(RenderingError) in try ImageGPU.surface(flow, width: (flow.width - 1) / block + 1, height: (flow.height - 1) / block + 1, format: .rg32Float) }
         let coded = [vectors].compactMap(\.self).map { ImageGPU.kernel("codec_vectors", into: $0, reading: [flow]) }
-        let tile = MTLSize(width: Int(JPEGLimit.tileWidth.rawValue), height: Int(JPEGLimit.tileHeight.rawValue), depth: 1)
+        let tile = MTLSize(width: Int(Jpeg_limit.jpeg_limit_tile_width.rawValue), height: Int(Jpeg_limit.jpeg_limit_tile_height.rawValue), depth: 1)
         let groups = MTLSize(width: (target.width - 1) / tile.width + 1, height: (target.height - 1) / tile.height + 1, depth: 1)
         return coded + [ImageGPU.kernel(Self.function, into: target, reading: [source, shown, vectors], buffers: [.value(self)], grid: .threadgroups(groups, threadsPerThreadgroup: tile))]
     }

@@ -4,8 +4,10 @@
 #include <uuid/uuid.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <system_error>
 
@@ -56,7 +58,18 @@ auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_f
 
 // --- [TIMING]
 
-auto Cost::estimate(double work) const -> double { return measured > 0.0 ? std::max(minimum, seconds * work) : std::numeric_limits<double>::infinity(); }
+auto Cost::estimate(double work) const -> double {
+    return work <= measured ? seconds - rate * (measured - work) : measured > 0.0 ? seconds * (work / measured) : std::numeric_limits<double>::infinity();
+}
+
+auto Cost::same_size(double work) const -> bool { return std::abs(work - measured) <= measured * std::numeric_limits<double>::epsilon(); }
+
+auto Cost::observed(double work, double elapsed) const -> Cost {
+    const bool repeated = same_size(work);
+    const auto duration = repeated && elapsed < seconds ? std::midpoint(elapsed, seconds) : elapsed;
+    const auto slope = repeated ? rate * (duration / seconds) : measured > 0.0 ? (duration - seconds) / (work - measured) : 0.0;
+    return {.measured = work, .seconds = duration, .rate = std::clamp(slope, 0.0, duration / work)};
+}
 
 // --- [BINDING_REFLECTION]
 

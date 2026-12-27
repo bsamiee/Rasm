@@ -3,6 +3,7 @@ project(rasm-test-material LANGUAGES CXX OBJCXX)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-test-material STATIC appearance.cpp bakery.mm photograph.mm)
+set_source_files_properties(bakery.hpp PROPERTIES LANGUAGE OBJCXX)
 target_sources(rasm-test-material PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hpp bakery.hpp photograph.hpp)
 target_link_libraries(rasm-test-material PUBLIC rasm-material-shaders rasm-test-metal-compute)
 target_compile_definitions(

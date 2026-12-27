@@ -14,12 +14,12 @@ extension FinishingEffect {
 
     @MemberwiseInit(.public) public struct Depth: Sendable {
         public var texture: any MTLTexture
-        public var coding: DepthCoding? = nil
+        public var coding: metal_depth_coding? = nil
         public var discontinuity: Float = 0.01
 
         fileprivate var gap: Float { discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01 }
 
-        fileprivate func view(from camera: ViewportCamera) throws(RenderingError) -> DepthView {
+        fileprivate func view(from camera: ViewportCamera) throws(RenderingError) -> metal_depth_view {
             var view = try camera.view(width: texture.width, height: texture.height)
             view.depth = coding ?? view.depth
             return view
@@ -49,16 +49,16 @@ extension FinishingEffect {
         public var shadowDistance: Float = 0
         public var rim: Float = 0
 
-        fileprivate func record() throws(RenderingError) -> RelightLampParameters {
+        fileprivate func record() throws(RenderingError) -> Relight_lamp {
             let (place, range, isPlaced) =
                 switch emitter {
                 case .directional(let toward): (toward, Float(0), toward.isFinite && simd_length_squared(toward) > 0)
                 case .point(let position, let range): (position, range, position.isFinite && range.isFinite && range > 0)
                 }
             try RenderingError.require(isPlaced && radiance.isFinite && radiance.min() >= 0 && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), .parameters)
-            return RelightLampParameters(
-                place: .init(x: place.x, y: place.y, z: place.z), range: range, radiance: .init(x: radiance.x, y: radiance.y, z: radiance.z), angularRadius: simd_clamp(angularRadius, 0, 1),
-                shadowDistance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
+            return Relight_lamp(
+                place: .init(x: place.x, y: place.y, z: place.z), range: range, radiance: .init(x: radiance.x, y: radiance.y, z: radiance.z), angular_radius: simd_clamp(angularRadius, 0, 1),
+                shadow_distance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
         }
     }
 
@@ -79,11 +79,11 @@ extension FinishingEffect {
             try RenderingError.require([roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0, .parameters)
             try RenderingError.require(lights.count <= Int(relight_most_lights), .capacity(lights.count, limit: Int(relight_most_lights)))
             let lamps = try lights.map { light throws(RenderingError) in try light.record() }
-            let record = try DepthRelightParameters(
-                view: depth.view(from: camera), discontinuity: depth.gap, shadowBias: shadowBias, roughness: simd_clamp(roughness, 0, 1), priorIllumination: priorIllumination,
-                lights: UInt32(lamps.count), hasNormals: normals == nil ? 0 : 1, hasAlbedo: albedo == nil ? 0 : 1)
+            let record = try Depth_relight(
+                view: depth.view(from: camera), discontinuity: depth.gap, shadow_bias: shadowBias, roughness: simd_clamp(roughness, 0, 1), prior_illumination: priorIllumination,
+                lights: UInt32(lamps.count), has_normals: normals == nil ? 0 : 1, has_albedo: albedo == nil ? 0 : 1)
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [RelightLampParameters()] : lamps)])]
+                [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [Relight_lamp()] : lamps)])]
             }
         }
     }
@@ -130,11 +130,11 @@ extension FinishingEffect {
                 )
             }
             let (now, before) = (try depth.view(from: current), try depth.view(from: previous))
-            let velocity = CameraVelocityParameters(current: now, previous: before.camera)
-            let blur = CameraBlurParameters(
+            let velocity = Camera_velocity(current: now, previous: before.camera)
+            let blur = Camera_blur(
                 depth: now.depth, discontinuity: depth.gap,
-                motion: MotionBlurParameters(
-                    shutter: ShutterParameters(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
+                motion: metal_motion_blur(
+                    shutter: metal_shutter(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
                     reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: frame))
             let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
             return try [
@@ -212,7 +212,7 @@ extension FinishingEffect {
                     try { () throws(RenderingError) in
                         try destination.requireExtent(of: [distances])
                         try RenderingError.require(density.isFinite && density >= 0, .parameters)
-                        return try session.resources(of: DepthVeilParameters.self, for: (distances.width, distances.height), in: graph) { allocator throws(RenderingError) in
+                        return try session.resources(of: Depth_veil.self, for: (distances.width, distances.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: distances.width, height: distances.height, pixelFormat: .r16Float, label: "Finishing.Veil")
                         }
                     }()
@@ -220,7 +220,7 @@ extension FinishingEffect {
             try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
                 switch (haze, share) {
                 case (.depth(let distances, let density), let share?):
-                    let measured = Pass("depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(DepthVeilParameters(density: density))]), library: .rendering)
+                    let measured = Pass("depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)
                     let refined = try refinement.map { filter throws(RenderingError) in
                         let veil = try session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")

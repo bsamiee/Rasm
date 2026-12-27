@@ -2,22 +2,22 @@
 
 #include <stddef.h>
 
-#include "../environment/fire.h"
-#include "../environment/volumes.h"
-#include "atmosphere.h"
-#include "combustion.h"
-#include "compositing.h"
-#include "domain.h"
-#include "fluids.h"
+#include "graphics/effects/environment/fire.h"
+#include "graphics/effects/environment/volumes.h"
+#include "graphics/effects/simulation/atmosphere.h"
+#include "graphics/effects/simulation/combustion.h"
+#include "graphics/effects/simulation/compositing.h"
+#include "graphics/effects/simulation/domain.h"
+#include "graphics/effects/simulation/fluids.h"
+#include "graphics/effects/simulation/neighbor_grid.h"
+#include "graphics/effects/simulation/ocean.h"
+#include "graphics/effects/simulation/particles.h"
+#include "graphics/effects/simulation/potential.h"
+#include "graphics/effects/simulation/waves.h"
 #include "graphics/pacing/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/transport.h"
-#include "neighbor_grid.h"
-#include "ocean.h"
-#include "particles.h"
-#include "potential.h"
-#include "waves.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -62,7 +62,7 @@ internal static class ProceduralKernels {
                         spike_count = sky.Points, spike_angle = (float)double.Ieee754Remainder(sky.SpikeRotation.Radians, double.Tau), twinkle = sky.Twinkle,
                         twinkle_rate = sky.TwinkleRate, twinkle_color = sky.TwinkleColor, shutter = shutter, floor = sky.Floor, crowding = sky.Crowding,
                     },
-                    nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_colors = (uint)starfield.StarColors.Samples.Length,
+                    nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_color_count = (uint)starfield.StarColors.Samples.Length,
                     nebula_density = sky.NebulaDensity, nebula_gain = Gain(sky.NebulaExposure), dust = sky.Dust, dimming = 1f - float.Exp2(sky.SkyExposure),
                     dust_noise = dust.IfNone(nebula), nebula_mask = starfield.NebulaMask.Map(bind).IfNone(default(metal_table_texture)),
                     dust_mask = starfield.DustMask.Map(bind).IfNone(default(metal_table_texture)), dust_band = sky.DustBand,
@@ -183,7 +183,7 @@ internal static class ProceduralKernels {
                     ring_magnification = flare.RingMagnification, ghost_gain = Gain(flare.Ghosts.Map(static band => band.Stops)), ghost_size = flare.GhostSize, ghost_first = flare.GhostFirst,
                     ghost_last = flare.GhostLast, ghost_variation = flare.GhostVariation,
                     ghost_softness = flare.GhostSoftness, ghost_count = flare.GhostCount,
-                    bar_fall = flare.BarFalloff, ghost_spacing = flare.GhostSpacing,
+                    bar_falloff = flare.BarFalloff, ghost_spacing = flare.GhostSpacing,
                 },
                 [
                     ramps.IsEmpty ? Clear : ColorKernels.Table([.. ramps.Bind(static row => toSeq(row.Colors.Samples))], flare.Encoding.Transfer),

@@ -24,7 +24,7 @@ endfunction()
 document_test(
     a_preset_holds_what_its_bases_state_and_its_own_changes
     [[{"wet": {"base": "iron", "state": 0.75}, "iron": {"base": "ore", "pitch": 0.25}, "ore": {"pitch": 0.5, "relief": 0.125, "state": 0.5}}]]
-    "\"wet\",[^}]*\"pitch\": \\[[ \n]*0\\.25[ \n]*\\],[ \n]*\"relief\": \\[[ \n]*0\\.125[ \n]*\\],[ \n]*\"state\": \\[[ \n]*0\\.75[ \n]*\\]"
+    [["name":"wet","values":{"pitch":\[0\.25\],"relief":\[0\.125\],"state":\[0\.75\]}]]
 )
 document_test(an_unknown_field_is_refused [[{"iron": {"hue": 1}}]] "specimen_ground\\.iron\\.hue is no field of specimen_ground")
 document_test(a_value_past_its_limit_is_refused [[{"iron": {"state": 2}}]] "specimen_ground\\.iron\\.state is 2, outside 0 to 1")

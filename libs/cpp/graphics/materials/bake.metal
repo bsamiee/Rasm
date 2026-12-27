@@ -124,10 +124,19 @@ auto evaluate_field(const device material_field& field, const device Surface_sta
 
 // --- [TILES]
 
+auto stock_pixel(const constant Material_region& region, const uint2 pixel, const bool2 paired) -> uint2 {
+    const uint2 extent = extent_of(region);
+    const uint2 copy(region.continued.x, region.continued.y);
+    const uint2 reflected = extent - 1U - pixel;
+    const float2 distance = shading::sample_position(metal::select(pixel, reflected, copy != 0U));
+    return metal::select(pixel, reflected, paired & (distance < 0.5F * region.feather)) + extent * copy;
+}
+
 auto seam_coordinates(const constant Material_region& region, const uint2 pixel) -> uint2 { return region.axis == 0U ? pixel : pixel.yx; }
 
 auto seam_weight(const device float* const cuts, const constant Material_region& region, const uint2 pixel) -> Dual<2> {
-    const uint2 place = seam_coordinates(region, pixel);
+    const bool2 paired(false, region.axis == 0U && region.cut.y > region.extent.y);
+    const uint2 place = seam_coordinates(region, stock_pixel(region, pixel, paired));
     const uint last = region.cut.y - 1U;
     const uint along = metal::min(place.y, last);
     const uint2 ends(metal::max(along, 1U) - 1U, metal::min(along + 1U, last));
@@ -255,31 +264,28 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     const Bake_pixel texel{region};
     const material_placement placement = region.placement;
     const uint2 extent = extent_of(region);
+    const uint2 raster = texel.pixel % extent;
     const float2 period = placement.texel * metal::select(float2(0.0F), float2(extent), wraps(region.domain, metal_wrap_mode_code_periodic));
     const auto stated = [&] {
         return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
                                        : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
     };
     const auto flat = [&] {
-        const uint2 copy(region.continued.x, region.continued.y);
-        const uint2 reflected = extent - 1U - texel.pixel;
-        const float2 distance = shading::sample_position(metal::select(texel.pixel, reflected, copy != 0U));
-        const auto mirrored = (uint2(region.cut.x, region.cut.y) != 0U) & (distance < 0.5F * region.feather);
-        const uint2 pixel = metal::select(texel.pixel, reflected, mirrored) + extent * copy;
+        const uint2 pixel = stock_pixel(region, texel.pixel, uint2(region.cut.x, region.cut.y) != 0U);
         return planar(float3(shading::sample_position(pixel) * placement.texel, 0.0F), placement.texel);
     };
-    const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(texel.pixel))[0]; };
-    const float3 shape = read_or(mesh, texel.pixel % extent, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
-    const Surface_surroundings around{.sky = float4(0.0F, 0.0F, 1.0F, shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
+    const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(raster))[0]; };
+    const float3 shape = read_or(mesh, raster, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
+    const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
     const Surface_state bare = unformed(placed(metal::is_null_texture(positions) ? flat() : stated(), placement), around, period);
     const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
     const auto drawn = [&] {
         const float2 texel_size(region.domain.texel_size);
-        const float4 edge = distances.read(texel.pixel);
-        const uint unit = units.read(texel.pixel).y;
-        const float4 lift = lifts.read(texel.pixel);
+        const float4 edge = distances.read(raster);
+        const uint unit = units.read(raster).y;
+        const float4 lift = lifts.read(raster);
         const auto laid = [&] {
-            const auto cut = surface_steps(cuts, texel.pixel, cuts.read(texel.pixel), same_chart(units, texel.pixel));
+            const auto cut = surface_steps(cuts, raster, cuts.read(raster), same_chart(units, raster));
             return risen.with<&Surface_state::stock, &Surface_state::element>(placed(cut, placement), unit).raised(Dual<2>(lift.x, lift.yz * texel_size));
         };
         return (unit != 0U ? laid() : risen).with<&Surface_state::edge>(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX), edge.yz * texel_size));
@@ -331,7 +337,7 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     output.write(float4(combine_curvatures(convexity, mesh.read(pixel).xy), axis), pixel);
 }
 
-[[kernel]] void material_surrounded(metal::texture2d<float, metal::access::read> sky [[texture(0)]],
+[[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],
     metal::texture2d<float, metal::access::read> curvature [[texture(1)]],
     metal::texture2d<float, metal::access::read> ground [[texture(2)]],
     metal::texture2d<float, metal::access::sample> runoff [[texture(3)]],
@@ -357,10 +363,22 @@ auto encode_channels(const float4 value, const constant Material_region& region,
             return shapes;
         });
     };
-    const auto flowing = [&] { return domain_sample(runoff, region.domain, at * float2(texture_extent(runoff)) / float2(extent_of(region)), 0.0F).xy; };
+    const auto incident = metal::is_null_texture(sky) ? float4(held.surroundings.sky, held.surroundings.visibility.value) : sky.read(texel.pixel);
+    const auto gradient_at = [&](const auto image, const float2 scale) {
+        const auto sample = [&](const float2 step) { return domain_sample(image, region.domain, (at + step) * scale, 0.0F); };
+        const auto change = [&](const float2 step) { return 0.5F * (sample(step) - sample(-step)); };
+        return metal::transpose(metal::float2x4(change(float2(1.0F, 0.0F)), change(float2(0.0F, 1.0F))));
+    };
+    const auto flowing = [&] {
+        const float2 scale = float2(texture_extent(runoff)) / float2(extent_of(region));
+        const float2 flow = domain_sample(runoff, region.domain, at * scale, 0.0F).xy;
+        const auto rates = gradient_at(runoff, scale);
+        return metal::array<Differential, 2>{{Dual<2>(flow.x, rates[0]), Dual<2>(flow.y, rates[1])}};
+    };
     const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
         return {
-            .sky = read_or(sky, texel.pixel, held.surroundings.sky),
+            .sky = incident.xyz,
+            .visibility = metal::is_null_texture(sky) ? held.surroundings.visibility : Differential(Dual<2>(incident.w, gradient_at(sky, float2(1.0F))[3])),
             .shapes = has_curvature       ? stated
                       : measure_curvature ? measured()
                                           : held.surroundings.shapes,
@@ -394,16 +412,28 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     const bool first = across < 0.5F * region.feather;
     const bool last = remaining < 0.5F * region.feather;
     const Dual<2> offset = Dual<2>::variable(first ? across : -remaining, int(region.axis));
-    const auto cut = [&] { return seam_weight(cuts, region, texel.pixel + extent_of(region) * uint2(region.continued.x, region.continued.y)); };
-    const Dual<2> share = first || last ? 0.5F - offset * (1.0F / region.feather) : cut();
+    const Dual<2> share = first || last ? 0.5F - offset * (1.0F / region.feather) : seam_weight(cuts, region, texel.pixel);
     const auto mixed = [&]() __attribute__((always_inline)) {
-        const auto reflect = [&](const thread Surface_state& state) __attribute__((always_inline)) {
-            const auto turn = Dual<2>::diagonal(1.0F - 2.0F * offset.slope);
-            return state.with<&Surface_state::height, &Surface_state::coat>(state.height.pulled_back(turn), state.coat.pulled_back(turn));
-        };
         const Surface_state a = continuation[texel.index];
         const Surface_state b = own[texel.index];
-        return blended(last ? reflect(a) : a, first ? reflect(b) : b, share);
+        const Surface_state combined = blended(a, b, share);
+        const auto boundary = [&]() __attribute__((always_inline)) {
+            const auto turn = Dual<2>::diagonal(1.0F - 2.0F * offset.slope);
+            const auto& near = first ? a : b;
+            const auto& far = first ? b : a;
+            const Dual<2> weight = first ? share : 1.0F - share;
+            const auto relief = [&](const Dual<2>& here, const Dual<2>& there) __attribute__((always_inline)) {
+                const float step = here.value - there.value;
+                const float direction = metal::sign(step);
+                const Dual<2> span = offset * (2.0F * direction);
+                const Dual<2> from(here.slope[region.axis], here.curvature[int(region.axis)]);
+                const Dual<2> to(there.slope[region.axis], there.curvature[int(region.axis)] * turn);
+                const Dual<2> rise = max(0.0F, max(from * span, to * span));
+                return rise.value >= metal::abs(step) ? here : mix(here, there.pulled_back(turn) + rise * direction, weight);
+            };
+            return combined.with<&Surface_state::height, &Surface_state::coat>(relief(near.height, far.height), relief(near.coat, far.coat));
+        };
+        return first || last ? boundary() : combined;
     };
     const auto continued = [&]() -> Surface_state { return share.value > 0.0F ? mixed() : continuation[texel.index]; };
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();

@@ -5,18 +5,18 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageDisplay: Sendable {
-    case tube(DisplayTube = .pvm20m4u)
-    case panel(DisplayPanel = .desktopLcd)
+    case tube(Display_tube = .pvm20m4u)
+    case panel(Display_panel = .desktopLcd)
 
-    public var screen: DisplayScreen {
+    public var screen: Display_screen {
         switch self {
         case .tube(let tube): tube.screen
         case .panel(let panel): panel.screen
         }
     }
 
-    public var view: DisplayView {
-        var view = DisplayView.front
+    public var view: Display_view {
+        var view = Display_view.front
         switch self {
         case .panel(let panel) where panel.emission <= 0 && max(panel.reflector.x, panel.reflector.y, panel.reflector.z) > 0:
             view.ambient = 1 / max(panel.reflector.x, panel.reflector.y, panel.reflector.z)
@@ -39,7 +39,7 @@ public enum ImageDisplay: Sendable {
 
     // --- [PASSES]
 
-    public func passes(from picture: any MTLTexture, into target: any MTLTexture, view: DisplayView? = nil, prior: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
+    public func passes(from picture: any MTLTexture, into target: any MTLTexture, view: Display_view? = nil, prior: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
         let pictures = [picture] + [prior].compactMap(\.self)
         let viewed = Pass.Argument.value(view ?? self.view)
         try ImageGPU.requireCompatible(pictures, target)
@@ -54,7 +54,7 @@ public enum ImageDisplay: Sendable {
         }
     }
 
-    public static func respond(to picture: any MTLTexture, after prior: (any MTLTexture)? = nil, by response: DisplayResponse = .init(), into state: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func respond(to picture: any MTLTexture, after prior: (any MTLTexture)? = nil, by response: Display_response = .init(), into state: any MTLTexture) throws(RenderingError) -> Pass {
         let inputs = [picture] + [prior].compactMap(\.self)
         try ImageGPU.requireCompatible(inputs, state)
         try ImageGPU.requireDisjoint(inputs, from: state)
@@ -63,7 +63,7 @@ public enum ImageDisplay: Sendable {
         return Pass("display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .rendering)
     }
 
-    private static func beam(of tube: DisplayTube, from picture: any MTLTexture, across width: Int) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
+    private static func beam(of tube: Display_tube, from picture: any MTLTexture, across width: Int) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
         let lines = Int(tube.lines)
         try RenderingError.require(1...picture.device.maximumTexture2DExtent / 2 ~= lines, .parameters)
         let error = (1 + tube.misconvergence) * max(abs(tube.red.x), abs(tube.blue.x))
@@ -95,7 +95,7 @@ public enum ImageDisplay: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension DisplayView {
+extension Display_view {
     public func advanced(by time: Double, rate: Float) -> Self {
         var view = self
         view.opening = Float((Double(opening) + time).truncatingRemainder(dividingBy: 1 / Double(rate)))

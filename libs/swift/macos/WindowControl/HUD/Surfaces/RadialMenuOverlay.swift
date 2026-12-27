@@ -254,7 +254,7 @@ struct RadialMenuOverlayView: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RadialState {
-    func uniforms(metrics: RadialMetrics, selected: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?) -> RadialMenuUniforms {
+    func uniforms(metrics: RadialMetrics, selected: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?) -> overlay_radial_menu_uniforms {
         let center = SIMD2<Float>(Float(viewport.size.width), Float(viewport.size.height)) * 0.5
         let outer = Float(metrics.outerRadius)
         let sector = metrics.sector(at: currentSlot ?? 0, count: slotCount)
@@ -262,21 +262,21 @@ extension RadialState {
         let pointer: SIMD2<Float> = center + SIMD2<Float>(Float(accumulatedDelta.dx), Float(accumulatedDelta.dy))
         let axis = SIMD2<Float>(Float(sin(angle)), Float(-cos(angle)))
         let hasSelection = selected && !cancelled
-        let flags: OverlayFlags = [
-            entry == nil ? .reduceMotion : [], context.reduceTransparency ? .reduceTransparency : [], hasSelection && currentSlot != nil ? .hasSelection : [], configuration.fillRing ? .fillRing : [],
-            hasSelection && currentSlot == nil ? .centerSelected : []
+        let flags: overlay_flags = [
+            entry == nil ? .reduce_motion : [], context.reduceTransparency ? .reduce_transparency : [], hasSelection && currentSlot != nil ? .has_selection : [],
+            configuration.fillRing ? .fill_ring : [], hasSelection && currentSlot == nil ? .center_selected : []
         ]
         let perimeter = max(Double(RadialMenuConfiguration.minimumSegments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
         let segments = UInt32(exactly: perimeter).map { count in min(configuration.segmentCount, count) } ?? configuration.segmentCount
         let border = configuration.borderWidth.map(Float.init) ?? context.theme.hairlineWidth
-        return RadialMenuUniforms(
+        return overlay_radial_menu_uniforms(
             frame: viewport.frame(
                 flags: flags, headroom: configuration.hdrBoost, lighting: configuration.lighting, ambient: 0.5, reflectance: configuration.rimIntensity, thickness: Float(configuration.thickness) / 4),
-            primaryColor: context.theme.accent, secondaryColor: context.theme.selection, borderColor: context.theme.border, glowColor: context.theme.accent, center: center, pointer: pointer,
-            sectorAxis: axis, sectorCosine: Float(cos(sector.halfWidth * (.pi / 180))), commitRadius: Float(metrics.commitRadius), time: Float(context.time.truncatingRemainder(dividingBy: 1)),
-            progress: entry ?? 1, innerRadius: max(0, outer - Float(configuration.thickness)), outerRadius: outer, cornerRadius: min(Float(configuration.cornerRadius), outer), borderWidth: border,
-            deadzoneRadius: Float(metrics.deadzoneRadius), ringOrigin: Float(metrics.innerRadius), ringStepWidth: Float(metrics.ringStepWidth), rimIntensity: configuration.rimIntensity,
-            entryScale: configuration.entryScale, ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments,
-            rippleAmplitude: configuration.rippleAmplitude, rippleWidth: 0.35, tickStrength: 0.35, stepStrength: 0.25, pointerStrength: 0.5, pointerRadius: 2 * border)
+            primary_color: context.theme.accent, secondary_color: context.theme.selection, border_color: context.theme.border, glow_color: context.theme.accent, center: center, pointer: pointer,
+            sector_axis: axis, sector_cosine: Float(cos(sector.halfWidth * (.pi / 180))), commit_radius: Float(metrics.commitRadius), time: Float(context.time.truncatingRemainder(dividingBy: 1)),
+            progress: entry ?? 1, inner_radius: max(0, outer - Float(configuration.thickness)), outer_radius: outer, corner_radius: min(Float(configuration.cornerRadius), outer), border_width: border,
+            deadzone_radius: Float(metrics.deadzoneRadius), ring_origin: Float(metrics.innerRadius), ring_step_width: Float(metrics.ringStepWidth), rim_intensity: configuration.rimIntensity,
+            entry_scale: configuration.entryScale, ring_index: UInt32(clamping: ringIndex), max_visited_ring: UInt32(clamping: maxVisitedRing), segment_count: segments,
+            ripple_amplitude: configuration.rippleAmplitude, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 2 * border)
     }
 }

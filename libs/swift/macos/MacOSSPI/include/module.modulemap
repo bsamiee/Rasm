@@ -1,9 +1,4 @@
 module MacOSSPI {
-
-    // --- [HEADERS] ---------------------------------------------------------------------
-
-    // --- [PUBLIC]
-
     header "accessibility.h"
     header "display_services.h"
     header "launch_services.h"
@@ -11,12 +6,6 @@ module MacOSSPI {
     header "multitouch.h"
     header "tcc.h"
     header "window_server.h"
-
-    // --- [PRIVATE_TEXTUAL]
-
     private textual header "weak_symbol.h"
-
-    // --- [EXPORTS] ---------------------------------------------------------------------
-
     export *
 }

@@ -1,4 +1,5 @@
 internal import Darwin
+internal import MachO.dyld
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -6,21 +7,50 @@ internal import Synchronization
 @safe package final class NativeLibrary: Sendable {
     private let handle: Mutex<UnsafeMutableRawPointer>
 
-    package init?(_ path: String?, keepLoaded: Bool = false) {
+    private init?(_ path: String?, mode: Int32) {
         let opened =
             switch path {
-            case nil: unsafe dlopen(nil, RTLD_LAZY)
-            case let path?: unsafe dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0))
+            case let path?: unsafe dlopen(path, mode)
+            case nil: unsafe dlopen(nil, mode)
             }
         switch unsafe opened {
-        case let pointer?: unsafe self.handle = Mutex(pointer)
+        case let pointer?: unsafe handle = Mutex(pointer)
         case nil: return nil
         }
     }
 
     deinit { unsafe handle.withLock { pointer in _ = unsafe dlclose(pointer) } }
 
-    @unsafe package func symbol<Function: Sendable>(_ name: String, as type: Function.Type) -> Function? {
-        unsafe handle.withLock { pointer in unsafe dlsym(pointer, name).map { address in unsafe unsafeBitCast(address, to: type) } }
+    @unsafe private static func provider(of address: UnsafeMutableRawPointer) -> NativeLibrary? {
+        var info = unsafe Dl_info()
+        switch unsafe dladdr(address, &info) {
+        case 0: return nil
+        case _ where unsafe info.dli_fbase == UnsafeMutableRawPointer(mutating: _dyld_get_image_header(0)): return NativeLibrary(nil, mode: RTLD_LAZY | RTLD_FIRST)
+        default:
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            let length = unsafe proc_regionfilename(getpid(), UInt64(UInt(bitPattern: info.dli_fbase)), &path, UInt32(MAXPATHLEN))
+            return length > 0 ? String(validating: path.prefix { $0 != 0 }, as: UTF8.self).flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST) } : nil
+        }
+    }
+
+    @unsafe package static func resolve<Function: Sendable>(_ name: String, as type: Function.Type, in path: String?, keepLoaded: Bool = false) -> (library: NativeLibrary, function: Function)? {
+        @unsafe func lookup(_ library: NativeLibrary, matching expected: UInt? = nil) -> (library: NativeLibrary, function: Function)? {
+            let function: Function? = unsafe library.handle.withLock { pointer in
+                switch unsafe dlsym(pointer, name) {
+                case let address? where expected == nil || UInt(bitPattern: address) == expected: unsafe unsafeBitCast(address, to: type)
+                case nil, .some: nil
+                }
+            }
+            return function.map { (library, $0) }
+        }
+
+        return switch path {
+        case let path?: NativeLibrary(path, mode: RTLD_NOW | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)).flatMap { unsafe lookup($0) }
+        case nil:
+            unsafe dlopen(nil, RTLD_LAZY).flatMap { process in
+                defer { _ = unsafe dlclose(process) }
+                return unsafe dlsym(process, name).flatMap { address in unsafe provider(of: address).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) } }
+            }
+        }
     }
 }

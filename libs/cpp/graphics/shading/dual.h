@@ -192,6 +192,8 @@ struct Dual {
         return {level.value + a.variance, level.slope, level.curvature, level.variance + 2.0F * a.variance * a.variance, level.slope_covariance};
     }
 
+    [[gnu::always_inline]] friend auto safe_div(const Dual& a, const Dual& b, const Dual& fallback = Dual()) -> Dual { return metal::abs(b.value) > FLT_MIN ? a / b : fallback; }
+
     [[gnu::always_inline]] friend auto sqrt(const Dual& a) -> Dual {
         const float root = metal::sqrt(a.value);
         const float rate = safe_div(0.5F, root);
@@ -284,8 +286,7 @@ struct Dual_vector {
 
 template <int N>
 [[gnu::always_inline]] static inline auto log(const Dual<N>& a) -> Dual<N> {
-    const float inverse = safe_div(1.0F, a.value);
-    return a.mapped(metal::log(a.value), inverse, -inverse * inverse);
+    return a.mapped(1.0F, safe_div(1.0F, a.value)).mapped(metal::log(a.value), 1.0F, -1.0F);
 }
 
 template <int N>
@@ -299,6 +300,14 @@ template <int N>
 [[gnu::always_inline]] static inline auto cospi(const Dual<N>& a) -> Dual<N> {
     const float level = metal::cospi(a.value);
     return a.mapped(level, -M_PI_F * metal::sinpi(a.value), -M_PI_F * M_PI_F * level);
+}
+
+template <int N>
+[[gnu::always_inline]] static inline auto smoothstep(const float low, const float high, const Dual<N>& a) -> Dual<N> {
+    const float inverse = 1.0F / (high - low);
+    const float t = metal::saturate((a.value - low) * inverse);
+    const float bend = t > 0.0F && t < 1.0F ? (6.0F - 12.0F * t) * inverse * inverse : 0.0F;
+    return a.mapped(t * t * (3.0F - 2.0F * t), 6.0F * t * (1.0F - t) * inverse, bend);
 }
 
 template <int N>
@@ -335,14 +344,6 @@ template <int N>
                           metal::min(metal::log(1.0F + scatter + (8.0F * M_1_PI_F - 1.0F) * scatter * scatter / (scatter + knee)) / (math_tau * math_tau), unwound),
                           (x.slope_covariance * share.x + y.slope_covariance * share.y) / (whole * math_tau * math_tau) + turning
                       };
-}
-
-template <int N>
-[[gnu::always_inline]] static inline auto coverage(const Dual<N>& distance, const float blend = 0.0F) -> Dual<N> {
-    constexpr float narrowest = 0x1p-60F;
-    const float width = metal::max(metal::length(float2(blend, metal::length(distance.slope))), narrowest);
-    const float t = metal::saturate(0.5F - distance.value / width);
-    return distance.mapped(t * t * (3.0F - 2.0F * t), -6.0F * t * (1.0F - t) / width, (6.0F - 12.0F * t) * float(t > 0.0F && t < 1.0F) / width / width);
 }
 
 // --- [COORDINATE_TRANSFORMS]
@@ -389,6 +390,37 @@ template <int L, int N>
 template <int N>
 [[gnu::always_inline]] static inline auto length(const Dual<N>& a, const Dual<N>& b) -> Dual<N> {
     return &a == &b ? M_SQRT2_F * abs(a) : length(Dual_vector<2, N>{{{a, b}}});
+}
+
+template <int N, typename Blend = float>
+[[gnu::always_inline]] static inline auto coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
+    const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
+    const auto edge = [&] { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
+    return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
+}
+
+template <int N, typename Width, typename Blend = float>
+[[gnu::always_inline]] static inline auto band_coverage(const Dual<N>& center, const Width half_width, const Blend blend = 0.0F) -> Dual<N> {
+    const Dual<N> radius(half_width);
+    const auto projected = [](const Dual<N>& field) { return length(gradient(field.without_unresolved_variance())); };
+    const auto width = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
+    const float distance = metal::abs(center.value);
+    const float edge = distance - radius.value;
+    const auto partial = [&] {
+        const Dual<N> span = max(width, 0x1p-60F);
+        const auto narrow = [&] {
+            const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
+            const float2 at = coordinates.value().xy;
+            const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
+            const float2 rate(-24.0F * at.x * at.y, 3.0F - 12.0F * metal::length_squared(at));
+            const auto bend = -24.0F * metal::float2x2(at.yx, at);
+            const float2 varying = -rate - bend * at;
+            const metal::float3x3 curvature(float3(bend[0], varying.x), float3(bend[1], varying.y), float3(varying, metal::dot(at, rate - varying)));
+            return composed<3>(Dual<3>(area, float3(rate, -metal::dot(at, rate)), curvature), coordinates);
+        };
+        return distance + radius.value < 0.5F * width.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
+    };
+    return radius.value <= 0.0F || edge > 0.5F * width.value ? Dual<N>() : edge < -0.5F * width.value ? Dual<N>(1.0F) : partial();
 }
 
 #endif

@@ -512,14 +512,10 @@ extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept
 
 extern "C" metal_status metal_denoiser_create(
     uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return report_status(target_of(error), [&] -> std::expected<void, Failure> {
-        std::ranges::for_each(target_of(denoiser), [](metal_denoiser* _Nullable& into) static { into = nullptr; });
-        const auto create = [&] {
-            return interface_digest == denoising_interface_digest ? open_device((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto owner) { *denoiser = owner.release(); })
-                                                                  : invalid("denoiser interface mismatch");
-        };
-        const auto* const missing = denoiser == nullptr ? "missing denoiser output" : "missing Metal command queue";
-        return denoiser != nullptr && command_queue != nullptr ? create() : invalid(missing);
+    return graphics::denoising::report_handle(target_of(denoiser), target_of(error), [&] -> std::expected<metal_denoiser*, Failure> {
+        return command_queue == nullptr                         ? invalid("missing Metal command queue")
+               : interface_digest != denoising_interface_digest ? invalid("denoiser interface mismatch")
+                                                                : open_device((__bridge id<MTLCommandQueue>)command_queue).transform([](auto owner) static { return owner.release(); });
     });
 }
 
@@ -555,21 +551,9 @@ extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" const metal_denoiser_interface* metal_denoiser_interface_read() noexcept {
-    static constexpr metal_denoiser_interface table{
-        .digest = denoising_interface_digest,
-        .error_message_read = metal_error_message_read,
-        .error_destroy = metal_error_destroy,
-        .create = metal_denoiser_create,
-        .destroy = metal_denoiser_destroy,
-        .execute = metal_denoiser_execute,
-        .sync = metal_denoiser_sync,
-        .illumination_filter_create = metal_illumination_filter_create,
-        .illumination_filter_destroy = metal_illumination_filter_destroy,
-        .illumination_filter_encode = metal_illumination_filter_encode,
-        .fx_spatial_descriptor_create = metal_fx_spatial_descriptor_create,
-        .fx_temporal_descriptor_create = metal_fx_temporal_descriptor_create,
-        .retire = metal_denoiser_retire,
-    };
-    return &table;
+extern "C" const metal_denoiser_interface* _Nullable metal_denoiser_interface_resolve(uint64_t expected_digest) noexcept {
+#define METAL_DENOISER_ADDRESS(prefix, name, ...) .name = prefix##name,
+    static constexpr metal_denoiser_interface table{METAL_DENOISER_OPERATIONS(METAL_DENOISER_ADDRESS)};
+#undef METAL_DENOISER_ADDRESS
+    return expected_digest == denoising_interface_digest ? &table : nullptr;
 }

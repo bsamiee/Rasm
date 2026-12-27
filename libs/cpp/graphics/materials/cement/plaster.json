@@ -3,6 +3,7 @@
         "floated_sand": { "length": 0.012, "length_spread": 1.2, "width": 0.0018, "width_spread": 1.0, "depth": -0.0004, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 1.2, "density": 0.28, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 4 },
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 }
     },
+    "material_strokes": { "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 }, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62, "peaking": 0.3 } },
     "material_plaster_coat": {
         "limewash": {
             "mix": {
@@ -41,6 +42,7 @@
             "abrasion": 0.00034,
             "compliance": 0.0021
         },
+        "calcified_limewash": { "base": "limewash", "checking": "calcite_veins" },
         "floated": {
             "mix": {
                 "sand": { "color": [0.567, 0.4995, 0.40500003], "dark": [0.21, 0.185, 0.165], "opacity": 0.4, "size": 0.0026, "share": 0.6, "relief": 0.5, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 30 },
@@ -55,11 +57,49 @@
                 "roughness": 0.86,
                 "seed": 21
             },
-            "tool": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 },
+            "tool": "sand_float",
             "thickness": 0.008,
             "struck": 0.0012,
             "burnish": 0.05
         },
+        "sponge_floated": { "base": "floated", "tool": "sponge_float", "struck": 0.0 },
+        "knockdown": {
+            "mix": {
+                "grit": { "size": 0.012, "share": 0.35, "relief": 0.35, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 1, "seed": 7 },
+                "color": [0.47, 0.464, 0.442],
+                "porosity": 0.3,
+                "relief": 0.0016,
+                "pitch": 0.045,
+                "persistence": 0.5,
+                "mottle": 0.03,
+                "patch": 0.25,
+                "marbling": 0.7,
+                "roughness": 0.86,
+                "seed": 51
+            },
+            "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "seed": 52 },
+            "thickness": 0.0003,
+            "struck": 0.0067,
+            "burnish": 0.25
+        },
+        "rough_cast": {
+            "mix": {
+                "sand": { "color": [0.6264, 0.5913, 0.56295], "dark": [0.232, 0.219, 0.22935], "opacity": 0.4, "size": 0.003, "share": 0.6, "relief": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 80 },
+                "grit": { "size": 0.015, "share": 0.85, "relief": 0.34, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7 },
+                "color": [0.464, 0.438, 0.417],
+                "porosity": 0.3,
+                "relief": 0.0006,
+                "pitch": 0.15,
+                "persistence": 0.7,
+                "mottle": 0.12,
+                "patch": 0.02,
+                "marbling": 0.7,
+                "roughness": 0.86,
+                "seed": 71
+            },
+            "thickness": 0.004
+        },
+        "pebbledash": { "base": "rough_cast", "mix": { "grit": { "base": "pebbles", "depth": 0.0042 } } },
         "skimmed": {
             "mix": {
                 "grit": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "size": 0.003, "share": 0.004, "relief": -0.5, "raggedness": 0.25, "roughness": 0.9, "halvings": 1, "seed": 32 },
@@ -78,31 +118,38 @@
             "thickness": 0.002,
             "struck": 0.0012,
             "burnish": 0.35
-        }
+        },
+        "tadelakt": {
+            "mix": {
+                "sand": { "color": [0.45764998, 0.3537, 0.2538], "dark": [0.1695, 0.131, 0.1034], "opacity": 0.4, "size": 0.0008, "share": 0.12, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 130 },
+                "color": [0.339, 0.262, 0.188],
+                "porosity": 0.25,
+                "relief": 0.0004,
+                "pitch": 0.05,
+                "persistence": 0.5,
+                "mottle": 0.12,
+                "patch": 0.08,
+                "marbling": 0.7,
+                "roughness": 0.86,
+                "seed": 121
+            },
+            "tool": { "marks": "burnisher", "pass": [0.14, 0.07], "overlap": 0.3, "swing": 3.1416, "bow": 5.0, "feather": 0.03, "load": 0.08, "seed": 122 },
+            "thickness": 0.006,
+            "struck": 0.002,
+            "burnish": 0.75
+        },
+        "checked_lime": { "base": "tadelakt", "checking": "lime_checks", "tear": 0.0016 }
     },
     "material_plaster": {
         "gypsum_skim": { "undercoat": "skimmed" },
         "sand_float": { "undercoat": "floated" },
+        "sponge_floated": { "undercoat": "sponge_floated" },
+        "pebbledash": { "undercoat": "pebbledash" },
+        "limewash": { "undercoat": "limewash" },
+        "limewashed_render": { "undercoat": "floated", "top": "limewash" },
+        "calcified_limewash": { "undercoat": "tadelakt", "top": "calcified_limewash" },
         "skip_trowel": {
-            "undercoat": {
-                "mix": {
-                    "sand": { "color": [0.62100005, 0.5535, 0.45900002], "dark": [0.23, 0.205, 0.187], "opacity": 0.4, "size": 0.0015, "share": 0.6, "relief": 0.5, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 30 },
-                    "color": [0.46, 0.41, 0.34],
-                    "porosity": 0.28,
-                    "relief": 0.0003,
-                    "pitch": 0.06,
-                    "persistence": 0.6,
-                    "mottle": 0.06,
-                    "patch": 0.2,
-                    "marbling": 0.7,
-                    "roughness": 0.86,
-                    "seed": 21
-                },
-                "tool": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 },
-                "thickness": 0.008,
-                "struck": 0.0012,
-                "burnish": 0.05
-            },
+            "undercoat": { "base": "floated", "mix": { "sand": { "color": [0.62100005, 0.5535, 0.45900002], "dark": [0.23, 0.205, 0.187], "size": 0.0015 }, "color": [0.46, 0.41, 0.34] } },
             "top": {
                 "mix": {
                     "sand": { "color": [0.648, 0.5805, 0.47924998], "dark": [0.24, 0.215, 0.19525], "opacity": 0.4, "size": 0.0006, "share": 0.5, "relief": 0.35, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 50 },
@@ -124,28 +171,7 @@
                 "burnish": 0.1
             }
         },
-        "knockdown": {
-            "undercoat": "skimmed",
-            "top": {
-                "mix": {
-                    "grit": { "size": 0.012, "share": 0.35, "relief": 0.35, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 1, "seed": 7 },
-                    "color": [0.47, 0.464, 0.442],
-                    "porosity": 0.3,
-                    "relief": 0.0016,
-                    "pitch": 0.045,
-                    "persistence": 0.5,
-                    "mottle": 0.03,
-                    "patch": 0.25,
-                    "marbling": 0.7,
-                    "roughness": 0.86,
-                    "seed": 51
-                },
-                "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "seed": 52 },
-                "thickness": 0.0003,
-                "struck": 0.0067,
-                "burnish": 0.25
-            }
-        },
+        "knockdown": { "undercoat": "skimmed", "top": "knockdown" },
         "dragged_stucco": {
             "undercoat": "floated",
             "top": {
@@ -168,46 +194,9 @@
                 "tear": 0.003
             }
         },
-        "rough_cast": {
-            "undercoat": "floated",
-            "top": {
-                "mix": {
-                    "sand": { "color": [0.6264, 0.5913, 0.56295], "dark": [0.232, 0.219, 0.22935], "opacity": 0.4, "size": 0.003, "share": 0.6, "relief": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 80 },
-                    "grit": { "size": 0.015, "share": 0.85, "relief": 0.34, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7 },
-                    "color": [0.464, 0.438, 0.417],
-                    "porosity": 0.3,
-                    "relief": 0.0006,
-                    "pitch": 0.15,
-                    "persistence": 0.7,
-                    "mottle": 0.12,
-                    "patch": 0.02,
-                    "marbling": 0.7,
-                    "roughness": 0.86,
-                    "seed": 71
-                },
-                "thickness": 0.004
-            }
-        },
+        "rough_cast": { "undercoat": "floated", "top": "rough_cast" },
         "stucco_coarse": {
-            "undercoat": {
-                "mix": {
-                    "sand": { "color": [0.56025, 0.5292, 0.4914], "dark": [0.2075, 0.196, 0.2002], "opacity": 0.4, "size": 0.0015, "share": 0.6, "relief": 0.5, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 30 },
-                    "color": [0.415, 0.392, 0.364],
-                    "porosity": 0.28,
-                    "relief": 0.0003,
-                    "pitch": 0.06,
-                    "persistence": 0.6,
-                    "mottle": 0.06,
-                    "patch": 0.2,
-                    "marbling": 0.7,
-                    "roughness": 0.86,
-                    "seed": 21
-                },
-                "tool": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 },
-                "thickness": 0.008,
-                "struck": 0.0012,
-                "burnish": 0.05
-            },
+            "undercoat": { "base": "floated", "mix": { "sand": { "color": [0.56025, 0.5292, 0.4914], "dark": [0.2075, 0.196, 0.2002], "size": 0.0015 }, "color": [0.415, 0.392, 0.364] } },
             "top": {
                 "mix": {
                     "grit": { "size": 0.03, "share": 0.8, "relief": 0.42, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7 },
@@ -250,27 +239,7 @@
                 "burnish": 0.7
             }
         },
-        "checked_lime": { "base": "tadelakt", "undercoat": { "checking": { "base": "hairlines", "filling": { "body": { "relief": -0.006 } }, "curl": 0.00015, "curl_reach": 0.003 }, "tear": 0.0016 } },
-        "tadelakt": {
-            "undercoat": {
-                "mix": {
-                    "sand": { "color": [0.45764998, 0.3537, 0.2538], "dark": [0.1695, 0.131, 0.1034], "opacity": 0.4, "size": 0.0008, "share": 0.12, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 130 },
-                    "color": [0.339, 0.262, 0.188],
-                    "porosity": 0.25,
-                    "relief": 0.0004,
-                    "pitch": 0.05,
-                    "persistence": 0.5,
-                    "mottle": 0.12,
-                    "patch": 0.08,
-                    "marbling": 0.7,
-                    "roughness": 0.86,
-                    "seed": 121
-                },
-                "tool": { "marks": "burnisher", "pass": [0.14, 0.07], "overlap": 0.3, "swing": 3.1416, "bow": 5.0, "feather": 0.03, "load": 0.08, "seed": 122 },
-                "thickness": 0.006,
-                "struck": 0.002,
-                "burnish": 0.75
-            }
-        }
+        "checked_lime": { "undercoat": "checked_lime" },
+        "tadelakt": { "undercoat": "tadelakt" }
     }
 }

@@ -1,5 +1,4 @@
 {
-    "material_face": { "poured": { "swell": { "height": 0.0007, "width": 0.045 }, "roughness": 0.3 }, "buffed": { "swell": { "height": 0.0001, "width": 0.03 }, "roughness": 0.12 } },
     "material_pearl": {
         "akoya": { "weight": 0.9, "patches": 0.25, "tablet": 0.34, "disorder": 0.03, "spread": 0.03, "reach": 0.01, "hurst": 0.9, "step": 0.02, "ior": 1.63, "tablets": 200.0, "organic": 0.015, "organic_ior": 1.43, "mosaic": 0.2 },
         "abalone": { "weight": 0.95, "patches": 0.25, "tablet": 0.385, "disorder": 0.04, "spread": 0.05, "reach": 0.022, "hurst": 0.9, "terrace": 0.0011, "step": 0.045, "ior": 1.63, "tablets": 200.0, "organic": 0.025, "organic_ior": 1.43, "mosaic": 0.16 }
@@ -78,22 +77,24 @@
                 "clefts": [
                     {
                         "cracks": {
-                            "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.6 },
-                            "attitude": { "strike": 0.4, "lean": 0.7 },
-                            "across": 0.07,
-                            "along": 0.12,
-                            "down": 0.05,
-                            "turn": 0.5,
-                            "spread": 0.9,
-                            "bend": 0.4,
-                            "share": 0.16,
-                            "aperture": 0.0001,
-                            "aperture_spread": 0.7,
-                            "scaling": 0.5,
-                            "sheets": 2,
-                            "ratio": 0.5,
-                            "taper": 0.5,
-                            "segment": 1.0
+                            "network": {
+                                "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.6 },
+                                "attitude": { "strike": 0.4, "lean": 0.7 },
+                                "across": 0.07,
+                                "along": 0.12,
+                                "down": 0.05,
+                                "turn": 0.5,
+                                "spread": 0.9,
+                                "bend": 0.4,
+                                "share": 0.16,
+                                "aperture": 0.0001,
+                                "aperture_spread": 0.7,
+                                "scaling": 0.5,
+                                "sheets": 2,
+                                "ratio": 0.5,
+                                "taper": 0.5,
+                                "segment": 1.0
+                            }
                         },
                         "depth": 0.003,
                         "air": 0.12,
@@ -107,6 +108,7 @@
                 "thickness": 0.018
             }
         },
+        "fluted_onyx": { "body": { "base": "onyx", "faces": [{ "base": "fluted", "roughness": 0.16 }, "sandblasted"] } },
         "amber": {
             "body": {
                 "matrix": { "absorption": [7.0, 48.0, 240.0], "scattering": [1.5, 1.7, 2.0], "ior": 1.54, "dispersion": 0.018 },
@@ -132,22 +134,24 @@
                 "clefts": [
                     {
                         "cracks": {
-                            "walls": { "amplitude": 0.0015, "reach": 0.02, "hurst": 0.9, "ductility": 1.0 },
-                            "attitude": { "strike": 0.9, "lean": 0.95 },
-                            "across": 0.012,
-                            "along": 0.02,
-                            "down": 0.012,
-                            "turn": 0.7,
-                            "spread": 1.0,
-                            "bend": 0.6,
-                            "share": 0.16,
-                            "aperture": 1e-5,
-                            "aperture_spread": 0.4,
-                            "scaling": 0.5,
-                            "sheets": 1,
-                            "ratio": 0.5,
-                            "taper": 0.5,
-                            "segment": 1.0
+                            "network": {
+                                "walls": { "amplitude": 0.0015, "reach": 0.02, "hurst": 0.9, "ductility": 1.0 },
+                                "attitude": { "strike": 0.9, "lean": 0.95 },
+                                "across": 0.012,
+                                "along": 0.02,
+                                "down": 0.012,
+                                "turn": 0.7,
+                                "spread": 1.0,
+                                "bend": 0.6,
+                                "share": 0.16,
+                                "aperture": 1e-5,
+                                "aperture_spread": 0.4,
+                                "scaling": 0.5,
+                                "sheets": 1,
+                                "ratio": 0.5,
+                                "taper": 0.5,
+                                "segment": 1.0
+                            }
                         },
                         "depth": 0.009,
                         "air": 0.22,

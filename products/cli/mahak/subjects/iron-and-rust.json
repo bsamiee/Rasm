@@ -4,9 +4,9 @@
         "title": "Grate 002_ambientCG",
         "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
         "formed": [
-            { "stage": "alloy", "base": "iron" },
-            { "stage": "finish", "base": "cast" },
-            { "stage": "corrosion", "base": "layered_rust", "age": 15 }
+            { "stage": "material_alloy", "base": "iron" },
+            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }
         ]
     },
     {
@@ -14,14 +14,14 @@
         "title": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "spangle", "base": "regular" },
-            { "stage": "profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } }
+            { "stage": "material_spangle", "base": "regular" },
+            { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } }
         ],
         "weathered": [
-            { "stage": "weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.0 },
-            { "stage": "corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
-            { "stage": "weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.23 },
-            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.0 },
+            { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.23 },
+            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },
     {
@@ -29,12 +29,12 @@
         "title": "Peeling Paint Rusted Metal_11280_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "corrosion", "base": "pitted_rust", "age": 4.0, "name": "old_steel" },
-            { "stage": "coating", "base": "enamel", "film": { "colorants": [{ "pigment": "pigment_yellow_ochre", "share": 0.25 }], "roughness": 0.63 }, "loss": { "dose": 6.0 } },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_corrosion", "base": "pitted_rust", "age": 4.0, "name": "old_steel" },
+            { "stage": "material_coating", "base": "enamel", "film": { "colorants": [{ "pigment": "pigment_yellow_ochre", "share": 0.25 }], "roughness": 0.63 }, "loss": { "dose": 6.0 } },
             {
-                "stage": "coating",
+                "stage": "material_coating",
                 "base": "enamel",
                 "name": "blue_enamel",
                 "film": {
@@ -48,9 +48,9 @@
             }
         ],
         "weathered": [
-            { "stage": "weathering", "base": "wall_rain", "run": 0.0 },
+            { "stage": "material_weathering", "base": "wall_rain", "run": 0.0 },
             {
-                "stage": "coating",
+                "stage": "material_coating",
                 "base": "enamel",
                 "film": {
                     "colorants": [
@@ -61,10 +61,10 @@
                 },
                 "loss": { "dose": 2.0, "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "rolling": 0.00025 }
             },
-            { "stage": "stripping", "with": "blue_enamel", "depth": 0.00027, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.16, "octaves": 4, "seed": 78, "least": 0.08, "most": 0.36 } }, "polish": 0.16 },
-            { "stage": "stripping", "with": "old_steel", "depth": 0.00042, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.041, "octaves": 4, "seed": 79, "least": 0.23, "most": 0.43 } }, "polish": 0.13 },
-            { "stage": "weathering", "base": "wall_rain" },
-            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
+            { "stage": "material_stripping", "with": "blue_enamel", "depth": 0.00027, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.16, "octaves": 4, "seed": 78, "least": 0.08, "most": 0.36 } }, "polish": 0.16 },
+            { "stage": "material_stripping", "with": "old_steel", "depth": 0.00042, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.041, "octaves": 4, "seed": 79, "least": 0.23, "most": 0.43 } }, "polish": 0.13 },
+            { "stage": "material_weathering", "base": "wall_rain" },
+            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },
     {
@@ -74,12 +74,12 @@
         "missing": "Flakes that stand off and hide what is under them: a height has one value a place, so a curl ends at its own edge",
         "formed": [
             {
-                "stage": "painted_metal",
-                "base": "peeling_steel",
+                "stage": "material_painted_metal",
+                "base": "weathered_steel",
                 "paint": {
                     "color": {
                         "film": { "colorants": [{ "name": "phthalo_green", "pigment": "pigment_titanium_white", "share": 0.15 }, { "name": "iron_oxide_yellow", "pigment": "pigment_yellow_ochre", "share": 0.03 }, { "share": 0.004 }], "roughness": 0.6, "thickness": 0.0005 },
-                        "cracks": { "across": 0.12, "along": 0.16, "curl": 0.005, "curl_reach": 0.02 }
+                        "cracks": { "network": { "across": 0.12, "along": 0.16 }, "motion": { "curl": 0.005, "curl_reach": 0.02 } }
                     }
                 },
                 "failure": { "sites": { "spacing": 0.4, "delay": 10, "speed": 0.02 }, "preference": { "clustering": 0.8 } },
@@ -95,8 +95,8 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "painted_metal",
-                "base": "peeling_steel",
+                "stage": "material_painted_metal",
+                "base": "weathered_steel",
                 "paint": {
                     "color": {
                         "film": {
@@ -118,11 +118,11 @@
         "name": "painted-steel-rusted",
         "title": "Rusted Paint 5_Textures",
         "width": 2.7,
-        "formed": [{ "stage": "profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } }],
+        "formed": [{ "stage": "material_profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } }],
         "weathered": [
-            { "stage": "weathering", "base": "wall_rain", "run": 0.0 },
+            { "stage": "material_weathering", "base": "wall_rain", "run": 0.0 },
             {
-                "stage": "painted_metal",
+                "stage": "material_painted_metal",
                 "base": "scored_enamel",
                 "paint": {
                     "color": {
@@ -137,8 +137,8 @@
                 },
                 "age": 9
             },
-            { "stage": "weathering", "base": "wall_rain", "run": 0.23, "reach": 0.065, "weather": { "mobility": 0.0 } },
-            { "stage": "leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0, "thickness": 9e-6 }
+            { "stage": "material_weathering", "base": "wall_rain", "run": 0.23, "reach": 0.065, "weather": { "mobility": 0.0 } },
+            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0, "thickness": 9e-6 }
         ]
     },
     {
@@ -146,9 +146,9 @@
         "title": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "corrosion", "base": "weathering_steel_10_years" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
         ]
     },
     {
@@ -156,9 +156,9 @@
         "title": "Heavy Rust 3_Textures",
         "width": 0.5,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "corrosion", "base": "layered_rust" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_corrosion", "base": "layered_rust" }
         ]
     },
     {
@@ -166,9 +166,9 @@
         "title": "Rust Closeup_Textures",
         "width": 0.25,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "lamella": 0 }, "outer": { "matter": { "sealing": 30 } } } }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "lamella": 0 }, "outer": { "matter": { "sealing": 30 } } } }
         ]
     },
     {
@@ -176,9 +176,9 @@
         "title": "Rusted Metal Panel Wall_11647_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "corrosion", "base": "pitted_rust" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_corrosion", "base": "pitted_rust" }
         ]
     },
     {
@@ -186,10 +186,10 @@
         "title": "Rusted Diamond Plate Metal_9353_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "alloy", "base": "carbon_steel" },
-            { "stage": "finish", "base": "rolled" },
-            { "stage": "stamping", "base": "diamond", "worn": 0.0002 },
-            { "stage": "corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "matter": { "sealing": 15 } } } }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_stamping", "base": "diamond", "worn": 0.0002 },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "matter": { "sealing": 15 } } } }
         ]
     }
 ]

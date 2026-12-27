@@ -40,18 +40,18 @@ public enum ImageEdges: Sendable {
             case .maximum: 1
             case .rootSumOfSquares: 0
             }
-        let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
+        let resolved = Edge_response_parameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
         case (let first?, let count?)
         where first.tile != nil && operators.reduce(0, { sum, held in sum + held.weights.count }) <= Convolution.tapLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
-            let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
+            let record = Convolution_edges(window: first.window, response: resolved, count: count)
             let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
             return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]
         default:
             let response = try ImageGPU.surface(target)
             let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
             let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
-                let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
+                let record = Edge_fold(strongest: strongest, first: index == 0 ? 1 : 0)
                 let prior = index == 0 ? response : totals[(index - 1) % 2]
                 return try operation.passes(from: source, into: response) + [ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
             }
@@ -71,7 +71,7 @@ public enum ImageEdges: Sendable {
         let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
         let flood = ImageContours.flood(labels, reach: 0.5 * (width * max(1, abs(least)) + 1))
         let parameters = ImageGPU.attach(
-            LineParameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, widthByStrength: widthByStrength), [(\.width.coverage, coverage)])
+            Lines_parameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, width_by_strength: widthByStrength), [(\.width.coverage, coverage)])
         return [ImageContours.seeds(from: edges, into: labels[0], threshold: threshold, first: 0b0111)] + flood.passes + [
             ImageGPU.kernel("lines", into: target, reading: [flood.labels, strength ?? edges] + colors, buffers: [.value(parameters)], indirectReads: reads)
         ]
@@ -94,7 +94,7 @@ public enum ImageContours: Sendable {
     @MemberwiseInit(.public) public struct Stroke: Sendable {
         public var marks: [Mark]
         public var color: SIMD4<Float>
-        public var width: OutlineParameters
+        public var width: Outlines_parameters
         public var taper: ImageColorTable? = nil
         public var widthCoverage: (any MTLTexture)? = nil
     }
@@ -110,7 +110,7 @@ public enum ImageContours: Sendable {
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             try RenderingError.require(
                 stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite && (-1...1).contains(stroke.width.alignment)
-                    && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0) && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true) && stroke.width.wobble.isFinite
+                    && (stroke.width.has_world_width == 0 || stroke.width.meters > 0) && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true) && stroke.width.wobble.isFinite
                     && stroke.width.wobble >= 0 && (0...1).contains(stroke.width.breaks)
                     && ((stroke.width.wobble == 0 && stroke.width.breaks == 0) || (stroke.width.spacing.isFinite && stroke.width.spacing > 0)), .parameters)
             let markPasses = try stroke.marks.enumerated().map { markIndex, mark throws(RenderingError) in
@@ -123,7 +123,7 @@ public enum ImageContours: Sendable {
             let light = try Self.ink(stroke.color, on: target.device)
             var width = ImageGPU.attach(stroke.width, [(\.pixels.coverage, stroke.widthCoverage)])
             width.first = index == 0 ? 1 : 0
-            width.hasTaper = stroke.taper == nil ? 0 : 1
+            width.has_taper = stroke.taper == nil ? 0 : 1
             let widest = width.pixels.value * max(1, abs(width.pixels.least))
             let reach = stroke.taper == nil ? 0.5 * (1 + abs(width.alignment)) * widest + width.wobble + 1 : .infinity
             let flood = Self.flood(labels, reach: reach)
@@ -132,7 +132,7 @@ public enum ImageContours: Sendable {
             try ImageGPU.requireDisjoint(reads, from: result)
             let previous = index == 0 ? light : layers[(index - 1) % 2]
             let preparation = [
-                ImageGPU.kernel("outline_claim", into: claim, reading: [mask, prior], buffers: [.value(OutlineClaim(first: width.first))]),
+                ImageGPU.kernel("outline_claim", into: claim, reading: [mask, prior], buffers: [.value(Outline_claim(first: width.first))]),
                 Self.seeds(from: claim, into: labels[0], threshold: 0, first: 0b0001, second: 0b0010)
             ]
             let paint = ImageGPU.kernel("outlines", into: result, reading: [flood.labels, claim, light, stroke.taper?.texture ?? light, previous], buffers: [.value(width)], indirectReads: reads)
@@ -151,13 +151,13 @@ public enum ImageContours: Sendable {
                 case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: "outlines_int_identity"
                 default: "outlines_identity"
                 }
-            return ImageGPU.kernel(shader, into: target, reading: [ids, depth, prior], buffers: [.value(IdentityOutlineParameters(first: beginning))])
+            return ImageGPU.kernel(shader, into: target, reading: [ids, depth, prior], buffers: [.value(Outlines_identity_parameters(first: beginning))])
         case .crease(let normals, let radians):
             try RenderingError.require((0...Float.pi).contains(radians), .parameters)
-            return ImageGPU.kernel("outlines_crease", into: target, reading: [normals, depth, prior], buffers: [.value(CreaseOutlineParameters(first: beginning, cosine: cos(radians)))])
+            return ImageGPU.kernel("outlines_crease", into: target, reading: [normals, depth, prior], buffers: [.value(Outlines_crease_parameters(first: beginning, cosine: cos(radians)))])
         case .silhouette(let depthGuide, let orthographic, let threshold):
             try RenderingError.require(threshold.isFinite && threshold >= 0, .parameters)
-            let record = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold, orthographic: orthographic ? 1 : 0)
+            let record = Outlines_silhouette_parameters(first: beginning, step_squared: threshold * threshold, orthographic: orthographic ? 1 : 0)
             return ImageGPU.kernel("outlines_silhouette", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record)])
         }
     }
@@ -167,16 +167,14 @@ public enum ImageContours: Sendable {
     }
 
     fileprivate static func seeds(from mask: any MTLTexture, into labels: any MTLTexture, threshold: Float, first: UInt32, second: UInt32 = 0) -> Pass {
-        ImageGPU.kernel("flood_seeds", into: labels, reading: [mask], buffers: [.value(FloodSeedParameters(threshold: threshold, first: first, second: second, complement: 0))])
+        ImageGPU.kernel("flood_seeds", into: labels, reading: [mask], buffers: [.value(Flood_seeds(threshold: threshold, first: first, second: second, complement: 0))])
     }
 
     fileprivate static func flood(_ labels: [any MTLTexture], reach: Float) -> (labels: any MTLTexture, passes: [Pass]) {
         let extent = Int(min(ceil(reach), Float(max(labels[0].width, labels[0].height))))
         let levels = Int.bitWidth - max(0, extent - 1).leadingZeroBitCount
         let steps = levels == 0 ? [] : (0..<levels).reversed().map { Int32(1 << $0) } + [1]
-        let passes = steps.enumerated().map { index, step in
-            ImageGPU.kernel("jump_flood", into: labels[(index + 1) % 2], reading: [labels[index % 2]], buffers: [.value(JumpFloodParameters(step: step))])
-        }
+        let passes = steps.enumerated().map { index, step in ImageGPU.kernel("jump_flood", into: labels[(index + 1) % 2], reading: [labels[index % 2]], buffers: [.value(Jump_flood(step: step))]) }
         return (labels[steps.count % 2], passes)
     }
 }

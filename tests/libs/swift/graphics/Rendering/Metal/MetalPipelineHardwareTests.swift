@@ -15,7 +15,7 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct GrownColor: BitwiseCopyable {
-    let color: SignalColor
+    let color: Signal_color
     let seed: UInt32
 }
 
@@ -56,7 +56,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let pipeline = try await PipelineLibrary(device: device).pipeline(for: ComputeRequest("signal_color"))
         let bindings = try #require(pipeline.reflection?.bindings)
         #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
-        let grown = GrownColor(color: SignalColor(color: .zero), seed: 0)
+        let grown = GrownColor(color: Signal_color(color: .zero), seed: 0)
         #expect(throws: RenderingError.unmet(.recordSize(binding: "parameters", host: 20, shader: 16))) {
             try ReflectedArguments(bindings.filter { $0.type == .buffer && $0.index == 0 }, arguments: [.buffer(0): .value(grown)], stages: .dispatch, device: device)
         }
@@ -171,7 +171,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let device = try GPU.current.device
         let renderer = try Renderer(device: device)
         let (output, input) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
-        let record = AdaptiveSharpenParameters()
+        let record = Adaptive_sharpen_parameters()
         func submitted(_ buffers: [Pass.Binding: Pass.Argument], reading input: any MTLTexture) async throws {
             let textures: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(output), .texture(1): .texture(input)]
             _ = try await renderer.run([Pass("adaptive_sharpen", bindings: textures.merging(buffers) { $1 }, library: .rendering)])

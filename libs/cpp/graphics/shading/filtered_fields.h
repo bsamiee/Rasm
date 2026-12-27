@@ -33,14 +33,16 @@ struct Blur {
             T shoulder;
         };
 
+        using metal::max;
+        using metal::sqrt;
         constexpr float normal = 3.0F;
         constexpr float box = 1.8F;
-        const T total = metal::max(12.0F * variance, x * x + y * y);
+        const T total = max(12.0F * variance, x * x + y * y);
         const T along = safe_div(x * x, total);
         const T down = safe_div(y * y, total);
         const T kurtosis = normal - (normal - box) * (along * along + down * down);
-        const T reach = (5.0F * box + metal::sqrt(box * (25.0F * box - 9.0F * kurtosis))) / kurtosis;
-        return Width{metal::sqrt(total / reach), (reach - 1.0F) / 24.0F};
+        const T reach = (5.0F * box + sqrt(box * (25.0F * box - 9.0F * kurtosis))) / kurtosis;
+        return Width{sqrt(total / reach), (reach - 1.0F) / 24.0F};
     }
 
     static auto of(const float2 across, const float variance) -> Blur {
@@ -48,10 +50,8 @@ struct Blur {
         return {span.width, span.shoulder};
     }
 
-    template <typename Integral>
-    auto operator()(const Integral integral, const float x) const {
-        const auto near = integral(x + 0.5F * width) - integral(x - 0.5F * width);
-        const auto far = integral(x + 1.5F * width) - integral(x - 1.5F * width);
+    template <typename T>
+    auto averaged(const T near, const T far) const -> T {
         return ((1.0F - 3.0F * shoulder) * near + shoulder * far) / width;
     }
 };
@@ -63,6 +63,7 @@ struct Response {
     T bend;
     T variance;
     T slope_variance;
+    float2 blur_rate = 0.0F;
 };
 
 // --- [SAMPLING_DOMAINS]
@@ -118,44 +119,43 @@ struct Place {
 
     // --- [FOOTPRINT_FILTERING]
 
-    auto footprint() const -> metal::matrix<float, 2, lanes> {
-        const auto step = [&](const int side) { return lanes_of<lanes, float>([&](const int axis) { return Filtered && axis < Rank ? metal::dot(at[axis].slope, pixel[side]) : 0.0F; }); };
-        return {step(0), step(1)};
+    auto step(const Dual<N>& level, const int side) const -> Dual<N> { return Filtered ? Dual<N>(metal::dot(level.slope, pixel[side]), level.curvature * pixel[side]) : Dual<N>(); }
+
+    auto displacement(const int side) const -> Dual_vector<lanes, N> {
+        return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
     }
 
-    auto spread(const float width) const -> float2 {
-        const auto steps = footprint();
+    auto footprint() const -> metal::matrix<float, 2, lanes> { return {displacement(0).value(), displacement(1).value()}; }
+
+    auto spread(const float width) const -> Dual_vector<2, N> {
         const float unit = metal::rsqrt(12.0F * width);
-        const auto across = steps[0] * unit;
-        const auto down = steps[1] * unit;
-        const float trace = metal::length_squared(across) + metal::length_squared(down);
-        const auto visible = [&] {
-            const float minor_squares = unrolled<0, Rank>(0.0F, [&](const int first, const float held) {
-                return unrolled<0, Rank>(held, [&](const int second, const float sum) {
-                    const float between = first < second ? metal::fma(across[first], down[second], -across[second] * down[first]) : 0.0F;
-                    return metal::fma(between, between, sum);
-                });
+        const auto across = displacement(0) * unit;
+        const auto down = displacement(1) * unit;
+        const auto trace = length_squared(across) + length_squared(down);
+        const auto visible = [&]() -> Dual_vector<2, N> {
+            const auto minor_squares = unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N> held) {
+                return unrolled<0, Rank>(held, [&](const int second, const Dual<N> sum) { return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum; });
             });
-            const float determinant = 1.0F + trace + minor_squares;
-            const float remaining = float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * minor_squares;
-            return float2(metal::rsqrt(determinant), remaining / (float(Rank) * determinant));
+            const auto determinant = 1.0F + trace + minor_squares;
+            const auto remaining = float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * minor_squares;
+            return {{{1.0F / sqrt(determinant), remaining / (float(Rank) * determinant)}}};
         };
-        return trace < 1.0F / (unseen_energy * unseen_energy) ? visible() : float2(0.0F, 1.0F);
+        return trace.value < 1.0F / (unseen_energy * unseen_energy) ? visible() : Dual_vector<2, N>{{{0.0F, 1.0F}}};
     }
 
     template <typename Evaluate>
     [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
         if constexpr (Filtered) {
-            const float2 attenuation = spread(spectrum.width);
-            const float kept = attenuation.x * metal::powr(attenuation.y, spectrum.falloff);
-            const float retained = metal::sqrt(kept) * metal::smoothstep(unseen_energy, 2.0F * unseen_energy, kept);
-            const float lost = spectrum.variance * (1.0F - retained * retained);
+            const auto attenuation = spread(spectrum.width);
+            const auto kept = attenuation[0] * powr(attenuation[1], spectrum.falloff);
+            const auto retained = sqrt(kept) * smoothstep(unseen_energy, 2.0F * unseen_energy, kept);
+            const float lost = spectrum.variance * (1.0F - retained.value * retained.value);
             const auto shape = unrolled<0, Rank>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> sum) {
                 const auto& coordinate = at[axis];
                 return sum + Dual<N>::outer(coordinate.slope, coordinate.slope) + coordinate.slope_covariance;
             });
             const Dual<N> mean(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, shape * (lost * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width));
-            return retained > 0.0F ? mean + retained * (evaluate() - spectrum.mean) : mean;
+            return retained.value > 0.0F ? mean + retained * (evaluate() - spectrum.mean) : mean;
         } else {
             return evaluate();
         }
@@ -163,15 +163,20 @@ struct Place {
 
     auto across(const Dual<N>& level) const -> float2 { return Filtered ? level.slope * pixel : float2(0.0F); }
 
+    auto filter(const Dual<N>& level) const { return Blur::of(step(level, 0), step(level, 1), Dual<N>(level.variance)); }
+
+    auto blur(const Dual<N>& level) const -> Dual<N> { return filter(level).width; }
+
     auto uncertainty(const Dual<N>& level) const -> float { return Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F; }
 
     template <typename Profile>
     [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
-        const auto seen = profile.averaged(level.value, Blur::of(across(level), level.variance));
+        const auto span = filter(level);
+        const auto seen = profile.averaged(level.value, {span.width.value, span.shoulder.value});
         const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
         return {
             kept.value,
-            kept.slope,
+            kept.slope + seen.blur_rate.x * span.width.slope + seen.blur_rate.y * span.shoulder.slope,
             kept.curvature,
             seen.variance,
             level.slope_covariance * metal::fma(seen.rate, seen.rate, seen.slope_variance) + Dual<N>::outer(level.slope, level.slope * seen.slope_variance)
@@ -255,9 +260,16 @@ struct Profile {
             return Response<float>{at.z, at.w, bend, blur.variance() * at.w * at.w, blur.variance() * bend * bend};
         };
         const auto blurred = [&] {
-            const float4 mean = blur([&](const float at) { return shape.integral(at); }, x);
-            const float power = blur([&](const float at) { return shape.steepness(at); }, x);
-            return Response<float>{mean.x, mean.z, mean.w, metal::fdim(mean.y, mean.x * mean.x), metal::fdim(power, mean.z * mean.z)};
+            const float half_width = 0.5F * blur.width;
+            const float4 left = shape.integral(x - half_width);
+            const float4 right = shape.integral(x + half_width);
+            const float4 first = shape.integral(x - 3.0F * half_width);
+            const float4 last = shape.integral(x + 3.0F * half_width);
+            const float4 mean = blur.averaged(right - left, last - first);
+            const float power = blur.averaged(shape.steepness(x + half_width) - shape.steepness(x - half_width), shape.steepness(x + 3.0F * half_width) - shape.steepness(x - 3.0F * half_width));
+            const float width_rate = 0.5F * blur.averaged(right.z + left.z, 3.0F * (last.z + first.z)) - mean.x / blur.width;
+            const float shoulder_rate = (last.x - first.x - 3.0F * (right.x - left.x)) / blur.width;
+            return Response<float>{mean.x, mean.z, mean.w, metal::fdim(mean.y, mean.x * mean.x), metal::fdim(power, mean.z * mean.z), float2(width_rate, shoulder_rate)};
         };
         return blur.width > finest ? blurred() : sharp();
     }

@@ -18,7 +18,6 @@
 #include <functional>
 #include <latch>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -29,6 +28,8 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/materials/interface_digest.h"
+#include "graphics/pacing/pace.h"
 #include "materials/bakery.hpp"
 #include "metal/compute_harness.hpp"
 
@@ -97,13 +98,15 @@ auto cases_of(const material_stage& stage) -> std::vector<Case> {
 
 auto cases() -> std::vector<Case> { return bakery().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>(); }
 
-auto each_case(std::invocable<const Case&> auto check) -> void {
+auto each_case(std::invocable<const Case&, material_program&> auto check) -> void {
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
-        DYNAMIC_SECTION(stage.name) { std::ranges::for_each(cases_of(stage), check); }
+        DYNAMIC_SECTION(stage.name) {
+            std::ranges::for_each(cases_of(stage), [&](const Case& tried) { check(tried, *checked(bakery().program(tried.chain))); });
+        }
     });
 }
 
-auto baked(std::span<const Formed> chain, Region region) -> Baked { return checked(bakery().bake(chain, region)); }
+auto baked(material_program& program, Region region) -> Baked { return checked(test::material::bake(program, region)); }
 
 auto spent(const auto& work) -> material_usage {
     const double before = bakery().usage().seconds;
@@ -159,43 +162,28 @@ auto first_run_failure() -> std::string {
 // --- [CONTROLS]
 
 auto limits_of(const material_parameter& control) -> std::vector<std::optional<double>> {
-    auto values = viewed(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>();
-    values.insert_range(std::array{double(control.least), double(control.usual_least), double(control.usual_most), double(control.most)}
-                        | std::views::filter([](double value) static { return std::isfinite(value); }));
+    const std::array bounds{control.least, control.usual_least, control.usual_most, control.most};
+    const auto values =
+        control.case_count > 0U
+            ? viewed(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>()
+            : bounds | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::set<double>>();
     return values.empty() ? std::vector{std::optional<double>{}} : values | std::ranges::to<std::vector<std::optional<double>>>();
 }
 
-auto width_of(const material_parameter& control) -> std::size_t {
-    switch (control.scalar) {
-    case material_scalar_uint8:
-        return sizeof(std::uint8_t);
-    case material_scalar_uint16:
-        return sizeof(std::uint16_t);
-    case material_scalar_float32:
-    case material_scalar_uint32:
-    case material_scalar_int32:
-        return sizeof(std::uint32_t);
-    }
-    __builtin_verbose_trap("Material tests", "Scalar holds no listed value");
-}
-
 auto beyond(const material_parameter& control) -> std::vector<double> {
-    constexpr double misread = 1'058'642'330.0;
+    constexpr double misread = std::bit_cast<std::uint32_t>(0.6F);
     const bool real = control.scalar == material_scalar_float32;
     const bool natural = !real && control.scalar != material_scalar_int32;
-    const double most = std::ranges::fold_left(viewed(control.cases, control.case_count), double(control.most), [](double held, const material_case& choice) static {
-        return std::isfinite(held) ? std::max(held, double(choice.value)) : double(choice.value);
-    });
-    const std::array wrong = real ? std::array{double(std::nextafter(control.least, -INFINITY)), double(std::nextafter(control.most, INFINITY)), double(NAN)}
-                                  : std::array{double(control.least) - 1.0, most + 1.0, most < misread ? misread : double(INFINITY)};
-    const double span = std::exp2(8.0 * double(width_of(control)));
+    const std::array wrong = real ? std::array{double(std::nextafter(static_cast<float>(control.least), -INFINITY)), double(std::nextafter(static_cast<float>(control.most), INFINITY)), double(NAN)}
+                                  : std::array{control.least - 1.0, control.most + 1.0, control.most < misread ? misread : double(INFINITY)};
+    const double span = std::exp2(8.0 * double(material_scalar_size(control.scalar)));
     const auto stored = [&](double value) { return real ? !std::isinf(value) : natural ? value > 0.0 && value < span : std::abs(value) < 0.5 * span; };
     return wrong | std::views::filter(stored) | std::ranges::to<std::vector>();
 }
 
 auto rewritten(std::vector<Formed> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Formed> {
     const bool real = control.scalar == material_scalar_float32;
-    const std::size_t width = width_of(control);
+    const std::size_t width = material_scalar_size(control.scalar);
     const auto stated = [&](double number) {
         return real                                      ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(number))
                : control.scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(number))
@@ -215,15 +203,110 @@ auto rewritten(std::vector<Formed> chain, const material_parameter& control, std
     return chain;
 }
 
-auto formed_part(std::vector<Formed> chain, const material_stage& stage, std::string_view part) -> std::vector<Formed> {
-    auto controls = viewed(stage.parameters, stage.parameter_count) | std::views::filter([part](const material_parameter& control) { return std::string_view{control.path}.starts_with(part); });
-    const bool stated = std::ranges::any_of(controls, [&](const material_parameter& control) {
-        return std::ranges::any_of(std::span{chain.back().record}.subspan(control.offset, control.lanes * width_of(control)), [](std::byte held) static { return held != std::byte{}; });
+struct Examples {
+    const material_stage* type;
+
+    struct Example {
+        std::ptrdiff_t count{};
+        std::span<const std::byte> record{};
+    };
+
+    std::map<std::size_t, Example> fields{};
+
+    auto include(std::span<const std::byte> record) -> void {
+        const auto present = [&](const material_parameter& field) {
+            return std::ranges::any_of(record.subspan(field.offset, std::size_t{field.lanes} * material_scalar_size(field.scalar)), [](std::byte byte) static { return byte != std::byte{}; });
+        };
+        const auto parameters = viewed(type->parameters, type->parameter_count);
+        const auto count = std::ranges::count_if(parameters, present);
+        const Example candidate{.count = count, .record = record};
+        std::ranges::for_each(parameters | std::views::filter(present), [&](const material_parameter& field) {
+            auto& best = fields[field.offset];
+            best = std::ranges::max(best, candidate, {}, &Example::count);
+        });
+    }
+
+    auto containing(std::size_t offset) const -> std::span<const std::byte> {
+        const auto found = fields.find(offset);
+        return found == fields.end() ? std::span<const std::byte>{} : found->second.record;
+    }
+};
+
+auto examples_of(auto& index, std::string_view name) -> auto& {
+    const auto found = index.find(name);
+    REQUIRE(found != index.end());
+    return found->second;
+}
+
+auto examples() {
+    const material_stage* parts = nullptr;
+    const auto count = material_library_parts_read(&bakery().library(), &parts);
+    const auto definitions = std::views::concat(bakery().stages(), viewed(parts, count));
+    auto index =
+        definitions | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, Examples{.type = &stage}}; }) | std::ranges::to<std::map>();
+    std::ranges::for_each(index | std::views::values, [&](Examples& available) {
+        const auto& stage = *available.type;
+        std::ranges::for_each(viewed(stage.presets, stage.preset_count), [&](const material_preset& preset) {
+            const auto record = viewed(static_cast<const std::byte*>(preset.record), stage.size);
+            available.include(record);
+            std::ranges::for_each(viewed(stage.members, stage.member_count), [&](const material_member& member) {
+                auto& part = examples_of(index, member.part);
+                part.include(record.subspan(member.offset, part.type->size));
+            });
+        });
     });
-    return stated ? chain : std::ranges::fold_left(controls, std::move(chain), [](std::vector<Formed> made, const material_parameter& control) static {
-        const double value = control.case_count > 0U ? double(viewed(control.cases, control.case_count).front().value) : std::clamp(0.0, double(control.least), double(control.most));
-        return rewritten(std::move(made), control, value);
-    });
+    return index;
+}
+
+auto formed_part(std::vector<Formed> chain, const material_stage& stage, const material_parameter& requested, std::size_t variation = 0U) -> std::vector<Formed> {
+    const std::string_view path{requested.path};
+    [[clang::no_destroy]] static const auto index = examples();
+    const auto contains = [&](const material_member& member) {
+        const std::string_view name{member.path};
+        return path.starts_with(name) && path.substr(name.size()).starts_with('.');
+    };
+    const auto populate = [&](std::vector<Formed> made, const material_member& member) {
+        const auto& available = examples_of(index, member.part);
+        const auto& part = *available.type;
+        const auto bytes = std::span{made.back().record}.subspan(member.offset, part.size);
+        const bool present = std::ranges::any_of(bytes, [](std::byte held) static { return held != std::byte{}; });
+        const auto sample = variation >= 2U ? available.containing(requested.offset - member.offset) : std::span<const std::byte>{};
+        const auto preset = [&] {
+            const auto& choice = viewed(part.presets, part.preset_count)[variation % part.preset_count];
+            return viewed(static_cast<const std::byte*>(choice.record), part.size);
+        };
+        const auto record = sample.empty() && part.preset_count > 0U && (!present || variation == 1U) ? preset() : sample;
+        std::ranges::copy(record, bytes.begin());
+        const auto initialize = [&] {
+            return std::ranges::fold_left(viewed(part.parameters, part.parameter_count), std::move(made), [&](std::vector<Formed> next, material_parameter control) {
+                control.offset += member.offset;
+                const double value = control.case_count > 0U ? double(control.cases->value) : std::clamp(0.0, control.least, control.most);
+                return rewritten(std::move(next), control, value);
+            });
+        };
+        return present || !record.empty() ? std::move(made) : initialize();
+    };
+    const auto whole = variation == 3U ? examples_of(index, stage.name).containing(requested.offset) : std::span<const std::byte>{};
+    std::ranges::copy(whole, chain.back().record.begin());
+    auto formed = !whole.empty() ? std::move(chain) : std::ranges::fold_left(viewed(stage.members, stage.member_count) | std::views::filter(contains), std::move(chain), populate);
+    const auto adjacent = [&](const material_parameter& control) {
+        const std::string_view field{control.path};
+        const auto parent = field.substr(0U, field.rfind('.') + 1U);
+        const bool scalar = control.lanes == 1U && !field.ends_with(']');
+        const bool setting = control.scalar == material_scalar_float32 || (control.least == 0.0 && control.most == 1.0);
+        return scalar && setting && path.starts_with(parent) && control.usual_least < control.usual_most;
+    };
+    const auto activate = [&](std::vector<Formed> next, const material_parameter& control) {
+        const auto bytes = std::span{next.back().record}.subspan(control.offset, material_scalar_size(control.scalar));
+        const bool idle = std::ranges::all_of(bytes, [](std::byte value) static { return value == std::byte{}; });
+        const bool real = control.scalar == material_scalar_float32;
+        const auto scale = control.unit == parameter_unit_meter ? double(stage.width) : 1.0;
+        const auto low = std::clamp(-scale, control.usual_least, control.usual_most);
+        const auto high = std::clamp(scale, control.usual_least, control.usual_most);
+        const auto value = real ? std::lerp(low, high, variation == 1U ? 0.25 : 0.75) : 1.0;
+        return idle ? rewritten(std::move(next), control, value) : std::move(next);
+    };
+    return variation == 0U || variation == 3U ? std::move(formed) : std::ranges::fold_left(viewed(stage.parameters, stage.parameter_count) | std::views::filter(adjacent), std::move(formed), activate);
 }
 
 // --- [PICTURES]
@@ -314,11 +397,11 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
         };
         test::metal::report(std::format("{} forms\n", tried.name));
         const auto program = checked(bakery().program(tried.chain));
-        runs([&] { return bakery().bake(tried.chain, first_square); });
-        runs([&] { return bakery().bake(tried.chain, first_tile, weather); });
+        runs([&] { return test::material::bake(*program, first_square); });
+        runs([&] { return test::material::bake(*program, first_tile, weather); });
         test::metal::report(std::format("{}{}", tried.name, running));
         const double before = bakery().usage().seconds;
-        const auto samples = bakery().sample(tried.chain, std::size_t{first_square.width} * first_square.height);
+        const auto samples = test::material::sample(*program, std::size_t{first_square.width} * first_square.height);
         CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature : samples && bakery().usage().seconds > before));
     });
 }
@@ -337,15 +420,18 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
         return used.seconds;
     };
     const auto tried = cases();
-    const auto costs = tried | std::views::transform([&](const Case& small) { return cost(small, [&] { return bakery().bake(small.chain, first_square); }); }) | std::ranges::to<std::vector>();
+    const auto costs = tried
+                       | std::views::transform([&](const Case& small) { return cost(small, [&] { return test::material::bake(*checked(bakery().program(small.chain)), first_square); }); })
+                       | std::ranges::to<std::vector>();
     const Case& costliest = tried[static_cast<std::size_t>(std::ranges::max_element(costs) - costs.begin())];
+    const auto program = checked(bakery().program(costliest.chain));
     const auto grows = [&](const auto& work) {
         const double seconds = cost(costliest, work);
         CHECK(seconds > std::ranges::max(costs));
     };
-    grows([&] { return bakery().bake(costliest.chain, slab); });
-    grows([&] { return bakery().bake(costliest.chain, slab, weather); });
-    grows([&] { return bakery().sample(costliest.chain, std::size_t{slab.width} * slab.height); });
+    grows([&] { return test::material::bake(*program, slab); });
+    grows([&] { return test::material::bake(*program, slab, weather); });
+    grows([&] { return test::material::sample(*program, std::size_t{slab.width} * slab.height); });
 }
 
 // --- [REFUSALS]
@@ -362,7 +448,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(material_interface_digest(), (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(material_shaders_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);
@@ -391,9 +477,11 @@ TEST_CASE("a control outside its limits forms no program", "[materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         const auto controls = viewed(stage.parameters, stage.parameter_count);
-        const auto neutral = formed_part(chained(stage, {.stage = stage.name, .record = std::vector<std::byte>(stage.size)}), stage, {});
+        REQUIRE(stage.preset_count > 0U);
+        const auto example = chained(stage, test::material::formed(stage, *stage.presets));
         std::ranges::for_each(controls, [&](const material_parameter& control) {
             const auto outside = beyond(control);
+            const auto neutral = formed_part(example, stage, control);
             octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
             std::ranges::for_each(outside, [&](double value) {
                 const auto chain = rewritten(neutral, control, value);
@@ -422,7 +510,11 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[nativ
                        | std::views::take(stages)
                        | std::views::transform([](const material_stage& stage) static { return cases_of(stage).front(); })
                        | std::ranges::to<std::vector>();
-    const auto work = [&](const Bakery& from) { return tried | std::views::transform([&](const Case& each) { return from.bake(each.chain, first_square); }) | std::ranges::to<std::vector>(); };
+    const auto work = [&](const Bakery& from) {
+        return tried
+               | std::views::transform([&](const Case& each) { return from.program(each.chain).and_then([](const auto& program) static { return test::material::bake(*program, first_square); }); })
+               | std::ranges::to<std::vector>();
+    };
     const auto shared = checked(Bakery::open(std::array{test::metal::companion_library()}));
     std::array<std::vector<std::expected<Baked, test::metal::Compute_error>>, 2> together;
     {
@@ -456,9 +548,9 @@ TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu]
     constexpr std::uint32_t down = 7U;
     constexpr Region part{.origin = {across * whole.texel, down * whole.texel}, .texel = whole.texel, .width = whole.width - across, .height = whole.height - down};
     constexpr Region window{.texel = whole.texel, .width = part.width, .height = part.height, .first = {.x = across, .y = down}, .source_width = whole.width, .source_height = whole.height};
-    each_case([&](const Case& tried) {
-        const auto first = baked(tried.chain, whole);
-        const auto second = baked(tried.chain, tried.chain.back().stage == "material_weathering" ? window : part);
+    each_case([&](const Case& tried, material_program& program) {
+        const auto first = baked(program, whole);
+        const auto second = baked(program, tried.chain.back().stage == "material_weathering" ? window : part);
         const auto moved = std::ranges::count_if(std::views::indices(second.values.size()), [&](std::size_t at) {
             const std::size_t property = at % Baked::lanes;
             const std::size_t x = at / Baked::lanes % part.width;
@@ -473,8 +565,8 @@ TEST_CASE("a bake holds the same texels at any split and origin", "[native][gpu]
 TEST_CASE("a tile closes without a seam", "[native][gpu][materials]") {
     constexpr std::size_t side = 256U;
     constexpr Region tile{.texel = 0x1p-8F, .width = side, .height = side, .overlap = 0.125F, .tiles = true};
-    each_case([&](const Case& tried) {
-        const auto picture = baked(tried.chain, tile);
+    each_case([&](const Case& tried, material_program& program) {
+        const auto picture = baked(program, tile);
         const auto closes = [&](std::string_view channel, auto read, double unseen) {
             std::ranges::for_each(std::array{true, false}, [&](bool columns) {
                 const auto jumps = std::views::indices(side) | std::views::transform([&](std::size_t line) {
@@ -497,9 +589,9 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]")
     constexpr std::uint32_t block = 8U;
     constexpr Region fine{.texel = 0x1p-11F, .width = 256U, .height = 256U};
     constexpr Region coarse{.texel = fine.texel * block, .width = fine.width / block, .height = fine.height / block, .reduction = block};
-    each_case([&](const Case& tried) {
-        const auto detail = baked(tried.chain, fine);
-        const auto overview = baked(tried.chain, coarse);
+    each_case([&](const Case& tried, material_program& program) {
+        const auto detail = baked(program, fine);
+        const auto overview = baked(program, coarse);
         const auto agrees = [&](std::string_view channel, const std::vector<double>& want, auto read, double unseen) {
             const auto measured =
                 std::views::indices(want.size()) | std::views::transform([&](std::size_t at) { return double(read(overview, at % overview.region.width, at / overview.region.width)); });
@@ -531,59 +623,113 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]")
 }
 
 TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
-    constexpr Region close{.texel = 0x1p-13F, .width = 128U, .height = 128U};
-    constexpr std::size_t inner = close.width - 2U;
-    each_case([&](const Case& tried) {
-        const auto picture = baked(tried.chain, close);
-        const auto follows = [&](std::size_t height, std::size_t slope, std::size_t axis) {
-            const auto departs = [&](std::size_t at) {
-                const auto along = [&](std::size_t property, std::size_t step) { return double(picture.at(property, at % inner + (axis == 0U ? step : 1U), at / inner + (axis == 0U ? 1U : step))); };
-                const std::array stated{along(slope + axis, 0U), along(slope + axis, 1U), along(slope + axis, 2U)};
-                const double mean = (stated[0] + 4.0 * stated[1] + stated[2]) / 6.0;
-                const double measured = (along(height, 2U) - along(height, 0U)) / (2.0 * double(close.texel));
-                return !(std::abs(measured - mean) <= 0.02 + 0.1 * std::abs(mean) + std::ranges::max(stated) - std::ranges::min(stated));
+    constexpr Region close{.texel = 0x1p-13F, .width = 128U, .height = 128U, .row_mask = material_stored_rows(material_property_height, material_property_coat_height)};
+    constexpr float step = close.texel / 16.0F;
+    constexpr std::size_t count = std::size_t{close.width} * close.height;
+    each_case([&](const Case& tried, material_program& program) {
+        const auto center = baked(program, close);
+        std::ranges::for_each(std::views::indices(2UZ), [&](std::size_t axis) {
+            const auto displaced = [&](float delta) {
+                Region sample = close;
+                sample.origin[axis] += delta;
+                return baked(program, sample);
             };
-            CAPTURE(tried.name, height, axis);
-            CHECK(static_cast<std::size_t>(std::ranges::count_if(std::views::indices(inner * inner), departs)) <= inner * inner / 50U);
-        };
-        follows(material_property_height, material_property_slope, 0U);
-        follows(material_property_height, material_property_slope, 1U);
-        follows(material_property_coat_height, material_property_coat_slope, 0U);
-        follows(material_property_coat_height, material_property_coat_slope, 1U);
+            const auto before = displaced(-step);
+            const auto after = displaced(step);
+            const auto follows = [&](std::size_t height, std::size_t slope) {
+                const auto departs = [&](std::size_t at) {
+                    const auto read = [&](const Baked& picture, std::size_t property) { return double(picture.at(property, at % close.width, at / close.width)); };
+                    const std::array stated{read(before, slope + axis), read(center, slope + axis), read(after, slope + axis)};
+                    const double mean = (stated[0] + 4.0 * stated[1] + stated[2]) / 6.0;
+                    const double measured = (read(after, height) - read(before, height)) / (2.0 * double(step));
+                    return !(std::abs(measured - mean) <= 0.02 + 0.1 * std::abs(mean) + std::ranges::max(stated) - std::ranges::min(stated));
+                };
+                CAPTURE(tried.name, height, axis);
+                CHECK(static_cast<std::size_t>(std::ranges::count_if(std::views::indices(count), departs)) <= count / 50U);
+            };
+            follows(material_property_height, material_property_slope);
+            follows(material_property_coat_height, material_property_coat_slope);
+        });
     });
 }
 
 TEST_CASE("every control stays physical to its limits and changes the picture", "[native][gpu][materials]") {
     constexpr std::array texels{0x1p-9F, 0x1p-6F, 0x1p-12F, 0x1p-4F};
+    const auto worn = checked(bakery().chain("specimen_ground/abraded"));
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         DYNAMIC_SECTION(stage.name) {
             const auto tried = cases_of(stage);
             REQUIRE_FALSE(tried.empty());
-            const auto picture = [&](std::size_t view, const std::vector<Formed>& chain) {
-                return baked(chain, {.texel = texels[view / tried.size()], .width = first_square.width, .height = first_square.height});
+            const std::string_view name{stage.name};
+            const bool panel = name == "material_plywood" || name == "material_strand_board" || name == "material_composite";
+            const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
+            const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh" || name == "material_sheet_metal";
+            const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
+                                             : joint                                                                                 ? "material_units/wall_tile"
+                                             : name == "material_dressing"                                                           ? "material_concrete_form/steel"
+                                             : name == "material_ground"                                                             ? "material_flow/folded_marble"
+                                             : panel                                                                                 ? "material_sawing/panel_edge"
+                                                                                                                                     : "";
+            const std::string_view finish = name == "material_sawing"                             ? "material_log/oak"
+                                            : name == "material_flow" || name == "material_slabs" ? "material_ground/carrara"
+                                            : mill                                                ? "material_metal/satin_copper"
+                                                                                                  : "";
+            const auto under = support.empty() ? std::vector<Formed>{} : checked(bakery().chain(support));
+            const auto over = finish.empty() ? std::vector<Formed>{} : checked(bakery().chain(finish));
+            const auto views = tried.size() * texels.size();
+            const std::array details{0x1p-14F, stage.width / float(first_square.width), 0x1p-11F, 0x1p-12F, 0x1p-14F};
+            const auto picture = [&](std::size_t view, std::vector<Formed> chain) {
+                const auto scale = view / tried.size();
+                const auto detail = view < views ? 0UZ : view - views;
+                const auto texel = view < views ? texels[scale] : details[detail];
+                const float center = detail == 2U || detail == 3U ? 0.5F * stage.width : 0.0F;
+                const float inset = view < views ? 0.0F : center - 0.5F * texel * float(first_square.width);
+                const auto& ground = detail == 3U && under.empty() ? worn : under;
+                std::ranges::copy(ground | std::views::take(panel && scale % 2U != 0U ? 0 : 1), chain.begin());
+                std::ranges::for_each(over | std::views::take(!mill || view >= views ? 1 : 0), [&](Formed top) {
+                    top.before = static_cast<std::uint32_t>(chain.size());
+                    chain.push_back(std::move(top));
+                });
+                return baked(*checked(bakery().program(chain)), {.origin = {inset, inset}, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame});
             };
-            const auto plain = std::views::indices(tried.size() * texels.size())
-                               | std::views::transform([&](std::size_t view) { return picture(view, tried[view % tried.size()].chain); })
-                               | std::ranges::to<std::vector>();
+            const auto plain = std::views::indices(views) | std::views::transform([&](std::size_t view) { return picture(view, tried[view % tried.size()].chain); }) | std::ranges::to<std::vector>();
             std::ranges::for_each(std::views::indices(plain.size()), [&](std::size_t view) {
                 CAPTURE(tried[view % tried.size()].name, plain[view].region.texel);
                 CHECK(violation(plain[view]) == "");
             });
+            struct Baseline {
+                std::vector<std::byte> record;
+                Baked picture;
+            };
+            std::vector<Baseline> active(views + details.size());
+            const auto original = [&](std::size_t view, const std::vector<Formed>& chain) -> const Baked& {
+                const auto& record = chain.back().record;
+                auto& part = active[view];
+                const auto formed = [&] -> const Baked& {
+                    part = {.record = record, .picture = picture(view, chain)};
+                    return part.picture;
+                };
+                return view < views && record == tried[view % tried.size()].chain.back().record ? plain[view] : record == part.record ? part.picture : formed();
+            };
             std::map<std::string, bool> changed;
             std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
                 const std::string_view path{control.path};
                 bool& known = changed[unindexed(path)];
                 const auto changes = [&](std::size_t view) {
-                    const Case& preset = tried[view % tried.size()];
-                    const auto chain = formed_part(preset.chain, stage, path.ends_with(']') ? path : path.substr(0U, path.rfind('.') + 1U));
+                    const Case& preset = tried[view == views + 3U ? 0UZ : view % tried.size()];
+                    const auto chain = formed_part(preset.chain, stage, control, view < views ? 0UZ : view - views);
+                    const auto& baseline = original(view, chain);
                     return std::ranges::fold_left(limits_of(control), false, [&](bool held, std::optional<double> value) {
-                        const auto made = picture(view, rewritten(chain, control, value));
-                        CAPTURE(preset.name, path, value.value_or(NAN), made.region.texel);
-                        CHECK(violation(made) == "");
-                        return differs(plain[view], made) || held;
+                        auto candidate = rewritten(chain, control, value);
+                        const auto changed_picture = [&](const Baked& made) {
+                            CAPTURE(preset.name, path, value.value_or(NAN), made.region.texel);
+                            CHECK(violation(made) == "");
+                            return differs(baseline, made) || held;
+                        };
+                        return candidate.back().record == chain.back().record ? changed_picture(baseline) : changed_picture(picture(view, std::move(candidate)));
                     });
                 };
-                known = std::ranges::any_of(std::views::indices(known ? 1UZ : plain.size()), changes) || known;
+                known = std::ranges::any_of(std::views::indices(known ? 1UZ : active.size()), changes) || known;
             });
             std::ranges::for_each(changed, [&](const auto& control) {
                 CAPTURE(stage.name, control.first);
@@ -595,32 +741,40 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
 
 TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     constexpr std::size_t side = 512U;
-    constexpr std::size_t smallest = 16U;
-    constexpr Region wall{.texel = 0x1p-8F, .width = side, .height = side};
-    each_case([&](const Case& tried) {
-        const auto picture = baked(tried.chain, wall);
-        const auto unit = [&](std::size_t at) {
+    const auto units = [](std::span<const Formed> chain, float texel) static {
+        const float middle = -0.5F * side * texel;
+        const auto picture =
+            baked(*checked(bakery().program(chain)), {.origin = {middle, middle}, .texel = texel, .width = side, .height = side, .row_mask = material_stored_rows(material_property_element)});
+        return std::views::indices(side * side) | std::views::transform([&](std::size_t at) {
             const auto half = [&](std::size_t lane) { return static_cast<std::uint32_t>(picture.at(material_property_element + lane, at % side, at / side)); };
             return half(0U) | half(1U) << 16U;
-        };
-        auto parent = std::views::indices(side * side) | std::ranges::to<std::vector>();
-        const auto root = [&parent](this const auto& self, std::size_t at) -> std::size_t {
-            parent[at] = parent[parent[at]];
-            return parent[at] == at ? at : self(parent[at]);
-        };
-        const auto joined = [&](std::size_t apart) {
-            return std::views::filter([&unit, apart](std::size_t at) { return unit(at) == unit(at + apart); }) | std::views::transform([apart](std::size_t at) { return std::pair{at, at + apart}; });
-        };
-        const auto join = [&](const auto& pair) { parent[root(pair.first)] = root(pair.second); };
-        std::ranges::for_each(std::views::indices(parent.size()) | std::views::filter([](std::size_t at) static { return at % side + 1U < side; }) | joined(1U), join);
-        std::ranges::for_each(std::views::indices(parent.size() - side) | joined(side), join);
-        std::map<std::size_t, std::size_t> areas;
-        std::ranges::for_each(std::views::indices(parent.size()), [&](std::size_t at) { ++areas[root(at)]; });
-        std::map<std::uint32_t, std::size_t> places;
-        std::ranges::for_each(areas | std::views::filter([](const auto& area) static { return area.second >= smallest; }), [&](const auto& area) { ++places[unit(area.first)]; });
-        const auto shared = std::ranges::count_if(places, [](const auto& place) static { return place.second > 1U; });
-        CAPTURE(tried.name, places.size());
-        CHECK(static_cast<std::size_t>(shared) <= places.size() / 100U);
+        }) | std::ranges::to<std::vector>();
+    };
+    const auto grid = [&](std::string_view name, float texel) { return units(checked(bakery().chain(name)), texel); };
+    const auto tiled = [&](std::span<const std::uint32_t> keys, std::size_t pitch) {
+        CAPTURE(pitch);
+        const auto span = side / pitch;
+        const auto distinct =
+            std::views::indices(span * span) | std::views::transform([&](std::size_t place) { return keys[(place / span * side + place % span) * pitch]; }) | std::ranges::to<std::set>();
+        CHECK(distinct.size() == span * span);
+        CHECK(std::ranges::all_of(std::views::indices(keys.size()), [&](std::size_t at) {
+            const auto x = at % side;
+            const auto y = at / side;
+            return keys[at] == keys[(y - y % pitch) * side + x - x % pitch];
+        }));
+    };
+    tiled(grid("specimen_ground/mineral+material_units/grid", 0x1p-5F), 16U);
+    constexpr float step = 0x1p-8F;
+    const auto mineral = grid("specimen_ground/mineral", step);
+    const auto iron = grid("specimen_ground/iron", step);
+    tiled(mineral, 16U);
+    tiled(iron, 8U);
+    const auto mixture = std::ranges::find(bakery().stages(), std::string_view{"material_mixture"}, &material_stage::name);
+    REQUIRE(mixture != bakery().stages().end());
+    std::ranges::for_each(cases_of(*mixture), [&](const Case& tried) {
+        CAPTURE(tried.name);
+        const auto mixed = units(tried.chain, step);
+        CHECK(std::ranges::all_of(std::views::indices(mixed.size()), [&](std::size_t at) { return mixed[at] == mineral[at] || mixed[at] == iron[at]; }));
     });
 }
 

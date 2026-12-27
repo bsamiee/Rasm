@@ -25,14 +25,13 @@ function(catch2_suite target)
     if(DEFINED test_TIMEOUT)
         list(APPEND properties TIMEOUT "${test_TIMEOUT}")
     endif()
-    set(environment BAZEL_TEST=1)
     if(test_GPU)
         list(APPEND properties RESOURCE_LOCK gpu)
+        if(NOT test_SPEC STREQUAL "[native]")
+            string(JOIN [=[\\\\$<SEMICOLON>]=] environment MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
+            list(APPEND properties ENVIRONMENT "${environment}")
+        endif()
     endif()
-    if(test_GPU AND NOT test_SPEC STREQUAL "[native]")
-        list(APPEND environment MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
-    endif()
-    string(JOIN [=[\\\\$<SEMICOLON>]=] environment ${environment})
     target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
     catch_discover_tests(
         ${target}
@@ -43,7 +42,7 @@ function(catch2_suite target)
         EXTRA_ARGS --warn=NoAssertions
         ADD_TAGS_AS_LABELS
         SKIP_IS_FAILURE
-        PROPERTIES ENVIRONMENT "${environment}" ${properties}
+        PROPERTIES ${properties}
     )
 endfunction()
 

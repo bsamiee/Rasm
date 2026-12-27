@@ -17,16 +17,16 @@ extension WarpEffect {
         public var descending: Bool = false
         public var jitter: CGFloat = 0
         public var seed: Int32 = 0
-        public var metric: SortMetric = .luma
+        public var metric: shader_sort_metric = .luma
 
-        private func record(pixel: CGFloat) -> EffectsLayout.PixelSort? {
+        private func record(pixel: CGFloat) -> EffectsLayout.shader_pixel_sort? {
             let span: UInt32 =
                 spanLength.map { length in
                     let texels = (length / pixel).rounded(.up)
                     return UInt32(texels.isFinite ? min(max(1, texels), CGFloat(Int32.max / 4)) : 1)
                 } ?? 0
-            let record = EffectsLayout.PixelSort(
-                seed: SeedParameters(seed: seed, period: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
+            let record = EffectsLayout.shader_pixel_sort(
+                seed: metal_seed_parameters(seed: seed, period: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
                 jitter: jitter.isFinite ? Float(min(max(0, jitter), 1)) : 0, span: span, descending: descending ? 1 : 0, metric: metric)
             return jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true) ? record : nil
         }
@@ -70,7 +70,7 @@ extension WarpEffect {
                         try allocator.texture(width: length, height: count, pixelFormat: .r32Float, label: "Warp.SortedPlaces")
                     )
                 }
-                let frame = EffectFrame(context, in: source.pixelFormat, size: 0)
+                let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
                 let measure = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(frame.encoding), .value(record)])
                 let overlaps = [source, mask?.texture].compactMap(\.self).contains { StorageIdentity.overlaps($0, destination) }
                 let target = try overlaps ? graph.effectTexture(like: destination, label: "Warp.SortDestination") : destination

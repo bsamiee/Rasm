@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/primitives.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../../shading/color.h"
+#include "graphics/shading/color.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
