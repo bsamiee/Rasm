@@ -37,7 +37,7 @@ const Commands = Schema.fromJsonString(Schema.Array(Schema.Struct(Struct.Record(
 const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
 const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
 const decodeCommands = Schema.decodeEffect(Commands);
-const readers = Schema.decodeUnknownOption(Schema.Struct({ groups: Schema.Array(Group), __unparsed__: Schema.Array(Schema.String) }));
+const readers = Schema.decodeUnknownOption(Schema.Struct({ groups: Schema.Array(Group), __overrides_unparsed__: Schema.Array(Schema.String) }));
 
 const diagnosed = (root: string, unit: string, ended: { readonly text: string; readonly failed: boolean }): typeof Findings.Type =>
     Array.match(
@@ -187,7 +187,8 @@ const analyzeExecutor = executor.batch(
                         const peer = readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides });
                         return Option.exists(
                             peer,
-                            ({ groups, __unparsed__ }) => __unparsed__.some((file) => relative(root, resolve(root, file)) === path) && groups.some(({ units, includes, options }) => units.some((unit) => reads(path)({ unit, words: [...includes.map((folder) => `-I${resolve(root, folder)}`), ...options] }))),
+                            ({ groups, __overrides_unparsed__ }) =>
+                                __overrides_unparsed__.some((file) => relative(root, resolve(root, file)) === path) && groups.some(({ units, includes, options }) => units.some((unit) => reads(path)({ unit, words: [...includes.map((folder) => `-I${resolve(root, folder)}`), ...options] }))),
                         );
                     }),
             );
