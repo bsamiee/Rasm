@@ -52,7 +52,7 @@ extension ProcessInstance {
             case .zombie:
                 return switch try ProcessExit.readEvent(from: watch.descriptor) {
                 case let exit?: exit
-                case nil: .unobserved(try terminationStatus())
+                case nil: try await unobservedExit()
                 }
             case .living:
                 let queue = watch.relinquish()
@@ -64,18 +64,27 @@ extension ProcessInstance {
                 defer { source.cancel() }
                 return try await (exit.outcome() ?? .failure(.canceled)).get()
             }
-        } catch where error == .noSuchProcess { return .unobserved(try terminationStatus()) }
+        } catch where error == .noSuchProcess { return try await unobservedExit() }
+    }
+
+    private func unobservedExit() async throws(Errno) -> ProcessExit {
+        let exit = Deferred<ProcessExit, Errno>()
+        DispatchQueue.global(qos: .utility).async { exit.resolve(with: Result(catching: self.terminationStatus).map(ProcessExit.unobserved)) }
+        return try await (exit.outcome() ?? .failure(.canceled)).get()
     }
 
     private func terminationStatus() throws(Errno) -> TerminationStatus? {
-        var info = unsafe siginfo_t()
         do throws(Errno) {
-            let before = try presence()
-            _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) }
-            return switch (before, try presence(), unsafe info.si_pid, unsafe info.si_code) {
-            case (.zombie, .zombie, pid, CLD_EXITED): .exited(unsafe info.si_status)
-            case (.zombie, .zombie, pid, CLD_KILLED), (.zombie, .zombie, pid, CLD_DUMPED): .signaled(unsafe info.si_status)
-            default: nil
+            switch try presence() {
+            case .gone, .replaced, .living: return nil
+            case .zombie:
+                var info = unsafe siginfo_t()
+                _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) }
+                return switch (try presence(), unsafe info.si_pid, unsafe info.si_code) {
+                case (.zombie, pid, CLD_EXITED): .exited(unsafe info.si_status)
+                case (.zombie, pid, CLD_KILLED), (.zombie, pid, CLD_DUMPED): .signaled(unsafe info.si_status)
+                default: nil
+                }
             }
         } catch where error == .noChildProcess { return nil }
     }
