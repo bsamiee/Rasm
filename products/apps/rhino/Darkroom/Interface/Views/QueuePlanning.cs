@@ -239,7 +239,7 @@ internal static class QueuePlanning {
             Behavior = Behavior.None with {
                 Menu = [
                     Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Views.Settings"), _ => DarkroomSettings.Page.Show(room.Document)),
-                    Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), _ => DarkroomPanel.Asked(room.Document, new Question<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), room.Queue,
+                    Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), _ => DarkroomPanel.Interface.Ask(room.Document, new Question<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), room.Queue,
                                new Group<RenderQueue>(Row.Of(static (RenderQueue queue) => queue.Priority))),
                            next => ViewRows.Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Night.Priority"), queue => queue with { Priority = next.Priority }))),
                     .. Conversions.Present(!locked, (Command<Unit>)Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.RefreshChecks"),

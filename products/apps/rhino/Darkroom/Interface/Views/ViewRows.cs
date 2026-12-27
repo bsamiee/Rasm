@@ -77,7 +77,7 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), held => (held.Size switch {
                             RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
                             RenderSize.Viewport => held.SourceCamera(room.Document).Map(static view => view.Pixels),
-                        }).Bind(initial => DarkroomPanel.Asked(room.Document, new Question<Size>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), initial,
+                        }).Bind(initial => DarkroomPanel.Interface.Ask(room.Document, new Question<Size>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), initial,
                             new Group<Size>(
                                 Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Width"), static size => size.Width, static (size, width) => size with { Width = width }),
                                 Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Height"), static size => size.Height, static (size, height) => size with { Height = height }))) {
@@ -96,7 +96,7 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Overscan"), held => Asked(room, held, Row.Of(static (QueuedRender item) => item.Overscan),
                     static _ => DarkroomWords.Write(LocalText.Culture, "Views.Overscan"))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Series"), held => held.Series.Map(series => series.Moves ? CameraMotion.Timed(room, held, series)
-                               : DarkroomPanel.Asked(room.Document, new Question<AnimationSeries>(DarkroomWords.Write(LocalText.Culture,
+                               : DarkroomPanel.Interface.Ask(room.Document, new Question<AnimationSeries>(DarkroomWords.Write(LocalText.Culture,
                                    "Views.Series"), series, Group.Derived<AnimationSeries>()) {
                                    Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
                                }, next => Changed(room.Document, held.Id, DarkroomWords.Write(LocalText.Culture, "Views.Series"), current => current with { Series = Some(next) })))
@@ -157,7 +157,7 @@ internal static class ViewRows {
             pixels.Height))).IfNone(DarkroomWords.Write(LocalText.Culture, "Views.Viewport"));
 
     private static IO<Unit> Asked<T>(DarkroomState room, QueuedRender entry, Field<QueuedRender, T> field, Func<QueuedRender, string> commit) where T : notnull
-        => DarkroomPanel.Asked(room.Document,
+        => DarkroomPanel.Interface.Ask(room.Document,
             new Question<QueuedRender>(field.Member.Name, entry, new Group<QueuedRender>(field)) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) },
             next => Changed(room.Document, entry.Id, commit(next), current => field.Member.Read(next)
                 .ToFin(Fault.Of(DarkroomReason.Missing, field.Member.Name)).Bind(value => field.Member.Written(current, value))));
@@ -165,7 +165,7 @@ internal static class ViewRows {
     private static IO<Unit> Asked<T>(DarkroomState room, QueuedRender entry, string key, Expression<Func<QueuedRender, Option<T>>> part, T initial) where T : notnull {
         string title = DarkroomWords.Write(LocalText.Culture, key);
         Property<QueuedRender, Option<T>> member = Property.Of(part);
-        return DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(title, entry, new Group<QueuedRender>([
+        return DarkroomPanel.Interface.Ask(room.Document, new Question<QueuedRender>(title, entry, new Group<QueuedRender>([
             new Field<QueuedRender, bool>(member.Mapped(static held => held.IsSome,
                 enabled => Conversions.Present(enabled, member.Read(entry).Flatten().IfNone(initial)))),
             .. Group.Derived<T>().Map(fields => fields.Under<QueuedRender>(
@@ -291,7 +291,7 @@ internal static class ViewRows {
 
     internal static IO<Unit> Chosen<T>(DarkroomState room, string message, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
         where T : notnull
-        => DarkroomPanel.Asked(room.Document, PanelLayout.Choices(message, initial, options, face), accepted);
+        => DarkroomPanel.Interface.Ask(room.Document, PanelLayout.Choices(message, initial, options, face), accepted);
 
     // --- [NAVIGATION]
 

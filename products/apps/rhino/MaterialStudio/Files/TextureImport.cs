@@ -41,7 +41,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                 Some: maps => MaterialBake.Import(maps).Bind(material => add
                     ? catalog.UpdateMaps(current => current.WithTextures(maps, material))
                     : catalog.Draft(new MaterialSample.Physical(material), files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
-                None: () => MaterialsPanel.Ask(catalog.Document, Plan(images, add), chosen => chosen.Create(catalog, add)))),
+                None: () => MaterialsPanel.Interface.Ask(catalog.Document, Plan(images, add), chosen => chosen.Create(catalog, add)))),
         });
 
     private static IO<Seq<FilePath>> Images(FilePath file)

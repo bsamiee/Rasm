@@ -58,6 +58,11 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
             from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
             select shown).OnMainThread;
 
+    public IO<Unit> Ask<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
+        => IO.lift(() => ignore(Session.StartAsync(Show(doc)
+            .Bind(shown => shown.Session.Ask(question).OnMainThread)
+            .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
+
     public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
 
     private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);

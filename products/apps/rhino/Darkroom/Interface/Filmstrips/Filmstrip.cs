@@ -309,10 +309,10 @@ internal static class Filmstrip {
 
         Seq<Command<Option<Looks.Look.Stack>>> Writable(Looks.Look.Stack held)
             => held.Place.Writable ? [
-                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Rename"), _ => DarkroomPanel.Asked(room.Document,
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Rename"), _ => DarkroomPanel.Interface.Ask(room.Document,
                             new Question<string>(DarkroomWords.Write(culture, "Look.Rename"), held.Name) { Accept = DarkroomWords.Write(culture, "Look.Rename") },
                             name => EffectGallery.Updated(room, new LookEdit.Renamed(held.Id, name), culture))),
-                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.MoveTo"), _ => DarkroomPanel.Asked(room.Document,
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.MoveTo"), _ => DarkroomPanel.Interface.Ask(room.Document,
                         new Question<LookPlace>(DarkroomWords.Write(culture, "Look.MoveTo"), held.Place,
                         new Group<LookPlace>(Row.Choose<LookPlace, LookPlace>(DarkroomWords.Write(culture,
                             "Command.Place"), _ => room.Looks.SavePlaces, static (_, place) => place) with {

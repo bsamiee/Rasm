@@ -205,7 +205,7 @@ internal static class EffectRows {
                                 held with { Id = Guid.CreateVersion7() }, Some(room.Stack.Effects.TakeWhile(film => film.Id != held.Id).Count + 1))))).ToSeq(),
                         Row.Change<Effect>(DarkroomWords.Write(culture, "Picture.Reset"), held => LookLibrary.Basis(room.BaseLook, held) with { Id = held.Id, On = held.On }),
                         Row.Run<Effect>(DarkroomWords.Write(culture, "Picture.SaveEffect"), held =>
-                            DarkroomPanel.Asked(room.Document, new Question<Looks.Look.Single>(DarkroomWords.Write(culture, "Picture.SaveEffect"),
+                            DarkroomPanel.Interface.Ask(room.Document, new Question<Looks.Look.Single>(DarkroomWords.Write(culture, "Picture.SaveEffect"),
                                 new Looks.Look.Single(Guid.CreateVersion7(), held.Kind.Name, LookPlace.Document, held),
                                 new Group<Looks.Look.Single>(Row.Of(static (Looks.Look.Single draft) => draft.Name),
                                     Row.Choose<Looks.Look.Single, LookPlace>(DarkroomWords.Write(culture, "Command.Place"), _ => room.Looks.SavePlaces,

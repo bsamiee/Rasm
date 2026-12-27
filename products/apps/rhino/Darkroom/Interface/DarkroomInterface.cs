@@ -373,9 +373,4 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
            })
            from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })
            select unit;
-
-    internal static IO<Unit> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
-        => IO.lift(() => ignore(Session.StartAsync(Interface.Show(doc)
-            .Bind(shown => shown.Session.Ask(question).OnMainThread)
-            .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
 }
