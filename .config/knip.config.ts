@@ -123,7 +123,7 @@ const configuration = Effect.gen(function* () {
         ([workspace, nodes]) => {
             const [typescriptProjects, otherProjects] = Array.partition(nodes, (node) => (node.data.metadata?.technologies?.includes('typescript') === true ? Result.succeed(node) : Result.fail(node)));
             const toolPackages = hashedDependencies(otherProjects.flatMap(({ data }) => Record.values(data.targets ?? {}))).union(new Set(workspace === '.' ? Array.fromNullishOr(compiler) : []));
-            const codegenPackages = hashedDependencies(typescriptProjects.flatMap(({ data }) => (generators.includes(join(data.root, CodegenModule.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
+            const commands = typescriptProjects.flatMap(({ data }) => Array.fromNullishOr(data.targets?.['codegen'])).filter(({ metadata }) => metadata?.['binaries'] !== undefined);
             const outDirs = typescriptProjects.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             const [published = [], tools = [], peers = []] = (['dependencies', 'devDependencies', 'peerDependencies'] as const).map((section) => Record.keys(manifests[workspace]?.[section] ?? {}));
             return Effect.all({
@@ -137,7 +137,7 @@ const configuration = Effect.gen(function* () {
                     const read = declarationImports
                         .union(toolPackages)
                         .intersection(new Set([...published, ...tools]))
-                        .union(codegenPackages.intersection(new Set(tools.filter((name) => !name.startsWith('@types/')))));
+                        .union(hashedDependencies(commands).intersection(new Set(tools.filter((name) => !name.startsWith('@types/')))));
                     return Result.liftPredicate([...read.difference(sourceImports).difference(new Set([...peers, ...BUILTIN_IGNORED]))], Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [workspace, { ignoreDependencies }] as const));
                 }),
             );

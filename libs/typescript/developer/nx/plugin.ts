@@ -678,7 +678,7 @@ const makePluginContext = <Options>(
                             { externalDependencies: [...read.packages, ...toolInputs] },
                         ]),
                         outputs: outputs.map(CodegenModule.template),
-                        metadata: { description: `Generates ${outputs.join(', ')}` },
+                        metadata: { description: `Generates ${outputs.join(', ')}`, ...(binaries.length > 0 && { binaries }) },
                     },
                 },
                 sources: tracked,
