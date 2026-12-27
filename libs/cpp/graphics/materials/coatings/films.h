@@ -345,7 +345,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
         };
         return level.seen < 1.0F ? unresolved() : Film_rim{rim, before.lift + found.lift, before.intact * found.intact};
     };
-    return strewn<2>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
+    return strewn<2, strewn_layer_visits>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
 }
 
 static inline auto sample_film_damage(const thread material_coating& coat, const Fractured crack, const Surface_state attacked, const Dual<2> thickness, const Coating_exposure weather)

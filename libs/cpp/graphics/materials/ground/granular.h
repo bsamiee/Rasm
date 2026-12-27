@@ -88,9 +88,9 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that passes through those pores") USUAL(0.4F, 0.95F);
     uint32_t seed MEANING("Draw of the bed");
 #ifdef __METAL_VERSION__
-    auto formed(const Surface_state held, const float diameter, const Dual<2> saturation, const Dual<2> openness = 1.0F, const metal::float3x3 bend = metal::float3x3(0.0F)) const -> Particle_bed;
+    auto formed(const Surface_state held, const float diameter, const Dual<2> saturation, const Dual<2> openness, const Bedding bedding) const -> Particle_bed;
 
-    auto formed(const Surface_state held, const float diameter = 0.0F) const -> Particle_bed { return formed(held, diameter, moisture); }
+    auto formed(const Surface_state held, const float diameter = 0.0F) const -> Particle_bed { return formed(held, diameter, moisture, 1.0F, {held.stock.normal()}); }
 #endif
     STAGE
 } material_bed;
@@ -342,8 +342,9 @@ static inline auto wet_substrate(const metal_surface_properties dry, const float
 
 inline auto material_bed::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
 
-inline auto material_bed::formed(const Surface_state held, const float diameter, const Dual<2> saturation, const Dual<2> openness, const metal::float3x3 bend) const -> Particle_bed {
+inline auto material_bed::formed(const Surface_state held, const float diameter, const Dual<2> saturation, const Dual<2> openness, const Bedding bedding) const -> Particle_bed {
     const Surface_location at = held.stock;
+    const metal::float3x3 bend = bedding.bend;
     const Relief_bands rough = (relief + speckle) * grain > 0.0F ? relief_bands(at, grain, persistence, branch(seed, 1U), diameter, bend) : Relief_bands{};
     const Impression_relief walked = treads(at, bend);
     const Impression_relief driven = ruts(at, bend);
@@ -365,7 +366,7 @@ inline auto material_bed::formed(const Surface_state held, const float diameter,
         (rough.height - rough.support) * amplitude,
         grain_tone,
         traffic.compaction,
-        bend
+        bedding
     };
 }
 
@@ -419,6 +420,11 @@ inline auto material_rind::operator()(const Surface_state held) const -> Surface
 
 // --- [DEPOSITION]
 
-[[gnu::noinline]] inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return stones.over(bed.formed(held, stones.aggregate.packing.grading.diameter())); }
+inline auto material_granular::operator()(const Surface_state held) const -> Surface_state {
+    const auto settle = [&](thread Surface_state& state) __attribute__((noinline)) { state = stones.over(bed.formed(state, stones.aggregate.packing.grading.diameter())); };
+    Surface_state placed = held;
+    settle(placed);
+    return placed;
+}
 
 #endif

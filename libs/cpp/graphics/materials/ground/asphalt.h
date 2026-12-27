@@ -34,8 +34,9 @@ typedef struct ROLE(substance, 0.5F) material_asphalt {
 
 inline auto material_asphalt::operator()(const Surface_state substrate) const -> Surface_state {
     const float grain = stones.aggregate.packing.grading.diameter();
-    const auto sample_pavement = [&](const Surface_state ground, const Dual<2> loosened, const metal::float3x3 bend) {
-        const Particle_bed bed = mastic.formed(ground, grain, mastic.moisture, 1.0F, bend);
+    const Bedding bed_plane{substrate.stock.normal()};
+    const auto sample_pavement = [&](const Surface_state ground, const Dual<2> loosened, const Bedding bedding) {
+        const Particle_bed bed = mastic.formed(ground, grain, mastic.moisture, 1.0F, bedding);
         const Surface_state bound = bed.state;
         const auto traffic_wear_scale = [&] {
             const float2 travel = bearing(mastic.ruts.direction);
@@ -70,9 +71,9 @@ inline auto material_asphalt::operator()(const Surface_state substrate) const ->
         const Fractured found = fractures(cracks, substrate.stock, 1.0F, depth);
         const Dual<2> reach = depth > 0.0F && found.presence.value > 0.0F ? found.presence * found.influence(max(grain, found.opening)) : Dual<2>();
         const Dual<2> loosened = reach.value > 0.0F ? saturate(exceeding(ruggedness(substrate.stock, grain, brownian, branch(seed, 3U)), 0.0F) * reach) : Dual<2>();
-        return fractured(cracks, found, substrate, [&](const Surface_state ground) { return sample_pavement(ground, loosened, found.bend); });
+        return fractured(cracks, found, substrate, [&](const Surface_state ground) { return sample_pavement(ground, loosened, bed_plane.moved(found)); });
     };
-    return cracks.network.aperture > 0.0F && cracks.network.active() ? sample_cracked_pavement() : sample_pavement(substrate, Dual<2>(), metal::float3x3(0.0F));
+    return cracks.network.aperture > 0.0F && cracks.network.active() ? sample_cracked_pavement() : sample_pavement(substrate, Dual<2>(), bed_plane);
 }
 
 #endif

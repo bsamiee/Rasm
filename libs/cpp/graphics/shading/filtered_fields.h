@@ -27,7 +27,7 @@ struct Blur {
     auto variance() const -> float { return width * width * (1.0F + 24.0F * shoulder) / 12.0F; }
 
     template <typename T>
-    static auto of(const T x, const T y, const T variance) {
+    [[gnu::always_inline]] static auto of(const T x, const T y, const T variance) {
         struct Width {
             T width;
             T shoulder;
@@ -64,6 +64,14 @@ struct Response {
     T variance;
     T slope_variance;
     float2 blur_rate = 0.0F;
+
+    template <int N>
+    [[gnu::always_inline]] auto applied(const Dual<N>& field, const metal::vec<float, N> widening = 0.0F) const -> Dual<N> {
+        const Dual<N> kept = field.mapped(level, rate, bend);
+        return {
+            kept.value, kept.slope + widening, kept.curvature, variance, field.slope_covariance * metal::fma(rate, rate, slope_variance) + Dual<N>::outer(field.slope, field.slope * slope_variance)
+        };
+    }
 };
 
 // --- [SAMPLING_DOMAINS]
@@ -121,33 +129,43 @@ struct Place {
 
     auto step(const Dual<N>& level, const int side) const -> Dual<N> { return Filtered ? Dual<N>(metal::dot(level.slope, pixel[side]), level.curvature * pixel[side]) : Dual<N>(); }
 
-    auto displacement(const int side) const -> Dual_vector<lanes, N> {
+    [[gnu::always_inline]] auto displacement(const int side) const -> Dual_vector<lanes, N> {
         return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
     }
 
     auto footprint() const -> metal::matrix<float, 2, lanes> { return {displacement(0).value(), displacement(1).value()}; }
 
-    auto spread(const float width) const -> Dual_vector<2, N> {
-        const float unit = metal::rsqrt(12.0F * width);
-        const auto across = displacement(0) * unit;
-        const auto down = displacement(1) * unit;
-        const auto trace = length_squared(across) + length_squared(down);
-        const auto visible = [&]() -> Dual_vector<2, N> {
-            const auto minor_squares = unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N> held) {
-                return unrolled<0, Rank>(held, [&](const int second, const Dual<N> sum) { return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum; });
-            });
-            const auto determinant = 1.0F + trace + minor_squares;
-            const auto remaining = float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * minor_squares;
-            return {{{1.0F / sqrt(determinant), remaining / (float(Rank) * determinant)}}};
-        };
-        return trace.value < 1.0F / (unseen_energy * unseen_energy) ? visible() : Dual_vector<2, N>{{{0.0F, 1.0F}}};
-    }
+    struct Attenuation {
+        Dual<N> volume;
+        Dual<N> frequency;
+
+        Attenuation(const Place& place, const float width) {
+            const float unit = metal::rsqrt(12.0F * width);
+            const auto across = place.displacement(0) * unit;
+            const auto down = place.displacement(1) * unit;
+            const auto trace = length_squared(across) + length_squared(down);
+            const auto minors = [&]() __attribute__((always_inline)) {
+                return unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N>& held) __attribute__((always_inline)) {
+                    return unrolled<0, Rank>(held, [&](const int second, const Dual<N>& sum) __attribute__((always_inline)) {
+                        return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum;
+                    });
+                });
+            };
+            const bool visible = trace.value < 1.0F / (unseen_energy * unseen_energy);
+            const Dual<N> area = visible ? minors() : Dual<N>();
+            const Dual<N> determinant = 1.0F + trace + area;
+            volume = visible ? 1.0F / sqrt(determinant) : Dual<N>();
+            frequency = visible ? (float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * area) / (float(Rank) * determinant) : Dual<N>(1.0F);
+        }
+    };
+
+    [[gnu::always_inline]] auto spread(const float width) const -> Attenuation { return {*this, width}; }
 
     template <typename Evaluate>
     [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
         if constexpr (Filtered) {
             const auto attenuation = spread(spectrum.width);
-            const auto kept = attenuation[0] * powr(attenuation[1], spectrum.falloff);
+            const auto kept = attenuation.volume * powr(attenuation.frequency, spectrum.falloff);
             const auto retained = sqrt(kept) * smoothstep(unseen_energy, 2.0F * unseen_energy, kept);
             const float lost = spectrum.variance * (1.0F - retained.value * retained.value);
             const auto shape = unrolled<0, Rank>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> sum) {
@@ -163,7 +181,7 @@ struct Place {
 
     auto across(const Dual<N>& level) const -> float2 { return Filtered ? level.slope * pixel : float2(0.0F); }
 
-    auto filter(const Dual<N>& level) const { return Blur::of(step(level, 0), step(level, 1), Dual<N>(level.variance)); }
+    [[gnu::always_inline]] auto filter(const Dual<N>& level) const { return Blur::of(step(level, 0), step(level, 1), Dual<N>(level.variance)); }
 
     auto blur(const Dual<N>& level) const -> Dual<N> { return filter(level).width; }
 
@@ -173,14 +191,7 @@ struct Place {
     [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
         const auto span = filter(level);
         const auto seen = profile.averaged(level.value, {span.width.value, span.shoulder.value});
-        const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
-        return {
-            kept.value,
-            kept.slope + seen.blur_rate.x * span.width.slope + seen.blur_rate.y * span.shoulder.slope,
-            kept.curvature,
-            seen.variance,
-            level.slope_covariance * metal::fma(seen.rate, seen.rate, seen.slope_variance) + Dual<N>::outer(level.slope, level.slope * seen.slope_variance)
-        };
+        return seen.applied(level, seen.blur_rate.x * span.width.slope + seen.blur_rate.y * span.shoulder.slope);
     }
 
     [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
@@ -250,6 +261,11 @@ template <typename Then>
 template <typename Shape>
 struct Profile {
     Shape shape;
+
+    template <int N>
+    auto averaged(const Dual<N>& level) const -> Dual<N> {
+        return averaged(level.value, Blur::of(float2(0.0F), level.variance)).applied(level);
+    }
 
     auto averaged(const float x, const Blur blur) const -> Response<float> {
         constexpr float resolution = 0x1p-8F;

@@ -140,7 +140,7 @@ inline auto material_forming::shaped(const Surface_state held, const Dual<2> wea
         const Dual<2> stray = tear > 0.0F ? ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear : Dual<2>();
         const Dual<2> drag = undulation(held.stock, strands.length, branch(stream, 2U));
         const Dual<2> pressure = exp(drag * variation);
-        const Tooled_relief mark = strands.drawn<material_strand_candidates, Tooled_relief>(face.steered(stray));
+        const Tooled_relief mark = strands.drawn<material_strand_tooled, Tooled_relief>(face.steered(stray));
         return Tooled_relief{mark.height * pressure, mark.spread * (pressure.value * pressure.value)};
     };
     const auto split = [&] {

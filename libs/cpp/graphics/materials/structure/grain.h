@@ -22,6 +22,7 @@ struct Crystal {
     Dual_vector<3, 3> travel;
     float4 draw;
     Dual<3> deviation;
+    Dual<2> border;
     Cellular<Euclidean_norm, Place<3, 2, true>, 2U> sites;
     Lattice<3> fine;
     float cluster;
@@ -80,14 +81,16 @@ static inline auto crystal(const material_grain grain, const Strata_point block,
     const auto projected = Dual_vector<3, 2>::made([&](const int axis) { return grid.at[axis].pulled_back(block.pixel) / cluster; });
     const auto domain = Place<3, 2, true>{projected, metal::float2x2(1.0F), int3(0), 0U, 0U}.branched(field);
     const auto near = Cells<>{{}, 1.0F, 0.0F}(domain, cluster == 1.0F ? fine : block.lattice(cluster * habit));
-    const auto choice = near.wall(near.other, INFINITY);
+    const auto choice = near.nearest_wall(1.0F / habit).gap;
     const auto distance = composed<3>(Dual<3>(choice.value * cluster, choice.slope), grid.at);
+    const auto width = max(max(reach(0) * habit.x, reach(1) * habit.y), max(reach(2) * habit.z, FLT_MIN));
     const metal::float3x3 axes(block.physical(block.along).value(), block.physical(block.depth).value(), block.physical(block.strike).value());
     const auto travel = Dual_vector<3, 3>::made([&](const int axis) { return grid.at[axis].mapped(near.first.from[axis] * cluster * habit[axis], -habit[axis]); });
     return {
         .travel = axes * travel,
         .draw = unit_draws(near.first.cell, branch(field, 1U)),
-        .deviation = saturate(0.5F + distance / span) / cluster,
+        .deviation = saturate(0.5F + distance / width) / cluster,
+        .border = distance.pulled_back(block.pixel),
         .sites = near,
         .fine = fine,
         .cluster = cluster,

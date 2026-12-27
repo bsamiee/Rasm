@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "../composition.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "matrix.h"
@@ -21,6 +22,7 @@ constexpr constant float particle_major = 0.850650808F;
 constexpr constant metal::float3x3 particle_rising(float3(particle_minor, 0.0F, particle_major), float3(particle_major, particle_minor, 0.0F), float3(0.0F, particle_major, particle_minor));
 constexpr constant metal::float3x3 particle_falling(float3(-particle_minor, 0.0F, particle_major), float3(particle_major, -particle_minor, 0.0F), float3(0.0F, particle_major, -particle_minor));
 constexpr constant uint particle_span = 16U;
+constexpr constant uint particle_visits = 384U;
 constexpr constant uint particle_halvings = 7U;
 constexpr constant uint particle_refinements = 6U;
 constexpr constant float particle_seating = 0.15F;
@@ -96,6 +98,13 @@ typedef struct material_exposure {
 } material_exposure;
 
 #ifdef __METAL_VERSION__
+struct Bedding {
+    float3 normal;
+    metal::float3x3 bend = metal::float3x3(0.0F);
+
+    auto moved(const Fractured& piece) const -> Bedding { return {piece.rotation * normal, piece.rotation * bend + piece.bend}; }
+};
+
 struct Particle_exposure {
     material_exposure settings;
     Dual<2> depth = settings.recess;
@@ -116,8 +125,8 @@ typedef struct material_packing {
     float segregation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Swing of the particle count between rich and poor places, 0 mixing them evenly");
     uint32_t seed MEANING("Draw of the stock");
 #ifdef __METAL_VERSION__
-    template <bool Pores = false>
-    auto operator()(const Surface_location at, const Particle_exposure wash, const metal::float3x3 deformation = metal::float3x3(0.0F)) const -> struct Aggregate_sample;
+    template <bool Pores = false, typename Finish>
+    auto operator()(const Surface_location at, const Particle_exposure wash, const Bedding bedding, const Finish finish) const;
 
     auto pores(const Surface_location at) const -> struct Aggregate_sample;
 
@@ -244,6 +253,7 @@ struct Aggregate_sample {
     uint grade;
     uint element;
     Dual<2> crown;
+    Dual<2> prominence;
 
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, share + vacancy); }
 };
@@ -253,7 +263,7 @@ struct Particle_bed {
     Dual<2> grains;
     float grain_tone = 1.0F;
     Dual<2> compaction = 0.0F;
-    metal::float3x3 bend = metal::float3x3(0.0F);
+    Bedding bedding = {state.stock.normal()};
 
     auto surface() const -> Surface_state { return state.raised(grains); }
 };
@@ -349,8 +359,15 @@ struct Particle_grade {
     auto half_length(const float size) const -> float { return 0.5F * size * longest; }
 
     auto resolved(const Dual<2> depth, const Dual<2> margin) const -> Dual<2> {
-        const Dual<2> across = 3.0F * (half_length(opening) + margin) + depth + film;
-        return noise_visibility(across / (float(particle_span - 1U) * pitch));
+        const Dual<2> radius = (half_length(opening) + margin) / pitch;
+        const Dual<2> travel = radius + (depth + film) / pitch;
+        const Dual<2> width = 2.0F * radius;
+        const Dual<2> domain = noise_visibility((width + travel) / float(particle_span - 1U));
+        const Dual<2> rows = squared(width + 2.0F + M_SQRT1_2_F * travel);
+        const Dual<2> sparse = saturate((float(particle_visits) / rows - 2.0F) / float(particle_span));
+        const Dual<2> side = width + 7.0F / 3.0F + metal::rsqrt(3.0F) * travel;
+        const Dual<2> dense = noise_visibility(squared(side) * side / float(particle_visits));
+        return domain * mix(sparse, 1.0F, dense);
     }
 
     auto inverse_volume(const float draw, const float limit) const -> float { return draw < limit ? metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit) : INFINITY; }
@@ -635,7 +652,6 @@ inline auto Particle_window::through(const material_packing& stock, const State 
         uint count;
     };
 
-    constexpr uint visits = particle_span * particle_span * (particle_span + 1U);
     const float reach = grade.half_length(grade.opening) + margin;
     const float lift = behind < reach + grade.half_length(grade.opening) + grade.film ? metal::clamp(behind, 0.0F, reach + grade.film) : 0.0F;
     const float3 normal = column.normal;
@@ -698,13 +714,13 @@ inline auto Particle_window::through(const material_packing& stock, const State 
         };
         return offset < row.width && rank < retained && metal::dot(middle, normal) < behind + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
     };
-    return fold_groups(Steps<visits>(rows.count() * (retained + 1U)), rows.count(), initial, opened, visit);
+    return fold_groups(Steps<particle_visits>(rows.count() * (retained + 1U)), rows.count(), initial, opened, visit);
 }
 
 // --- [EXPOSURE]
 
-template <bool Pores>
-inline auto material_packing::operator()(const Surface_location at, const Particle_exposure wash, const metal::float3x3 deformation) const -> Aggregate_sample {
+template <bool Pores, typename Finish>
+inline auto material_packing::operator()(const Surface_location at, const Particle_exposure wash, const Bedding bedding, const Finish finish) const {
     struct Hit {
         Particle_site site;
         float distance = INFINITY;
@@ -722,21 +738,20 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
         Dual<2> support = FLT_MAX;
     };
 
+    struct Contacts {
+        Seen front;
+        Seen back;
+    };
+
     const material_exposure exposure = wash.settings;
     const Dual<2> level = wash.level;
     const Dual<2> depth = wash.depth;
     const float3 area = metal::cross(at.dx, at.dy);
-    const float3 normal = safe_normalize(area);
-    const auto reciprocal = metal::float2x3(metal::cross(at.dy, normal), metal::cross(normal, at.dx)) * safe_div(1.0F, metal::length(area));
-    const auto tangent = [&](const int axis) { return metal::float2x3(deformation[axis], deformation[axis + 1]); };
-    const auto turning = [&](const int axis) { return reciprocal * (-normal * tangent(axis)); };
-    const metal::float2x3 turn(turning(0), turning(1));
-    const auto turning_rate = [&](const int i, const int j) { return -normal * metal::dot(turn[i], turn[j]) - reciprocal * (turn[i] * tangent(j) + turn[j] * tangent(i)); };
-    const metal::float3x3 twist(turning_rate(0, 0), turning_rate(0, 1), turning_rate(1, 1));
+    const float3 normal = bedding.normal;
+    const metal::float3x3 deformation = bedding.bend;
     const Dual<2> pixel = at.footprint(deformation);
-    const auto location = [&](const Dual<2>& elevation) {
-        return Surface_location{at.point + normal * elevation.value, at.dx + normal * elevation.slope.x + turn[0] * elevation.value, at.dy + normal * elevation.slope.y + turn[1] * elevation.value};
-    };
+    const Dual<2> half_pixel = 0.5F * pixel;
+    const auto location = [&](const Dual<2>& elevation) { return Surface_location{at.point + normal * elevation.value, at.dx + normal * elevation.slope.x, at.dy + normal * elevation.slope.y}; };
     const Surface_location cut = location(level);
     const Dual<2> opened = max(depth, 0.0F);
     const Dual<2> washed = !Pores && opened.value > coat() * grading.sieves[0].opening ? opened : Dual<2>();
@@ -759,7 +774,7 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
     const float4 counts = discrete.value() * float(particle_span);
     const float4 size = grading.diameters();
     const float4 inverse = safe_div(float4(1.0F), size);
-    const auto immersed = [](const Dual<2>& fraction) { return fraction.variance > 0.0F ? placed(float2(0.0F), 0.0F).averaged(Profile<Ramp_shape>{}, fraction) : saturate(fraction); };
+    const auto immersed = [](const Dual<2>& fraction) { return fraction.variance > 0.0F ? Profile<Ramp_shape>{}.averaged(fraction) : saturate(fraction); };
     const Dual<2> entered = removed + opened;
     const auto behind = Dual_vector<material_packing_grades, 2>::made([&](const int lane) { return shares[lane] * immersed(entered * inverse[lane]); });
     const auto sections = behind * inverse;
@@ -816,25 +831,14 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
 
     const auto placement = [&](const Particle_site site, const Particle_shape& form) {
         const float above = metal::dot(site.center, normal);
-        const auto tilted = [&] {
-            const auto curvature = [&](const float3 axis) {
-                const float3 change = axis * twist;
-                return metal::float2x2(change.xy, change.yz);
-            };
-            const auto span = Dual<3>::rooted(normal * form.frame, Dual<3>::diagonal(form.radii * form.radii)) * form.extent;
-            const auto height = span.pulled_back(metal::transpose(form.frame) * turn);
-            const Dual<2> reach(form.height, height.slope, height.curvature + curvature(form.frame * span.slope));
-            const float3 drawn = site.center + normal * (level.value + site.setback);
-            const Dual<2> offset(above, site.center * turn, curvature(drawn) - metal::transpose(metal::float2x3(at.dx, at.dy)) * turn);
-            const Dual<2> shift = site.setback > 0.0F ? (offset + reach).mapped(site.setback, 1.0F) : Dual<2>();
-            const Dual<2> plane = level + shift;
-            return Placement{plane, (offset - plane).mapped(above, 1.0F), reach};
-        };
-        return metal::any(turn[0] != 0.0F) || metal::any(turn[1] != 0.0F) ? tilted() : Placement{level, level.mapped(above, -1.0F), form.height};
+        const float3 change = -normal * deformation;
+        const Dual<2> offset(above, -at.differential(normal), metal::float2x2(change.xy, change.yz));
+        const Dual<2> plane = site.setback > 0.0F ? level + offset.mapped(site.setback, 1.0F) : level;
+        return Placement{plane, (offset - plane).mapped(above, 1.0F), form.height};
     };
     const auto bent = [&](const Dual<2>& elevation) {
-        const auto change = [&](const int i, const int j) { return turn[i] * elevation.slope[j] + turn[j] * elevation.slope[i] + normal * elevation.curvature[i][j]; };
-        return deformation + twist * elevation.value + metal::float3x3(change(0, 0), change(0, 1), change(1, 1));
+        const auto& change = elevation.curvature;
+        return deformation + metal::float3x3(normal * change[0][0], normal * change[0][1], normal * change[1][1]);
     };
     const auto on_face = [&](const Dual<3>& field, const Dual<2>& elevation) {
         const Dual<2> face = along(field, location(elevation));
@@ -848,15 +852,7 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
         return Dual<2>(-below, rise, (bend - inset.curvature) * rate);
     };
     const auto resting = [&](const Particle_contact& section, const Dual<2>& plane, const float below) {
-        const auto tangent_point = [&] {
-            const Dual<2> rise = crossing(section.tangent, plane, below, Dual<2>(0.0F, -section.skin.slope * turn));
-            const Surface_location face = location(plane + rise);
-            const auto across = metal::transpose(turn) * section.skin.curvature * metal::float2x3(face.dx, face.dy);
-            const float3 change = section.skin.slope * twist;
-            const auto bend = across + metal::transpose(across) + metal::float2x2(change.xy, change.yz);
-            return with<&Dual<2>::curvature>(rise, rise.curvature - bend * safe_div(1.0F, metal::dot(section.tangent.slope, normal)));
-        };
-        return below == 0.0F ? Dual<2>() : below == column.depth ? -washed : tangent_point();
+        return below == 0.0F ? Dual<2>() : below == column.depth ? -washed : crossing(section.tangent, plane, below, 0.0F);
     };
     const auto projected = [&](const Particle_contact& section, const Dual<2>& rise) {
         const Dual<2> skin = on_face(section.skin, rise);
@@ -880,7 +876,9 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
         const Dual<2> kept = reserve.variance > 0.0F ? exceeding(reserve, 0.0F) : metal::length_squared(reserve.slope) > 0.0F ? coverage(-reserve) : Dual<2>(float(reserve.value >= 0.0F));
         return Grip{kept, exposure.loosening > 0.0F ? immersed(1.0F - reserve / exposure.loosening) : Dual<2>()};
     };
-    const auto graded = [&](const uint index, const Seen& held) __attribute__((always_inline)) {
+    const auto graded = [&](const uint index, const Contacts& previous) __attribute__((always_inline)) {
+        const Seen& held = previous.front;
+        const float cutoff = flat ? held.first.order : metal::min(previous.back.first.order, held.first.order + half_pixel.value);
         struct Pair {
             Hit first;
             Hit runner_up;
@@ -898,7 +896,7 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
                 };
                 return found.order != other.order ? found.order < other.order : closer();
             };
-            const bool visible = found.distance < margins[index] && found.order < held.first.order && before(so.runner_up);
+            const bool visible = found.distance < margins[index] && found.order < cutoff && before(so.runner_up);
             return visible ? before(so.first) ? Pair{found, so.first} : Pair{so.first, found} : so;
         };
         const Particle_shape foundation = constrained ? particle_shape(*this, held.first.site, normal) : Particle_shape{};
@@ -951,7 +949,7 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
                 return offered(so, Hit{site, distance, metal::max(distance, 0.0F)});
             };
             const auto raised = [&] {
-                const float ceiling = metal::min(held.first.order, so.runner_up.order);
+                const float ceiling = metal::min(cutoff, so.runner_up.order);
                 const float visibility = metal::saturate(counts[index] - float(site.rank)) * clarity[index];
                 const float lift = visibility * (metal::max(summit(site, form) - binder.value, 0.0F) + fillets[index]);
                 return lift < -ceiling ? so : intersected(so, site, form, visibility);
@@ -959,20 +957,27 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
             return flat ? sliced() : raised();
         };
         const auto searched = [&] {
-            const float horizon = held.first.order < -fillets[index] ? metal::max(0.0F, held.first.order + fillets[index] - binder.value) : column.depth;
+            const float horizon = cutoff < -fillets[index] ? metal::max(0.0F, cutoff + fillets[index] - binder.value) : column.depth;
             const Surface_column path{normal, metal::min(column.depth, horizon)};
             const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut.point, removed.value, margins[index], uint(metal::ceil(counts[index]))};
             const Pair made = window.through(*this, Pair{}, ranked);
-            return made.first.distance < INFINITY ? Seen{made.first, made.runner_up, held.first, support} : held;
+            const Seen candidate{made.first, made.runner_up, held.first, support};
+            const Seen adjacent{made.runner_up, made.first, held.first, support};
+            return made.first.order >= cutoff            ? previous
+                   : made.first.order < held.first.order ? Contacts{candidate, made.runner_up.order < held.first.order ? adjacent : held}
+                                                         : Contacts{held, candidate};
         };
         const bool blocked = flat && constrained && (clearance >= margins[index] || metal::max(clearance, 0.0F) >= held.first.order);
-        return blocked ? held : searched();
+        return blocked ? previous : searched();
     };
     const bool exposed = removed.value > 0.0F || column.depth > 0.0F;
-    const auto open = [&](const Seen& held) { return held.first.order > (flat ? 0.0F : metal::min(0.0F, binder.value)); };
-    const Seen seen = fold(Steps<material_packing_grades>(), Seen{}, [&](const uint index, const Seen& held) { return exposed && counts[index] > 0.0F ? graded(index, held) : held; }, open);
+    const auto open = [&](const Contacts& pair) { return pair.front.first.order > (flat ? 0.0F : metal::min(0.0F, binder.value)); };
+    const Contacts contacts =
+        fold(Steps<material_packing_grades>(), Contacts{}, [&](const uint index, const Contacts& pair) { return exposed && counts[index] > 0.0F ? graded(index, pair) : pair; }, open);
 
-    const auto met = [&]() -> Aggregate_sample {
+    const bool crossing_faces =
+        !Pores && contacts.back.first.order < metal::min(0.0F, contacts.front.first.order + half_pixel.value) && (contacts.front.first.top > 0.0F || contacts.back.first.top > 0.0F);
+    const auto met = [&](const Seen& seen) -> Aggregate_sample {
         const Particle_site site = seen.first.site;
         const Particle_shape form = particle_shape(*this, site, normal);
         const Particle body = form.formed(site, shape);
@@ -1010,13 +1015,14 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
         const float part = other_mass / (site.mass() + other_mass);
         const bool cut_through = flat || lost || (seen.first.top == 0.0F && seen.runner_up.top == 0.0F);
         const Dual<2> boundary = cut_through ? max(outline, parted(seen.runner_up, part)) : outline;
-        const Dual<2> bounds = max(boundary, parted(seen.coarser, 1.0F));
+        const Dual<2> gap = parted(seen.coarser, 1.0F);
+        const Dual<2> bounds = max(boundary, gap);
         const float rounding = 4.0F * seating(site);
         const Dual<2> wall = max(grains.film - wash.clearance, bounds - rounding);
         const Dual<2> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
         const Dual<2> edge = max(bounds, wall) + squared(meeting) * (0.25F * rounding) + crack;
         const Dual<2> width = flat || lost ? length(gradient(edge.without_unresolved_variance())) : span_at_face;
-        const Dual<2> visible = saturate(resolution(grains) * float(particle_span) - float(site.rank)) * contrast(site.grade);
+        const Dual<2> visible = saturate(discrete.lanes[site.grade] * float(particle_span) - float(site.rank)) * attenuation.lanes[site.grade];
         const auto cover = Particle_cover<Dual<2>>::over(edge, width, visible, bond.loose, crack, fillets[site.grade], opened);
         struct Socket {
             Dual<2> vacancy;
@@ -1055,13 +1061,54 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
             .loosened = bond.loose.value,
             .grade = site.grade,
             .element = site.depths.w,
-            .crown = top
+            .crown = top,
+            .prominence = crossing_faces ? [&] {
+                const auto rise = Particle_cover<Dual<2>>::over(max(outline, gap) + crack, span_at_face, visible, bond.loose, crack, fillets[site.grade], opened);
+                return (bond.kept * (mix(rise.climb, face - binder, rise.share) - rise.groove)).without_unresolved_variance();
+            }()
+                                         : Dual<2>()
         };
     };
-    return seen.first.distance < INFINITY ? met() : Aggregate_sample{.edge = FLT_MAX, .relief = binder, .stock = cut, .unresolved = fines, .fines = fraction};
+    const auto sample = [&](const Seen& front) {
+        return front.first.distance < INFINITY ? met(front) : Aggregate_sample{.edge = FLT_MAX, .relief = binder, .stock = cut, .unresolved = fines, .fines = fraction};
+    };
+    if constexpr (Pores) {
+        return sample(contacts.front);
+    } else {
+        struct Face {
+            Surface_state state;
+            Dual<2> rise;
+        };
+
+        const auto draw = [&](const uint index, const Face& previous) {
+            const Aggregate_sample section = sample(index == 0U ? contacts.front : contacts.back);
+            const Dual<2> rise = section.prominence;
+            const auto overlap = [&] {
+                const Dual<2> difference = rise - previous.rise;
+                const Dual<2> extent = min(half_pixel, previous.rise + rise);
+                const auto relative = [&] {
+                    const float relative_height = difference.value / extent.value;
+                    const float2 rate = (difference.slope - relative_height * extent.slope) / extent.value;
+                    const auto change = Dual<2>::outer(rate, extent.slope);
+                    const auto bend = (difference.curvature - relative_height * extent.curvature - change - metal::transpose(change)) / extent.value;
+                    return smoothstep(-1.0F, 1.0F, Dual<2>(relative_height, rate, bend));
+                };
+                return extent.value > 0.0F ? relative() : Dual<2>(float(difference.value > 0.0F));
+            };
+            const Dual<2> portion = index == 0U ? Dual<2>(1.0F) : overlap();
+            const auto covered = [&] {
+                const Surface_state face = finish(section);
+                return Face{index == 0U ? face : blended(previous.state, face, portion), rise};
+            };
+            return portion.value > 0.0F ? covered() : previous;
+        };
+        return fold(Steps<2U>(crossing_faces ? 2U : 1U), Face{}, draw).state;
+    }
 }
 
-inline auto material_packing::pores(const Surface_location at) const -> Aggregate_sample { return operator()<true>(at, {.settings = {.cut = grading.sieves[0].opening, .hold = 1.0F}}); }
+inline auto material_packing::pores(const Surface_location at) const -> Aggregate_sample {
+    return operator()<true>(at, {.settings = {.cut = grading.sieves[0].opening, .hold = 1.0F}}, {at.normal()}, nullptr);
+}
 
 // --- [MINERAL_COMPOSITION]
 
@@ -1162,7 +1209,6 @@ inline auto material_aggregate::operator()(const Particle_bed bed, const Particl
     const Surface_location at = binder.stock;
     const float4 weights = weight();
     const material_packing poured = with<&material_packing::volume>(packing, metal::any(weights > 0.0F) ? packing.volume : 0.0F);
-    const Aggregate_sample found = poured(at, exposure, bed.bend);
     const auto finished = [&](const Surface_state& host, const Particle_mineral& stone, const Aggregate_sample& place, const Dual<2> share, const uint constituent) {
         const Particle_finish work = finish(stone, place);
         const Surface_state face = host.replaced(work.surface, share, constituent).with<&Surface_state::wear>(metal::max(host.wear, work.wear * share.value));
@@ -1170,20 +1216,23 @@ inline auto material_aggregate::operator()(const Particle_bed bed, const Particl
         const Surface_state shown = place.share.value > 0.0F && host.dominated_by(work.surface, share.value)
                                         ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge>(place.stock, element, place.edge)
                                         : face;
-        return Particle_bed{shown, (work.relief + stone.relief) * share};
+        return with<&Particle_bed::state, &Particle_bed::grains>(bed, shown, (work.relief + stone.relief) * share);
     };
-    const auto sanded = [&] { return finished(binder, mean(found.unresolved, weights), Aggregate_sample{.stock = at}, found.fines * (1.0F - exposure.hold), 1U); };
-    const Particle_bed filled = found.fines.value > 0.0F ? sanded() : Particle_bed{binder, {}};
-    const auto stony = [&] {
-        const uint index = mineral(found, weights);
-        const material_particle_kind stone = parts[index].kind;
-        return finished(filled.state, surface(found, stone), found, found.share, 2U + index);
+    const auto rendered = [&](const Aggregate_sample& found) {
+        const auto sanded = [&] { return finished(binder, mean(found.unresolved, weights), Aggregate_sample{.stock = at}, found.fines * (1.0F - exposure.hold), 1U); };
+        const Particle_bed filled = found.fines.value > 0.0F ? sanded() : with<&Particle_bed::grains>(bed, Dual<2>());
+        const auto stony = [&] {
+            const uint index = mineral(found, weights);
+            const material_particle_kind stone = parts[index].kind;
+            return finished(filled.state, surface(found, stone), found, found.share, 2U + index);
+        };
+        const Particle_bed face = found.share.value > 0.0F ? stony() : with<&Particle_bed::grains>(filled, Dual<2>());
+        const Dual<2> paste = bed.grains * (1.0F - found.fines) + filled.grains;
+        const Dual<2> exposed = 1.0F - (found.share + found.vacancy);
+        const Dual<2> pores = mix(binder.pores, exposure.hold, found.fines) * exposed + found.vacancy;
+        return face.state.with<&Surface_state::pores>(pores).raised(found.relief + paste * exposed + face.grains);
     };
-    const Particle_bed face = found.share.value > 0.0F ? stony() : Particle_bed{filled.state, {}};
-    const Dual<2> paste = bed.grains * (1.0F - found.fines) + filled.grains;
-    const Dual<2> exposed = 1.0F - (found.share + found.vacancy);
-    const Dual<2> pores = mix(binder.pores, exposure.hold, found.fines) * exposed + found.vacancy;
-    return face.state.with<&Surface_state::pores>(pores).raised(found.relief + paste * exposed + face.grains);
+    return poured(at, exposure, bed.bedding, rendered);
 }
 
 #endif

@@ -64,7 +64,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
 }
 
 static inline auto sample_tool_marks(const material_strokes tool, const Strand_guide path, const float leveling, const uint key) -> Stroke_sample {
-    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key)).drawn<material_strand_tooled, Tooled_relief>(path); };
+    const auto drawn = [&] { return with<&material_strands::seed>(tool.marks, branch(tool.marks.seed, key)).drawn<material_strand_tooled / 2U, Tooled_relief>(path); };
     const auto dabbed = [&] {
         const Surface_location run{float3(path.along.value, path.across.value, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F)};
         const float scale = metal::max(safe_div(leveling, run.footprint()), 1.0F);

@@ -107,7 +107,8 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
     uint32_t seed MEANING("Draw of the cloth");
 #ifdef __METAL_VERSION__
-    auto woven(const Surface_state held, const bool embedded = true) const -> Cloth_layer;
+    template <bool Embedded>
+    auto woven(const Surface_state held) const -> Cloth_layer;
 #endif
     STAGE
 } material_weave;
@@ -179,7 +180,8 @@ static inline auto sample_yarn_crimp(const Weave_span span, const float2 heights
 
 // --- [FABRIC]
 
-inline auto material_weave::woven(const Surface_state held, const bool embedded) const -> Cloth_layer {
+template <bool Embedded>
+inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
     constexpr uint neighbors = 3U;
     const bool back = reverse != 0U;
     const bool drawn = figure.drawn();
@@ -471,7 +473,7 @@ inline auto material_weave::woven(const Surface_state held, const bool embedded)
     const float2 opening = pitch * (1.0F - float2(occupied(0, bare.x).value, occupied(1, bare.y).value));
     const float aperture = metal::sqrt(opening.x * opening.y);
     const Crossed_sample sample = sample_filtered_cloth<3U>(held.stock, metal::min(pitch.x, pitch.y), near, far, 0.0F, aperture);
-    const auto cloth = sample.over(held, depth, embedded || backing > 0.0F);
+    const auto cloth = sample.over(held, depth, Embedded || backing > 0.0F);
     const Dual<2> opacity = saturate(sample.first.area() + sample.second.area()).pulled_back(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy));
     const auto lined = [&]() -> Cloth_layer {
         const auto sheet = with<&metal_surface_properties::opacity>(dielectric_surface(float3(lining), lining_roughness), backing);
@@ -480,9 +482,9 @@ inline auto material_weave::woven(const Surface_state held, const bool embedded)
         return {laid_in(ground_layer, cloth, opacity), mix(backing, 1.0F, opacity)};
     };
     const Cloth_layer layer = backing > 0.0F ? lined() : Cloth_layer{cloth, opacity};
-    return hairs.brushed(layer.state, layer.opacity);
+    return hairs.brushed<material_strand_tooled / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
 }
 
-inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven(held, false).state; }
+inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
 
 #endif

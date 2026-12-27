@@ -158,7 +158,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         return Dual<2>(broad.w + 0.5F * narrow.w, (broad.xy + 1.5F * narrow.xy) * screen / clump) * (clumping / noise_deviation);
     };
 
-    const auto accumulate_litter = [&](const Litter_piece heap, const Strewn<2> plant) {
+    const auto accumulate_litter = [&](const Litter_piece heap, const Strewn<2> plant, const bool rooted_at_base) __attribute__((always_inline)) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 offset = plant.local.value() * plant.radius;
@@ -194,7 +194,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
             };
             return fold(Steps<material_litter_blades>(metal::popcount(active)), Fan{heap, active}, next).top;
         };
-        return !standing ? heap : sprung ? rooted() : loose();
+        return !standing ? heap : rooted_at_base ? rooted() : loose();
     };
 
     const auto strewn_over = [&] {
@@ -202,10 +202,15 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float size = sprung ? 2.0F * length : length;
         const float portion = profile.mean_width() * width * (sprung ? float(blades) * mean_square : 4.0F) * M_1_PI_F;
         const float crowd = safe_div(share, portion) * (clumped ? 2.0F : 1.0F);
-        const float layers = crowd / (sprung ? 1.0F : mean_square);
+        const float mean_area = sprung ? 1.0F : mean_square;
         const float reach = sprung ? metal::length(float2(1.0F, bow + 0.5F * width)) : metal::max(metal::length(float2(1.0F, width)), 2.0F * bow + width);
-        const float visits = layers * reach * reach;
-        const float seen = noise_visibility(metal::max(pixel / (length * width), visits / float(strewn_visits)));
+        const uint visits = sprung ? strewn_layer_visits : strewn_visits;
+        const uint side = 1U + uint(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Strewing::cell_width));
+        const uint cells = side * side;
+        const uint levels = metal::clamp(Steps<Strewing::most_levels>(metal::ceil(crowd / mean_area)).count, 1U, visits / (2U * cells + 2U));
+        const uint members = metal::min(strewn_members, (visits / levels - 2U) / cells);
+        const float resolved = metal::min(crowd, float(members * levels) * Strewing::disc * mean_area);
+        const float seen = noise_visibility(pixel / (length * width));
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
                 const auto body = kinds[index].body;
@@ -220,10 +225,13 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
             return piece_area > ground_area ? face.with<&Surface_state::element, &Surface_state::constituent>(element, top.kind) : face;
         };
         const auto individual = [&] {
-            const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = uint(metal::ceil(layers)), .stray = reach - 1.0F};
-            return strewn<2>(law, at, seed, Litter_piece{}, accumulate_litter, [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); });
+            const Strewing law{.share = resolved, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
+            const auto merge = [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); };
+            const auto rooted = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, true); };
+            const auto loose = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, false); };
+            return sprung ? strewn<2, strewn_layer_visits>(law, at, seed, Litter_piece{}, rooted, merge) : strewn<2>(law, at, seed, Litter_piece{}, loose, merge);
         };
-        const auto distant = [&] {
+        const auto distant = [&](const float amount) {
             const float4 parts = weights / population;
             const float4 finish =
                 unrolled<0, material_litter_kinds>(float4(0.0F), [&](const int index, const float4 sum) { return sum + polished(float3(kinds[index].body.color), roughness[index]) * parts[index]; });
@@ -232,7 +240,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
                 const float rate = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * density.value * density.value);
                 return density.mapped(2.0F * normal_survival(-density.value), rate, -density.value * rate);
             };
-            const Dual<2> count = clumped ? clustered() * share : Dual<2>(share);
+            const Dual<2> count = clumped ? clustered() * amount : Dual<2>(amount);
             const float open = metal::exp(-count.value);
             const Dual<2> hiding = count.mapped(shading::removed_share(count.value, open), open, -open);
             const float steepness = (lift * lift + 16.0F * cup * cup) / 3.0F;
@@ -241,9 +249,10 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
                 0.5F * pile + mean_length * (lift + width * cup) / 3.0F + metal::dot(parts, lanes_of<material_litter_kinds, float>([&](const int index) { return kinds[index].body.relief; }));
             return Litter_piece{height + at.hidden(steepness), hiding, finish, parts, 0U, 0U};
         };
-        const Litter_piece drawn = seen > 0.0F ? individual() : Litter_piece{};
+        const Litter_piece pieces = seen > 0.0F ? individual() : Litter_piece{};
+        const Litter_piece drawn = resolved < crowd && seen > 0.0F ? distant(share * (1.0F - resolved / crowd)).joined(pieces) : pieces;
         const auto integrated = [&] {
-            const Litter_piece mean = distant();
+            const Litter_piece mean = distant(share);
             const Dual<2> area = mix(mean.cover, drawn.cover, seen);
             return area.value > 0.0F ? mean.mixed(drawn, area, drawn.cover * seen) : Litter_piece{};
         };

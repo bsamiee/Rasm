@@ -329,7 +329,7 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
                 0.0F,
                 density,
                 pcg(uint3(grit.seed, key(pass), grade)).x);
-            const Strand_contact marks = grooves.template drawn<material_strand_candidates / Passes, Strand_contact, true>(path.guide);
+            const Strand_contact marks = grooves.template drawn<material_strand_tooled / (Passes * material_abrasion_grades), Strand_contact, true>(path.guide);
             const Dual<2> erased = grit.effaced * (1.0F - held.untouched);
             const Dual<2> retained = 1.0F - erased;
             const float variance = erased.value * grit.effaced * held.untouched.value;

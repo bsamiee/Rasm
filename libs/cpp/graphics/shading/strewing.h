@@ -10,10 +10,17 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint strewn_visits = 512U;
+constexpr constant uint strewn_members = 16U;
+constexpr constant uint strewn_layer_visits = 3U * 3U * strewn_members + 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Strewing {
+    static constexpr constant float cell_width = 1.25F;
+    static constexpr constant uint most_levels = 16U;
+    static constexpr constant float disc = M_PI_4_F / (cell_width * cell_width);
+    static constexpr constant float sphere = M_PI_F / (6.0F * cell_width * cell_width * cell_width);
+
     float share;
     float size;
     float least = 1.0F;
@@ -61,20 +68,15 @@ static inline auto disc_moments(const Strewn<L> element) -> Disc_moments {
     return disc_moments(float2(element.local[0].value, element.local[1].value), float2(element.local[0].slope.x, element.local[1].slope.x), float2(element.local[0].slope.y, element.local[1].slope.y));
 }
 
-template <int L, typename State, typename Paint, typename Merge>
+template <int L, uint Visits = strewn_visits, typename State, typename Paint, typename Merge>
 static inline auto strewn(const Strewing law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
-    constexpr uint most_levels = 16U;
-    constexpr uint most_members = 16U;
-    constexpr float cell_width = 1.25F;
-    constexpr float ball = L > 2 ? M_PI_F / 6.0F : M_PI_F / 4.0F;
-    const Steps<most_levels> levels(law.levels);
+    const Steps<Strewing::most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
     const auto [area, volume] = law.law == metal_distribution_code_uniform
                                     ? (1.0F + law.least) * float2(1.0F, 1.0F + law.least * law.least) * float2(1.0F / 3.0F, 0.25F) + float2(law.least * law.least / 3.0F, 0.0F)
                                     : sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
-    constexpr float cell_volume = L > 2 ? cell_width * cell_width * cell_width : cell_width * cell_width;
-    const float filled = ball * (L > 2 ? volume : area) / cell_volume;
+    const float filled = L > 2 ? Strewing::sphere * volume : Strewing::disc * area;
     const float2 steps = metal::log2(float2(law.ratio, law.falloff));
     const float widest = 0.5F * volume / area;
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
@@ -103,11 +105,11 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const auto opened = [&](const uint level) {
         const float2 shrunk = level > 0U ? metal::exp2(float(level) * steps) : float2(1.0F);
         const float size = law.size * shrunk.x;
-        const float side = cell_width * size;
+        const float side = Strewing::cell_width * size;
         const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
         const Strewn_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
         const float count = share / filled;
-        const uint members = Steps<most_members>(metal::ceil(count)).count;
+        const uint members = Steps<strewn_members>(metal::ceil(count)).count;
         const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
         const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
         const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
@@ -138,7 +140,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };
-    return fold_groups(Steps<strewn_visits>(), spaced || law.share > 0.0F ? levels.count : 0U, Laid{empty, empty}, opened, visited).held;
+    return fold_groups(Steps<Visits>(), spaced || law.share > 0.0F ? levels.count : 0U, Laid{empty, empty}, opened, visited).held;
 }
 
 #endif

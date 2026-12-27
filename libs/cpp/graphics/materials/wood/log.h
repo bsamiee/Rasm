@@ -254,13 +254,11 @@ struct Grain_point {
         return {float3(along.value, section()), steps[0], steps[1]};
     }
 
-    auto cosine(const Dual<2> turns) const -> Dual<2> { return 1.0F - 2.0F * position().averaged(Wave_profile<metal_wave_profile_code_sine>{}, turns); }
-
     auto wound(const Dual<2> lean, const float core) const -> Grain_point {
         const Dual<2> radius = length(across, through);
-        const Dual<2> turns = along * (lean / math_tau) / max(radius, core);
-        const Dual<2> x = cosine(turns);
-        const Dual<2> y = cosine(turns - 0.25F);
+        const Dual<2> angle = along * (lean * M_1_PI_F) / max(radius, core);
+        const Dual<2> x = cospi(angle);
+        const Dual<2> y = cospi(angle - 0.5F);
         return {growth, along, across * x - through * y, across * y + through * x};
     }
 };
@@ -756,7 +754,7 @@ static inline auto sample_fiber_orientation(const material_log_anatomy wood, con
     const auto swing = [&] {
         const Dual<2> layers = straight.growth * safe_div(1.0F, wood.interlock_span);
         const auto noise = gradient_noise(branch(field, 1U))(placed(0.0F, 1.0F).moved({{{layers, Dual<2>()}}}));
-        return wood.interlock * straight.cosine(layers + noise - 0.25F);
+        return wood.interlock * cospi(2.0F * (layers + noise) - 0.5F);
     };
     const Dual<2> angle = wood.interlock > 0.0F ? wood.spiral + swing() : Dual<2>(wood.spiral);
     const float lean = metal::tan(angle.value);

@@ -160,23 +160,28 @@ struct Steady_heading {
 
 template <metal_wave_profile_code Code>
 struct Wave_profile {
-    auto averaged(const float x, const Blur blur) const -> Response<float> {
-        constexpr float widest = 0x1p8F;
-        constexpr bool square = Code == metal_wave_profile_code_square;
-        const auto sampled = [&](const auto profile) {
-            const auto whole = [&] {
-                const auto cycle = profile.shape.integral(1.0F);
-                return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile.shape.steepness(1.0F)};
-            };
-            const float phase = x - metal::rint(x) - (square ? 0.5F : 0.0F);
-            return blur.width >= widest ? whole() : profile.averaged(phase, blur);
-        };
+    static constexpr constant bool square = Code == metal_wave_profile_code_square;
+
+    static constexpr auto profile() {
         if constexpr (Code == metal_wave_profile_code_sine) {
-            return sampled(Profile<Sine_shape>{});
+            return Profile<Sine_shape>{};
         } else {
             constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
-            return sampled(Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}});
+            return Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}};
         }
+    }
+
+    static auto phase(const float x) -> float { return x - metal::rint(x) - (square ? 0.5F : 0.0F); }
+
+    auto level(const float x) const -> float { return profile().shape.integral(phase(x)).z; }
+
+    auto averaged(const float x, const Blur blur) const -> Response<float> {
+        constexpr float widest = 0x1p8F;
+        const auto whole = [&] {
+            const auto cycle = profile().shape.integral(1.0F);
+            return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile().shape.steepness(1.0F)};
+        };
+        return blur.width >= widest ? whole() : profile().averaged(phase(x), blur);
     }
 };
 
@@ -298,7 +303,7 @@ struct Wavelets {
         constexpr Impulse_kernel envelope = impulse_quadratures[L - 1];
         const auto place = at.local_place();
         const auto steps = place.footprint();
-        const float seen = place.spread(envelope.width)[0].value;
+        const float seen = place.spread(envelope.width).volume.value;
         const auto passed = [&](const metal::vec<float, L> wave) {
             const float2 cycles = (wave * steps) * seen;
             const auto across = cycles.x * steps[1] - cycles.y * steps[0];
@@ -536,7 +541,7 @@ static inline auto with_profile(const metal_wave_profile_code profile, const The
 }
 
 static inline auto wave_level(const metal_wave_profile_code profile, const float periods, const float span = 0.0F) -> float {
-    return with_profile(profile, [&](const auto wave) { return wave.averaged(periods, Blur{span, 0.0F}).level; });
+    return with_profile(profile, [&](const auto wave) { return span > 0.0F ? wave.averaged(periods, Blur{span, 0.0F}).level : wave.level(periods); });
 }
 
 template <int Rank>

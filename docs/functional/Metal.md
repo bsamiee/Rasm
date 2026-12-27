@@ -294,6 +294,7 @@ static inline auto coverage(const Dual<2> distance) -> float {
 - Seed coordinates with their change per pixel. `coverage` approximates a one-pixel ramp, with the boundary inside when the slope vanishes
 - Convert height derivatives to metric slopes with both surface steps. A pixel gradient changes with the view
 - Overload each function a field calls (`sqrt`, `exp`) through `mapped` with its derivative, and return the chosen side at `min` and `select`
+- For a ratio `q = a / b` of resolved fields, differentiate `bq = a` to get `∇q = (∇a − q∇b) / b`. Squaring the reciprocal of a small divisor can overflow even when the ratio and its slope fit in a `float`
 - Define the slope convention for `sqrt` and `length` at zero. At a tie `max` above takes the second slope
 - Use `math_mode(fast)` for products only where its assumptions hold. It allows the compiler to drop terms with known zero slopes
 - Differentiate both the corner values and the interpolation weights of gradient noise. Carry second derivatives where a consumer reads curvature

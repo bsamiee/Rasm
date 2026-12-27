@@ -161,18 +161,12 @@ struct Stone_tool {
     auto grain(const material_grain& kind, const Crystal& crystal, const Surface_location at) const -> Stone_cut {
         const auto worked = [&] {
             const bool distinct = crystal.cluster == 1.0F;
-            const auto border = [&] {
-                const auto& sites = crystal.sites;
-                const auto wall = sites.wall(sites.other, INFINITY);
-                const float scale = kind.size / metal::length(wall.slope / float3(1.0F, kind.elongation, 1.0F));
-                return -sites.lifted(wall) * scale;
-            };
             const auto broken = [&] {
                 const float3 pole = shading::cap_direction(bearing(math_tau * crystal.draw.y), crystal.draw.w);
                 const Dual<2> plane = spalled(pole, at.normal(), -along(dot(crystal.travel, pole), at));
                 return distinct ? plane : hidden(plane, 1.0F);
             };
-            const Dual<2> edge = distinct ? border() : Dual<2>(-0.5F * kind.size);
+            const Dual<2> edge = distinct ? -crystal.border : Dual<2>(-0.5F * kind.size);
             return cut(edge, distinct, fracture > 0.0F ? broken() : Dual<2>(), 0.5F);
         };
         return kind.size > 0.0F && (wear > 0.0F || opening.value > 0.0F || fracture > 0.0F) ? worked() : plain();

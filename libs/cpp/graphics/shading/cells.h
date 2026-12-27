@@ -238,10 +238,12 @@ struct Cells {
     float weight;
 
     template <typename At>
-    auto operator()(const At at, const Lattice<At::rank> lattice) const -> Cellular<Norm, At, Ranked>;
+    [[gnu::always_inline]] auto operator()(const At at, const Lattice<At::rank>& lattice) const -> Cellular<Norm, At, Ranked> {
+        return {*this, at, lattice};
+    }
 
     template <typename At>
-    auto operator()(const At at) const -> Cellular<Norm, At, Ranked> {
+    [[gnu::always_inline]] auto operator()(const At at) const -> Cellular<Norm, At, Ranked> {
         return (*this)(at, Lattice<At::rank>::at(at.at.value(), at.period));
     }
 
@@ -378,6 +380,14 @@ struct Cellular {
     Cell_site<L> first;
     Cell_site<L> other;
 
+    Cellular(const Cells<Norm, Ranked>& field, const At& place, const Lattice<Rank>& origin)
+        : cells(field), at(place), lattice(origin) {
+        const auto distance = [&](const Batch& sites) { return level(sites) - sites.weight; };
+        const auto found = ranked<Ranked>(lattice.local, metal::vec<int, L>(INT_MIN), distance, [&](const float order) { return extent(order); });
+        first = site(found.first);
+        other = site(found.other);
+    }
+
     // --- [SEARCH]
 
     auto site(const metal::vec<int, L> offset) const -> Cell_site<L> {
@@ -511,9 +521,9 @@ struct Cellular {
 
     // --- [WALLS]
 
-    [[gnu::always_inline]] auto wall(const Cell_site<L> beyond, const float nearest) const -> Dual<L> {
+    [[gnu::always_inline]] auto wall(const Cell_site<L> beyond, const float nearest, const metal::vec<float, L> frequency = 1.0F) const -> Dual<L> {
         const metal::vec<float, L> toward = beyond.from - first.from;
-        const float apart = metal::length(toward);
+        const float apart = metal::length(toward * frequency);
         constexpr float tolerance = 0x1p-8F;
         const auto met_at = [&](const metal::vec<float, L> point) __attribute__((always_inline)) {
             const float gap = metal::length(point);
@@ -555,19 +565,19 @@ struct Cellular {
         return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? cornered() : Dual<L>{INFINITY};
     }
 
-    [[gnu::always_inline]] auto nearest_wall() const -> Wall {
+    [[gnu::always_inline]] auto nearest_wall(const metal::vec<float, L> frequency = 1.0F) const -> Wall {
         struct Nearest {
             float gap;
             metal::vec<int, L> beyond;
         };
 
         const auto bound = [&](const Nearest held) {
-            const float gap = metal::max(held.gap, 0.0F);
+            const float gap = metal::max(held.gap, 0.0F) * frequency[highest_lane(frequency)];
             const float span = metal::length(first.from) + gap;
             return Reach{gap + reach(cells.norm.quadratic() ? span * span - first.weight : first.order + gap * cells.norm.limits(Rank).y), metal::max(cells.norm.ball(), 2.0F)};
         };
         const auto level = [&](const Batch sites) {
-            const auto toward = collected([&](const uint axis) { return sites.from[axis] - first.from[int(axis)]; }, metal::make_integer_sequence<uint, uint(L)>{});
+            const auto toward = collected([&](const uint axis) { return (sites.from[axis] - first.from[int(axis)]) * frequency[int(axis)]; }, metal::make_integer_sequence<uint, uint(L)>{});
             return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
         };
         const auto halved = [&] { return ranked<1U>(lattice.local, first.offset, level, [&](const float gap) { return bound(Nearest{gap, first.offset}); }).first; };
@@ -587,7 +597,7 @@ struct Cellular {
         };
         const auto found = cells.norm.quadratic() ? halved() : walked();
         const auto beyond = site(found);
-        return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond};
+        return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY, frequency), beyond};
     }
 
     [[gnu::always_inline]] auto border() const -> Dual<N> {
@@ -715,8 +725,8 @@ struct Crack {
 };
 
 struct Voronoi_section {
-    static constexpr constant uint width = Cellular<Euclidean_norm, Place<3, 2, true>, 2U>::widest;
-    static constexpr constant uint capacity = width * width * width;
+    static constexpr constant uint interior = 2U * uint(Euclidean_norm::window(3));
+    static constexpr constant uint capacity = interior * interior * interior + 3U * interior * (interior - 1U);
 
     struct Site {
         packed_float3 from;
@@ -733,83 +743,121 @@ struct Voronoi_section {
         return next;
     }
 
-    struct Polygon {
-        metal::array<uchar, capacity + 4U> edges;
+    struct Faces {
+        metal::array<uchar, capacity> order;
+        metal::array<uchar, capacity> entrance;
         uint count;
 
-        auto added(const uint side) const -> Polygon {
-            Polygon next = *this;
-            next.edges[count] = uchar(side);
+        auto added(const uint site, const uint side) const -> Faces {
+            Faces next = *this;
+            next.order[count] = uchar(site);
+            next.entrance[site] = uchar(side + 1U);
             next.count = count + 1U;
             return next;
         }
-
-        auto after(const uint index) const -> uint { return index + 1U == count ? 0U : index + 1U; }
     };
 
-    auto covered(const uint index, const Place<3, 2, true>& at, const Dual<2> scale) const -> Dual<2> {
+    template <typename State, typename Accumulate>
+    [[gnu::always_inline]] auto integrated(const Place<3, 2, true>& at, const Dual<2>& scale, const State center, const Accumulate add) const -> State {
         const auto steps = at.footprint();
-        const float3 from = sites[index].from;
-        const auto wall = [&](const uint side) {
-            const float3 other = sites[side].from;
-            const float3 toward = other - from;
-            return float3((toward * steps) * scale.value, 0.5F * metal::dot(toward, from + other));
+        constexpr uint rows = (capacity + 3U) / 4U;
+        metal::array<metal::float3x4, rows> projected{};
+        const float3 center_site = sites[0].from;
+        each(Steps<capacity>(count), [&](const uint index) {
+            const float3 other = sites[index].from;
+            const float3 toward = other - center_site;
+            const float2 slope = (toward * steps) * scale.value;
+            auto& row = projected[index / 4U];
+            const uint lane = index % 4U;
+            row[0][lane] = slope.x;
+            row[1][lane] = slope.y;
+            row[2][lane] = 0.5F * metal::dot(toward, center_site + other);
+        });
+        const auto equation = [&](const uint index) {
+            const auto& row = projected[index / 4U];
+            const uint lane = index % 4U;
+            return float3(row[0][lane], row[1][lane], row[2][lane]);
         };
-        const auto plane = [&](const uint side) {
+        const auto plane = [&](const uint site, const uint side) {
             constexpr metal::array<float2, 4> normals{{float2(-1.0F, 0.0F), float2(0.0F, -1.0F), float2(1.0F, 0.0F), float2(0.0F, 1.0F)}};
-            return side < count ? wall(side) : float3(normals[side - count], 0.5F);
+            return side < count ? equation(side) - equation(site) : float3(normals[side - count], 0.5F);
         };
-        const auto corner = [&](const Polygon& polygon, const uint edge) { return metal::cross(plane(polygon.edges[edge]), plane(polygon.edges[polygon.after(edge)])); };
-        const auto cut = [&](const uint side, const Polygon& polygon) {
-            const float3 line = wall(side);
-            const float span = 0.5F * (metal::abs(line.x) + metal::abs(line.y));
-            const auto clipped = [&] {
-                const auto inside = [&](const uint edge) { return metal::dot(line, corner(polygon, edge)) > 0.0F; };
-                return fold(Steps<capacity + 4U>(polygon.count), Polygon{}, [&](const uint edge, const Polygon& kept) {
-                    const uint next = polygon.after(edge);
-                    const bool before = inside(edge);
-                    const bool after = inside(next);
-                    const auto partial = before || after ? kept.added(polygon.edges[next]) : kept;
-                    return before && !after ? partial.added(side) : partial;
-                });
+
+        struct Exit {
+            float4 distance;
+            uint4 side;
+        };
+
+        const auto following = [&](const uint site, const uint side, const float3 line) __attribute__((always_inline)) {
+            const float2 cross(-line.y, line.x);
+            const float2 origin = line.xy * (line.z / metal::length_squared(line.xy));
+            const float2 room = safe_div(0.5F - origin * metal::sign(cross), metal::abs(cross), float2(INFINITY));
+            const uint rim = count + (room.x < room.y ? (cross.x > 0.0F ? 2U : 0U) : (cross.y > 0.0F ? 3U : 1U));
+            const float3 base = equation(site);
+            const auto clipped = [&](const uint index, const Exit held) __attribute__((always_inline)) {
+                const auto& row = projected[index];
+                const uint4 candidates = 4U * index + uint4(0U, 1U, 2U, 3U);
+                const float4 x = row[0] - base.x;
+                const float4 y = row[1] - base.y;
+                const float4 speed = x * cross.x + y * cross.y;
+                const float4 gap = row[2] - base.z - x * origin.x - y * origin.y;
+                const float4 distance = gap / metal::select(float4(1.0F), speed, speed > 0.0F);
+                const bool4 closer = (candidates < count) & (candidates != side) & (speed > 0.0F) & (distance < held.distance);
+                return Exit{metal::select(held.distance, distance, closer), metal::select(held.side, candidates, closer)};
             };
-            return line.z >= span ? polygon : line.z <= -span ? Polygon{} : clipped();
+            const Exit hit = fold(Steps<rows>((count + 3U) / 4U), Exit{float4(metal::min(room.x, room.y)), uint4(rim)}, clipped);
+            const float2 pair = metal::min(hit.distance.xy, hit.distance.zw);
+            const uint lane = pair.x < pair.y ? 0U : 1U;
+            return hit.side[lane + (hit.distance[lane] <= hit.distance[lane + 2U] ? 0U : 2U)];
         };
-        const Polygon square{{{uchar(count), uchar(count + 1U), uchar(count + 2U), uchar(count + 3U)}}, 4U};
-        const Polygon shape = fold(Steps<capacity>(count), square, cut, [](const Polygon& polygon) { return polygon.count > 2U; });
-        const auto point = [&](const uint edge) {
-            const float3 intersection = corner(shape, edge);
-            return -intersection.xy / intersection.z;
-        };
-        return fold(Steps<capacity + 4U>(shape.count > 2U ? shape.count : 0U), Dual<2>(), [&](const uint edge, const Dual<2> held) {
-            const uint next = shape.after(edge);
-            const uint side = shape.edges[next];
-            const float2 first = point(edge);
-            const float2 last = point(next);
+        const auto segment = [&](const uint site, const uint side, const float2 first, const float2 last) {
             const auto movement = [&] {
-                const float3 toward = float3(sites[side].from) - from;
+                const float3 toward = float3(sites[side].from) - float3(sites[site].from);
                 const float2 normal = toward * steps;
                 const float2 middle = 0.5F * (first + last);
                 const auto bend = at.at[0].curvature * toward.x + at.at[1].curvature * toward.y + at.at[2].curvature * toward.z;
                 const float span = safe_div(wedge(normal, last - first), scale.value * metal::length_squared(normal));
                 return -span * (normal + (bend * middle) * scale.value + scale.slope * metal::dot(normal, middle));
             };
-            return held + Dual<2>(0.5F * wedge(first, last), side < count ? movement() : float2(0.0F));
-        });
+            return float3(0.5F * wedge(first, last), side < count ? movement() : float2(0.0F));
+        };
+
+        struct Walk {
+            State sum;
+            Faces faces;
+            uint index;
+            uint side;
+            float2 first;
+            float2 last;
+            float3 integral;
+        };
+
+        const uint outside = count + 4U;
+        const auto around = [&](const uint, const Walk& held) __attribute__((always_inline)) {
+            const uint site = held.faces.order[held.index];
+            const uint entrance = uint(held.faces.entrance[site]) - 1U;
+            const bool begin = held.side == outside;
+            const uint side = begin ? entrance : held.side;
+            const float3 wall = plane(site, side);
+            const uint next = following(site, side, wall);
+            const float3 corner = metal::cross(wall, plane(site, next));
+            const float2 point = -corner.xy / corner.z;
+            const Faces faces = side < count && held.faces.entrance[side] == 0U ? held.faces.added(side, site) : held.faces;
+            const float3 partial = begin || site == 0U ? float3(0.0F) : held.integral + segment(site, side, held.last, point);
+            const auto closed = [&]() __attribute__((always_inline)) {
+                const float3 area = partial + segment(site, entrance, point, held.first);
+                const State sum = site > 0U && area.x > 0.0F ? add(held.sum, sites[site], Dual<2>(area.x, area.yz)) : held.sum;
+                return Walk{sum, faces, held.index + 1U, outside, {}, {}, {}};
+            };
+            return next == entrance ? closed() : Walk{held.sum, faces, held.index, next, begin ? point : held.first, point, partial};
+        };
+        const uint entry = following(0U, outside, float3(0.0F, -1.0F, 0.0F));
+        const Walk start{center, Faces{}.added(0U, entry), 0U, outside, {}, {}, {}};
+        return fold(Steps<6U * capacity - 2U>(6U * count - 2U), start, around, [](const Walk& held) { return held.index < held.faces.count; }).sum;
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Norm, uint Ranked>
-template <typename At>
-[[gnu::always_inline]] auto Cells<Norm, Ranked>::operator()(const At at, const Lattice<At::rank> lattice) const -> Cellular<Norm, At, Ranked> {
-    constexpr int L = At::lanes;
-    const Cellular<Norm, At, Ranked> start{*this, at, lattice, {}, {}};
-    const auto level = [&](const auto sites) { return start.level(sites) - sites.weight; };
-    const auto found = start.template ranked<Ranked>(start.lattice.local, metal::vec<int, L>(INT_MIN), level, [&](const float order) { return start.extent(order); });
-    return {*this, at, start.lattice, start.site(found.first), start.site(found.other)};
-}
 
 // --- [PROJECTED_CELLS]
 
@@ -851,11 +899,11 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
             const auto scatter = Dual<2>::outer(normal, normal) * (face.value * (1.0F - face.value));
             return Dual<2>(area.value, area.slope, area.curvature, area.value * (1.0F - area.value), scatter);
         };
-        const auto mean = fold(Steps<Voronoi_section::capacity - 1U>(section.count - 1U), center, [&](const uint other, const State held) {
-            const uint index = other + 1U;
-            const Dual<2> area = section.count == 2U ? joined() : section.covered(index, at, scale);
-            return area.value > 0.0F ? add(held, section.sites[index], area) : held;
-        });
+        const auto pair = [&] {
+            const Dual<2> area = joined();
+            return area.value > 0.0F ? add(center, section.sites[1], area) : center;
+        };
+        const auto mean = section.count > 2U ? section.integrated(at, scale, center, add) : section.count == 2U ? pair() : center;
         return finish(mean, scale);
     };
     return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));

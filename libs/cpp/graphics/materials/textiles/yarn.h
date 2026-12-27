@@ -29,6 +29,9 @@ typedef struct material_fiber {
     float tuft PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Fibers side by side in a tuft that leaves the outline") USUAL(2.0F, 10.0F);
     float run PARAMETER(parameter_unit_one, 1.0F, 10000.0F, "Length a fiber or a tuft holds its course over, in its own widths") USUAL(20.0F, 200.0F);
     float roundness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "How round a fiber shows between its neighbors, pressed filament low, a fiber alone 1") USUAL(0.3F, 0.8F);
+#ifdef __METAL_VERSION__
+    auto operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture;
+#endif
 } material_fiber;
 
 typedef struct material_yarn {
@@ -68,6 +71,7 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those fibers lie, upright at 0") USUAL(0.3F, 0.8F);
     float curl PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Curvature a loose fiber winds through along its length") USUAL(300.0F, 2000.0F);
 #ifdef __METAL_VERSION__
+    template <uint Candidates = material_strand_tooled>
     auto brushed(const Surface_state held, const Dual<2> opacity) const -> struct Cloth_layer;
 #endif
     STAGE
@@ -897,43 +901,46 @@ static inline auto sample_filtered_cloth(const Surface_location at, const float 
 
 // --- [LOOSE_FIBERS]
 
-static inline auto sample_loose_fibers(const material_fiber fiber, const Strand_sample sample) -> Fiber_course {
-    const auto resolved = [&]() -> Fiber_course {
-        const Fiber_path path{sample.offset(), sample.half_length * sample.run(), sample.element};
-        const Dual<2> breadth(sample.width, sample.width_slope);
-        const Dual<2> tuft = min(fiber.tuft, max(1.0F, breadth / fiber.diameter));
+inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture {
+    const auto resolved = [&]() -> Strand_texture {
+        const Fiber_path path{across, along, element};
+        const Dual<2> count = min(tuft, max(1.0F, breadth / diameter));
         const metal::float2x2 pixel(1.0F);
-        const Dual<2> width = strand_width(path.across, pixel) / fiber.diameter;
-        const Fiber_course course = sample_fiber_course(fiber, path, breadth, tuft, width, pixel, 0.0F);
-        const Dual<2> seen = noise_visibility(max(width, strand_width(path.along, pixel) / (fiber.diameter * fiber.run)));
-        const Fiber_bundle fine = seen.value > 0.0F ? sample_resolved_fibers(fiber, path, width) : Fiber_bundle{};
-        return {course.rise + seen * fine.rise, course.tone + seen.value * fine.tone, course.dye, course.drift, course.variance + seen.value * seen.value / 3.0F};
+        const Dual<2> width = strand_width(across, pixel) / diameter;
+        const Fiber_course course = sample_fiber_course(*this, path, breadth, count, width, pixel, 0.0F);
+        const Dual<2> seen = noise_visibility(max(width, strand_width(along, pixel) / (diameter * run)));
+        const Fiber_bundle fine = seen.value > 0.0F ? sample_resolved_fibers(*this, path, width) : Fiber_bundle{};
+        const Dual<2> rise = course.rise + seen * fine.rise;
+        const auto lost = rise.slope_covariance;
+        const float power = course.variance + seen.value * seen.value / 3.0F;
+        const float tone = mottle * (course.tone + seen.value * fine.tone - 0.5F * mottle * power);
+        return {rise, float3(lost[0].x, lost[1].y, lost[0].y), tone, course.drift};
     };
-    return sample.order > 0.0F && fiber.diameter * fiber.run > 0.0F ? resolved() : Fiber_course{};
+    return diameter * run > 0.0F ? resolved() : Strand_texture{};
 }
 
 static inline auto laid_fibers(
     const Surface_state held, const Strand_sample sample, const material_fiber fiber, const float3 color, const float2 tangent, const float open, const float2 inclination = 0.0F) -> Surface_state {
     const float cover = sample.coverage();
-    const Fiber_course detail = sample_loose_fibers(fiber, sample);
-    const Dual<2> rise = sample.height + sample.area() * detail.rise.without_unresolved_variance();
+    const Strand_texture detail = sample.texture;
+    const Dual<2> rise = sample.height + detail.rise.field();
     const float2 grade = metric_relief(held.stock, rise).slope + inclination;
-    const float2 way = tangent + detail.drift * float2(-tangent.y, tangent.x);
+    const float2 way = tangent + safe_div(detail.drift, cover) * float2(-tangent.y, tangent.x);
     const float3 heading = safe_normalize(float3(way, metal::dot(way, grade)));
     const float3 facing = metal::normalize(float3(-grade, 1.0F));
-    const float tone = fiber.mottle * (detail.tone - 0.5F * fiber.mottle * detail.variance);
+    const float tone = safe_div(detail.tone, cover);
     const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
     const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
-    const auto lost = detail.rise.slope_covariance;
     return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(
-        roughened(surface, sample.spread + cover * float3(lost[0].x, lost[1].y, lost[0].y), held.stock), held.local_visibility * metal::mix(1.0F, open, cover));
+        roughened(surface, sample.spread + detail.spread, held.stock), held.local_visibility * metal::mix(1.0F, open, cover));
 }
 
+template <uint Candidates>
 inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
     const float3 tint = metal::mix(held.surface.base.rgb, float3(color), paling);
     const auto loose = [&]() -> Cloth_layer {
         const material_strands curled = with<&material_strands::curvature_spread>(strands, metal::length(float2(curl, strands.curvature_spread)));
-        const Strand_sample sample = curled.drawn<material_strand_furred>(straight_guide(held.stock, 0.0F));
+        const Strand_sample sample = curled.drawn<Candidates>(straight_guide(held.stock, 0.0F), fiber);
         const Dual<2> rise = lift * (1.0F - lie) * sample.loft;
         const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, strands.length));
         return {laid, mix(opacity, 1.0F, sample.area())};

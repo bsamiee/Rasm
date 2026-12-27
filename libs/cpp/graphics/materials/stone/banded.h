@@ -409,7 +409,7 @@ static inline auto embedded(const Inclusion_population population, const float h
     const uint stream = branch(population.field, scale);
     const float3 cell = height * float3(kind.elongation, population.breadth, kind.elongation);
     const auto grid = at.place().scaled(1.0F / cell).branched(stream);
-    const auto near = Cells<>{{}, 1.0F, 0.0F}(grid, at.lattice(cell));
+    const auto near = Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(grid, at.lattice(cell));
     const float4 draw = unit_draws(near.first.cell, branch(stream, 1U));
     const Dual<3> turn = population.lean + kind.tilt * (1.0F - kind.alignment) * (2.0F * draw.z - 1.0F);
     const float heading = math_tau * (draw.y - metal::round(draw.y)) * (1.0F - kind.alignment);
@@ -434,7 +434,7 @@ static inline auto embedded(const Inclusion_population population, const float h
     return {
         .local = kind.tilt > 0.0F ? tilted() : centered,
         .radius_squared = population.taken.value > draw.x ? grown() : Dual<3>(),
-        .fade = saturate(2.0F * near.lifted(near.wall(near.other, INFINITY))),
+        .fade = kind.draping > 0.0F && population.taken.value > draw.x ? saturate(2.0F * near.lifted(near.nearest_wall().gap)) : Dual<3>(),
         .stream = kind.alignment > 0.0F ? branch(stream, near.identity()) : stream
     };
 }

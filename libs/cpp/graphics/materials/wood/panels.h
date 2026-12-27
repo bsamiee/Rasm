@@ -90,14 +90,19 @@ inline auto material_plywood::operator()(const Surface_state held) const -> Surf
     const Surface_location at = held.stock;
     const Dual<2> depth(-at.point.z, float2(-at.dx.z, -at.dy.z));
     const Ply_section section = Ply_section::at(depth, face, core, plies);
-    const auto laid = [&](const uint index) {
+    const auto lay = [&](thread Surface_state& state, const uint index) __attribute__((noinline)) {
         const float upper = index > 0U ? face + float(index - 1U) * core : 0.0F;
         const auto heading = rotation(-turn * float(index & 1U));
         const auto into = [&](const float3 point) { return float3(heading * point.xy, point.z); };
         const Surface_location ply{into(at.point + float3(0.0F, 0.0F, upper)), into(at.dx), into(at.dy)};
-        const uint identity = branch(held.element ^ seed, 2U * index);
-        const Wood_cut cut = veneer.cut(held.with<&Surface_state::stock, &Surface_state::element>(ply, identity));
-        return wood.grown(held, cut).state.with<&Surface_state::stock>(at);
+        const uint identity = branch(state.element ^ seed, 2U * index);
+        const Wood_cut cut = veneer.cut(state.with<&Surface_state::stock, &Surface_state::element>(ply, identity));
+        state = wood.grown(state, cut).state.with<&Surface_state::stock>(at);
+    };
+    const auto laid = [&](const uint index) {
+        Surface_state layer = held;
+        lay(layer, index);
+        return layer;
     };
     const auto binder = [&](const uint glue_line) {
         const bool gapped = voids > 0.0F && separation > 0.0F;

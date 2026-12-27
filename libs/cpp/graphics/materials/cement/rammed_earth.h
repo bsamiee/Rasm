@@ -27,7 +27,8 @@ typedef struct ROLE(substance, 1.0F) material_rammed_earth {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_rammed_earth::operator()(const Surface_state substrate) const -> Surface_state {
-    const auto rammed = [&](const Surface_state wall, const metal::float3x3 bend) {
+    const Bedding bed_plane{substrate.stock.normal()};
+    const auto rammed = [&](const Surface_state wall, const Bedding bedding) {
         const bool layered = lifts.height > 0.0F;
         const Lift lift = layered ? lifts.laid(wall.site) : Lift{};
         const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>();
@@ -42,16 +43,16 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         };
         const Dual<2> run = erosion > 0.0F && ties.laid() ? tie_runoff() : Dual<2>();
         const Dual<2> erosion_depth = openness * (run + wall.surroundings.washed) * erosion;
-        const Particle_bed ground = soil.formed(wall, stones.aggregate.packing.grading.diameter(), saturate(soil.moisture + run * openness), openness, bend);
+        const Particle_bed ground = soil.formed(wall, stones.aggregate.packing.grading.diameter(), saturate(soil.moisture + run * openness), openness, bedding);
         const Dual<2> washed = openness * stones.exposure.recess + erosion_depth;
         const Surface_state exposed = stones.aggregate.packing.volume > 0.0F ? stones.settled(ground, max(washed, 0.0F), stones.exposure.hold * openness) : ground.surface().raised(-erosion_depth);
         return exposed >> lifts >> ties;
     };
     const auto settled = [&] {
         const Fractured found = fractures(settlement, substrate.stock);
-        return fractured(settlement, found, substrate, [&](const Surface_state wall) { return rammed(wall, found.bend); });
+        return fractured(settlement, found, substrate, [&](const Surface_state wall) { return rammed(wall, bed_plane.moved(found)); });
     };
-    return settlement.network.aperture > 0.0F && settlement.network.active() ? settled() : rammed(substrate, metal::float3x3(0.0F));
+    return settlement.network.aperture > 0.0F && settlement.network.active() ? settled() : rammed(substrate, bed_plane);
 }
 
 #endif

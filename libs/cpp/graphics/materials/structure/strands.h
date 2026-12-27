@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_strand_directions = 96, material_strand_tooled = 384, material_strand_candidates = 1280, material_strand_wiped = 2816, material_strand_furred = 5120 };
+enum { material_strand_directions = 96, material_strand_tooled = 320, material_strand_candidates = 1280 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,8 +42,8 @@ typedef struct material_strands {
 
     auto operator()(const struct Strand_guide guide) const -> struct Strand_sample;
 
-    template <uint32_t Candidates, typename Sample = Strand_sample, bool Round = false>
-    auto drawn(const Strand_guide guide) const -> Sample;
+    template <uint32_t Candidates, typename Sample = Strand_sample, bool Round = false, typename Finish = struct Smooth_strand>
+    auto drawn(const Strand_guide guide, const Finish finish = {}) const -> Sample;
 #endif
 } material_strands;
 
@@ -91,6 +91,21 @@ struct Strand_contact {
     }
 };
 
+struct Strand_texture {
+    Differential rise;
+    float3 spread = 0.0F;
+    float tone = 0.0F;
+    float drift = 0.0F;
+
+    auto over(const Strand_texture back, const Dual<2> clear) const -> Strand_texture {
+        return {rise.field() + clear * back.rise.field(), spread + clear.value * back.spread, tone + clear.value * back.tone, drift + clear.value * back.drift};
+    }
+};
+
+struct Smooth_strand {
+    auto operator()(const Dual<2>, const Dual<2>, const Dual<2>, const uint) const -> Strand_texture { return {}; }
+};
+
 struct Strand_sample {
     Dual<2> height = 0.0F;
     float3 spread = 0.0F;
@@ -99,13 +114,12 @@ struct Strand_sample {
     metal::float2x2 gradient = metal::float2x2(0.0F);
     float order = 0.0F;
     uint element = 0U;
-    float half_length = 0.0F;
-    float width = 0.0F;
     float2 edge = 0.0F;
+    float half_length = 0.0F;
     metal::float2x2 run_bend = metal::float2x2(0.0F);
     metal::float2x2 offset_bend = metal::float2x2(0.0F);
-    float2 width_slope = 0.0F;
     Dual<2> loft = 0.0F;
+    Strand_texture texture;
 
     auto coverage() const -> float { return 1.0F - clear; }
 
@@ -124,12 +138,15 @@ struct Strand_sample {
     [[gnu::always_inline]] friend auto operator+(const Strand_sample below, const Strand_sample above) -> Strand_sample {
         const bool raised = above.order > below.order;
         const Strand_sample front = raised ? above : below;
-        return with<&Strand_sample::height, &Strand_sample::spread, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft>(front,
+        const Strand_sample back = raised ? below : above;
+        const Dual<2> open(front.clear, -front.edge);
+        return with<&Strand_sample::height, &Strand_sample::spread, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft, &Strand_sample::texture>(front,
             below.height + above.height,
             below.spread + above.spread,
             below.clear * above.clear,
             below.edge * above.clear + above.edge * below.clear,
-            front.loft + Dual<2>(front.clear, -front.edge) * (raised ? below.loft : above.loft));
+            front.loft + open * back.loft,
+            front.texture.over(back.texture, open));
     }
 };
 
@@ -293,8 +310,8 @@ static inline auto roughened(const metal_surface_properties surface, const float
 
 // --- [STRAND_SAMPLING]
 
-template <uint32_t Candidates, typename Sample, bool Round>
-[[gnu::always_inline]] inline auto material_strands::drawn(const Strand_guide guide) const -> Sample {
+template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
+[[gnu::always_inline]] inline auto material_strands::drawn(const Strand_guide guide, const Finish finish) const -> Sample {
     const bool closed = Round && guide.closed;
     const auto populated = [&]() __attribute__((always_inline)) -> Sample {
         constexpr float finest = 0x1p-6F;
@@ -375,7 +392,8 @@ template <uint32_t Candidates, typename Sample, bool Round>
         const float pitch = width * mean_width * (1.0F - 0.5F * taper) / density;
         const float resolution = metal::min(support, metal::max(widest, pitch));
         const float requested = float(families) / crowded;
-        const float capacity = 0.5F * float(Candidates) / float(families) - 2.0F;
+        constexpr uint visits = Candidates / 2U;
+        const float capacity = float(visits - families) / float(families) - 2.0F;
         const float room = metal::max(2.0F * resolution, capacity * requested - 2.0F * farthest);
         const float spacing = metal::max(requested, (2.0F * farthest + 2.0F * resolution) / capacity);
         const Dual<2> detail = max(1.0F, footprint[1] / resolution);
@@ -407,7 +425,7 @@ template <uint32_t Candidates, typename Sample, bool Round>
             const float phase = metal::fmod(float(key.y >> 9U), 2.0F * stride);
             const float first = metal::ceil(((lattice.y - beyond) / spacing - 1.0F - phase) / stride);
             const float lowest = phase + stride * first;
-            const uint rows = Steps<Candidates / 2U>(metal::floor(((lattice.y + beyond) / spacing - lowest) / stride) + 1.0F).count;
+            const uint rows = Steps<visits>(metal::floor(((lattice.y + beyond) / spacing - lowest) / stride) + 1.0F).count;
             const float position = closed ? lattice.x : lattice.x / longest;
             return {
                 rows,
@@ -543,7 +561,7 @@ template <uint32_t Candidates, typename Sample, bool Round>
                                         return {height, spread, 1.0F - area.value, area.slope};
                                     } else {
                                         const Dual<2> offset = gap / stretch;
-                                        const Dual<2> breadth = 2.0F * half_width * fullness;
+                                        const Strand_texture texture = finish(offset, half_length * travel, 2.0F * half_width * fullness, words.x);
                                         return {
                                             height,
                                             spread,
@@ -552,13 +570,12 @@ template <uint32_t Candidates, typename Sample, bool Round>
                                             metal::float2x2(travel.slope, offset.slope),
                                             second.w * (alternate ? priority : visible.value),
                                             words.x,
-                                            half_length,
-                                            breadth.value,
                                             area.slope,
+                                            half_length,
                                             travel.curvature,
                                             offset.curvature,
-                                            breadth.slope,
-                                            area * squared(1.0F - squared(travel))
+                                            area * squared(1.0F - squared(travel)),
+                                            Strand_texture{}.over(texture, area)
                                         };
                                     }
                                 }
@@ -600,7 +617,7 @@ template <uint32_t Candidates, typename Sample, bool Round>
                 }
             }
         };
-        const Laid laid = fold_groups(Steps<Candidates / 2U + most_families>(), retained.value > 0.0F ? families : 0U, Laid{unresolved()}, family, visited);
+        const Laid laid = fold_groups(Steps<visits>(), retained.value > 0.0F ? families : 0U, Laid{unresolved()}, family, visited);
         const Dual<2> height = laid.sum.height + raised * left;
         if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
             return {height, laid.sum.spread};

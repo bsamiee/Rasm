@@ -30,21 +30,22 @@ inline auto material_soil::operator()(const Surface_state substrate) const -> Su
     const Dual<2> shrinkage_weight = squared(dry);
     const Dual<2> surface_dryness = sqrt(dry);
     const Dual<2> deficit = capillary > 0.0F ? dry * exp(-max(substrate.surroundings.water, 0.0F) / capillary) : dry;
-    const auto sample_soil = [&](const Surface_state ground, const metal::float3x3 bend) {
-        return crust.settled(stones.over(bed.formed(ground, stones.aggregate.packing.grading.diameter(), 1.0F - deficit, 1.0F, bend)), surface_dryness);
+    const auto sample_soil = [&](const Surface_state ground, const Bedding bedding) {
+        return crust.settled(stones.over(bed.formed(ground, stones.aggregate.packing.grading.diameter(), 1.0F - deficit, 1.0F, bedding)), surface_dryness);
     };
-    const auto sample_surface_crazing = [&](const Surface_state ground, const metal::float3x3 bend) {
+    const auto sample_surface_crazing = [&](const Surface_state ground, const Bedding bedding) {
         const auto crazed = [&] {
             const auto surface_cracks = with<&material_fractures::network>(crazing, with<&material_fracture_network::seed>(crazing.network, branch(crazing.network.seed, ground.element)));
             const Fractured found = fractures(surface_cracks, ground.stock, surface_dryness);
-            return fractured(surface_cracks, found, ground, [&](const Surface_state skin) { return sample_soil(skin, bend + found.bend); }, surface_dryness);
+            return fractured(surface_cracks, found, ground, [&](const Surface_state skin) { return sample_soil(skin, bedding.moved(found)); }, surface_dryness);
         };
-        return crazing.network.aperture * surface_dryness.value > 0.0F && crazing.network.active() ? crazed() : sample_soil(ground, bend);
+        return crazing.network.aperture * surface_dryness.value > 0.0F && crazing.network.active() ? crazed() : sample_soil(ground, bedding);
     };
+    const Bedding bed_plane{at.normal()};
     const auto sample_shrinkage_cracks = [&] {
         const Fractured found = fractures(shrinkage, at, shrinkage_weight);
         const auto settled = [&](const Surface_state plate) {
-            const Surface_state whole = sample_surface_crazing(plate, found.bend);
+            const Surface_state whole = sample_surface_crazing(plate, bed_plane.moved(found));
             const auto settle_fragment = [&] {
                 const float4 lean = signed_draws(pcg(uint4(plate.element, shrinkage.network.seed, 8U, 0U)));
                 const float3 tilt = shrinkage.network.attitude() * float3(lean.x / shrinkage.network.across, lean.y / shrinkage.network.along, 0.0F);
@@ -55,7 +56,7 @@ inline auto material_soil::operator()(const Surface_state substrate) const -> Su
         };
         return fractured(shrinkage, found, substrate, settled, shrinkage_weight);
     };
-    return shrinkage.network.aperture * shrinkage_weight.value > 0.0F && shrinkage.network.active() ? sample_shrinkage_cracks() : sample_surface_crazing(substrate, metal::float3x3(0.0F));
+    return shrinkage.network.aperture * shrinkage_weight.value > 0.0F && shrinkage.network.active() ? sample_shrinkage_cracks() : sample_surface_crazing(substrate, bed_plane);
 }
 
 #endif

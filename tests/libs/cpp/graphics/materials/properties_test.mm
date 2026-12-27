@@ -18,6 +18,7 @@
 #include <functional>
 #include <latch>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -96,6 +97,120 @@ auto cases_of(const material_stage& stage) -> std::vector<Case> {
     }) | std::ranges::to<std::vector>();
 }
 
+auto specimens() {
+    struct Specimen {
+        Case preset;
+        Region region;
+    };
+
+    const auto observe = [](NSDictionary<NSString*, id>* settings, float texel, std::array<float, 2> origin = {}, std::string_view ground = "specimen_ground/mineral") static {
+        NSData* const text = [NSJSONSerialization dataWithJSONObject:@{@"formed" : @[ settings ]} options:0U error:nil];
+        material_design* made = nullptr;
+        const auto read = answer([&](const material_error** error) { return material_design_read(&bakery().library(), static_cast<const char*>(text.bytes), text.length, &made, error); });
+        const std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design{made};
+        INFO(read.message);
+        REQUIRE(read.status == material_status_done);
+        const auto& node = *material_design_graph_read(design.get())->nodes;
+        auto chain = checked(bakery().chain(ground));
+        chain.push_back({.stage = node.stage, .record = viewed(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(), .before = 1U});
+        return Specimen{
+            .preset = {.name = std::format("{}/{}", node.stage, node.base), .chain = std::move(chain)},
+            .region = {.origin = origin, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame}
+        };
+    };
+    const auto grains = @{@"base" : @"dendritic", @"twinning" : @0.6};
+    const auto alloy = @{@"base" : @"aged_copper", @"grains" : grains};
+    const auto bronze = @{@"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"};
+    const auto varnish = @"checked_varnish";
+    const auto paint = @{@"primer" : varnish, @"color" : varnish, @"clear" : varnish};
+    const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
+    const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
+    const auto cork = @{@"grit" : beech, @"sand" : birch};
+    const auto pressed = @{@"base" : @"crocodile", @"creases" : @"crushed"};
+    const auto grog = @{@"base" : @"grog", @"share" : @0.2};
+    const auto pinholes = @{@"base" : @"pinholes", @"share" : @0.15, @"running" : @2};
+    const auto body = @{@"grit" : grog, @"sand" : @"pebbles"};
+    const auto grit = @{@"grit" : @"pebbles"};
+    const auto cooling = @{@"base" : @"layered_rust", @"climate" : @{@"temperature" : @268.15}};
+    constexpr std::array fingertip{0.041F, 0.060F};
+    return std::array {
+        observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_metal", @"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_pattern_welded_steel", @"base" : @"blade", @"steel" : bronze}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_treated_metal", @"base" : @"enameled_steel", @"metal" : bronze, @"coating" : varnish}, 0x1p-13F, fingertip),
+            observe(
+                @{@"stage" : @"material_painted_metal",
+                    @"base" : @"peeling_steel",
+                    @"metal" : bronze,
+                    @"paint" : paint,
+                    @"age" : @0},
+                0x1p-13F,
+                fingertip),
+            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F),
+            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F),
+            observe(@{@"stage" : @"material_sheet_metal", @"base" : @"welded_floor", @"weld" : @"stick"}, 0x1p-11F),
+            observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
+            observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
+            observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade", @"finish" : @"enamel"}, 0x1p-8F),
+            observe(@{@"stage" : @"material_hide", @"base" : @"calf", @"folds" : @"crushed"}, 0x1p-11F),
+            observe(
+                @{@"stage" : @"material_leather",
+                    @"base" : @"aniline",
+                    @"hide" : @{@"folds" : @"crushed"},
+                    @"emboss" : @{@"creases" : @"crushed"}},
+                0x1p-11F),
+            observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
+            observe(
+                @{@"stage" : @"material_molded",
+                    @"base" : @"epdm_granules",
+                    @"granules" : @{@"bed" : @"crushed"},
+                    @"grain" : pressed},
+                0x1p-11F),
+            observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
+            observe(
+                @{@"stage" : @"material_glazed_tile",
+                    @"base" : @"clear",
+                    @"forming" : @{@"sand" : @{@"base" : @"grog", @"running" : @2.5}},
+                    @"glaze" : @{@"pinholes" : @"fired_pores"}},
+                0x1p-12F,
+                {0.03F, 0.03F}),
+            observe(
+                @{@"stage" : @"material_pointing",
+                    @"base" : @"sanded",
+                    @"mortar" : @{@"grit" : @{@"base" : @"pebbles", @"running" : @2.5}}},
+                0x1p-12F,
+                {},
+                "material_units/wall_tile"),
+            observe(
+                @{@"stage" : @"material_rubble",
+                    @"base" : @"sandstone",
+                    @"pointing" : @{@"mortar" : grit}},
+                0x1p-12F),
+            observe(
+                @{@"stage" : @"material_zoning",
+                    @"base" : @"flowstone",
+                    @"closing" : @0.25},
+                0x1p-9F,
+                {},
+                "material_solid/agate"),
+            observe(
+                @{@"stage" : @"material_weathering",
+                    @"base" : @"exposed_ground",
+                    @"weather" : @{@"steps" : @(rates.steps)}},
+                0x1p-9F),
+            observe(
+                @{@"stage" : @"material_bark",
+                    @"base" : @"oak_mossy",
+                    @"cork" : cork,
+                    @"skin" : @{@"sand" : birch},
+                    @"growth" : @{@"lifetime" : @0.5}},
+                0x1p-11F,
+                {},
+                "material_sawing/quarter"),
+            observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
+    };
+}
+
 auto cases() -> std::vector<Case> { return bakery().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>(); }
 
 auto each_case(std::invocable<const Case&, material_program&> auto check) -> void {
@@ -139,7 +254,8 @@ auto first_run_failure() -> std::string {
         };
         const auto [said, ready] = listened({});
         const auto silenced = [&] {
-            test::material::stall(std::format("silent since {}", said));
+            const auto report = said.ends_with(running) ? test::material::stall : test::metal::report;
+            report(std::format("silent since {}", said));
             kill(task.processIdentifier, SIGKILL);
             return EXIT_FAILURE;
         };
@@ -676,50 +792,81 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                                                                                   : "";
             const auto under = support.empty() ? std::vector<Formed>{} : checked(bakery().chain(support));
             const auto over = finish.empty() ? std::vector<Formed>{} : checked(bakery().chain(finish));
-            const auto views = tried.size() * texels.size();
+            struct View {
+                std::reference_wrapper<const Case> preset;
+                Region region;
+                std::span<const Formed> ground{};
+                std::span<const Formed> finish{};
+                std::size_t variation{};
+            };
+            const auto detail = [&](const Case& preset, float texel, float inset, std::size_t variation, bool edge, bool finished) {
+                const auto& ground = variation == 3U && under.empty() ? worn : under;
+                const Region area{.origin = {inset, inset}, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame};
+                return View{
+                    .preset = preset,
+                    .region = area,
+                    .ground = !panel || edge ? std::span{ground} : std::span<const Formed>{},
+                    .finish = !mill || finished ? std::span{over} : std::span<const Formed>{},
+                    .variation = variation
+                };
+            };
+            const auto scales = std::views::indices(texels.size() * tried.size()) | std::views::transform([&](std::size_t index) {
+                const auto scale = index / tried.size();
+                return detail(tried[index % tried.size()], texels[scale], 0.0F, 0UZ, scale % 2U == 0U, false);
+            });
             const std::array details{0x1p-14F, stage.width / float(first_square.width), 0x1p-11F, 0x1p-12F, 0x1p-14F};
-            const auto picture = [&](std::size_t view, std::vector<Formed> chain) {
-                const auto scale = view / tried.size();
-                const auto detail = view < views ? 0UZ : view - views;
-                const auto texel = view < views ? texels[scale] : details[detail];
-                const float center = detail == 2U || detail == 3U ? 0.5F * stage.width : 0.0F;
-                const float inset = view < views ? 0.0F : center - 0.5F * texel * float(first_square.width);
-                const auto& ground = detail == 3U && under.empty() ? worn : under;
-                std::ranges::copy(ground | std::views::take(panel && scale % 2U != 0U ? 0 : 1), chain.begin());
-                std::ranges::for_each(over | std::views::take(!mill || view >= views ? 1 : 0), [&](Formed top) {
+            const auto close = std::views::indices(details.size()) | std::views::transform([&](std::size_t index) {
+                const float center = index == 2U || index == 3U ? 0.5F * stage.width : 0.0F;
+                const float inset = center - 0.5F * details[index] * float(first_square.width);
+                return detail(tried[index == 3U ? 0UZ : index % tried.size()], details[index], inset, index, index / tried.size() % 2U == 0U, true);
+            });
+            [[clang::no_destroy]] static const auto samples = specimens();
+            const auto composed = samples
+                                  | std::views::filter([&](const auto& sample) { return sample.preset.chain.back().stage == name; })
+                                  | std::views::transform([](const auto& sample) static { return View{.preset = sample.preset, .region = sample.region}; });
+            const auto views = std::views::concat(scales, close, composed) | std::ranges::to<std::vector>();
+            const auto picture = [](const View& view, std::vector<Formed> chain) static {
+                std::ranges::copy(view.ground, chain.begin());
+                std::ranges::for_each(view.finish, [&](Formed top) {
                     top.before = static_cast<std::uint32_t>(chain.size());
                     chain.push_back(std::move(top));
                 });
-                return baked(*checked(bakery().program(chain)), {.origin = {inset, inset}, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame});
+                return baked(*checked(bakery().program(chain)), view.region);
             };
-            const auto plain = std::views::indices(views) | std::views::transform([&](std::size_t view) { return picture(view, tried[view % tried.size()].chain); }) | std::ranges::to<std::vector>();
-            std::ranges::for_each(std::views::indices(plain.size()), [&](std::size_t view) {
-                CAPTURE(tried[view % tried.size()].name, plain[view].region.texel);
-                CHECK(violation(plain[view]) == "");
+            const auto plain =
+                views | std::views::take(std::ranges::ssize(scales)) | std::views::transform([&](const View& view) { return picture(view, view.preset.get().chain); }) | std::ranges::to<std::vector>();
+            std::ranges::for_each(std::views::indices(plain.size()), [&](std::size_t index) {
+                CAPTURE(views[index].preset.get().name, plain[index].region.texel);
+                CHECK(violation(plain[index]) == "");
             });
             struct Baseline {
                 std::vector<std::byte> record;
                 Baked picture;
             };
-            std::vector<Baseline> active(views + details.size());
-            const auto original = [&](std::size_t view, const std::vector<Formed>& chain) -> const Baked& {
+            std::vector<Baseline> active(views.size());
+            const auto original = [&](std::size_t index, const std::vector<Formed>& chain) -> const Baked& {
+                const auto& view = views[index];
                 const auto& record = chain.back().record;
-                auto& part = active[view];
+                auto& part = active[index];
                 const auto formed = [&] -> const Baked& {
                     part = {.record = record, .picture = picture(view, chain)};
+                    CAPTURE(view.preset.get().name, view.region.texel);
+                    CHECK(violation(part.picture) == "");
                     return part.picture;
                 };
-                return view < views && record == tried[view % tried.size()].chain.back().record ? plain[view] : record == part.record ? part.picture : formed();
+                return index < plain.size() && record == view.preset.get().chain.back().record ? plain[index] : record == part.record ? part.picture : formed();
             };
             std::map<std::string, bool> changed;
             std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
                 const std::string_view path{control.path};
                 bool& known = changed[unindexed(path)];
-                const auto changes = [&](std::size_t view) {
-                    const Case& preset = tried[view == views + 3U ? 0UZ : view % tried.size()];
-                    const auto chain = formed_part(preset.chain, stage, control, view < views ? 0UZ : view - views);
-                    const auto& baseline = original(view, chain);
-                    return std::ranges::fold_left(limits_of(control), false, [&](bool held, std::optional<double> value) {
+                const auto limits = limits_of(control);
+                const auto changes = [&](std::size_t index) {
+                    const auto& view = views[index];
+                    const auto& preset = view.preset.get();
+                    const auto chain = formed_part(preset.chain, stage, control, view.variation);
+                    const auto& baseline = original(index, chain);
+                    return std::ranges::fold_left(limits, false, [&](bool held, std::optional<double> value) {
                         auto candidate = rewritten(chain, control, value);
                         const auto changed_picture = [&](const Baked& made) {
                             CAPTURE(preset.name, path, value.value_or(NAN), made.region.texel);

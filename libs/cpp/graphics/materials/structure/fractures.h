@@ -200,6 +200,7 @@ struct Fractured {
     Dual<2> side;
     Dual<2> unseen;
     float3 center = 0.0F;
+    metal::float3x3 rotation = metal::float3x3(1.0F);
 
     auto influence(const Dual<2> reach) const -> Dual<2> {
         const auto falloff = [&] {
@@ -662,7 +663,8 @@ static inline auto displaced(const material_fractures& cracks, const Fracture_fr
         const float4 pose = signed_draws(pcg(uint4(piece.identity, set.seed, spins, 0U)));
         const auto spin = turned(safe_normalize(pose.xyz), cracks.motion.rotation * pose.w);
         const Surface_location stock{center + spin * (found.stock.point - center), spin * found.stock.dx, spin * found.stock.dy};
-        return with<&Fractured::stock, &Fractured::bend, &Fractured::normal, &Fractured::turning>(found, stock, spin * found.bend, spin * found.normal, spin * found.turning);
+        return with<&Fractured::stock, &Fractured::bend, &Fractured::normal, &Fractured::turning, &Fractured::rotation>(
+            found, stock, spin * found.bend, spin * found.normal, spin * found.turning, spin);
     };
     const uint remaining = Steps<material_fracture_divisions>(set.divisions).count - piece.divided;
     const auto finer = [&] {

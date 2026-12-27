@@ -49,7 +49,7 @@ typedef struct ROLE(substance, 0.3F) material_composite {
 // --- [CHOPPED_FIBERS]
 
 inline auto material_chips::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_sample sample = chips(straight_guide(held.stock, 0.0F));
+    const Strand_sample sample = chips.drawn<material_strand_tooled / 2U>(straight_guide(held.stock, 0.0F), fiber);
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? noise_visibility(metal::length(sample.offset().slope) / chips.width) : 0.0F;
     const float3 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U))));
@@ -69,7 +69,7 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
 
 // --- [LAMINATE]
 
-inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {
     const auto matrix_surface = dielectric_surface(float3(matrix), matrix_roughness);
     const auto resin = [&](const Surface_state raw, const uint index) {
         return raw.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(matrix_surface, 0U, branch(raw.element ^ seed, index));
@@ -84,7 +84,7 @@ inline auto material_composite::operator()(const Surface_state held) const -> Su
         const Surface_location stock{oriented(at.point) + float3(shift, float(index) * ply), oriented(at.dx), oriented(at.dy)};
         const Surface_state arranged = filled.with<&Surface_state::stock>(stock);
         const auto woven = [&] {
-            const auto cloth_layer = cloth.woven(arranged);
+            const auto cloth_layer = cloth.woven<true>(arranged);
             return laid_in(arranged, cloth_layer.state, cloth_layer.opacity).with<&Surface_state::constituent>(uint(cloth_layer.opacity.value > 0.5F));
         };
         const Surface_state layer = cloth.warp.yarn.diameter > 0.0F ? woven() : arranged;

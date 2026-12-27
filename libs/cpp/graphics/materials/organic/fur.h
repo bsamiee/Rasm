@@ -69,7 +69,7 @@ inline auto material_pelage::color(const Strand_sample hair, const float seen) c
 
 inline auto material_pelage::over(const Surface_state held, const Strand_guide lie, const float2 guide, const float width) const -> Surface_state {
     const auto grown = [&] {
-        const Strand_sample found = hairs.drawn<material_strand_furred>(lie);
+        const Strand_sample found = hairs.drawn<material_strand_tooled>(lie, fiber);
         const float seen = found.order > 0.0F ? noise_visibility(width / hairs.width) : 0.0F;
         const float2 tangent = seen > 0.0F ? found.direction(held.stock) : guide;
         const float2 way = metal::mix(guide, metal::copysign(1.0F, metal::dot(guide, tangent)) * tangent, seen);

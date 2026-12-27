@@ -76,11 +76,6 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 
 #include "graphics/shading/strewing.h"
 
-struct Fleck_cover {
-    Dual<2> edge;
-    Dual<2> share;
-};
-
 struct Overlay {
     float3 color = 0.0F;
     float3 path = 0.0F;
@@ -175,10 +170,13 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
         const material_constituent body = mingled(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::scattering>(skin, body.color, body.free_path, body.scattering);
     };
-    const Crystal lump = ground.grain.size > 0.0F ? crystal(ground.grain, undeformed(ground.foliation, at), branch(ground.seed, crystals)) : Crystal{};
-    const material_constituent rock = grained(ground.grain, lump, ground.clarity > 0.0F ? translucent() : skin);
-    const Stone_cut cut = specks.cut.over(tool.grain(ground.grain, lump, at), specks.exposed);
-    return above.over(rock, 1.0F, face.rise + lump.relief(), 1.0F, cut);
+    const material_constituent rock = ground.clarity > 0.0F ? translucent() : skin;
+    const auto finished = [&](const material_constituent body, const Dual<2> relief, const Stone_cut cut) { return above.over(body, 1.0F, relief, 1.0F, specks.cut.over(cut, specks.exposed)); };
+    const auto granular = [&] {
+        const Crystal lump = crystal(ground.grain, undeformed(ground.foliation, at), branch(ground.seed, crystals));
+        return finished(grained(ground.grain, lump, rock), face.rise + lump.relief(), tool.grain(ground.grain, lump, at));
+    };
+    return ground.grain.size > 0.0F ? granular() : finished(rock, face.rise, tool.plain());
 }
 
 inline auto material_ground::operator()(const Surface_state held) const -> Surface_state {
@@ -193,26 +191,46 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
     const float hollow = 1.0F - shell;
     const float middle = 1.0F - 0.5F * shell;
     const float filled_share = (1.0F - hollow * hollow * hollow) * elongation * elongation;
-    const auto painted = [&](const Fleck_cover held, const Strewn<3> fleck) {
+
+    struct Nearest {
+        Dual<2> edge;
+        uint count;
+    };
+
+    struct Layer {
+        Dual<2> edge;
+        Strewn_level level;
+    };
+
+    metal::array<Layer, material_fleck_levels> layers{};
+    const auto painted = [&](const Nearest held, const Strewn<3> fleck) {
         const auto turn = turned(safe_normalize(2.0F * fleck.draw.yzw - 1.0F), math_tau * unit_draws(fleck.words).x);
         const Dual<2> radial = length(turn * fleck.local * float3(1.0F, float2(1.0F / elongation)));
         const auto distance = [&](const float radius) { return shell < 1.0F ? metal::abs(radius - middle) : radius; };
-        return distance(radial.value) < distance(held.edge.value) ? Fleck_cover{radial, held.share} : held;
+        return distance(radial.value) < distance(held.edge.value) ? Nearest{radial, 0U} : held;
     };
-    const auto merged = [&](const Fleck_cover held, const Fleck_cover placed, const Strewn_level level) {
+    const auto collected = [&](const Nearest held, const Nearest placed, const Strewn_level level) {
+        layers[held.count] = {placed.edge, level};
+        return Nearest{INFINITY, held.count + 1U};
+    };
+    const Strewing law{.share = share, .size = size, .least = least, .levels = Steps<material_fleck_levels>(levels).count, .stray = grading + raggedness};
+    const auto placed = strewn<3>(law, at, seed, Nearest{INFINITY, 0U}, painted, collected);
+    return fold(Steps<material_fleck_levels>(placed.count), Dual<2>(), [&](const uint index, const Dual<2> total) {
+        const Layer layer = layers[index];
+        const Strewn_level level = layer.level;
+        const Dual<2> edge = layer.edge;
         const auto outlined = [&] {
             const auto offset = [&] {
                 const Wander wave = wander<4U>(at.point, level.size, hurst, ductility, at.footprint(), branch(seed, outlines));
                 return raggedness * max(-1.0F, min(wave.uneven(0, at).standard, 1.0F));
             };
             const Dual<2> radius = raggedness > 0.0F ? max(1.0F - offset(), 0.0F) : Dual<2>(1.0F);
-            return shell < 1.0F ? band_coverage(placed.edge - middle * radius, 0.5F * shell * radius, 2.0F * grading) : coverage(placed.edge - radius, 2.0F * grading);
+            return shell < 1.0F ? band_coverage(edge - middle * radius, 0.5F * shell * radius, 2.0F * grading) : coverage(edge - radius, 2.0F * grading);
         };
-        const Dual<2> seen = placed.edge.value < INFINITY ? outlined() : 0.0F;
+        const Dual<2> seen = edge.value < INFINITY ? outlined() : 0.0F;
         const Dual<2> covered = mix(shading::removed_share(level.share * filled_share), seen, level.seen);
-        return Fleck_cover{held.edge, mix(held.share, 1.0F, covered)};
-    };
-    return strewn<3>({.share = share, .size = size, .least = least, .levels = levels, .stray = grading + raggedness}, at, seed, Fleck_cover{INFINITY, 0.0F}, painted, merged).share;
+        return mix(total, 1.0F, covered);
+    });
 }
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state {
@@ -249,12 +267,12 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
                 const Descent at = vein.carried > uint(younger.resting) ? unmoved(younger) : younger;
                 const Fractured found = fractures(set, at.stock);
                 const Filled laid = filled(set, found);
-                const auto sparry = [&] { return crystal(vein.grain, Strata_point::framed(metal::float3x3(1.0F), at.stock), branch(set.network.seed, spar)); };
-                const bool grains = vein.grain.size > 0.0F && laid.share.value > 0.0F;
-                const Crystal lump = grains ? sparry() : Crystal{};
                 const Overlay bordered = at.above.over(laid.residue, laid.margin, 0.0F, 1.0F, tool.plain());
-                const Stone_cut cut = grains ? tool.grain(vein.grain, lump, at.stock) : tool.plain();
-                const Overlay above = bordered.over(grained(vein.grain, lump, laid.body), laid.share, lump.relief(), laid.opacity, cut);
+                const auto sparry = [&] {
+                    const Crystal lump = crystal(vein.grain, Strata_point::framed(metal::float3x3(1.0F), at.stock), branch(set.network.seed, spar));
+                    return bordered.over(grained(vein.grain, lump, laid.body), laid.share, lump.relief(), laid.opacity, tool.grain(vein.grain, lump, at.stock));
+                };
+                const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, 0.0F, laid.opacity, tool.plain());
                 return Descent{
                     with<&Overlay::kept, &Overlay::rise>(above, above.kept * laid.kept, above.rise + at.above.exposed * laid.rise),
                     found.stock,

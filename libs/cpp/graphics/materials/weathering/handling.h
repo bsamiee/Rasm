@@ -123,7 +123,7 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
 // --- [ABRASION]
 
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_contact cut = strokes.drawn<material_strand_wiped, Strand_contact>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
+    const Strand_contact cut = strokes.drawn<material_strand_tooled, Strand_contact>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
     const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
     return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
