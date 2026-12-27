@@ -71,7 +71,6 @@ gha-creds-*.json
 *.log
 
 *.user
-/navgan.toml
 CMakeUserPresets.json
 
 .AppleDouble

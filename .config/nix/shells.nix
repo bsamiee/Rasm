@@ -55,6 +55,7 @@
             ARTIFACTS_DIR = "$PRJ_ROOT/.artifacts";
             BUILDX_EXPERIMENTAL = "1";
             CACHE_DIR = "$PRJ_ROOT/.cache/.build";
+            CALLER_PLATFORM = "\${CALLER_PLATFORM:-${pkgs.stdenv.hostPlatform.node.platform}}";
             CF_QUIET = "1";
             CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
             DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
@@ -493,11 +494,14 @@
           "net.ipv6.conf.default.addr_gen_mode" = 1;
         };
         warm = [ "nx show projects" ];
-        definition = {
+        definition = rec {
           project.name = "rasm";
+          sandbox.environment = project.name;
           sync.history = "full";
           run = {
+            github_token = true;
             pass_env = [
+              "CALLER_PLATFORM"
               "CI"
               "NX_BASE"
               "NX_HEAD"
@@ -511,10 +515,7 @@
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
             ];
-            env = {
-              CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
-              __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
-            };
+            env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
           };
           ensure = [
             {
