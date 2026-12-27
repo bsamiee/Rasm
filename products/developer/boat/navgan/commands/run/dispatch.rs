@@ -200,7 +200,8 @@ fn dispatch(
         serve
     });
     let mode = serve.map_or(RunMode::Run { reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) }, RunMode::Serve);
-    let input = RunInput { caller: &run.record.caller, command: &run.record.call.command, credentials, workspace: run.record.call.workspace.as_deref(), mode };
+    let call = &run.record.execution.call;
+    let input = RunInput { caller: &run.record.caller, command: &call.command, credentials, workspace: call.workspace.as_deref(), mode };
     let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve, probe, seen: Progress::default() };
     let mirrored = sync::run_command(&connection.pool.host(target, member, spec), &request, &input, &mut watch, probe);
     let mut seen = watch.seen;
@@ -208,7 +209,7 @@ fn dispatch(
 
     let mirrored = mirrored?;
     let Timing { blocked, apply, steps } = seen.timing;
-    let (began, phases) = (run.lapped, &mut run.record.phases);
+    let (began, phases) = (run.lapped, &mut run.record.execution.phases);
     match (seen.synced, run.launched) {
         (Some(synced), Some(started)) => {
             phases.blocked += blocked;
@@ -220,7 +221,7 @@ fn dispatch(
         _ => phases.transfer += began.elapsed(),
     }
     run.lapped = Instant::now();
-    (run.record.steps, run.record.cpu_model, run.record.listening) = (mem::take(&mut seen.steps), seen.cpu_model.take(), mem::take(&mut seen.listening));
+    (run.record.execution.steps, run.record.cpu_model, run.record.listening) = (mem::take(&mut seen.steps), seen.cpu_model.take(), mem::take(&mut seen.listening));
     (!seen.no_directory)
         .ok_or_else(|| CommandError::NoDirectory { member: member.name.clone(), directory: run.record.caller.directory.clone().unwrap_or_else(|| connection.pool.project.checkout.clone()) })?;
     Ok((mirrored, seen))

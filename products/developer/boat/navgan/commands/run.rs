@@ -21,7 +21,7 @@ use crate::output::Seconds;
 use crate::pool::{OVERLOADED_PERCENT, Pool, Want, lease};
 use crate::project::{Definition, Workspace};
 use crate::runner::{Finished, Spec};
-use crate::runs::{self, Allocation, Call, End, Outcome, Phases, Record, RecordKind, Started, Timing};
+use crate::runs::{self, Allocation, Call, End, Execution, Outcome, Phases, Record, RecordKind, Started, Timing};
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
 use crate::sync::{self, Caller, MirrorState, RunCredentials};
@@ -61,7 +61,7 @@ impl Run<'_> {
 
     fn lapped(&mut self, phase: fn(&mut Phases) -> &mut Seconds) {
         let lap = self.lap();
-        *phase(&mut self.record.phases) += lap;
+        *phase(&mut self.record.execution.phases) += lap;
     }
 
     fn perform(&mut self, kind: LeaseKind, invocation: &Invocation<'_>, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
@@ -75,7 +75,8 @@ impl Run<'_> {
             .map(|path| Utf8Path::from_path(path).map(ToString::to_string).ok_or_else(|| TransferError::io("decoding the checkout-relative working directory")(io::ErrorKind::InvalidData.into())))
             .transpose()?;
         self.record.caller.beside = invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row)));
-        (self.record.call.project, self.record.call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
+        let call = &mut self.record.execution.call;
+        (call.project, call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
         self.stream.relocate(&stated.checkout, &workspace.worktree.root);
         self.serve
             .iter()
@@ -86,7 +87,7 @@ impl Run<'_> {
         let pool = Pool::of(ctx, workspace, stated)?;
         let Pool { project, store, .. } = &pool;
         let held = store.load()?;
-        let own = self.record.call.workspace.as_deref().and_then(|key| held.working_member(key, None));
+        let own = self.record.execution.call.workspace.as_deref().and_then(|key| held.working_member(key, None));
         let want = match (&self.serve, &self.record.commit) {
             (None, None) => Want::Own,
             (None, Some(_)) => Want::Spare,
@@ -101,19 +102,19 @@ impl Run<'_> {
             .into_iter()
             .for_each(|warning| self.stream.note(warning));
         self.lapped(|phases| &mut phases.load);
-        let lease = Lease { shared: self.record.caller.beside, ..Lease::new(kind, &self.record.call.command) };
+        let lease = Lease { shared: self.record.caller.beside, ..Lease::new(kind, &self.record.execution.call.command) };
         let opened = Connection::open(&pool, want, lease);
         let opening = self.lap();
         let waited = opened.as_ref().map_or(opening, |connection| connection.taken.waited);
-        self.record.phases.waited += waited;
-        self.record.phases.connect += opening.saturating_sub(waited);
+        self.record.execution.phases.waited += waited;
+        self.record.execution.phases.connect += opening.saturating_sub(waited);
         let mut connection = opened?;
 
         let spec = Spec::with_env(&project.config, self.serve.iter().flat_map(ServeArgs::environment));
         let attempt = self.attempt(spec.as_ref(), &mut connection);
         let Connection { taken, start, .. } = &connection;
         let id = taken.target.alias();
-        self.record.sandbox = Some(Allocation {
+        self.record.execution.sandbox = Some(Allocation {
             member: taken.member.name.clone(),
             sandbox: id.to_owned(),
             acquired: taken.acquired,
@@ -144,7 +145,7 @@ impl Run<'_> {
         let (ended, sync) = attempt.map(|ran| self.ended(&connection, ran)).map_or_else(|error| (Err(error), None), |(status, sync)| (Ok(status), sync));
         let outcome = self.record.end.as_ref().map(|end| &end.outcome);
         let prepared = self.launched.is_some() && outcome.is_none_or(|end| end.failed_step.is_none());
-        let changed = self.record.steps.values().any(|step| step.why.is_some());
+        let changed = self.record.execution.steps.values().any(|step| step.why.is_some());
         let refresh = prepared && project.config.has_preparation() && (changed || taken.member.steps.is_none() && !self.record.caller.beside);
         let steps = refresh.then(|| match project.step_digests(&pool.workspace, self.record.tree?) {
             Ok(digests) => Some(digests),
@@ -173,8 +174,8 @@ impl Run<'_> {
         let lacks_token = project.config.run.github_token && credentials.github_token.is_none();
         lacks_token.then(|| self.stream.note("[run] github_token is on but no GitHub token was found (set GH_TOKEN or run `gh auth login`); the command runs without one"));
         self.record.passed_env = credentials.passed.iter().map(|(variable, _)| variable.clone()).collect();
-        self.record.git_identity = Some(credentials.has_identity());
-        self.record.github_token = Some(credentials.github_token.is_some());
+        self.record.execution.git_identity = Some(credentials.has_identity());
+        self.record.execution.github_token = Some(credentials.github_token.is_some());
         self.exposed = self.serve.as_ref().map(|serve| serve.exposed(connection)).transpose()?.unwrap_or_default();
         self.exposed.iter().for_each(|HostedPort { port, url }| self.stream.note(format_args!("port {port} is open at {url}")));
         self.serve.as_ref().filter(|serve| serve.desktop).map(|_| desktop_link(connection)).transpose()?;
@@ -234,8 +235,8 @@ pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<
     let (started, began) = (Timestamp::now(), Instant::now());
     let (lease_kind, kind) = serve.as_ref().map_or((LeaseKind::Run, RecordKind::Run), |_| (LeaseKind::Serve, RecordKind::Serve));
     let command = render(invocation, prepared.as_ref().ok().map(|(_, project)| project));
-    let call = Call { kind, command, ..Call::default() };
-    let record = Record { timing: Timing { started, elapsed: Duration::ZERO }, call, caller, ..Record::default() };
+    let execution = Execution { call: Call { kind, command, ..Call::default() }, ..Execution::default() };
+    let record = Record { timing: Timing { started, elapsed: Duration::ZERO }, execution, caller, ..Record::default() };
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };
     let status = run.perform(lease_kind, invocation, prepared).unwrap_or_else(|error| {
         run.stream.error(&error);

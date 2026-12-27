@@ -25,7 +25,7 @@ use crate::output::{self, Output};
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace, current_directory};
 use crate::runner::MEMBER_ENV;
-use crate::runs::{self, Call, Completion, Record, RecordKind, Timing};
+use crate::runs::{self, Call, Completion, Execution, Record, RecordKind, Timing};
 use crate::sync::Caller;
 use crate::transport::TransferError;
 use crate::{Context, account, system, telemetry};
@@ -95,7 +95,8 @@ impl Linked {
             None => {
                 let caller = Caller { input, root: Some(workspace.key()), paths: outside(&words[1..], &workspace.worktree.root, cwd), ..Caller::default() };
                 let routed = CommandLine::routed(words);
-                let (status, Record { end, hand_back, sandbox, call, exit_code, .. }) = super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project)));
+                let (status, Record { end, hand_back, execution: Execution { sandbox, call, .. }, exit_code, .. }) =
+                    super::run::execute(ctx, &routed.invocation(), None, caller, Ok((workspace, project)));
                 let handed = end
                     .filter(|finished| !finished.outcome.cancelled)
                     .and(exit_code)

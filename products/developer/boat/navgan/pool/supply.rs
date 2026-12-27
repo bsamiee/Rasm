@@ -74,19 +74,23 @@ pub(super) fn available(state: &ProjectState, requirements: &Requirements, now: 
     inventory(state, requirements, now, |_| false).filter(|(_, slot)| slot.ready() || slot.arrival().is_some()).count()
 }
 
-pub(super) fn needed(state: &ProjectState, requirements: &Requirements, member: &Member, step: Step, now: u64) -> bool {
+pub(super) fn needed(state: &ProjectState, requirements: &Requirements, member: &Member, now: u64) -> bool {
     let live = inventory(state, requirements, now, |_| false).collect_vec();
     let ready = live.iter().filter(|(_, slot)| slot.ready()).count();
     let missing = state.waiting(requirements, now).saturating_sub(ready);
     let incoming = live.iter().filter_map(|&(candidate, slot)| slot.arrival().map(|phase| (candidate, phase)));
+    let step = incoming.clone().find_map(|(candidate, step)| {
+        let same_claim = candidate.bringing_up.as_ref().zip(member.bringing_up.as_ref()).is_some_and(|(current, original)| current.same_generation(original));
+        (candidate.create_key == member.create_key && same_claim).then_some(step)
+    });
     match step {
-        Step::Checking | Step::Admitting => {
+        Some(Step::Checking) => {
             let arrived = incoming.clone().filter(|(candidate, _)| candidate.id.is_some()).count();
             !state.has_no_start(now) && incoming.filter(|(candidate, _)| candidate.id.is_none()).take(missing.saturating_sub(arrived)).any(|(candidate, _)| candidate.create_key == member.create_key)
         }
-        Step::Starting => missing > incoming.filter(|(_, current)| *current == Step::Connecting).count(),
-        Step::Connecting => missing > 0,
-        Step::Preparing | Step::Deleting => false,
+        Some(Step::Starting) => missing > incoming.filter(|(_, current)| *current == Step::Connecting).count(),
+        Some(Step::Connecting) => missing > 0,
+        Some(Step::Deleting) | None => false,
     }
 }
 
@@ -303,7 +307,7 @@ fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
                 (!spent).then(|| state.refusal = Some(Refusal { at: now, message: message.clone(), requirements: Some(pool.requirements.clone()) }));
                 Some(Removal::StartFailed)
             }
-            None => (matches!(brought, Ok(None)) || !needed(state, &pool.requirements, member, Step::Connecting, now)).then_some(Removal::Unneeded),
+            None => (matches!(brought, Ok(None)) || !needed(state, &pool.requirements, member, now)).then_some(Removal::Unneeded),
         };
         let held = state.claim_mut(&member.create_key).ok_or(PoolError::NoLease)?;
         held.bringing_up = reason.map(|_| BringingUp::new(Step::Deleting, now));

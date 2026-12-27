@@ -356,10 +356,8 @@ pub(crate) struct ServiceSpec {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Step {
-    Admitting,
     Starting,
     Connecting,
-    Preparing,
     Deleting,
     #[default]
     #[serde(other)]
@@ -380,6 +378,8 @@ pub(crate) struct BringingUp {
 
 impl BringingUp {
     pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: NonZero::new(std::process::id()), started_at: now, step, since: now, requirements: None, deletion: None } }
+
+    pub(crate) fn same_generation(&self, previous: &Self) -> bool { self.pid == previous.pid && self.started_at == previous.started_at }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

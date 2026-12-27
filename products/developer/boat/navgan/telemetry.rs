@@ -13,7 +13,7 @@ use rasm_telemetry::export::{self, Providers, Signal};
 
 use crate::SERVICE;
 use crate::output::Seconds;
-use crate::runs::{Completion, Record, RecordKind, Removed, Started, Supplied, Timing};
+use crate::runs::{Completion, Execution, Record, RecordKind, Removed, Started, Supplied, Timing};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -90,9 +90,10 @@ impl Event<'_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn emit_run(record: &Record, launched: bool) {
-    let ran = record.call.kind == RecordKind::Run && launched;
+    let Execution { call, phases, .. } = &record.execution;
+    let ran = call.kind == RecordKind::Run && launched;
     with_exporter(&[Signal::Traces, Signal::Metrics][..=usize::from(ran)], |providers, meter| {
-        let allocation = record.sandbox.as_ref();
+        let allocation = record.execution.sandbox.as_ref();
         let cold = allocation.filter(|sandbox| sandbox.start.member);
         let outcome = match (&record.error, &record.end) {
             (Some(_), _) => Outcome::EngineFailed,
@@ -104,15 +105,14 @@ pub(crate) fn emit_run(record: &Record, launched: bool) {
             name: namespaced!("run"),
             start: cold.map_or("running", |_| "waited"),
             outcome,
-            project: record.call.project.as_deref(),
-            directory: record.call.workspace.as_deref(),
+            project: call.project.as_deref(),
+            directory: call.workspace.as_deref(),
             error: outcome.error().map(|code| record.error.unwrap_or(code)),
         };
         let slow = allocation.and_then(|sandbox| sandbox.slow_machine);
         let acquired = allocation.map(|sandbox| sandbox.acquired);
         event.emit(providers, record.timing, || {
             let end = record.end.as_ref().map(|end| &end.outcome);
-            let phases = record.phases;
             [
                 attribute!("slow_machine", slow),
                 attribute!("acquired", acquired),

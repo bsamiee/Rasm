@@ -149,7 +149,7 @@ impl<'host> Pool<'host> {
         self.store.update(|state| {
             let original = member.bringing_up.as_ref()?;
             let current = state.claim_mut(&member.create_key)?.bringing_up.as_mut()?;
-            (current.step == Step::Deleting && current.started_at == original.started_at && current.pid == original.pid).then(|| change(current))
+            (current.step == Step::Deleting && current.same_generation(original)).then(|| change(current))
         })
     }
 
@@ -162,10 +162,6 @@ impl<'host> Pool<'host> {
         })?;
         removed.iter().for_each(telemetry::emit_removal);
         Ok(())
-    }
-
-    fn at(&self, member: &Member, step: Step) -> Result<(), StateError> {
-        self.store.update(|state| state.claim_mut(&member.create_key).and_then(|held| held.bringing_up.as_mut()).into_iter().for_each(|claim| (claim.step, claim.since) = (step, system::now_ms())))
     }
 
     pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {

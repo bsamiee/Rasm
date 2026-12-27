@@ -85,23 +85,16 @@ pub(crate) struct Record {
     #[serde(flatten)]
     pub(crate) timing: Timing,
     #[serde(flatten)]
-    pub(crate) call: Call,
+    pub(crate) execution: Execution,
     #[serde(flatten)]
     pub(crate) caller: Caller,
     pub(crate) commit: Option<String>,
     pub(crate) passed_env: Vec<String>,
-    pub(crate) git_identity: Option<bool>,
-    pub(crate) github_token: Option<bool>,
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub(crate) tree: Option<ObjectId>,
     pub(crate) repeats: Option<usize>,
-    #[serde(flatten, with = "crate::runs::seconds")]
-    pub(crate) phases: Phases,
-    pub(crate) steps: BTreeMap<String, StepRun>,
     pub(crate) cpu_model: Option<String>,
     pub(crate) listening: Vec<u16>,
-    #[serde(flatten)]
-    pub(crate) sandbox: Option<Allocation>,
     #[serde(flatten)]
     pub(crate) end: Option<End>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,9 +104,22 @@ pub(crate) struct Record {
     pub(crate) error: Option<&'static str>,
 }
 
-serde_with::with_suffix!(pub(crate) seconds "_seconds");
+#[derive(Default, Serialize)]
+pub(crate) struct Execution {
+    #[serde(flatten)]
+    pub(crate) call: Call,
+    #[serde(flatten)]
+    pub(crate) sandbox: Option<Allocation>,
+    #[serde(flatten, with = "seconds")]
+    pub(crate) phases: Phases,
+    pub(crate) steps: BTreeMap<String, StepRun>,
+    pub(crate) git_identity: Option<bool>,
+    pub(crate) github_token: Option<bool>,
+}
 
-#[derive(Clone, Copy, Default, Serialize)]
+serde_with::with_suffix!(seconds "_seconds");
+
+#[derive(Default, Serialize)]
 pub(crate) struct Phases {
     pub(crate) load: Seconds,
     pub(crate) waited: Seconds,
@@ -268,12 +274,13 @@ pub(crate) struct Served {
 
 impl Record {
     pub(crate) fn count_repeats(&self, paths: &Paths) -> io::Result<Option<usize>> {
+        let call = &self.execution.call;
         self.tree
             .map(|tree| tree.to_string())
-            .zip(self.call.workspace.as_deref())
+            .zip(call.workspace.as_deref())
             .map(|(tree, workspace)| {
                 history(paths, &tree, 0, |count, record| {
-                    count + usize::from(record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&self.call.command))
+                    count + usize::from(record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&call.command))
                 })
             })
             .transpose()
