@@ -159,20 +159,20 @@ describe('analyze executor', () => {
         const { success, printed } = await analyzing({});
 
         expect(success).toBe(true);
-        expect(printed).toMatch(/^1 of 1 shaders covered: 1 compiled, 0 unchanged, 0 refused\n$/v);
+        expect(printed).toBe('Shaders 1/1, header contexts 0. Compiled 1, unchanged 0, refused 0\n');
     });
 
     it.for([
-        { case: 'the shader at a path', path: 'shaders/reader.metal', covered: 1 },
-        { case: 'a header and the shaders that include it', path: 'shaders/shared.h', covered: 2 },
-        { case: 'every shader below a folder', path: 'shaders', covered: 2 },
-    ])('selects $case', async ({ path, covered }, { analyzing }) => {
+        { case: 'the shader at a path', path: 'shaders/reader.metal', shaders: 1, headers: 0 },
+        { case: 'a header and the shaders that include it', path: 'shaders/shared.h', shaders: 1, headers: 1 },
+        { case: 'every shader below a folder', path: 'shaders', shaders: 2, headers: 0 },
+    ])('selects $case', async ({ path, shaders, headers }, { analyzing }) => {
         const files = { 'shaders/shared.h': 'static inline float shared() { return 1.0F; }\n', 'shaders/reader.metal': '#include "shared.h"\n' };
 
         const { success, printed } = await analyzing(files, path);
 
         expect(success).toBe(true);
-        expect(printed).toContain(`${covered} of 2 shaders covered`);
+        expect(printed).toContain(`Shaders ${shaders}/2, header contexts ${headers}`);
     });
 
     it('refuses a path no shader is at or includes', async ({ analyzing }) => {
@@ -185,7 +185,7 @@ describe('analyze executor', () => {
 
         const { printed } = await analyzing({ 'shaders/shared.h': 'static inline float shared() { return 2.0F; }\n' });
 
-        expect(printed).toContain('2 of 2 shaders covered: 1 compiled, 1 unchanged');
+        expect(printed).toContain('Shaders 2/2, header contexts 0. Compiled 1, unchanged 1');
     });
 
     it('compiles once for two runs at once, and again for no content it has seen', async ({ analyzing }) => {
@@ -193,8 +193,8 @@ describe('analyze executor', () => {
         await analyzing({ 'shaders/kernel.metal': '#include <metal_stdlib>\n' });
         const returned = await analyzing({});
 
-        expect(runs.filter(({ printed }) => printed.includes('1 compiled'))).toHaveLength(1);
-        expect(returned.printed).toContain('0 compiled, 1 unchanged');
+        expect(runs.filter(({ printed }) => printed.includes('Compiled 1'))).toHaveLength(1);
+        expect(returned.printed).toContain('Compiled 0, unchanged 1');
     });
 
     it.for([
@@ -234,7 +234,7 @@ describe('analyze executor', () => {
         {
             case: 'every shader a broken header stops, stating its fault once',
             files: { 'shaders/shared.h': 'static inline float shared() { return undeclared; }\n', 'shaders/first.metal': '#include "shared.h"\n', 'shaders/second.metal': '#include "shared.h"\n' },
-            diagnostic: /^shaders\/shared\.h:1:\d+: error: [^\n]*'undeclared'\n(?:[^\n]*\n){2}stops 2 shaders\n3 of 3 shaders covered/v,
+            diagnostic: /^shaders\/shared\.h:1:\d+: error: [^\n]*'undeclared'\n(?:[^\n]*\n){2}stops 2 files\nShaders 3\/3, header contexts 0/v,
         },
     ])('refuses $case', async ({ files, diagnostic }, { analyzing }) => {
         const { success, printed } = await analyzing(files);

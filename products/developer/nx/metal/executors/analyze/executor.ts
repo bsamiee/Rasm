@@ -58,7 +58,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
     )
         .map((held) => ({ ...Array.min(held, Order.mapInput(Order.Number, Struct.get('headroom'))), stopped: new Set(held.map(Struct.get('unit'))).size }))
         .toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('stopped')))
-        .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} shaders` : unit}\n`);
+        .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} files` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
     const { xcrun, seat, remember, compile, analyze } = yield* MetalCompiler(root);
@@ -204,9 +204,10 @@ const analyzeExecutor = executor.batch(
                     .keys()
                     .flatMap((key) => Array.fromNullishOr(analyzed.get(key)))
                     .toArray();
+                const headers = covered.filter(({ unit }) => HEADERS.has(extname(unit))).length;
                 const kept = covered.filter(Struct.get('reused')).length;
                 const stopped = covered.filter(({ findings }) => findings.length > 0);
-                return { task: id, result: { success: stopped.length === 0, terminalOutput: `${gathered(stopped).join('')}${covered.length} of ${total} shaders covered: ${covered.length - kept} compiled, ${kept} unchanged, ${stopped.length} refused\n` } };
+                return { task: id, result: { success: stopped.length === 0, terminalOutput: `${gathered(stopped).join('')}Shaders ${covered.length - headers}/${total}, header contexts ${headers}. Compiled ${covered.length - kept}, unchanged ${kept}, refused ${stopped.length}\n` } };
             });
         }).pipe(Effect.scoped, Effect.map(Stream.fromIterable), Stream.unwrap),
 );
