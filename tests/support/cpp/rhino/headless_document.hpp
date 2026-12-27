@@ -1,13 +1,11 @@
 #pragma once
 
 #include <boost/scope/unique_resource.hpp>
-#include <dispatch/dispatch.h>
 #include <opennurbs.h>
 #include <pthread.h>
 #include <rhinoSdkApp.h>
 #include <rhinoSdkDoc.h>
 
-#include <algorithm>
 #include <optional>
 
 namespace test {
@@ -24,24 +22,10 @@ class Headless_document {
     };
 
     struct Close {
-        static auto close(unsigned int serial) noexcept -> void {
-            const auto open_document = [serial] {
-                const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
-                return found != nullptr && !found->IsClosing() ? std::optional<const CRhinoDoc&>{*found} : std::nullopt;
-            };
-            const auto unclosed = on_main_thread() && open_document() && !CRhinoDoc::CloseDocument(serial) ? open_document() : std::nullopt;
-            std::ranges::for_each(unclosed, [](const CRhinoDoc&) static noexcept { __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document"); });
-        }
-
-        static auto operator()(unsigned int serial) noexcept -> void {
-            const auto schedule = pthread_main_np() != 0 ? close : +[](unsigned int retired) static noexcept {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    close(retired);
-                });
-            };
-            schedule(serial);
-        }
+        static auto operator()(unsigned int serial) noexcept -> void;
     };
+
+    static auto create() -> unsigned int;
 
 public:
     static constexpr auto tags = "[isolated][rhino]";
@@ -62,16 +46,7 @@ public:
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 
 private:
-    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{[] static {
-        const auto create = [] static {
-            ON::Begin();
-            CRhinoCreateDocumentOptions options;
-            options.SetCreateHeadless(true);
-            options.SetCreateDefaultViews(false);
-            return CRhinoDoc::CreateDocument(nullptr, &options);
-        };
-        return on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber;
-    }()};
+    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber};
 };
 
 }

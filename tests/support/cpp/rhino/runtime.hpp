@@ -73,7 +73,7 @@ inline auto with_document(benchmark::State& state, std::invocable<CRhinoDoc&, st
         return document && document->IsHeadless() ? std::invoke_r<void>(std::move(work), *document, auto{serial}) : state.SkipWithError(failure());
     };
     const auto ready = state.skipped() ? std::nullopt : std::optional{rhino::values::require_main_thread()};
-    std::ranges::for_each(ready, [&](const auto& main) { return main ? with_geometry_kernel(state, run) : state.SkipWithError("Headless document creation requires the Rhino main thread"); });
+    std::ranges::for_each(ready, [&](const auto& main) { return main ? run() : state.SkipWithError("Headless document creation requires the Rhino main thread"); });
 }
 
 }
