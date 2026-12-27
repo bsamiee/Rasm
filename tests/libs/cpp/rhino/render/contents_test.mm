@@ -6,6 +6,7 @@
 #include <array>
 #include <utility>
 
+#include "rhino/headless_document.hpp"
 #include "rhino/library_session.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/values/buffers.h"
@@ -13,6 +14,22 @@
 #include "rhino/values/identities.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Without RDK content registration, serializer lookup and change holds publish nothing", "[rhino][render]") {
+    ON::Begin();
+    REQUIRE_FALSE(RhRdkIsAvailable());
+    const test::Library_session library;
+    REQUIRE(library.opened == rhino_status_done);
+    CHECK(rhino_content_data_register({.plugin = test::new_uuid(), .key = test::new_uuid()}) == rhino_status_declined);
+
+    bool registered = true;
+    CHECK(rhino_content_serializer_read(test::nul_split_text(1UZ), &registered) == rhino_status_declined);
+    CHECK_FALSE(registered);
+
+    rhino_handle hold{.index = 1U, .generation = 2U, .pool = 3U};
+    CHECK(rhino_content_hold_add(library.ownership.get(), 0, false, &hold) == rhino_status_declined);
+    CHECK(hold == rhino_handle{});
+}
 
 TEST_CASE("Content registries and edits reject workers before accessing RDK state", "[rhino][render]") {
     ON::Begin();
@@ -65,4 +82,20 @@ TEST_CASE("Content selection and texture baking refuse workers before resolving 
         CHECK(rhino_texture_bake(&request, rows, &state) == rhino_status_missing);
     }
     CHECK(deliveries == 0U);
+}
+
+TEST_CASE_METHOD(test::Headless_document, "A headless document has no editor selection and its point needs no texture baking", test::Headless_document::tags) {
+    REQUIRE(ready());
+    REQUIRE(RhRdkIsAvailable());
+    unsigned deliveries{};
+    CHECK(rhino_content_selection_read(serial(), rhino_content_kind_material, test::counting_rows(deliveries)) == rhino_status_declined);
+    CHECK(deliveries == 0U);
+
+    const CRhinoObject* const placed = document()->AddPointObject(ON_3dPoint::Origin);
+    REQUIRE(placed != nullptr);
+    const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = serial(), .object = placed->RuntimeSerialNumber()};
+    rhino_bake_need need{.needed = true, .double_sided = true};
+    CHECK(rhino_texture_bake_need_read(&surface, std::to_underlying(eRhRdkBakingFunctions::kNone), {}, &need) == rhino_status_done);
+    CHECK_FALSE(need.needed);
+    CHECK_FALSE(need.double_sided);
 }

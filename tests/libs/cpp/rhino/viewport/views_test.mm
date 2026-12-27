@@ -7,9 +7,7 @@
 #include <cstdint>
 
 #include "rhino/events/events.h"
-#include "rhino/headless_document.hpp"
 #include "rhino/library_session.hpp"
-#include "rhino/render/contents.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/events.h"
@@ -89,35 +87,16 @@ TEST_CASE("Pipeline and realtime names and status text refuse an embedded NUL Rh
     CHECK(rhino_realtime_state_set(library.ownership.get(), rhino_handle{}, 0U, &state) == rhino_status_invalid);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process RDK never loaded and publishes nothing", test::Headless_document::tags) {
-    REQUIRE(ready());
+TEST_CASE("Without RDK a realtime mode and a channel watch publish no handles", "[rhino][viewport]") {
+    ON::Begin();
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    unsigned deliveries{};
 
     check_refusal(library, rhino_status_declined, rhino_realtime_mode_register, realtime_mode(whole), ignored<rhino_realtime_callbacks>);
-    CHECK(rhino_content_data_register({.plugin = test::new_uuid(), .key = test::new_uuid()}) == rhino_status_declined);
-
-    bool registered = true;
-    CHECK(rhino_content_serializer_read(whole, &registered) == rhino_status_declined);
-    CHECK_FALSE(registered);
-    CHECK(rhino_content_selection_read(serial(), rhino_content_kind_material, test::counting_rows(deliveries)) == rhino_status_declined);
-    const CRhinoObject* const placed = document()->AddPointObject(ON_3dPoint::Origin);
-    REQUIRE(placed != nullptr);
-    const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = serial(), .object = placed->RuntimeSerialNumber()};
-    rhino_bake_need need{.needed = true, .double_sided = true};
-    CHECK(rhino_texture_bake_need_read(&surface, 0U, rhino_uuid{}, &need) == rhino_status_declined);
-    CHECK_FALSE(need.needed);
-    CHECK_FALSE(need.double_sided);
-
-    rhino_handle hold{.index = 1U, .generation = 2U, .pool = 3U};
-    CHECK(rhino_content_hold_add(library.ownership.get(), 0, false, &hold) == rhino_status_declined);
-    CHECK(hold == rhino_handle{});
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .headless = audience, .answers = false, .reserved = {}};
     check_refusal(library, rhino_status_missing, rhino_watch_register, watch, ignored<rhino_watch_callbacks>);
-    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value", "[rhino][viewport]") {
