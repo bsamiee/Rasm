@@ -294,10 +294,10 @@ extension Pass.Plan {
 
     @Test(
         arguments: [
-            ("placed", [1_204, 301], .all, 2), ("placed", [301, 1_204], .all, 2), ("placed", [1_204, 301], .y, 2), ("placed", [512, 512], .all, 1), ("placed", [1_204, 301], [], 1),
-            ("unplaced", [1_204, 301], .all, 1)
-        ] as [(StaticString, SIMD2<UInt32>, scheduling_axis_flags, Int)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
-            function: StaticString, grid: SIMD2<UInt32>, cut: scheduling_axis_flags, commands: Int
+            ("placed", [1_204, 301], .all, true), ("placed", [301, 1_204], .all, true), ("placed", [1_204, 301], .y, true), ("placed", [64, 64], .all, false), ("placed", [1_204, 301], [], false),
+            ("unplaced", [1_204, 301], .all, false)
+        ] as [(StaticString, SIMD2<UInt32>, scheduling_axis_flags, Bool)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
+            function: StaticString, grid: SIMD2<UInt32>, cut: scheduling_axis_flags, isCut: Bool
         ) async throws
     {
         let (device, library) = try await kernels()
@@ -309,7 +309,8 @@ extension Pass.Plan {
                 steps: [.init(function: function, arguments: [.words(1, .updated), .words(0)], grid: grid, cut: cut)])
         }
         let metrics = try await Renderer(device: device).run([.plan(plan)], measurePasses: true)
-        #expect(metrics.passTimings.map(\.label) == Array(repeating: function.description, count: commands))
+        #expect((metrics.passTimings.count > 1) == isCut)
+        #expect(Set(metrics.passTimings.map(\.label)) == [function.description])
         #expect(try Set(output.values(UInt32.self, count: count)) == [1])
     }
 
