@@ -51,7 +51,11 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
                        from parameter in call.TargetMethod.Parameters.Where(AcceptsReader)
                        let argument = Argument(call, parameter.Ordinal)
                        where argument is not null
-                       let origins = host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken).ReachingDefinitions(argument)
+                       let origins = host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken).ReachingDefinitions(argument,
+                           step => step is IInvocationOperation { Type: { } result } prepare && sdk.Reader is { } reader
+                               && host.Compilation.ClassifyCommonConversion(result, reader) is { IsIdentity: true } or { IsImplicit: true, IsReference: true }
+                               && prepare.Arguments.Where(arg => arg.Parameter is { RefKind: RefKind.None } input && IsSame(input.Type, reader)).ToArray() is [var supplied]
+                               ? supplied.Value : null)
                        from read in origins.OfType<IParameterReferenceOperation>()
                        where origins.Length is 1 && IsSame(read.Parameter.ContainingSymbol, method) && AcceptsReader(read.Parameter)
                        select new RegistrationFact.Binding(read.Parameter, OriginalDeclaration(parameter)),

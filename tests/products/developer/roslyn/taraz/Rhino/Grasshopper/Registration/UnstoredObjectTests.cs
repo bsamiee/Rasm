@@ -104,7 +104,8 @@ public sealed class UnstoredObjectTests : CodeFixVerifier<RegistrationRule, Rhin
         internal sealed class Translation : Position {
             internal Translation() : base(Nomen.Empty) { }
             internal Translation(IReader reader) : this(reader, 0) { }
-            private Translation(IReader reader, int index) : base(reader) { }
+            private Translation(IReader reader, int index) : base(Prepare(reader, index)) { }
+            private static IReader Prepare(IReader reader, int index) => reader;
             public override void Store(IWriter writer) {
                 IWriter destination = writer;
                 base.Store(destination);
