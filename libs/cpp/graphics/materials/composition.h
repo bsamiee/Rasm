@@ -54,6 +54,8 @@ typedef struct ROLE(join, 1.0F) SUBJECT(form) material_layer {
     float thickness PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of the second material over what it lies on") USUAL(-0.02F, 0.02F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the second material fills the relief below, from following it at 0 to a level surface at 1");
     float blend PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height over which one surface gives way to the other") USUAL(0.0F, 0.005F);
+    float clearance PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Air between the support and the second material. Above 0 it stands as a sheet of the given thickness with open edges");
+    packed_float3 backing TINT("Tint of the sheet on its underside and edges, black for the same color as the face");
     material_contribution_rows gives MEANING("What the second surface gives. Without any it gives all it holds");
     JOIN
 } material_layer;
@@ -89,7 +91,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_displacement {
     STAGE
 } material_displacement;
 
-static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment) == 28U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 32U);
+static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment) == 28U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 48U);
 
 #ifdef __METAL_VERSION__
 
@@ -476,7 +478,15 @@ MEANING("One property stated without a second surface, an identity by its name")
                 around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden, held.lying);
         };
         const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
-        return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
+        const auto suspended = [&]() __attribute__((always_inline)) {
+            const auto& face = over.surface;
+            const float4 tint(present(float3(backing)) ? float3(backing) : float3(1.0F), 1.0F);
+            const auto back = with<&shading_surface_properties::base, &shading_surface_properties::conductor>(face, face.base * tint, face.conductor * tint);
+            const float top = clearance + lift.value + over.coat.value;
+            const float span = metal::max(thickness + over.coat.value - held.surroundings.worn.value, 0.0F);
+            return held.supporting(face, back, top, span, area.value * second.surface.opacity * float(span > 0.0F));
+        };
+        return clearance > 0.0F ? suspended() : gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
                                 : covered(held, over.raised(lift), covering, carried);
     });
 }

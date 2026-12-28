@@ -336,6 +336,17 @@ struct Surface_unit {
     MEANING("Whether a crack goes round it, so whoever pointed it has parted it from the units beside it") auto parts() const -> bool { return metal::min(adhesion[0], adhesion[1]) < 1.0F; }
 };
 
+struct Surface_sheet {
+    float4 face = 0.0F;
+    float4 back = 0.0F;
+    float top = 0.0F;
+    float bottom = 0.0F;
+    float cover = 0.0F;
+    float finish = 0.0F;
+    float roughness = 0.0F;
+    float ior = 1.0F;
+};
+
 struct Surface_state {
     shading_surface_properties surface;
     Surface_surroundings surroundings;
@@ -376,10 +387,18 @@ struct Surface_state {
     float drop_index MEANING("Refractive index of that liquid") = 1.0F;
     Surface_unit unit{};
     Surface_object object{};
+    Surface_sheet sheet{};
 
     template <auto... Member, typename... Values>
     [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
         return ::with<Member...>(*this, values...);
+    }
+
+    [[gnu::always_inline]] auto supporting(const shading_surface_properties& face, const shading_surface_properties& back, const float top, const float thickness, const float cover) const -> Surface_state {
+        const auto color = [](const shading_surface_properties& side) {
+            return float4(metal::mix(side.base.rgb, side.conductor.rgb, side.conductor.a), side.conductor.a);
+        };
+        return with<&Surface_state::sheet>(Surface_sheet{color(face), color(back), top, top - thickness, metal::saturate(cover), face.roughness, back.roughness, face.ior});
     }
 
     auto shape(float reach) const -> Surface_shape;

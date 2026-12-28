@@ -567,17 +567,17 @@ template <typename Body, typename Top>
             };
             return coat.film.thickness > 0.0F && spared < 1.0F ? coated() : below;
         });
+        const Surface_state ground = all.opened.value > through.value ? covered(all.seen, all.sealed, saturate((1.0F - all.opened) / (1.0F - through))) : all.sealed;
         const auto rolled = [&]() __attribute__((always_inline)) {
             const material_coating stated = coats.first[all.back];
             const float open = metal::saturate(safe_div(all.roll.years, metal::max(loss.age, stated.loss.age)));
             const auto coat = with<&material_coating::pigments>(stated, with<&material_pigmentation::chalking>(stated.pigments, stated.pigments.chalking * open));
-            const Layer_section strip{all.roll.share, coat.film.total()};
+            const Layer_section strip{1.0F, coat.film.total()};
             const Surface_state shown =
                 coat.filmed(all.sealed, {}, strip, all.roll.rise, [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); });
-            return shown.with<&Surface_state::age>(strip.area.value > 0.5F ? metal::min(shown.age, all.roll.years) : shown.age);
+            return ground.supporting(shown.surface, all.sealed.surface, shown.coat.value, strip.thickness.value, all.roll.share.value);
         };
-        const Surface_state sealed = all.roll.share.value > 0.0F ? rolled() : all.sealed;
-        return all.opened.value > through.value ? covered(all.seen, sealed, saturate((1.0F - all.opened) / (1.0F - through))) : sealed;
+        return all.roll.share.value > 0.0F ? rolled() : ground;
     });
 }
 
