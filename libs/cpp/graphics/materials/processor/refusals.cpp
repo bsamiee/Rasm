@@ -1,4 +1,3 @@
-#include <concepts>
 #include <expected>
 #include <format>
 #include <string_view>
@@ -16,23 +15,9 @@ using graphics::scheduling::Failure;
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Untold {};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr Untold error{};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Result>
-auto refused(std::string_view, Untold) -> Result {
-    return Result();
-}
-
-template <std::same_as<material_status> Result>
-auto refused(std::string_view operation, const material_error* _Nullable* _Nullable told) -> Result {
+auto refused(std::string_view operation, const material_error* _Nullable* _Nullable told) -> material_status {
     return graphics::materials::answered(data::outcomes::borrowed(told), std::expected<void, Failure>{failure(Cause::unsupported, std::format("{} needs a GPU", operation))});
 }
 
@@ -40,11 +25,15 @@ auto refused(std::string_view operation, const material_error* _Nullable* _Nulla
 
 // --- [SCENES]
 
-#define MATERIAL_REFUSAL(name, result, parameters, ...) \
-    auto material_##name parameters noexcept -> result { return refused<result>(#name, error); }
+#define MATERIAL_EMPTY(name, result, parameters, ...) \
+    auto material_##name parameters noexcept -> result { return result(); }
 
-MATERIAL_SCENE_OPERATIONS(MATERIAL_REFUSAL)
+#define MATERIAL_REFUSAL(name, result, parameters, ...) \
+    auto material_##name parameters noexcept -> result { return refused(#name, error); }
+
+MATERIAL_SCENE_OPERATIONS(MATERIAL_EMPTY, MATERIAL_REFUSAL)
 
 #undef MATERIAL_REFUSAL
+#undef MATERIAL_EMPTY
 
 #pragma clang assume_nonnull end

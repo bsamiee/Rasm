@@ -219,16 +219,16 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_SCENE_OPERATIONS(OPERATION) \
+#define MATERIAL_SCENE_OPERATIONS(OPERATION, REQUEST) \
     OPERATION(scene_supported, bool, (const material_library* library), MEANING("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")) \
-    OPERATION(lighting_create, \
+    REQUEST(lighting_create, \
         material_status, \
         (material_library * library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
         MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has " \
                 "one alone. " \
                 "A " \
                 "refusal names its place, as lights[2].picture")) \
-    OPERATION(lighting_edit, \
+    REQUEST(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error), \
         MEANING("Takes the sources as they are now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved " \
@@ -243,7 +243,7 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
             shading_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")), \
         MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
-    OPERATION(scene_create, \
+    REQUEST(scene_create, \
         material_status, \
         (material_library * library, \
             const material_shape* shapes, \
@@ -253,7 +253,7 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
             const material_error* _Nullable* _Nullable error), \
         MEANING("Bakes, copies and builds what the shapes state. The scene retains their programs and textures, and everything else can go when the call returns. A refusal names its place, as " \
                 "shapes[1].surfaces[0]")) \
-    OPERATION(scene_edit, \
+    REQUEST(scene_edit, \
         material_status, \
         (material_scene * scene, \
             const material_shape* shapes, \
@@ -269,7 +269,7 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
         material_shot, \
         (const material_scene* scene, material_view view, float aspect MEANING("Width of the picture over its height")), \
         MEANING("Usual shot that frames the scene from a direction")) \
-    OPERATION(scene_render, \
+    REQUEST(scene_render, \
         material_status, \
         (material_scene * scene, \
             const material_lighting* _Nullable lighting MEANING("Null for the usual rig"), \
@@ -291,7 +291,7 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
                 "states")) \
     OPERATION(scene_destroy, void, (material_scene* _Nullable scene))
 
-MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION)
+MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION, MATERIAL_DECLARATION)
 
 #pragma clang assume_nonnull end
 
