@@ -143,7 +143,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let margin = CGFloat(live.count) * (play?.margin ?? 0)
         let shifted = live.map { event in EffectEvent(origin: event.origin, location: CGPoint(x: event.location.x + margin, y: event.location.y + margin), start: event.start) }
         let stated = play.map { play in play.effect(shifted) } ?? self.effect
-        let effect = dimsFlashes ? stated.withoutFlashes : stated
+        let effect = (dimsFlashes ? stated.withoutFlashes : stated).settled(in: colors)
         let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
@@ -332,6 +332,6 @@ extension View {
 extension VisualEffect {
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
+        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
     }
 }
