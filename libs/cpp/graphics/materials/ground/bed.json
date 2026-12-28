@@ -61,7 +61,7 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.18 }
                     ]
                 },
-                "exposure": { "recess": 0.034 },
+                "exposure": { "recess": 0.07, "proud": 1.0 },
                 "face": { "amplitude": 0.00028, "wavelength": 0.02, "hurst": 0.7, "ductility": 0.7 },
                 "roughness": 0.62,
                 "dusting": 0.08
@@ -102,7 +102,7 @@
                         { "name": "ironstone", "kind": "ironstone", "share": 0.02 }
                     ]
                 },
-                "exposure": { "recess": 0.008 },
+                "exposure": { "recess": 0.014, "proud": 1.0 },
                 "face": { "amplitude": 0.00016, "wavelength": 0.006, "hurst": 0.8, "ductility": 0.15 },
                 "roughness": 0.78,
                 "dusting": 0.15
@@ -137,7 +137,7 @@
                         { "kind": "limestone", "share": 0.2 }
                     ]
                 },
-                "exposure": { "recess": 0.022, "fillet": 0.0015 },
+                "exposure": { "recess": 0.045, "fillet": 0.0015, "proud": 1.0 },
                 "face": { "amplitude": 0.00085, "wavelength": 0.03, "hurst": 0.75, "ductility": 0.35 },
                 "roughness": 0.88,
                 "dusting": 0.12
@@ -207,7 +207,7 @@
                         { "name": "grey", "kind": "sandstone", "share": 0.15 }
                     ]
                 },
-                "exposure": { "recess": 0.012 },
+                "exposure": { "recess": 0.019, "proud": 1.0 },
                 "face": { "amplitude": 0.00024, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.15 },
                 "roughness": 0.85,
                 "dusting": 0.15
@@ -244,7 +244,7 @@
                         { "name": "granite", "kind": "granite", "share": 0.06 }
                     ]
                 },
-                "exposure": { "recess": 0.012 },
+                "exposure": { "recess": 0.025, "proud": 1.0 },
                 "face": { "amplitude": 9.4e-5, "wavelength": 0.01, "hurst": 0.7, "ductility": 0.7 },
                 "roughness": 0.62,
                 "dusting": 0.08
@@ -255,48 +255,6 @@
             "fines": { "body": { "color": [0.215, 0.195, 0.17], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.25, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 48 },
             "stones": { "aggregate": { "base": "sand", "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003 }, "roughness": 0.9, "dusting": 0.3 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75, "ductility": 1.0 }, "strength": "dry_sand" }
-        },
-        "sandstone": {
-            "fines": { "body": { "color": [0.64, 0.38, 0.19], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0006, "hurst": 0.84, "speckle": 0.06, "mottle": 0.08, "patch": 0.5, "porosity": 0.2, "mottle_hurst": 0.5, "seed": 51 },
-            "terrain": { "swell": { "amplitude": 0.005, "wavelength": 0.4, "hurst": 0.75, "ductility": 0.3 } }
-        },
-        "ironstone": {
-            "fines": { "body": { "color": [0.24, 0.13, 0.075], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0007, "hurst": 0.84, "speckle": 0.1, "mottle": 0.18, "patch": 0.35, "porosity": 0.12, "mottle_hurst": 0.5, "seed": 52 },
-            "terrain": { "swell": { "amplitude": 0.033, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.25 } }
-        },
-        "basalt": {
-            "fines": { "body": { "color": [0.12, 0.12, 0.115], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0005, "hurst": 0.84, "speckle": 0.12, "mottle": 0.12, "patch": 0.3, "porosity": 0.05, "mottle_hurst": 0.5, "seed": 53 },
-            "terrain": { "swell": { "amplitude": 0.029, "wavelength": 1.4, "hurst": 0.75, "ductility": 0.25 } }
-        },
-        "cliff": {
-            "fines": { "body": { "color": [0.36, 0.29, 0.22], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.25, "relief": 0.006, "hurst": 0.79, "speckle": 0.08, "mottle": 0.05, "patch": 3.0, "porosity": 0.18, "mottle_hurst": 0.5, "seed": 54 },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.5, "passing": 1 },
-                                { "opening": 0.25, "passing": 0.6 },
-                                { "opening": 0.12, "passing": 0.3 },
-                                { "opening": 0.05, "passing": 0.1 }
-                            ],
-                            "finest": 0.025
-                        },
-                        "shape": "weathered",
-                        "volume": 0.07,
-                        "film": 0.002,
-                        "patch": 4.0,
-                        "segregation": 0.9,
-                        "seed": 55
-                    },
-                    "parts": [{ "name": "sandstone", "kind": "sandstone", "share": 1.0 }]
-                },
-                "exposure": { "cut": 0.3, "recess": 0.02, "hold": 0.7, "hold_spread": 0.3 },
-                "face": { "amplitude": 0.0086, "wavelength": 0.2, "hurst": 0.75, "ductility": 0.4 },
-                "roughness": 0.92,
-                "dusting": 0.6
-            },
-            "terrain": { "swell": { "amplitude": 0.39, "wavelength": 7.0, "hurst": 0.72, "ductility": 0.45 } }
         },
         "rippled_sand": {
             "fines": { "body": { "color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 8 },
@@ -386,7 +344,7 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.1 }
                     ]
                 },
-                "exposure": { "recess": 0.004 },
+                "exposure": { "recess": 0.008, "proud": 1.0 },
                 "face": { "amplitude": 0.00012, "wavelength": 0.004, "hurst": 0.8, "ductility": 0.2 },
                 "roughness": 0.8,
                 "dusting": 0.05
@@ -456,7 +414,7 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.45 }
                     ]
                 },
-                "exposure": { "recess": 0.045 },
+                "exposure": { "recess": 0.07, "proud": 1.0 },
                 "face": { "amplitude": 0.00048, "wavelength": 0.02, "hurst": 0.8, "ductility": 0.15 },
                 "roughness": 0.82,
                 "dusting": 0.18

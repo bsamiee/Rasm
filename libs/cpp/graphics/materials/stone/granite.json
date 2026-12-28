@@ -508,6 +508,29 @@
                 { "name": "quartz", "growth": { "habit": { "size": 0.0024 }, "population": { "share": 0.2 } } }
             ],
             "growth": { "domain": 0.012, "clustering": 0.5, "seed": 53 }
+        },
+        "basalt": {
+            "source": "Laths of plagioclase and grains of pyroxene and ore in a groundmass too fine to see, with a few larger crystals. No measured fabric was found, so shares, sizes and colors are estimates",
+            "phases": [
+                {
+                    "name": "olivine",
+                    "growth": { "habit": { "size": 0.0016, "spread": 0.45, "nucleation": 0.6, "width": 0.7, "thickness": 0.6, "faceting": 0.7, "raggedness": 0.15 }, "population": { "share": 0.04 } },
+                    "mineral": { "base": "pyroxene", "body": { "rim": [0.07, 0.075, 0.028] }, "free_path": [0.0003, 0.0003, 0.00015], "hardness": 0.67 }
+                },
+                {
+                    "name": "plagioclase",
+                    "growth": { "habit": { "size": 0.00045, "spread": 0.45, "nucleation": 0.6, "width": 0.35, "thickness": 0.2, "faceting": 0.9, "raggedness": 0.15 }, "population": { "share": 0.38 }, "generation": 1 },
+                    "mineral": { "base": "plagioclase", "body": { "rim": [0.12, 0.12, 0.115], "core": [0.15, 0.15, 0.145], "zoning": 0.5 } }
+                },
+                { "name": "ore", "growth": { "habit": { "size": 0.00015, "spread": 0.45, "nucleation": 0.6, "width": 0.95, "thickness": 0.85, "faceting": 0.6, "raggedness": 0.15 }, "population": { "share": 0.05 }, "generation": 1 }, "mineral": "ore" },
+                { "name": "pyroxene", "growth": { "habit": { "size": 0.0003, "spread": 0.45, "nucleation": 0.6, "width": 0.8, "thickness": 0.7, "faceting": 0.4, "raggedness": 0.15 }, "population": { "share": 0.28 }, "generation": 2 }, "mineral": { "base": "pyroxene", "body": { "rim": [0.022, 0.023, 0.021] } } },
+                {
+                    "name": "groundmass",
+                    "growth": { "habit": { "size": 8e-5, "spread": 0.45, "nucleation": 0.6, "width": 0.9, "thickness": 0.8, "faceting": 0.2, "raggedness": 0.15 }, "population": { "share": 0.25 }, "generation": 2 },
+                    "mineral": { "base": "groundmass", "body": { "rim": [0.03, 0.03, 0.029] }, "hardness": 0.58 }
+                }
+            ],
+            "growth": { "confluent": 1, "seed": 59 }
         }
     }
 }

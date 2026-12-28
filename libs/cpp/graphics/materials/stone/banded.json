@@ -101,7 +101,7 @@
                     { "name": "tight", "amplitude": 0.05, "wavelength": 0.16, "hinge": 1.2, "persistence": 0.05, "vergence": 0.6, "roughness": 0.35, "calm": 0.93, "octaves": 2 },
                     { "name": "broad", "amplitude": 0.05, "wavelength": 1.6, "hinge": 3.0, "persistence": 0.9, "octaves": 1 }
                 ],
-                "beds": { "thickness": 0.014, "variation": 1.0, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
+                "beds": { "thickness": 0.0165, "variation": 1.3, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
                 "laminae": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.8, "gradation": 0.5, "doublings": 5, "seed": 2 },
                 "inclination": 1.45,
                 "azimuth": 1.7,
@@ -116,10 +116,10 @@
             "mottle": { "size": 0.02, "stretch": 12.0, "contrast": 0.7, "persistence": 0.6 },
             "porosity": { "laminae": { "contrast": 0.8, "coherence": 0.3 } },
             "strata": [
-                { "name": "cream", "share": 24, "content": [0.01, 0.05, 0.01], "lamination": 0.7, "grain": { "base": "sugar" }, "purity": 0.8, "porosity": 0.004, "bodies": [1.0, 0.0, 0.0] },
-                { "name": "tan", "share": 27, "content": [0.1, 0.45, 0.03], "lamination": 1.0, "grain": { "base": "sugar", "size": 0.0006 }, "purity": 0.5, "porosity": 0.01, "bodies": [1.0, 0.0, 0.0] },
-                { "name": "brown", "share": 21, "content": [0.62, 0.2, 0.05], "lamination": 1.4, "grain": { "base": "sugar", "size": 0.0005, "elongation": 0.4 }, "purity": 0.7, "porosity": 0.02, "bodies": [1.0, 0.0, 0.0] },
-                { "name": "blue", "share": 28, "content": [0.04, 0.03, 0.72], "lamination": 0.6, "grain": { "base": "sugar", "size": 0.0004 }, "purity": 0.35, "porosity": 0.008, "bodies": [1.0, 0.0, 0.0] }
+                { "name": "cream", "share": 24, "thickness": 0.08, "content": [0.01, 0.05, 0.01], "lamination": 0.7, "grain": { "base": "sugar" }, "purity": 0.8, "porosity": 0.004, "bodies": [1.0, 0.0, 0.0] },
+                { "name": "tan", "share": 27, "thickness": 0.02, "content": [0.1, 0.45, 0.03], "lamination": 1.0, "grain": { "base": "sugar", "size": 0.0006 }, "purity": 0.5, "porosity": 0.01, "bodies": [1.0, 0.0, 0.0] },
+                { "name": "brown", "share": 21, "thickness": 0.03, "content": [0.62, 0.2, 0.05], "lamination": 1.4, "grain": { "base": "sugar", "size": 0.0005, "elongation": 0.4 }, "purity": 0.7, "porosity": 0.02, "bodies": [1.0, 0.0, 0.0] },
+                { "name": "blue", "share": 28, "thickness": 0.08, "content": [0.04, 0.03, 0.72], "lamination": 0.6, "grain": { "base": "sugar", "size": 0.0004 }, "purity": 0.35, "porosity": 0.008, "bodies": [1.0, 0.0, 0.0] }
             ],
             "partings": [
                 { "name": "lenses", "seam": { "thickness": 0.012, "occupancy": 0.03, "reach": 0.35, "swelling": 0.3, "necking": 0.95, "gradation": 0.001, "contact": "bed" }, "mineral": "phlogopite" },
@@ -129,13 +129,13 @@
             "quarry": [3.0, 1.0, 6.0]
         },
         "travertine_classico": {
-            "source": "studies/evidence/masonry/stone.md, Travertine, bed by bed (Della Porta et al. 2017, Tivoli cores): kinds of bed, their middle share of a core, bed and lamina thickness, crystal and stem sizes, and mean porosity, about half of it in voids large enough to see. Colors, roughness, folds and the clustering of voids are estimates",
+            "source": "studies/evidence/masonry/stone.md, Travertine, bed by bed (Della Porta et al. 2017, Tivoli cores): kinds of bed, their middle share of a core, the usual thickness of each, laminae, crystal and stem sizes, and mean porosity, about half of it in voids large enough to see. Colors, roughness, folds and the clustering of voids are estimates",
             "layering": {
                 "folds": [
                     { "name": "ripple", "amplitude": 0.0025, "wavelength": 0.03, "hinge": 0.03, "persistence": 0.012, "cuspation": 0.5, "roughness": 0.5, "calm": 0.4, "octaves": 3 },
                     { "name": "terrace", "amplitude": 0.018, "wavelength": 0.35, "hinge": 0.3, "persistence": 0.14, "cuspation": 0.2, "roughness": 0.4, "calm": 0.4, "octaves": 2 }
                 ],
-                "beds": { "thickness": 0.02, "variation": 0.9, "correlation": 0.25, "extent": 12.0, "pinching": 1.3, "gradation": 0.12, "fading": 0.8, "doublings": 5, "seed": 4 },
+                "beds": { "thickness": 0.022, "variation": 1.3, "correlation": 0.25, "extent": 12.0, "pinching": 1.3, "gradation": 0.12, "fading": 0.8, "doublings": 5, "seed": 4 },
                 "laminae": { "thickness": 0.001, "variation": 0.9, "correlation": 0.35, "extent": 24.0, "pinching": 1.0, "gradation": 0.8, "fading": 0.8, "doublings": 4, "seed": 3 },
                 "inclination": 1.5,
                 "azimuth": 1.5708,
@@ -150,15 +150,26 @@
             "mottle": { "size": 0.03, "stretch": 3.5, "contrast": 0.6, "persistence": 0.6 },
             "porosity": { "gathering": 1.0, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
             "strata": [
-                { "name": "crust", "share": 5.0, "content": [0.04, 0.03, 0.55], "lamination": 0.8, "grain": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 }, "purity": 0.3, "porosity": 0.025, "bodies": [0.3, 0.0, 0.0] },
-                { "name": "shrub", "share": 5.0, "content": [0.18, 0.12, 0.12], "lamination": 0.9, "growth": { "nuclei": [0.007, 0.007], "relief": 0.007 }, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.3, "porosity": 0.028, "bodies": [1.6, 0.0, 0.0] },
-                { "name": "micrite", "share": 1.5, "content": [0.06, 0.05, 0.2], "lamination": 1.2, "grain": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 }, "purity": 0.2, "porosity": 0.02, "bodies": [0.0, 0.0, 0.0] },
-                { "name": "bubble", "share": 4.5, "content": [0.2, 0.25, 0.05], "lamination": 0.4, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.05, "bodies": [0.3, 1.0, 0.0] },
-                { "name": "wavy", "share": 3.5, "content": [0.12, 0.2, 0.15], "lamination": 1.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.05, "bodies": [1.4, 0.0, 0.0] },
-                { "name": "radial", "share": 14.0, "content": [0.16, 0.2, 0.1], "lamination": 0.4, "grain": { "size": 0.003, "spread": 0.6, "shade": 0.18, "polish": 0.05 }, "purity": 0.3, "porosity": 0.04, "bodies": [1.5, 0.0, 0.0] },
-                { "name": "reed", "share": 5.0, "content": [0.1, 0.1, 0.15], "lamination": 0.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.4, 0.0, 0.3] },
-                { "name": "algae", "share": 6.0, "content": [0.55, 0.15, 0.03], "lamination": 0.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.6, 0.0, 0.2] },
-                { "name": "mud", "share": 9.0, "content": [0.3, 0.3, 0.02], "lamination": 0.7, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.7, 0.0, 0.0] }
+                { "name": "crust", "share": 5.0, "thickness": 0.035, "content": [0.04, 0.03, 0.55], "lamination": 0.8, "grain": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 }, "purity": 0.3, "porosity": 0.025, "bodies": [0.3, 0.0, 0.0] },
+                {
+                    "name": "shrub",
+                    "share": 5.0,
+                    "thickness": 0.015,
+                    "content": [0.18, 0.12, 0.12],
+                    "lamination": 0.9,
+                    "growth": { "nuclei": [0.007, 0.007], "relief": 0.007 },
+                    "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 },
+                    "purity": 0.3,
+                    "porosity": 0.028,
+                    "bodies": [1.6, 0.0, 0.0]
+                },
+                { "name": "micrite", "share": 1.5, "thickness": 0.005, "content": [0.06, 0.05, 0.2], "lamination": 1.2, "grain": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 }, "purity": 0.2, "porosity": 0.02, "bodies": [0.0, 0.0, 0.0] },
+                { "name": "bubble", "share": 4.5, "thickness": 0.015, "content": [0.2, 0.25, 0.05], "lamination": 0.4, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.05, "bodies": [0.3, 1.0, 0.0] },
+                { "name": "wavy", "share": 3.5, "thickness": 0.04, "content": [0.12, 0.2, 0.15], "lamination": 1.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.05, "bodies": [1.4, 0.0, 0.0] },
+                { "name": "radial", "share": 14.0, "thickness": 0.04, "content": [0.16, 0.2, 0.1], "lamination": 0.4, "grain": { "size": 0.003, "spread": 0.6, "shade": 0.18, "polish": 0.05 }, "purity": 0.3, "porosity": 0.04, "bodies": [1.5, 0.0, 0.0] },
+                { "name": "reed", "share": 5.0, "thickness": 0.05, "content": [0.1, 0.1, 0.15], "lamination": 0.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.4, 0.0, 0.3] },
+                { "name": "algae", "share": 6.0, "thickness": 0.1, "content": [0.55, 0.15, 0.03], "lamination": 0.5, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.6, 0.0, 0.2] },
+                { "name": "mud", "share": 9.0, "thickness": 0.03, "content": [0.3, 0.3, 0.02], "lamination": 0.7, "grain": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 }, "purity": 0.25, "porosity": 0.02, "bodies": [0.7, 0.0, 0.0] }
             ],
             "partings": [{ "name": "slit", "seam": { "thickness": 0.0014, "occupancy": 0.1, "reach": 0.02, "swelling": 0.8, "necking": 0.9, "contact": "bed" }, "openness": 1.0 }],
             "inclusions": [
@@ -348,10 +359,10 @@
             "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.6, "persistence": 0.55 },
             "porosity": { "gathering": 0.5, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
             "strata": [
-                { "name": "fringe", "share": 3.0, "content": [0.25, 0.1, 0.12], "lamination": 0.5, "grain": { "size": 0.006, "spread": 0.5, "elongation": 5.0, "raggedness": 0.12, "shade": 0.22, "polish": 0.02 }, "purity": 0.25, "bodies": [1.0, 0.0, 0.0] },
-                { "name": "banded", "share": 5.0, "content": [0.35, 0.08, 0.22], "lamination": 1.3, "grain": { "size": 0.0006, "spread": 0.4, "elongation": 3.0, "shade": 0.06 }, "purity": 0.1, "porosity": 0.004, "bodies": [0.3, 0.0, 0.0] },
-                { "name": "milky", "share": 2.5, "content": [0.08, 0.02, 0.75], "lamination": 0.8, "grain": { "size": 0.0004, "spread": 0.4, "elongation": 1.5, "shade": 0.05 }, "purity": 0.1, "porosity": 0.012, "bodies": [0.0, 0.0, 0.0] },
-                { "name": "botryoidal", "share": 1.5, "content": [0.3, 0.1, 0.25], "lamination": 1.2, "growth": { "nuclei": [0.03, 0.03], "relief": 0.013 }, "grain": { "size": 0.001, "spread": 0.4, "elongation": 4.0, "shade": 0.1 }, "purity": 0.15, "bodies": [0.0, 0.0, 0.0] }
+                { "name": "fringe", "share": 3.0, "thickness": 0.04, "content": [0.25, 0.1, 0.12], "lamination": 0.5, "grain": { "size": 0.006, "spread": 0.5, "elongation": 5.0, "raggedness": 0.12, "shade": 0.22, "polish": 0.02 }, "purity": 0.25, "bodies": [1.0, 0.0, 0.0] },
+                { "name": "banded", "share": 5.0, "thickness": 0.015, "content": [0.35, 0.08, 0.22], "lamination": 1.3, "grain": { "size": 0.0006, "spread": 0.4, "elongation": 3.0, "shade": 0.06 }, "purity": 0.1, "porosity": 0.004, "bodies": [0.3, 0.0, 0.0] },
+                { "name": "milky", "share": 2.5, "thickness": 0.008, "content": [0.08, 0.02, 0.75], "lamination": 0.8, "grain": { "size": 0.0004, "spread": 0.4, "elongation": 1.5, "shade": 0.05 }, "purity": 0.1, "porosity": 0.012, "bodies": [0.0, 0.0, 0.0] },
+                { "name": "botryoidal", "share": 1.5, "thickness": 0.025, "content": [0.3, 0.1, 0.25], "lamination": 1.2, "growth": { "nuclei": [0.03, 0.03], "relief": 0.013 }, "grain": { "size": 0.001, "spread": 0.4, "elongation": 4.0, "shade": 0.1 }, "purity": 0.15, "bodies": [0.0, 0.0, 0.0] }
             ],
             "partings": [{ "name": "break in growth", "seam": { "thickness": 0.0007, "occupancy": 0.3, "reach": 0.12, "swelling": 1.8, "gradation": 0.0014, "contact": "bed" }, "mineral": "milk" }],
             "inclusions": [{ "name": "cavity", "spacing": 0.05, "elongation": 2.4, "size": 0.35, "occupancy": 0.05, "gathering": 1.5, "cluster": 6.0, "raggedness": 0.4, "tilt": 0.3, "rim": 0.0015, "openness": 0.7, "roughness": 0.4, "concentration": 0.7, "scales": 2, "mineral": "milk" }],
@@ -454,6 +465,69 @@
             ],
             "quarry": [83.0, 2.0, 5.0]
         },
+        "onyx_gold_veined": {
+            "base": "onyx",
+            "source": "Ivory onyx crossed by gold seams, some of them wide and banded in steps from both walls. No measured fabric was found, so colors, widths and spacing are estimates",
+            "minerals": {
+                "clear": { "body": { "color": [0.66, 0.6, 0.52], "free_path": [0.007, 0.0055, 0.0038] } },
+                "gray": { "body": { "color": [0.55, 0.47, 0.37], "free_path": [0.01, 0.0072, 0.0045] } },
+                "blue": { "name": "ochre", "body": { "color": [0.46, 0.27, 0.1], "free_path": [0.004, 0.002, 0.0009] }, "beds": { "contrast": 1.6, "coherence": 0.3 } },
+                "milk": { "body": { "color": [0.86, 0.82, 0.74] } }
+            },
+            "partings": [{ "name": "break in growth", "mineral": "ochre" }],
+            "veins": [
+                {
+                    "name": "sheets",
+                    "fractures": {
+                        "network": {
+                            "walls": { "amplitude": 0.012, "wavelength": 0.4, "hurst": 0.8, "ductility": 0.7 },
+                            "attitude": { "strike": -0.8, "lean": 0.3 },
+                            "across": 1.6,
+                            "along": 3.0,
+                            "down": 2.4,
+                            "turn": 0.2,
+                            "spread": 0.7,
+                            "share": 0.8,
+                            "aperture": 0.02,
+                            "aperture_spread": 0.5,
+                            "scaling": 0.5,
+                            "sheets": 1,
+                            "taper": 0.6,
+                            "seed": 61
+                        },
+                        "filling": { "base": "golden_calcite", "band": 0.004, "banding": 1.0, "core_share": 0.4 }
+                    },
+                    "grain": { "size": 0.0015, "elongation": 4.0, "shade": 0.12 }
+                },
+                {
+                    "name": "threads",
+                    "fractures": {
+                        "network": {
+                            "walls": { "amplitude": 0.008, "wavelength": 0.2, "hurst": 0.8 },
+                            "attitude": { "strike": -1.0, "lean": 0.3 },
+                            "across": 0.45,
+                            "along": 1.2,
+                            "down": 1.0,
+                            "turn": 0.45,
+                            "spread": 0.8,
+                            "share": 0.7,
+                            "aperture": 0.0014,
+                            "aperture_spread": 0.8,
+                            "scaling": 0.6,
+                            "sheets": 2,
+                            "ratio": 0.5,
+                            "taper": 0.6,
+                            "branches": 1,
+                            "branch_length": 0.3,
+                            "branch_angle": 0.4,
+                            "seed": 67
+                        },
+                        "filling": { "base": "iron_stain" }
+                    }
+                }
+            ],
+            "quarry": [97.0, 5.0, 1.0]
+        },
         "agate": {
             "source": "Chalcedony bands under 1 mm that follow the wall of a cavity. Cavity and band sizes are estimates",
             "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "inclination": 0.6 },
@@ -531,6 +605,53 @@
             "recession": 0.035,
             "quarry": [2.0, 3.3, 1.0]
         },
+        "sandstone_cliff": {
+            "base": "sandstone_weathered",
+            "source": "Beds of half a meter in a cliff, the soft ones hollowed. Bed thickness, hollows and the shape of the face are estimates",
+            "layering": { "base": "dune", "beds": { "thickness": 0.5, "extent": 14.0 }, "laminae": { "thickness": 0.02 } },
+            "splitting": { "walls": { "amplitude": 0.2, "wavelength": 5.0, "hurst": 0.75, "ductility": 0.5 } },
+            "recession": 0.3,
+            "quarry": [31.0, 7.0, 11.0]
+        },
+        "ironstone": {
+            "source": "studies/evidence/masonry/stone.md, Color by mineral: hues of siderite, goethite and hematite (USGS splib06a). Shares, bed and grain sizes and the split face are estimates",
+            "layering": { "base": "marl", "beds": { "thickness": 0.05 }, "laminae": { "thickness": 0.004 } },
+            "minerals": [
+                { "name": "siderite", "body": { "color": [0.129, 0.073, 0.042], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.75, "ior": 1.75, "hardness": 0.4 } },
+                { "name": "goethite", "body": { "color": [0.149, 0.096, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.8, "ior": 2.2, "hardness": 0.52 }, "gathering": 1.0, "beds": { "contrast": 0.9, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+                { "name": "hematite", "body": { "color": [0.193, 0.029, 0.016], "free_path": [3e-5, 2.4e-5, 2.1e-5], "roughness": 0.7, "ior": 2.6, "hardness": 0.55 }, "gathering": 0.6, "beds": { "contrast": 1.4, "coherence": 0.3 }, "laminae": { "contrast": 1.2, "coherence": 0.3 } },
+                { "name": "quartz", "body": { "color": [0.36, 0.31, 0.25], "free_path": [0.0004, 0.00032, 0.00028], "roughness": 0.6, "ior": 1.544, "hardness": 0.7 }, "gathering": -0.6, "laminae": { "contrast": 0.8, "coherence": 0.3 } }
+            ],
+            "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "persistence": 0.65 },
+            "porosity": { "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
+            "strata": [{ "name": "ironstone", "share": 1.0, "content": [0.3, 0.06, 0.16], "lamination": 1.0, "grain": { "base": "sand", "size": 0.0001, "relief": 5e-5 }, "purity": 0.5, "porosity": 0.12, "bodies": [1.0, 1.0, 1.0] }],
+            "veins": [
+                {
+                    "name": "joints",
+                    "fractures": {
+                        "network": {
+                            "walls": { "amplitude": 0.004, "wavelength": 0.3, "hurst": 0.7 },
+                            "attitude": { "strike": 1.5, "lean": 0.1 },
+                            "across": 0.3,
+                            "along": 0.8,
+                            "down": 0.6,
+                            "turn": 0.3,
+                            "spread": 0.8,
+                            "share": 0.8,
+                            "aperture": 0.0008,
+                            "aperture_spread": 0.6,
+                            "sheets": 2,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "seed": 71
+                        },
+                        "filling": { "base": "iron_stain" }
+                    }
+                }
+            ],
+            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7 },
+            "recession": 0.012
+        },
         "slate": {
             "source": "studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock: roofing slate of 0.03 to 0.075 mm grain, white mica 22 to 47 % (Cárdenes et al. 2014). Colors, cleavage spacing and the relief of the split face are estimates",
             "veins": [
@@ -575,10 +696,10 @@
             ],
             "layering": "cleavage",
             "minerals": [
-                { "name": "mica", "body": { "color": [0.108, 0.1, 0.093], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.46, "ior": 1.6, "hardness": 0.35 }, "flake": 0.0004 },
-                { "name": "graphite", "body": { "color": [0.058, 0.06, 0.064], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.42, "ior": 1.6, "hardness": 0.35 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "gathering": -0.462 },
-                { "name": "iron", "body": { "color": [0.24, 0.125, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.7, "ior": 1.6, "hardness": 0.35 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "gathering": 1.0 },
-                { "name": "quartz", "body": { "color": [0.23, 0.215, 0.19], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.36, "ior": 1.6, "hardness": 0.35 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "gathering": 0.615 }
+                { "name": "mica", "body": { "color": [0.108, 0.1, 0.093], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.46, "ior": 1.6, "hardness": 0.25 }, "flake": 0.0004 },
+                { "name": "graphite", "body": { "color": [0.058, 0.06, 0.064], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.42, "ior": 1.6, "hardness": 0.15 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "gathering": -0.462 },
+                { "name": "iron", "body": { "color": [0.24, 0.125, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.7, "ior": 1.6, "hardness": 0.5 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "gathering": 1.0 },
+                { "name": "quartz", "body": { "color": [0.23, 0.215, 0.19], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.36, "ior": 1.6, "hardness": 0.7 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "gathering": 0.615 }
             ],
             "mottle": { "size": 0.05, "stretch": 9.0, "contrast": 0.754, "persistence": 0.75 },
             "strata": [{ "name": "slate", "share": 1.0, "content": [0.45, 0.02, 0.12], "lamination": 1.0, "grain": { "size": 5e-5, "elongation": 0.2, "shade": 0.35, "relief": 7.5e-6 }, "purity": 0.8, "bodies": [1.0, 1.0, 1.0], "porosity": 0.006 }],
