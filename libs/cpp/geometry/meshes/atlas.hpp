@@ -87,6 +87,7 @@ struct Block {
 
 struct Continued {
     std::size_t place;
+    std::uint32_t chart;
     mesh_site site;
     mesh_continuation row;
 };

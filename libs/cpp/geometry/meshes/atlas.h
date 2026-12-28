@@ -54,7 +54,8 @@ mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nu
 [[gnu::nothrow]]
 MEANING("Site on one placement of the shape under each texel from the top row, and the number of its chart from 1, 0 where no chart lies. The top bit of that number is set where the chart lies "
         "mirrored over the shape, seen from outside, which a mirrored placement turns over. A texel whose center lies past a border takes "
-        "the site the surface goes on at, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where charts lie over each other the first shows") mesh_status
+        "the site the surface goes on at and the number of the chart it lies past, so both join, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where "
+        "charts lie over each other the first shows") mesh_status
 mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh_window* window, uint32_t body, mesh_site* _Nullable sites, uint32_t* _Nullable charts);
 
 [[gnu::nothrow]]

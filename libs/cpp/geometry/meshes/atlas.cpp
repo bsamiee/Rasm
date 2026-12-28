@@ -313,6 +313,7 @@ auto followed(const mesh_atlas& atlas, const Beside& beside, const Eigen::Vector
     const auto made = [&] {
         return Continued{
             .place = place,
+            .chart = atlas.charts->stated(triangle),
             .site = {.body = body, .triangle = end.triangle, .weights = {end.weights.y(), end.weights.z()}, .coverage = -1.0F},
             .row = {
                 .column = static_cast<std::uint32_t>(center.x()),
@@ -600,6 +601,7 @@ extern "C" mesh_status mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh
                 std::ranges::for_each(atlas->beyond(part, atlas->raster.reach, body, held), [&](const geometry::meshes::Continued& found) {
                     (*rows)[place(found.place)] = found.site;
                     (*rows)[place(found.place)].coverage = held[found.place].coverage > 0.0F ? held[found.place].coverage : found.site.coverage;
+                    geometry::meshes::put(numbers, place(found.place), [&] { return found.chart; });
                 });
             });
             return mesh_status_done;
