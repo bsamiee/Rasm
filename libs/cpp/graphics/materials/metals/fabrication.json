@@ -229,14 +229,40 @@
         "flat_plate": { "source": "Buckles are estimates", "section": { "corners": [{ "place": 0.04 }, { "place": 0.9395 }] }, "pitch": 0.9, "gauge": 0.004, "canning": 0.0015, "buckle": 2.0, "support": 0.5, "seed": 12 }
     },
     "material_stamping": {
-        "five_bar": { "family": "metals", "synonyms": [], "shapes": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "bars": 5 }, "section": "lug", "gauge": 0.001, "worn": 0.00015, "traffic": 0.6 },
-        "diamond": { "shapes": { "rows": { "spacing": [0.0254, 0.0254] }, "extent": [0.0286, 0.0075], "taper": 0.85, "turn": 0.785398, "alternate": [1.570796, 1.570796] }, "section": "lug", "gauge": 0.0014, "worn": 0.00015, "traffic": 0.6 },
+        "five_bar": {
+            "family": "metals",
+            "synonyms": [],
+            "shapes": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "bars": 5 },
+            "section": "lug",
+            "gauge": 0.001,
+            "worn": 0.00015,
+            "traffic": { "least": 0.0046875, "most": 0.6, "exponent": 1.45, "reach": 1.2, "contrast": 0.52, "bare": 0.14 }
+        },
+        "diamond": {
+            "shapes": { "rows": { "spacing": [0.0254, 0.0254] }, "extent": [0.0286, 0.0075], "taper": 0.85, "turn": 0.785398, "alternate": [1.570796, 1.570796] },
+            "section": "lug",
+            "gauge": 0.0014,
+            "worn": 0.00015,
+            "traffic": { "least": 0.0046875, "most": 0.6, "exponent": 1.45, "reach": 1.2, "contrast": 0.52, "bare": 0.14 }
+        },
         "round_holes": { "family": "metals", "shapes": { "rows": { "spacing": [0.009525, 0.0082489], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.00635, 0.00635] }, "section": "rollover", "gauge": 0.0015, "open": 1.0 },
         "slots": { "shapes": { "rows": { "spacing": [0.022225, 0.009525], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.01905, 0.00635] }, "section": "rollover", "gauge": 0.0015, "open": 1.0 },
         "hexagons": { "shapes": { "rows": { "spacing": [0.01031875, 0.0089363], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.00714375, 0.00714375], "corner": 0.0002, "turn": 1.570796, "sides": 6 }, "section": "burr", "gauge": 0.0015, "open": 1.0 },
-        "tread_grate": { "shapes": { "rows": { "spacing": [0.0417, 0.0417] }, "extent": [0.034, 0.0085], "corner": 0.0012, "alternate": [1.570796, 1.570796], "sides": 4 }, "section": "bar", "gauge": 0.0028, "worn": 0.0002, "traffic": 0.6 },
+        "tread_grate": {
+            "shapes": { "rows": { "spacing": [0.0417, 0.0417] }, "extent": [0.034, 0.0085], "corner": 0.0012, "alternate": [1.570796, 1.570796], "sides": 4 },
+            "section": "bar",
+            "gauge": 0.0028,
+            "worn": 0.0002,
+            "traffic": { "least": 0.0046875, "most": 0.6, "exponent": 1.45, "reach": 1.2, "contrast": 0.52, "bare": 0.14 }
+        },
         "engraved_lozenges": { "shapes": { "rows": { "spacing": [0.006, 0.0052], "stagger": 0.5 }, "extent": [0.0056, 0.0011], "taper": 1.0, "turn": 0.785398, "alternate": [1.570796, 1.570796] }, "section": { "base": "lug", "corners": [{ "place": -0.55, "height": -0.55 }, {}] }, "gauge": 0.0003 },
-        "teardrop": { "shapes": { "rows": { "spacing": [0.0385, 0.0385] }, "extent": [0.031, 0.0085], "taper": 0.95, "turn": 0.785398, "alternate": [1.570796, 1.570796] }, "section": "lug", "gauge": 0.0024, "worn": 0.0003, "traffic": 0.5 },
+        "teardrop": {
+            "shapes": { "rows": { "spacing": [0.0385, 0.0385] }, "extent": [0.031, 0.0085], "taper": 0.95, "turn": 0.785398, "alternate": [1.570796, 1.570796] },
+            "section": "lug",
+            "gauge": 0.0024,
+            "worn": 0.0003,
+            "traffic": { "least": 0.00390625, "most": 0.5, "exponent": 1.45, "reach": 1, "contrast": 0.52, "bare": 0.14 }
+        },
         "washers": { "source": "Bonded washers 15 mm across, whose load dishes the sheet. Heights are estimates", "shapes": { "rows": "crest_rows", "extent": [0.015, 0.015], "ground": "wall" }, "section": "washer", "gauge": 0.0013, "attached": 1 },
         "hex_heads": { "source": "Heads 8 mm across flats. The height is an estimate", "shapes": { "rows": "crest_rows", "extent": [0.008, 0.008], "corner": 0.0002, "spin": 1.0, "sides": 6, "ground": "wall" }, "section": "head", "gauge": 0.0034, "attached": 1 },
         "countersunk_heads": { "source": "Trim heads 18 mm across. Sizes are estimates", "shapes": { "rows": "plate_rows", "extent": [0.018, 0.018], "ground": "unit" }, "section": "countersunk", "gauge": 0.00144, "attached": 1 },

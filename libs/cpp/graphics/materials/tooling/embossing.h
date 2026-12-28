@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
@@ -63,7 +64,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_stamping {
     float failing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shapes that wore or collapsed");
     float slump PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Most of its height one of those lost at its crown, 0 for none");
     float worn PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Most that traffic took off the crests") USUAL(0.0F, 0.0005F);
-    float traffic PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between a path walked and one left alone, 0 for none") USUAL(0.2F, 2.0F);
+    material_loss_sizes traffic MEANING("Widths of worn paths and their concentration on the face");
     uint32_t facets PARAMETER(parameter_unit_one, 0, material_most_facets, "Most flats a collapsed one creases into around a peak that sank to one side, as film does, 0 where each sank whole");
     uint32_t attached PARAMETER(parameter_unit_one, 0, 1, "1 for pieces set on the sheet, as rivets, screws and nails, which hold dirt and rust around them, 0 for shapes of the sheet itself");
     material_constituent piece MEANING("Matter of those pieces, as brass nails in leather, that of the sheet where none is stated");
@@ -228,9 +229,10 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
         const auto trodden = [&]() __attribute__((always_inline)) {
-            return (gauge - saturate(undulation(Strand_guide{shape.place[0], shape.place[1], false}.location(), float3(traffic), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F) * worn) * visible;
+            return (gauge - saturate(traffic.rate(held) * (traffic.field(Strand_guide{shape.place[0], shape.place[1], false}.location(), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F)) * worn)
+                   * visible;
         };
-        const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
+        const Dual<2> crest = worn * traffic.most > 0.0F ? trodden() : Dual<2>(INFINITY);
         const Dual<2> risen = min(pressed, crest);
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = shape.outside.value < 0.0F;

@@ -9,19 +9,27 @@
     },
     "field_section": { "pit": { "corners": [{ "place": -1.1, "height": -1.0, "radius": 1.2 }, { "radius": 0.2 }] }, "dome": { "corners": [{ "place": -0.55, "height": 1.0, "radius": 0.6 }, { "radius": 0.08 }] }, "hair": { "corners": [{ "place": -0.14, "height": 1.0, "radius": 0.08 }, { "radius": 0.03 }] } },
     "material_stamping": {
-        "dimples": { "shapes": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "pit", "gauge": 0.00035, "traffic": 1.0 },
-        "studs": { "shapes": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "extent": [0.044, 0.044], "corner": 0.022, "sides": 4, "bars": 1 }, "section": "lug", "gauge": 0.0022, "worn": 0.0002, "traffic": 1.2, "failing": 0.05, "slump": 0.9 },
+        "dimples": { "shapes": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "pit", "gauge": 0.00035, "traffic": { "least": 0.0078125, "most": 1, "exponent": 1.45, "reach": 2, "contrast": 0.52, "bare": 0.14 } },
+        "studs": {
+            "shapes": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "extent": [0.044, 0.044], "corner": 0.022, "sides": 4, "bars": 1 },
+            "section": "lug",
+            "gauge": 0.0022,
+            "worn": 0.0002,
+            "traffic": { "least": 0.009375, "most": 1.2, "exponent": 1.45, "reach": 2.4, "contrast": 0.52, "bare": 0.14 },
+            "failing": 0.05,
+            "slump": 0.9
+        },
         "bubbles": {
             "source": "Bubbles of 10 by 4 mm, suppliers read as a summary. Land of 2 mm between them in a hexagonal array, estimated",
             "shapes": { "rows": { "spacing": [0.012, 0.0103923], "stagger": 0.5, "seed": 3 }, "extent": [0.01, 0.01], "corner": 0.005, "sides": 4, "bars": 1 },
             "section": "dome",
             "gauge": 0.004,
-            "traffic": 1.0,
+            "traffic": { "least": 0.0078125, "most": 1, "exponent": 1.45, "reach": 2, "contrast": 0.52, "bare": 0.14 },
             "failing": 1.0,
             "slump": 0.6,
             "facets": 8
         },
-        "steam_vents": { "shapes": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "sides": 4, "bars": 5 }, "section": "lug", "gauge": 0.0004, "traffic": 1.0 },
+        "steam_vents": { "shapes": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "sides": 4, "bars": 5 }, "section": "lug", "gauge": 0.0004, "traffic": { "least": 0.0078125, "most": 1, "exponent": 1.45, "reach": 2, "contrast": 0.52, "bare": 0.14 } },
         "vent_hairs": { "source": "Rubber that ran into the air holes of a tire mold, assumed", "shapes": { "rows": { "spacing": [0.036, 0.036], "seed": 5 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "hair", "gauge": 0.0022 }
     },
     "material_strands": { "silver_streaks": { "length": 0.012, "length_spread": 1.6, "width": 0.0002, "width_spread": 1.2, "depth": 1.5e-6, "depth_spread": 1.0, "curvature_spread": 12.0, "orientation": 1.5708, "orientation_spread": 0.12, "density": 0.22, "density_spread": 2.0, "taper": 1.0, "seed": 44 } },
