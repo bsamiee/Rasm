@@ -89,7 +89,8 @@
             "radial_shrinkage": 0.04,
             "tangential_shrinkage": 0.086,
             "earlywood_vessels": { "diameter": 0.00033, "crowding": 5.4, "plugged": 0.0 },
-            "latewood_vessels": { "diameter": 7.4e-5, "crowding": 7.3 }
+            "latewood_vessels": { "diameter": 7.4e-5, "crowding": 7.3 },
+            "chatoyance": 0.82
         },
         "ash": {
             "source": "Fraxinus excelsior. Vessels: Annals of Forest Science 67 2010. Rays: Richter and Dallwitz olefr-as. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, white ash",
@@ -154,7 +155,7 @@
             "radial_shrinkage": 0.055,
             "tangential_shrinkage": 0.078,
             "affinity": -0.7,
-            "chatoyance": 1.26,
+            "chatoyance": 1.35,
             "pith": [0.15, 0.095, 0.065],
             "pith_width": 0.006,
             "earlywood_vessels": { "diameter": 0.0002, "crowding": 8.0, "spread": 0.74, "disorder": 0.2, "weave": 0.15, "run": 0.006, "plugged": 0.15 },
@@ -175,7 +176,7 @@
             "radial_shrinkage": 0.048,
             "tangential_shrinkage": 0.099,
             "ray_tone": 0.5,
-            "chatoyance": 1.09,
+            "chatoyance": 1.03,
             "pith": [0.5, 0.36, 0.24],
             "pith_width": 0.003,
             "earlywood_vessels": { "diameter": 6.5e-5, "crowding": 38.0, "spread": 0.43, "disorder": 0.2, "weave": 0.15 },
@@ -266,13 +267,13 @@
             "interlock_span": 0.05,
             "radial_shrinkage": 0.03,
             "tangential_shrinkage": 0.041,
-            "chatoyance": 1.45,
+            "chatoyance": 1.38,
             "pith": [0.3, 0.14, 0.07],
             "pith_width": 0.004,
             "earlywood_vessels": { "diameter": 0.00016, "crowding": 8.0, "spread": 0.75, "disorder": 0.2, "weave": 0.15 }
         },
         "meranti": {
-            "source": "Shorea, dark red. Chatoyance: the mean wood, none measured. Color: mean of Poly Haven plywood. Vessels as Swietenia, in no rows. Shrinkage: Wood Handbook tables 4-3 and 4-4, dark red lauan",
+            "source": "Shorea, dark red. Color: mean of Poly Haven plywood. Vessels as Swietenia, in no rows. Shrinkage: Wood Handbook tables 4-3 and 4-4, dark red lauan",
             "fine_rays": { "pitch": 0.00014, "height": 0.0006, "width": 4e-5, "spread": 1.0 },
             "heartwood": [0.25, 0.145, 0.066],
             "sapwood": [0.45, 0.32, 0.2],
@@ -288,7 +289,7 @@
             "interlock_span": 0.05,
             "radial_shrinkage": 0.038,
             "tangential_shrinkage": 0.079,
-            "chatoyance": 1.0,
+            "chatoyance": 1.23,
             "pith": [0.2, 0.12, 0.06],
             "pith_width": 0.004,
             "earlywood_vessels": { "diameter": 0.00024, "crowding": 5.0, "spread": 0.5, "disorder": 0.2, "weave": 0.15 }
@@ -341,7 +342,7 @@
             "earlywood_vessels": { "diameter": 0.00026, "crowding": 2.0, "spread": 0.52, "disorder": 0.2, "weave": 0.15 }
         },
         "ebony": {
-            "source": "Diospyros crassiflora. Chatoyance: Macassar ebony. Vessels, rays: Richter and Dallwitz ebedi-bl. Color: Bremaud thesis 2006. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, African ebony",
+            "source": "Diospyros crassiflora. Vessels, rays: Richter and Dallwitz ebedi-bl. Color: Bremaud thesis 2006. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, African ebony",
             "fine_rays": { "pitch": 6e-5, "height": 0.0004, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.057, 0.049, 0.046],
             "sapwood": [0.55, 0.4, 0.28],
@@ -359,7 +360,7 @@
             "interlock_span": 0.04,
             "radial_shrinkage": 0.092,
             "tangential_shrinkage": 0.108,
-            "chatoyance": 0.77,
+            "chatoyance": 0.46,
             "pith": [0.05, 0.04, 0.035],
             "pith_width": 0.002,
             "earlywood_vessels": { "diameter": 0.000125, "crowding": 8.0, "spread": 0.29, "disorder": 0.2, "weave": 0.15 },
@@ -431,7 +432,7 @@
             "interlock_span": 0.03,
             "radial_shrinkage": 0.056,
             "tangential_shrinkage": 0.078,
-            "chatoyance": 1.45,
+            "chatoyance": 0.92,
             "pith": [0.5, 0.31, 0.14],
             "pith_width": 0.002,
             "earlywood_vessels": { "diameter": 8e-5, "crowding": 16.0, "spread": 0.4, "disorder": 0.2, "weave": 0.15 }
@@ -474,7 +475,7 @@
             "spiral": 0.014,
             "radial_shrinkage": 0.038,
             "tangential_shrinkage": 0.072,
-            "chatoyance": 0.9,
+            "chatoyance": 0.76,
             "pith": [0.42, 0.26, 0.13],
             "pith_width": 0.003,
             "earlywood_vessels": { "diameter": 0.000135, "crowding": 0.69, "spread": 0.38, "disorder": 0.2, "weave": 0.15 }
@@ -488,7 +489,8 @@
             "onset": 0.12,
             "radial_shrinkage": 0.048,
             "tangential_shrinkage": 0.074,
-            "earlywood_vessels": { "diameter": 0.000194, "crowding": 0.31 }
+            "earlywood_vessels": { "diameter": 0.000194, "crowding": 0.31 },
+            "chatoyance": 0.86
         },
         "spruce": {
             "source": "Picea abies. Years: PMC9024210. Density: arXiv 1509.04012. Spiral: Sall 2002. Canals: SGGW 94 2016. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, red spruce",
@@ -533,7 +535,7 @@
             "earlywood_vessels": { "diameter": 7e-5, "crowding": 0.16, "spread": 0.66, "disorder": 0.2, "weave": 0.15 }
         },
         "cedar": {
-            "source": "Thuja plicata. Chatoyance: cypress, of its family. Density: Properties of western red cedar, Forintek. Color: Bremaud thesis 2006. Rays: InsideWood. Shrinkage: Wood Handbook tables 4-3 and 4-4",
+            "source": "Thuja plicata. Density: Properties of western red cedar, Forintek. Color: Bremaud thesis 2006. Rays: InsideWood. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.0002, "height": 0.0002, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.377, 0.196, 0.105],
             "sapwood": [0.74, 0.61, 0.45],
@@ -547,7 +549,7 @@
             "living": 0.025,
             "radial_shrinkage": 0.024,
             "tangential_shrinkage": 0.05,
-            "chatoyance": 0.63,
+            "chatoyance": 0.82,
             "pith": [0.27, 0.135, 0.07],
             "pith_width": 0.002
         }
@@ -612,7 +614,26 @@
         }
     },
     "material_fibers": {
-        "clean": { "bundle": 0.0003, "length": 0.03, "hurst": 0.51, "contrast": 0.09, "fray": 0.00016, "swelling": 1e-5, "roughness": 0.4, "diffuse_roughness": 0.4, "slope": 0.3, "light_depth": 8e-5, "luster": 0.35, "variety": 0.1, "soaking": 0.4, "clouding": 0.06, "cloud": 0.05, "cloud_length": 4.0 }
+        "clean": {
+            "source": "Luster and unlikeness: chatometry.com/woods, bare wood of 14.7 in the mean and logs of one kind a third apart either way, doubled under a film",
+            "bundle": 0.0003,
+            "length": 0.03,
+            "hurst": 0.51,
+            "contrast": 0.09,
+            "fray": 0.00016,
+            "swelling": 1e-5,
+            "roughness": 0.4,
+            "diffuse_roughness": 0.4,
+            "slope": 0.3,
+            "light_depth": 8e-5,
+            "luster": 0.4,
+            "unlikeness": 0.45,
+            "variety": 0.1,
+            "soaking": 0.4,
+            "clouding": 0.06,
+            "cloud": 0.05,
+            "cloud_length": 4.0
+        }
     },
     "material_log_grain": {
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
