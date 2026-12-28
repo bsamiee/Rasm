@@ -302,6 +302,10 @@ public sealed record RhinoTheme(string Name) {
 
     public static Unicolour ToUnicolour(System.Drawing.Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
+    public static Unicolour ToUnicolour(Rhino.Display.Color4f color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
+
+    public static Rhino.Display.Color4f ToColor4f(Unicolour color) => new((float)color.Rgb.R, (float)color.Rgb.G, (float)color.Rgb.B, (float)color.Alpha.A);
+
     public static System.Drawing.Color ToColor(Unicolour color) {
         Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
         return System.Drawing.Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);

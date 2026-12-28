@@ -11,9 +11,11 @@
 #include <memory>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "flow.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
+#include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/world.hpp"
 
@@ -50,12 +52,13 @@ public:
 
     struct State {
         scheduling::Stream frames{};
-        std::array<id<MTLResource> _Nullable, simulation_fluid_role_pictures> results{};
+        id<MTLBuffer> _Nullable measures{};
         std::array<Placed, simulation_quantities> fields{};
         std::vector<std::shared_ptr<const Lease>> leases{};
 
-        auto texture(simulation_fluid_role role) const -> id<MTLTexture> _Nullable;
-        auto measured(simulation_measure measure) const -> float;
+        auto texture(simulation_fluid_role role) const -> id<MTLTexture> _Nullable { return static_cast<id<MTLTexture>>(frames.resource(role)); }
+
+        auto measured(simulation_measure measure) const -> float { return data::outcomes::borrowed(static_cast<const float*>(measures.contents), simulation_measures)[measure]; }
     };
 
     static auto open(const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, scheduling::Failure>;
@@ -75,12 +78,12 @@ public:
 private:
     struct Plan : Planner<simulation_fluid_step, simulation_fluid_plan> {};
 
-    Fluid(const simulation_domain& domain, const simulation_resolution& resolution);
+    Fluid(const simulation_domain& domain, const simulation_resolution& resolution)
+        : domain_{domain}, resolution_{resolution}, cells_{resolved(domain, resolution.cell)} {}
 
-    auto spacing(std::size_t axis) const -> float;
     auto stated(const simulation_fluid_scene& scene [[clang::lifetimebound]], double time, double interval) const -> simulation_fluid_step;
     auto divided(const Scene& scene, const State& before, const Moment& moment, simulation_fluid_step frame) const -> simulation_fluid_step;
-    auto solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, scheduling::Failure>;
+    auto solved(Step& step, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, scheduling::Failure>;
 
     simulation_domain domain_;
     simulation_resolution resolution_;

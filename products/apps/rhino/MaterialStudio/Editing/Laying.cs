@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -188,7 +187,7 @@ internal sealed record Laying {
         Row.Show<StudioState>("Bricks", static state => new View.Text(
             (DesignMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
                 state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Overrides.Units.Count)) switch {
-                    (false, _, _, _, _) => "Saved. The wall shows it once a Mac opens this model.",
+                    (false, _, _, _, _) => "Saved. The wall shows it once this model is opened where materials can form.",
                     (_, false, _, _, _) => "Saved. This still shows the bricks it shares with other walls.",
                     (_, _, { IsSome: true } refusal, _, _) => refusal.Map(static error =>
                         error.HasReason(RhinoReason.Unsupported) ? "Bricks can be picked on flat faces alone." : error.Message).IfNone(""),
@@ -221,10 +220,10 @@ internal sealed record Laying {
         StudioState studio = state.Value;
         Laying laying = studio.Bench.Laying;
         bool open = !studio.Bench.Original && Again.Shown(studio)
-            && state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Edit);
+            && state.Session.Shows(StudioTools.Edit);
         Seq<Widget> parts = [
             .. open && !state.Held && (laying.Picks || studio.Laid.Exists(static wall => !wall.Overrides.Units.IsEmpty))
-                ? studio.Held.Appearance.Bind(static held => Optional(held as MaterialFinish))
+                ? studio.Held.Finish
                     .Map(finish => Widget.Deferred((finish, studio.Laid), Read(studio, finish), requiredForPresentation: false)).ToSeq() : [],
             .. open && laying.Picks ? studio.Laid.Choose(held => laying.Wall(held).Map(wall =>
                 Traced(WidgetRole.Trace, wall.Outlined(toHashSet(held.Overrides.Units.Map(static row => row.Place))))

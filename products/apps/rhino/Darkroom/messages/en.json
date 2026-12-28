@@ -733,7 +733,6 @@
     "Command.Light": "Edit a light",
     "Command.Style": "Edit a viewport style",
     "Command.WhichStyle": "Viewport style",
-    "Command.Section": "Section",
     "Command.WhichMove": "View with a camera move",
     "Command.Reference": "Light a reference picture",
     "Command.WhichReference": "Lighting setup",

@@ -1,14 +1,11 @@
 #include "surface.h"
 
-#include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <numeric>
-#include <ranges>
 #include <span>
 
 #include "data/outcomes/borrowed.hpp"
@@ -22,8 +19,11 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::everywhere;
+using scheduling::greatest_finite;
 using scheduling::Plan;
-using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::within;
 using scheduling::within_limits;
@@ -61,38 +61,43 @@ auto frame_of(const effect_water_scene& scene, const Seen_scene& seen) -> effect
     };
 }
 
+auto drawable(const effect_water_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    const auto& ripples = scene.ripples;
+    const auto narrowest = double{std::fmin(std::abs(ripples.size.x), std::abs(ripples.size.y))};
+    return every(accepted(scene.view),
+        within("bands.count", scene.bands.count, 0.0, effect_water_most_bands),
+        within_limits(scene, scene.window.rings, scene.steps, scene.samples),
+        within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps),
+        within("ripples.highest", double{ripples.highest}, 0.0, greatest_finite),
+        within("ripples.size", narrowest, scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0, greatest_finite));
+}
+
 auto planned(const effect_water_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(scene.view)
-        .and_then([&] { return within("bands.count", scene.bands.count, 0.0, effect_water_most_bands); })
-        .and_then([&] { return within_limits(scene, scene.window.rings); })
-        .and_then([&] { return within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps); })
-        .and_then([&] { return within_limits(scene, scene.steps, scene.samples); })
-        .and_then([&] { return within("ripples.highest", double{scene.ripples.highest}, 0.0, scheduling::greatest_finite); })
-        .transform([&] {
-            Plan plan{request, effect_water_role_picture};
-            const auto supplied = [&](effect_water_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-            const auto layered = [&](effect_water_role role, std::uint32_t planes) { return plan.supplied(role, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes}}); };
-            const auto seen = seen_scene(plan,
-                scene.view,
-                scene.whole,
-                request,
-                {.scene = effect_water_role_scene, .depth = effect_water_role_depth, .whole = effect_water_role_whole, .whole_depth = effect_water_role_whole_depth},
-                plan.holds(effect_water_role_scene));
-            plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
-                as_role(effect_water_role_picture, plane(scheduling_format_any, request.width, request.height)),
-                {.resources =
-                        {seen.picture,
-                            seen.depth,
-                            seen.light,
-                            seen.beyond,
-                            layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count),
-                            layered(effect_water_role_foam, scene.window.rings),
-                            plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume}),
-                            supplied(effect_water_role_sunlight)},
-                    .records = {Record{frame_of(scene, seen)}, Record{borrowed(scene.lamps, scene.lamp_count)}},
-                    .handles = {{.record = 0U, .offset = offsetof(effect_water_frame, surroundings) + offsetof(metal_environment, radiance), .texture = supplied(effect_water_role_surroundings)}}});
-            return plan;
-        });
+    return drawable(scene, request).transform([&] {
+        Plan plan{request, effect_water_role_picture};
+        const auto layered = [&](effect_water_role role, std::uint32_t planes) { return plan.supplied(role, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes}}); };
+        const auto seen = seen_scene(plan,
+            scene.view,
+            scene.whole,
+            request,
+            {.scene = effect_water_role_scene, .depth = effect_water_role_depth, .whole = effect_water_role_whole, .whole_depth = effect_water_role_whole_depth},
+            plan.holds(effect_water_role_scene));
+        plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
+            as_role(effect_water_role_picture, plan.picture(scheduling_format_any)),
+            {.resources =
+                    {seen.picture,
+                        seen.depth,
+                        seen.light,
+                        seen.beyond,
+                        layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count),
+                        layered(effect_water_role_foam, scene.window.rings),
+                        plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume}),
+                        plan.supplied(effect_water_role_sunlight)},
+                .records = {Record{frame_of(scene, seen)}, Record{borrowed(scene.lamps, scene.lamp_count)}},
+                .handles = {{.record = 0U, .offset = offsetof(effect_water_frame, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_water_role_surroundings)}},
+                .reach = {Reach{}, Reach{}, everywhere, everywhere}});
+        return plan;
+    });
 }
 
 }

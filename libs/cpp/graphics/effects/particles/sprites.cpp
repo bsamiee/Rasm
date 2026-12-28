@@ -122,7 +122,11 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         std::vector<scheduling_argument> arguments{};
         const auto bind = [&](scheduling_access access) { return [&, access](Resource resource) { arguments.push_back(plan.bound(arguments, resource, access)); }; };
         std::ranges::for_each(std::array{into.picture, into.nearest, into.surface, into.motion, into.identity}, bind(resumes ? scheduling_access_updated : scheduling_access_written));
-        std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission}, bind(scheduling_access_read));
+        std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission}, [&](Resource resource) {
+            auto argument = plan.bound(arguments, resource, scheduling_access_read);
+            std::ranges::fill(argument.reach, std::uint16_t{1});
+            arguments.push_back(argument);
+        });
         bind(scheduling_access_written)(waiting);
         bind(scheduling_access_updated)(next);
         std::ranges::for_each(std::array{reads.sprites, listing.ranked, listing.entries, listing.starts}, bind(scheduling_access_read));

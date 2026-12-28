@@ -33,8 +33,9 @@ private struct TileCells {
     private let rows: [Int: [SIMD4<Float>]]
 
     static var rowMask: UInt64 {
-        let hidden = highlights.flatMap { held in [held.variance, held.covariance] } + [.slope]
-        return Set(Array(0..<(metal_surface_tile_slope / 4)) + hidden.map { property in Int(property.rawValue) / 4 }).reduce(0) { mask, row in mask | 1 << UInt64(row) }
+        let hidden: [material_property] = highlights.flatMap { held in [held.variance, held.covariance] } + [.slope]
+        let rows: [Int] = Array(0..<(metal_surface_tile_slope / 4)) + hidden.map { property in Int(property.rawValue) / 4 }
+        return rows.reduce(into: UInt64(0)) { mask, row in mask |= UInt64(1) << UInt64(row) }
     }
 
     init(_ maps: MaterialMaps) {
@@ -77,12 +78,18 @@ extension MaterialProgram {
         try RenderingError.require(side <= most, .capacity(side, limit: most))
         let maps = try await MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: side))).maps(of: TileCells.rowMask, storage: .shared)
         let measured = library.channels.values.filter { channel in channel.unit == parameter_unit_meter }
-        let lengths = Set(measured.flatMap { channel in (0..<channel.lanes).map { lane in Int(channel.property.rawValue) + lane } })
+        let lengths = Set(measured.flatMap { channel -> [Int] in (0..<channel.lanes).map { lane in Int(channel.property.rawValue) + lane } })
         let lanes = TileCells(maps).lanes(scaling: lengths, by: points)
-        let (own, rise) = (lanes.prefix(metal_surface_tile_slope), lanes.suffix(2).map(\.self))
-        let varying = lanes.enumerated().filter { place, values in place < metal_surface_tile_slope ? values.contains { value in value != values[0] } : values.contains { value in value != 0 } }
-        let farthest = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
-        let steepest = (0..<(rise.map(\.count).max() ?? 0)).map { cell in rise.map { values in values[min(cell, values.count - 1)] }.reduce(0) { sum, slope in sum + slope * slope } }.max() ?? 0
+        let (own, across, down) = (lanes.prefix(metal_surface_tile_slope), lanes[metal_surface_tile_slope], lanes[metal_surface_tile_slope + 1])
+        let varying = lanes.enumerated().filter { place, values -> Bool in
+            let usual: Float = place < metal_surface_tile_slope ? values[0] : 0
+            return values.contains { value in value != usual }
+        }
+        let farthest: [Float] = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
+        let steepest = (0..<max(across.count, down.count)).reduce(Float(0)) { most, cell in
+            let slope = SIMD2<Float>(across[min(cell, across.count - 1)], down[min(cell, down.count - 1)])
+            return max(most, (slope * slope).sum())
+        }
         let extent = maps.extent * points
         let tile = metal_surface_tile(origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
         return MaterialTile(

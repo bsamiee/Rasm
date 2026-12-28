@@ -7,7 +7,6 @@ public import Rendering
 internal import ShadingLayout
 public import SimulationLayout
 public import SwiftUI
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
 
     public init(in region: CGRect, _ stated: Record = .plain, _ members: FieldMember<Record>...) { (record, self.region) = (AuthoredRecord(stated, members), region.standardized) }
 
-    internal var stated: Record { record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
+    internal var stated: Record { unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
 
     fileprivate func placed(over size: SIMD3<Float>) -> (type: UInt32, record: AuthoredRecord) {
         (
@@ -74,18 +73,8 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
     fileprivate final class State: Sendable {
         let stream = Pass.Plan.Stream()
         let results: [simulation_fluid_role: [any MTLTexture]]
-        private let airs = Mutex<[(step: Int, temperature: Float)]>([])
 
         init(results: [simulation_fluid_role: [any MTLTexture]]) { self.results = results }
-
-        func air(before step: Int, now temperature: Float) -> Float {
-            airs.withLock { airs in
-                airs.removeAll { air in air.step >= step }
-                let before = airs.last?.temperature
-                airs += before == temperature ? [] : [(step: step, temperature: temperature)]
-                return before ?? temperature
-            }
-        }
     }
 
     public struct Look: Equatable, Sendable {
@@ -302,7 +291,7 @@ private struct FluidDesign: Sendable {
         return unsafe (rows, controls)
     }
 
-    @safe private func stating<Value>(_ moment: SimulationStep, after former: Float = 0, _ read: (UnsafePointer<simulation_fluid_step>, FieldNodes) -> Value) -> Value {
+    @safe private func stating<Value>(_ moment: SimulationStep, _ read: (UnsafePointer<simulation_fluid_step>, FieldNodes) -> Value) -> Value {
         lists.withNodes { nodes in
             let arena = RecordArena()
             func place(of member: PartialKeyPath<simulation_fluid_scene>) -> Int { unsafe MemoryLayout<simulation_fluid_scene>.offset(of: member) ?? 0 }
@@ -317,12 +306,12 @@ private struct FluidDesign: Sendable {
                 bodies: simulation_body_rows(first: arena.list(standing.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(standing.rows.count), offset: 0),
                 follows: simulation_fields(
                     fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count))
-            return unsafe withExtendedLifetime(arena) {
-                unsafe withUnsafePointer(to: scene) { scene in
+            return withExtendedLifetime(arena) {
+                withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: division.refinement, steps: division.steps, parts: division.parts,
-                        cycles: division.cycles, even: division.isEven ? 1 : 0, air: former, reserved: 0, time: moment.time - moment.seconds, interval: moment.seconds)
-                    return unsafe withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
+                        cycles: division.cycles, even: division.isEven ? 1 : 0, time: moment.time - moment.seconds, interval: moment.seconds)
+                    return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }
         }
@@ -334,10 +323,9 @@ private struct FluidDesign: Sendable {
 
     func plan(of step: SimulationStep, on state: Fluid.State, reading pictures: [PlanRole: Pass.Plan.Resource?]) -> Pass.Plan {
         let writing = state.results.map { role, pair in (PlanRole(role), Pass.Plan.Resource.texture(step.states(in: pair).after)) }
-        let former = state.air(before: step.index, now: stated(.temperature, at: step).offset)
         return Pass.Plan(
             size: .one, reading: pictures, writing: Dictionary(uniqueKeysWithValues: writing), stream: state.stream, step: step.index, library: .bundle(EffectLibrary.bundle)
-        ) { request, storage, bytes, refusal in stating(step, after: former) { step, _ in unsafe simulation_fluid_plan(step, request, storage, bytes, refusal) } }
+        ) { request, storage, bytes, refusal in stating(step) { step, _ in unsafe simulation_fluid_plan(step, request, storage, bytes, refusal) } }
     }
 
     @unsafe func volume(_ quantity: simulation_quantity, at step: SimulationStep) -> field_picture {

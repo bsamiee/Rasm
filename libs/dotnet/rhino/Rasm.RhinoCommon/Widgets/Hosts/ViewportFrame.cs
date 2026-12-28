@@ -124,7 +124,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         => part.Frame is PartFrame.Model ? new BoundingBox(part.Primitives.Bind(primitive => primitive switch {
             Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)?.Geometry).Map(static value => toSeq(value.GetBoundingBox(accurate: false).GetCorners())).IfNone([]),
             Primitive.Shape shape => toSeq(s_unit.GetCorners()).Map(at => shape.Unit * at),
-            Primitive.Samples samples => Points(samples, scope),
             CameraPicture picture => picture.OutlineIn(_document.ModelUnits),
             Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Ruler or Primitive.Label or Primitive.Field
                 or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Grip => primitive.Positions(scope),
@@ -248,7 +247,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Rectangle pickBox = Rectangle.Intersect(screen.Port, Rectangle.FromLTRB(
             int.CreateSaturating(double.Floor(parent.X - aperture)), int.CreateSaturating(double.Floor(parent.Y - aperture)),
             int.CreateSaturating(double.Ceiling(parent.X + aperture)), int.CreateSaturating(double.Ceiling(parent.Y + aperture))));
-        _ = part.Primitives.Exists(static primitive => primitive is Primitive.Path or Primitive.Sector or Primitive.Geometry or Primitive.Grip { Direction.IsSome: true })
+        _ = part.Primitives.Exists(static primitive => primitive is Primitive.Path or Primitive.Sector or Primitive.Geometry)
             ? fun(() => {
                 pick.SetPickTransform(viewport.GetPickTransform(pickBox));
                 pick.UpdateClippingPlanes();
@@ -291,28 +290,17 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             => double.Max(0d, Distance(model * point, primitive)
                 - float.Max(appearance.Marker(grip).Diameter.GetValueOrDefault(), focused.Map(look => look.Marker(grip).Diameter.GetValueOrDefault()).IfNone(0f)) / 2d);
 
-        double GripGap(Primitive.Grip grip, Primitive primitive) {
-            Point3d at = grip.At.Value(evaluated);
-            double point = grip.Direction.ForAll(static mark => mark.PointShown) ? MarkGap(at, primitive, Some(grip))
-                : grip.Dot.IsSome ? Distance(model * at, primitive) : double.PositiveInfinity;
-            double arrow = grip.Direction.Map(mark => {
-                using LineCurve shaft = new(at, at + mark.Along * mark.Length.IfNone(1f));
-                return Along(shaft, model, primitive);
-            }).IfNone(double.PositiveInfinity);
-            return double.Min(point, arrow);
-        }
-
         double Gap(Primitive primitive) => primitive switch {
             Primitive.Path { Through: [var point] } => MarkGap(point.Value(evaluated), primitive),
             Primitive.Geometry { Value: Rhino.Geometry.Point point } => MarkGap(point.Location, primitive),
             Primitive.Geometry { Display: rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features or rhino_geometry_display.silhouette } geometry
                 => Tolerance(viewport).Map(tolerances => EdgeGap(WireframePreview.EdgesAt(geometry, viewport, model, tolerances), primitive)).IfFail(double.PositiveInfinity),
             Primitive.Geometry { Value: Curve curve } => Along(curve, model, primitive),
-            Primitive.Grip grip => GripGap(grip, primitive),
+            Primitive.Grip grip => MarkGap(grip.At.Value(evaluated), primitive, Some(grip)),
             Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, tolerance, outlines =>
                 outlines.Fold(double.PositiveInfinity, (gap, curve) => double.Min(gap, Along(curve, model, primitive))), double.PositiveInfinity),
             Primitive.Label label => LabelGap(label),
-            Primitive.Geometry or Primitive.Built or Primitive.Samples or Primitive.Ruler or Primitive.Shape or Primitive.Field or Primitive.Burst
+            Primitive.Geometry or Primitive.Built or Primitive.Ruler or Primitive.Shape or Primitive.Field or Primitive.Burst
                 or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or CameraPicture => double.PositiveInfinity,
         };
 
@@ -331,7 +319,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Option<Point3d> surface = part.Primitives.Filter(primitive => primitive switch {
             Primitive.Path { Closed: true } path => path.ScreenRectangle || fills || path.Fill.IsSome || clear,
             Primitive.Sector sector => fills || sector.Fill.IsSome,
-            Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Shape or Primitive.Label
+            Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Ruler or Primitive.Shape or Primitive.Label
                 or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip
                 or CameraPicture => false,
         }).Choose(primitive => primitive.WithOutline(evaluated, tolerance, outline => Interior(outline, primitive), Option<Point3d>.None)).Head;
@@ -423,20 +411,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 display => Optional(_document.InstanceDefinitions.FindId(placed.ParentIdefId)).Iter(display.DrawInstanceDefinition)),
             Primitive.Geometry => unit,
             Primitive.Object { Id: var id } => Modeled(pipeline, moved, display => Optional(_document.Objects.FindId(id)).Iter(display.DrawObject)),
-            Primitive.Shape shape => Modeled(pipeline, moved * shape.Unit, display => Shaped(display, shape.Form, shape.Sweep, stroke, width)),
+            Primitive.Shape shape => Modeled(pipeline, moved * shape.Unit, display => Shaped(display, shape, stroke, width)),
             Primitive.Path { ScreenRectangle: true } plate => Plated(pipeline, moved, plate, style, appearance, evaluated, focused),
             Primitive.Path or Primitive.Sector => Modeled(pipeline, moved, display => Outlined(display, primitive, appearance, evaluated)),
-            Primitive.Samples samples => Modeled(pipeline, moved, display => Stroke(display, Points(samples, evaluated), appearance)),
         };
-    }
-
-    private static Seq<Point3d> Points(Primitive.Samples samples, ScalarScope scope) {
-        double start = samples.Across.From.Value(scope);
-        double width = samples.Across.To.Value(scope) - start;
-        double bottom = samples.Along.From.Value(scope);
-        double height = samples.Along.To.Value(scope) - bottom;
-        double count = double.Max(1d, samples.Values.Count - 1d);
-        return samples.Values.Map((value, index) => new Point3d(start + width * index / count, bottom + height * value, 0d));
     }
 
     private static Unit DrawFaces(DisplayPipeline pipeline, Transform moved, Primitive.Geometry shape, Color color, WidgetStyle style) {
@@ -487,15 +465,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static Unit Mark(DisplayPipeline pipeline, Transform moved, Point3d local, Primitive.Grip grip, WidgetAppearance appearance) {
         Point3d at = moved * local;
-        return (grip.Direction.ForAll(static mark => mark.PointShown) ? appearance.DrawMarker(pipeline, at, Some(grip)).ThrowIfFail() : unit)
-            .Return(appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
-                grip.Direction.Iter(mark => {
-                    Vector3d span = moved * mark.Along * mark.Length.IfNone(1f);
-                    pipeline.DrawArrow(new Line(at, span), stroke);
-                    _ = !mark.OneWay ? fun(() => pipeline.DrawArrow(new Line(at + span, -span), stroke))() : unit;
-                });
-                grip.Dot.Iter(text => pipeline.DrawDot(at, text, stroke, appearance.Ink.IfNone(Color.White)));
-            }));
+        return appearance.DrawMarker(pipeline, at, Some(grip)).ThrowIfFail()
+            .Return(appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => grip.Dot.Iter(text => pipeline.DrawDot(at, text, stroke, appearance.Ink.IfNone(Color.White)))));
     }
 
     private Fin<Unit> Outlined(DisplayPipeline pipeline, Primitive primitive, WidgetAppearance appearance, ScalarScope scope)
@@ -504,7 +475,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 path.Closed ? default : (path.Start, path.End)),
             Primitive.Sector sector => appearance.DrawOutline(pipeline, loops, tolerances.Absolute, sector.Fill, sector.Hatch,
                 loops is [ArcCurve { IsClosed: false }] ? (sector.Start, sector.End) : default),
-            Primitive.Geometry or Primitive.Built or Primitive.Samples or Primitive.Ruler or Primitive.Shape or Primitive.Label or Primitive.Field
+            Primitive.Geometry or Primitive.Built or Primitive.Ruler or Primitive.Shape or Primitive.Label or Primitive.Field
                 or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => unit,
         }, unit));
 
@@ -513,25 +484,26 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         return appearance.StrokeCurve(pipeline, curve);
     }
 
-    private static Unit Shaped(DisplayPipeline pipeline, WidgetShape form, Option<Sweep> sweep, Color stroke, int width)
-        => (form switch {
-            WidgetShape.Box => fun(() => pipeline.DrawBox(s_unit, stroke, width))(),
-            WidgetShape.Plane { Forward: var forward, Backward: var backward } => fun(() => pipeline.DrawPolyline(
+    private static Unit Shaped(DisplayPipeline pipeline, Primitive.Shape shape, Color stroke, int width)
+        => (shape.Kind switch {
+            rhino_shape_kind.box => fun(() => pipeline.DrawBox(s_unit, stroke, width))(),
+            rhino_shape_kind.plane => fun(() => pipeline.DrawPolyline(
                     Seq(new Point3d(-1d, -1d, 0d), new Point3d(1d, -1d, 0d), new Point3d(1d, 1d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(-1d, -1d, 0d)), stroke, width))()
-                .Return(forward ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, Vector3d.ZAxis), stroke))() : unit)
-                .Return(backward ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, -Vector3d.ZAxis), stroke))() : unit),
-            WidgetShape.Ellipsoid => fun(() => pipeline.DrawSphere(new Sphere(Point3d.Origin, 1d), stroke, width))(),
-            WidgetShape.Cylinder => fun(() => pipeline.DrawCylinder(new Cylinder(new Circle(new Plane(new Point3d(0d, 0d, -1d), Vector3d.ZAxis), 1d), 2d), stroke, width))(),
+                .Return(shape.Flags.HasFlag(rhino_shape_flags.normal_forward) ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, Vector3d.ZAxis), stroke))() : unit)
+                .Return(shape.Flags.HasFlag(rhino_shape_flags.normal_backward) ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, -Vector3d.ZAxis), stroke))() : unit),
+            rhino_shape_kind.ellipsoid => fun(() => pipeline.DrawSphere(new Sphere(Point3d.Origin, 1d), stroke, width))(),
+            rhino_shape_kind.cylinder => fun(() => pipeline.DrawCylinder(new Cylinder(new Circle(new Plane(new Point3d(0d, 0d, -1d), Vector3d.ZAxis), 1d), 2d), stroke, width))(),
         })
-            .Return(sweep.Map(held => Swept(pipeline, held, stroke, width)).IfNone(unit));
+            .Return(shape.Sweep.Map(sweep => Swept(pipeline, shape, sweep, stroke, width)).IfNone(unit));
 
-    private static Unit Swept(DisplayPipeline pipeline, Sweep sweep, Color stroke, int width)
-        => toSeq(Range(0, sweep.Latitudes)).Iter(index => pipeline.DrawPolyline(
-                Shares(Samples).Map(share => Spherical(sweep.Horizontal.ParameterAt(share), sweep.Vertical.ParameterAt(Shares(sweep.Latitudes)[index]))),
-                stroke, sweep.LatitudeHighlight.Exists(held => held == index) ? 2 * width : width))
-            .Return(toSeq(Range(0, sweep.Longitudes)).Iter(index => pipeline.DrawPolyline(
-                Shares(Samples).Map(share => Spherical(sweep.Horizontal.ParameterAt(Shares(sweep.Longitudes)[index]), sweep.Vertical.ParameterAt(share))),
-                stroke, sweep.LongitudeHighlight.Exists(held => held == index) ? 2 * width : width)));
+    private static Unit Swept(DisplayPipeline pipeline, Primitive.Shape shape, (Interval Around, Interval Up) sweep, Color stroke, int width) {
+        return Lined(shape.Lines.Latitudes, shape.Stronger.Latitudes, static (line, along) => (Around: along, Up: line))
+            .Return(Lined(shape.Lines.Longitudes, shape.Stronger.Longitudes, static (line, along) => (Around: line, Up: along)));
+
+        Unit Lined(int count, int stronger, Func<double, double, (double Around, double Up)> at) => Shares(count).Map(static (line, index) => (line, index)).Iter(row => pipeline.DrawPolyline(
+            Shares(Samples).Map(along => at(row.line, along)).Map(share => Spherical(sweep.Around.ParameterAt(share.Around), sweep.Up.ParameterAt(share.Up))),
+            stroke, stronger > 0 && row.index % stronger is 0 ? 2 * width : width));
+    }
 
     private static Seq<double> Shares(int count) => toSeq(Range(0, count)).Map(index => count > 1 ? index / (count - 1d) : 0.5d).Strict();
 
@@ -619,9 +591,9 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static Vector3d Across(DisplayPipeline pipeline, Transform moved, Plane frame, RulerFacing facing)
         => facing switch {
-            RulerFacing.In { Plane: var plane } => Vector3d.CrossProduct(moved * plane.ZAxis, moved * frame.XAxis),
-            RulerFacing.Normal => moved * frame.YAxis,
-            RulerFacing.View => Vector3d.CrossProduct(pipeline.Viewport.CameraDirection, moved * frame.XAxis),
+            { Flags: rhino_ruler_flags.faces_plane, Plane.ZAxis: var axis } => Vector3d.CrossProduct(moved * axis, moved * frame.XAxis),
+            { Flags: rhino_ruler_flags.faces_normal } => moved * frame.YAxis,
+            _ => Vector3d.CrossProduct(pipeline.Viewport.CameraDirection, moved * frame.XAxis),
         } switch {
             { Length: > 0d } across => across / across.Length,
             _ => Vector3d.Zero,

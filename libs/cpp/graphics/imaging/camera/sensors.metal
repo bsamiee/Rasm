@@ -3,17 +3,28 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/textures.h"
 #include "sensors.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr constant float daylight_photons = 10821.0F;
+constexpr constant float heat_rate = 1438.777F;
+constexpr constant float heat_reference = 300.0F;
 constexpr constant uint window_side = 5U;
 constexpr constant metal::array<float, window_side> window_weights{{1.0F, 4.0F, 6.0F, 4.0F, 1.0F}};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Sensor_scale {
+    float joined;
+    float unit;
+    float well;
+    float full;
+};
 
 struct Neighbors {
     float3 light;
@@ -22,19 +33,86 @@ struct Neighbors {
     float beside;
 };
 
-inline auto extent_of(const metal_grid_origin whole) -> float2 { return float2(float(whole.x), float(whole.y)); }
+inline auto pixels_of(const metal_grid_origin side) -> float2 { return float2(float(side.x), float(side.y)); }
 
 struct Raw_place {
     float2 center;
     float2 side;
 
     static auto of(const uint2 position, const imaging_sensor_capture capture, constant metal_grid_origin (&pixels)[2]) -> Raw_place {
-        const float2 side = extent_of(pixels[1]) / extent_of(capture.whole);
-        return {shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - extent_of(pixels[0]), side};
+        const float2 side = pixels_of(pixels[1]) / pixels_of(capture.whole);
+        return {shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
     }
 
     auto average(const metal::texture2d<float, metal::access::read> image) const -> float4 { return area_average(image, center, metal::max(side, 1.0F)); }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FILTERS]
+
+inline auto sensor_color(const imaging_sensor_filter filter, const uint2 sensel) -> uint {
+    const auto bayer = [](const uint2 cell) { return (cell.x & 1U) + (cell.y & 1U); };
+    const auto x_trans = [&] {
+        const uint2 inside = sensel % 3U;
+        const uint2 block = sensel / 3U;
+        const bool turned = ((block.x + block.y) & 1U) != 0U;
+        return ((inside.x + inside.y) & 1U) == 0U ? 1U : (inside.x == 1U) != turned ? 2U : 0U;
+    };
+    switch (filter) {
+    case imaging_sensor_filter_bayer:
+        return bayer(sensel);
+    case imaging_sensor_filter_quad_bayer:
+        return bayer(sensel / 2U);
+    case imaging_sensor_filter_x_trans:
+        return x_trans();
+    case imaging_sensor_filter_layered:
+    case imaging_sensor_filter_none:
+        return 1U;
+    }
+}
+
+inline auto sensor_whites(const thread imaging_sensor& sensor) -> float3 {
+    const float4 white(1.0F, 1.0F, 1.0F, metal::dot(float3(sensor.assumed_infrared), float3(1.0F)));
+    const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), white); };
+    return sensor.quantity == imaging_sensor_quantity_heat ? float3(1.0F) : float3(seen(0), seen(1), seen(2));
+}
+
+// --- [ELECTRONS]
+
+inline auto sensor_scale(const thread imaging_sensor_capture& capture) -> Sensor_scale {
+    const float side = 1.0e+6F * capture.height / float(capture.rows);
+    const float joined = side / capture.sensor.pitch;
+    const float well = capture.sensor.well * joined * joined;
+    const float exposed = metal::exp2(capture.bias) * imaging_white_exposure(capture.exposure.sensitivity);
+    const float unit = capture.sensor.quantity == imaging_sensor_quantity_heat ? well : exposed * daylight_photons * side * side;
+    return {joined, capture.sensor.efficiency * unit, well, well * metal::min(capture.sensor.speed / capture.exposure.sensitivity, 1.0F)};
+}
+
+inline auto sensor_arrivals(const float mean, const float rank) -> float {
+    const auto many = [&] {
+        const float deviate = normal_quantile(rank);
+        return metal::max(mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F, 0.0F);
+    };
+    return mean <= 0.0F ? 0.0F : mean < 24.0F ? poisson_quantile(mean, rank) : many();
+}
+
+// --- [LAMPS]
+
+inline auto sensor_flicker_share(const imaging_sensor_flicker flicker, const float opened, const float seconds) -> float {
+    const auto lit = [&](const float moment) {
+        const float turns = moment * flicker.frequency;
+        const float whole = metal::floor(turns);
+        const float smooth = turns + metal::sinpi(2.0F * (turns - whole)) / math_tau;
+        return flicker.duty > 0.0F ? whole + metal::min(turns - whole, flicker.duty) / flicker.duty : smooth;
+    };
+    const float cycles = seconds * flicker.frequency;
+    return cycles > 0.0F ? (lit(opened + seconds) - lit(opened)) / cycles : 1.0F;
+}
+
+inline auto heat_glow(const float kelvin) -> float { return kelvin > 0.0F ? (metal::exp(heat_rate / heat_reference) - 1.0F) / (metal::exp(metal::min(heat_rate / kelvin, 80.0F)) - 1.0F) : 0.0F; }
+
+inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::log(1.0F + (metal::exp(heat_rate / heat_reference) - 1.0F) / metal::max(glow, 1.0e-20F)); }
 
 }
 
@@ -166,6 +244,6 @@ struct Raw_place {
     constant imaging_sensor_capture& capture [[buffer(0)]],
     constant metal_grid_origin (&pixels)[2] [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 scale = extent_of(capture.whole) / extent_of(pixels[1]);
-    output.write(area_average(developed, (extent_of(pixels[0]) + shading::sample_position(position)) * scale - extent_of(capture.origin), metal::max(scale, 1.0F)), position);
+    const float2 scale = pixels_of(capture.whole) / pixels_of(pixels[1]);
+    output.write(area_average(developed, (pixels_of(pixels[0]) + shading::sample_position(position)) * scale - pixels_of(capture.origin), metal::max(scale, 1.0F)), position);
 }

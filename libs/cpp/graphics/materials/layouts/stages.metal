@@ -62,12 +62,6 @@ MEANING("Line the units around a zone are cut to, clockwise as an opening is: th
     }
 };
 
-struct Listed_extent {
-    float2 middle;
-    float2 along;
-    float2 size;
-};
-
 struct Unit_rows {
     device metal::atomic_uint* totals;
     device material_set_unit* units;
@@ -106,13 +100,12 @@ struct Unit_rows {
         const material_units laid,
         const Unit_draw drawn,
         const Unit_place place,
-        const uint kind,
-        const Listed_extent extent,
+        const Unit_frame frame,
         const uint own,
         const uint count,
         const Corner corner) const -> void {
         const float depth = laid.sides().z;
-        const Listed_unit unit{extent.middle, extent.along, extent.size, drawn.element, kind, drawn.lot, int3(place.address), place.projection, depth, depth, drawn.standing};
+        const Listed_unit unit{frame.middle, frame.axis, 2.0F * frame.half_extent, drawn.element, frame.kind, drawn.lot, int3(place.address), place.projection, depth, depth, drawn.standing};
         write(search, float3(0.0F), unit, count, [&](const uint index) {
             const float3 found = corner(index);
             return material_set_corner{found.xy, found.z, ushort(index < own ? 0 : material_corner_trimming), 0U, 0U};
@@ -264,12 +257,12 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
         const auto listed = [&](const Unit_place place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
             const float2 middle_of = start + grid.tile.laid * frame_of.middle;
             const auto written = [&] {
-                const Listed_extent extent{middle_of, safe_normalize(grid.tile.laid * frame_of.axis), 2.0F * frame_of.half_extent * scale};
+                const Unit_frame on_wall{middle_of, frame_of.half_extent * scale, safe_normalize(grid.tile.laid * frame_of.axis), frame_of.joint, frame_of.kind};
                 const auto placed = [&](const uint index) {
                     const float3 found = corner(index);
                     return float3(start + grid.tile.laid * found.xy, found.z);
                 };
-                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), with<&Unit_place::projection>(place, kind.projection), kind.name, extent, own, all, placed);
+                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), with<&Unit_place::projection>(place, kind.projection), on_wall, own, all, placed);
             };
             frame.holds(middle_of) ? written() : void();
         };
@@ -315,18 +308,19 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     each(Steps<field_rows_limit>(count), [&](const uint index) {
         const material_zone zone = zoned(index, middle);
         const Zone_cut own = cut(zone);
-        const Unit_layout<Unit_distortion>::Laid_zone set{own.rings, index};
-        each(Steps<field_rows_limit>(zone.rings.count), [&](const uint ring) {
+        const bool stands = zone.sides() > 0U;
+        each(Steps<field_rows_limit>(stands ? zone.rings.count : 0U), [&](const uint ring) {
             const material_ring row = zone.rings.first[ring];
             const uint voussoirs = own.rings.voussoirs(ring, own.at.turned);
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
             each(Steps<4096U>(voussoirs), [&](const uint voussoir) {
-                const Unit_wedge wedge = set.voussoir(ring, voussoir, voussoirs, metal::float2x2(1.0F));
-                const Unit_place place{.address = set.address(ring, voussoir, voussoirs)};
+                const Unit_wedge wedge = own.rings.voussoir(ring, voussoir, voussoirs, metal::float2x2(1.0F));
+                const Unit_place place{.address = Zone_rings::address(index, ring, voussoir, voussoirs)};
                 const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
-                const float2 size = metal::max(2.0F * wedge.half_extent - joint, finest_relief);
+                const float2 half_extent = metal::max(wedge.half_extent - 0.5F * joint, finest_relief);
                 frame.holds(wedge.middle)
-                    ? rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), place, row.kind, {wedge.middle, wedge.axis, size}, wedge.count, wedge.count, corner)
+                    ? rows.outlined(
+                          search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), place, {wedge.middle, half_extent, wedge.axis, joint, row.kind}, wedge.count, wedge.count, corner)
                     : void();
             });
         });
@@ -334,10 +328,11 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             const float2 step = float2(int2(int(copy % 3U), int(copy / 3U)) - 1) * grid.tile.period;
             const Zone_line line{cut(zoned(index, middle + step)).rings, 0.5F * laid.gaps().x};
             const Unit_place place{.address = int3(int(copy), int(index), material_leaf_line)};
-            rows.outlined(
-                search, laid, {}, place, 0U, {float2(line.rings.zone.place), float2(1.0F, 0.0F), float2(0.0F)}, line.count(), line.count(), [&](const uint next) { return line.corner(next); });
+            rows.outlined(search, laid, {}, place, {float2(line.rings.zone.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), 0U}, line.count(), line.count(), [&](const uint next) {
+                return line.corner(next);
+            });
         };
-        each(Steps<9U>(metal::any(frame.square != 0) ? 0U : index < shared && metal::any(grid.tile.period > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + 4U) % 9U); });
+        each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U : index < shared && metal::any(grid.tile.period > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + 4U) % 9U); });
     });
 }
 
@@ -347,7 +342,9 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const bool rounds = fold(Steps<field_rows_limit>(laid.bond.tiling.outlines.count), false, rounded);
     const bool aslant = laid.angle != 0.0F || !laid.coursed();
     const auto enclosing = [](const material_zone_rows zones) {
-        return fold(Steps<field_rows_limit>(zones.count), false, [&](const uint index, const bool found) { return found || (zones.first[index].closed != 0U && zones.first[index].jamb <= 0.0F); });
+        return fold(Steps<field_rows_limit>(zones.count), false, [&](const uint index, const bool found) {
+            return found || (zones.first[index].closed != 0U && zones.first[index].span > 0.0F && zones.first[index].jamb <= 0.0F);
+        });
     };
     const bool zoned = laid.zones.count + wall.zones.count > 0U;
     const bool loose = wall.edges.count > 0U || zoned || (aslant && metal::any(ended)) || (!laid.coursed() && rounds);

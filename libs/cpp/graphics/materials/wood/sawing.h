@@ -70,7 +70,7 @@ struct Wood_cut {
 
     auto location() const -> Surface_location { return Surface_location::of({{{point[0], point[1], point[2] + pith}}}, outward); }
 
-    auto raised(const Dual<2> height) const -> Wood_cut {
+    [[gnu::always_inline]] auto raised(const Dual<2> height) const -> Wood_cut {
         const float3 out = location().normal();
         return with<&Wood_cut::point>(*this, Dual_vector<3, 2>::made([&](const int axis) { return point[axis] + height * out[axis]; }));
     }

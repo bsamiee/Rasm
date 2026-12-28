@@ -12,7 +12,6 @@
 #include "layering.h"
 #include "mounting.h"
 #include "nap.h"
-#include "shrinkage.h"
 #include "solids.h"
 #include "tension.h"
 #include "tool_marks.h"

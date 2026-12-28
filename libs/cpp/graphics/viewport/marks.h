@@ -113,7 +113,8 @@ typedef struct viewport_sheet {
 typedef struct SUBJECT(form) viewport_marking {
     viewport_marks marks;
     const viewport_mark* _Nonnull rows;
-    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. None for marks on the picture");
+    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. Marks on the picture read none");
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
     double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
     double visible PARAMETER(parameter_unit_meter,
         0.0,

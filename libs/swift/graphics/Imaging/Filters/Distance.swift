@@ -14,6 +14,6 @@ extension imaging_distance_transform {
 
     public func plan(of mask: any MTLTexture, sites: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil) -> Pass.Plan {
         let writing = [imaging_distance_role.sites: sites, .field: field].compactMapValues { texture in texture.map { texture in Pass.Plan.Resource.texture(texture) } }
-        return Pass.Plan(imaging_distance_plan, self, reading: [.mask: .texture(mask)], writing: writing, library: .imaging)
+        return Pass.Plan(unsafe imaging_distance_plan, self, reading: [.mask: .texture(mask)], writing: writing, library: .imaging)
     }
 }

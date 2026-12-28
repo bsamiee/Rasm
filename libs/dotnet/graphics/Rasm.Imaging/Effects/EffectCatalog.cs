@@ -162,7 +162,7 @@ public sealed class EffectCatalog {
         Registered("film-grain", EffectStage.SceneLight, EffectFamily.Film,
             ["grain", "35mm", "analog", "film"], static (FilmGrain state) => state.Intensity) with { Fine = true },
         Registered("film-photograph", EffectStage.SceneLight, EffectFamily.Film,
-            ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Camera.Stops),
+            ["negative", "print", "halation", "stock", "push", "scan", "dodge", "burn in"], static (FilmPhotograph state) => state.Process.Camera.Stops),
         Registered("sensor-noise", EffectStage.SceneLight, EffectFamily.Optics,
             ["iso", "noise", "low light", "photon", "infrared", "night vision", "thermal", "digicam"], static (SensorCapture state) => state.Exposure.Sensitivity) with {
             Fine = true,

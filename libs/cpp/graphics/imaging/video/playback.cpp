@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "displays.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "signals.h"
@@ -28,6 +28,7 @@ using scheduling::every;
 using scheduling::forgetting;
 using scheduling::greatest_finite;
 using scheduling::halved;
+using scheduling::handing_on;
 using scheduling::Kept;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -396,7 +397,7 @@ auto worn(Plan& plan, const Room& room, Resource light) -> Resource {
         const auto width = std::min(room.request.width, most_across);
         const auto height = static_cast<float>(width) * screen.face.size.y * static_cast<float>(room.faces.rows) / (screen.face.size.x * static_cast<float>(room.faces.columns));
         const auto image = plane(scheduling_format_rgba32_float, width, std::max(static_cast<std::uint32_t>(height), 1U));
-        const auto dose = plan.kept(imaging_video_pair_dose, forgetting(image, room.video.wear > 0.0F ? std::numeric_limits<double>::infinity() : 0.0));
+        const auto dose = plan.kept(imaging_video_pair_dose, room.video.wear > 0.0F ? image : handing_on(image));
         plan.update(over("imaging_display_wear", image), dose.next, {.resources = {light, dose.previous}, .records = {Record{screen}, Record{room.video.wear}}}, scheduling_access_written);
         return dose.next;
     };

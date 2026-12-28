@@ -23,6 +23,8 @@ struct PictureFile: Sendable {
     let lanes: Int
     var isDeep = false
     var isColor = false
+    var gain = SIMD4<Float>.one
+    var offset = SIMD4<Float>.zero
     var text: OrderedDictionary<String, String> = [:]
 
     func opened(in folder: URL, over domain: MaterialProgram.Domain) throws(RenderingError) -> PNGWriter {
@@ -32,11 +34,12 @@ struct PictureFile: Sendable {
         return try PNGWriter(picture, to: folder.appending(component: name))
     }
 
-    func samples(_ values: [SIMD4<Float>]) -> [UInt16] {
+    func samples(_ count: Int, _ value: (Int) -> SIMD4<Float>) -> [UInt16] {
         let full = Float(isDeep ? UInt16.max : UInt16(UInt8.max))
-        return (0..<values.count * lanes).map { place in
+        let shares = (0..<count).map { texel in value(texel) * gain + offset }
+        return (0..<count * lanes).map { place in
             let (texel, lane) = place.quotientAndRemainder(dividingBy: lanes)
-            let share = min(1, max(0, values[texel][lane]))
+            let share = min(1, max(0, shares[texel][lane]))
             return UInt16(((isColor && lane < 3 ? share.encodedSRGB : share) * full).rounded())
         }
     }
@@ -109,16 +112,11 @@ struct MeasuredPicture: Sendable {
 
     func factor(_ lane: Int) -> Float { varies(lane) ? scale[lane] : most[lane] }
 
-    var storing: @Sendable (material_exchange) -> SIMD4<Float> {
-        let (least, span) = (offset, scale)
+    func file(of stem: String) -> PictureFile {
         let isHeld = SIMD4<Float>((0..<4).map { lane -> Float in (lane < 3 && picture.isColor ? isColorful : varies(lane)) ? 1 : 0 })
-        return { surface in
-            let value = picture.pack(surface)
-            return picture.isWhole ? value : (value - least) / span * isHeld + (1 - isHeld)
-        }
+        let (gain, start) = picture.isWhole ? (.one, .zero) : (isHeld / scale, 1 - isHeld - offset / scale * isHeld)
+        return PictureFile(name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor, gain: gain, offset: start)
     }
-
-    func file(of stem: String) -> PictureFile { PictureFile(name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor) }
 }
 
 // --- [READING] -------------------------------------------------------------------------
@@ -148,13 +146,13 @@ extension MaterialBake {
     }
 
     func write<Surface: Sendable>(
-        _ files: [(file: PictureFile, store: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?,
+        _ files: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?,
         _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) {
         let writers = try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) }
         try await texels(within: measure, progress: progress) { texels in
             let surfaces = texels.map { texel in lower(texel.texel) }
-            return files.map { file, store in file.samples(surfaces.map(store)) }
+            return files.map { file, read in file.samples(surfaces.count) { texel in read(surfaces[texel]) } }
         } take: { parts async throws(RenderingError) in
             _ = try await writers.indices.concurrentMap { index async throws(RenderingError) in try await writers[index].append(parts.flatMap { part in part[index] }) }
         }

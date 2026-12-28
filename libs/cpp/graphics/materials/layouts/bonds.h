@@ -359,20 +359,20 @@ private:
         material_division_unit_rows units;
         Row_sum sum MEANING("Units as laid there, less those a slanted corner leaves no room for");
         bool folded MEANING("They run from that end inward") = false;
-        float own = 0.0F MEANING("Distance the first of them takes at a square corner");
-        float flare = 0.0F MEANING("Distance more it takes at this one");
-        bool given = false MEANING("The other wall owns it");
+        float own MEANING("Distance the first of them takes at a square corner") = 0.0F;
+        float flare MEANING("Distance more it takes at this one") = 0.0F;
+        bool given MEANING("The other wall owns it") = false;
     };
 
     struct Row_setting {
         float spread MEANING("Width of its joints as laid over the first joint");
         float gap MEANING("Width of its joints as laid");
-        float lead = 0.0F MEANING("Distance before the first repeat, filled by the end of the one before");
-        int led = 0 MEANING("Units standing in it");
+        float lead MEANING("Distance before the first repeat, filled by the end of the one before") = 0.0F;
+        int led MEANING("Units standing in it") = 0;
         float scale = 1.0F;
-        int turns = 0 MEANING("Repeats after which a tile comes round again");
+        int turns MEANING("Repeats after which a tile comes round again") = 0;
         Row_unit cut = {};
-        float length = -1.0F MEANING("Distance the cut units fill, below 0 where none is cut");
+        float length MEANING("Distance the cut units fill, below 0 where none is cut") = -1.0F;
         int pieces = 0;
     };
 

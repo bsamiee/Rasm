@@ -25,13 +25,17 @@ internal import simd
 
     public var authoredColors: [EffectColor] { [ink, paper] }
 
+    private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
+        imaging_coherent_lines(
+            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: frame.pixels(width), threshold: threshold,
+            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)))
+    }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let working = frame.context.working(for: source)
-        let lines = imaging_coherent_lines(
-            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights),
-            width: simd_clamp(frame.pixels(width), 0.25, Float(max(source.width, source.height))), threshold: threshold, softness: softness, coherence: coherence, fill: fill,
-            structure: imaging_structure(deviation: frame.pixels(smoothing)))
+        let lines = lines(in: frame, over: frame.context.working(for: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, along: form, into: output))]
         }
@@ -87,10 +91,7 @@ internal import simd
 
     private var isStraight: Bool { (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && layers.allSatisfy { layer in layer.crowding == .zero } }
 
-    private var failure: RenderingError? {
-        let isDrawable = layers.count <= Int(hatch_most_layers) && layers.allSatisfy { layer in layer.spacing > 0 && layer.pitch > 0 }
-        return isDrawable ? isStraight ? nil : .textureInputs : .unmet(.parameters)
-    }
+    private var failure: RenderingError? { layers.count > Int(hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(hatch_most_layers))) : isStraight ? nil : .textureInputs }
 
     public static func == (left: Self, right: Self) -> Bool {
         func held(_ lines: Self) -> [ObjectIdentifier?] { lines.grounds.flatMap { ground in [ground.form, ground.area] }.map { picture in picture.map { ObjectIdentifier($0) } } }
@@ -115,8 +116,8 @@ internal import simd
                 input, output, graph throws(RenderingError) in
                 let (context, working) = (frame.context, frame.context.working(for: source))
                 let scale = Float(1 / context.pixelLength)
-                let layers = layers.map { layer in layer.spaced(max(1, scale * layer.spacing)) }
-                let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights)
+                let layers = layers.map(\.held).map { layer in layer.spaced(max(1, scale * layer.spacing)) }
+                let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights).held
                 let own: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: textures.picture]
                 return try guides.passes(Self.self, for: (input.pixelFormat, layers.map(\.spacing)), of: input, into: output, by: textures, in: frame, into: &graph) {
                     step, drawing, stream throws(RenderingError) in
@@ -144,7 +145,7 @@ extension Hatch_layer {
     }
 }
 
-extension EffectFrame { fileprivate func pixels(_ length: EffectLength) -> Float { Float(max(0, points(length)) / Double(context.pixelLength)) } }
+extension EffectFrame { fileprivate func pixels(_ length: EffectLength) -> Float { Float(points(length) / Double(context.pixelLength)) } }
 
 extension EffectContext {
     internal func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }

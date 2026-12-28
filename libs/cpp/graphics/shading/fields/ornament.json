@@ -4,7 +4,18 @@
         "line": { "width": 0.05, "weave": 0, "dip": 0, "crown": 4, "rim": 0.3 },
         "joint": { "width": 0.06, "weave": 0, "dip": 0, "crown": 8, "rim": 0.2 },
         "cord": { "contact": 0.7853982, "width": 0.24, "gap": 0.04, "weave": 1, "dip": 0.5, "crown": 2, "rim": 1, "cords": 2 },
-        "knotwork": { "contact": 0.7853982, "width": 0.2, "gap": 0.04, "weave": 1, "dip": 0.5, "crown": 2, "rim": 1, "swell": 0.6, "inner": 0.16 },
+        "knotwork": {
+            "source": "J. Romilly Allen, Celtic Art in Pagan and Christian Times, 1904, page 271, https://archive.org/details/cu31924030654879: bands of 15 to 16 and gaps of 12 where crossings of a row stand 106 apart, turns by eye. Its section is an estimate",
+            "contact": 0.7853982,
+            "width": 0.15,
+            "gap": 0.11,
+            "weave": 1,
+            "dip": 0.5,
+            "crown": 2,
+            "rim": 1,
+            "inner": 0.35,
+            "outer": 0.5
+        },
         "path": { "width": 0.12, "gap": 0.03, "weave": 1, "dip": 0, "crown": 2, "rim": 1, "beads": 3, "contrast": 0.24, "second": 0.2 },
         "fine": { "contact": 0.5235988, "width": 0.085, "gap": 0.045, "weave": 0.8, "crown": 2 }
     },
@@ -96,7 +107,7 @@
         "darb_e_imam": {
             "title": "Darb-e Imam, tiles",
             "synonyms": ["Isfahan spandrel", "درب امام"],
-            "source": "Lu and Steinhardt 2007, Decagonal and Quasi-Crystalline Tilings in Medieval Islamic Architecture, figure 3, https://doi.org/10.1126/science.1135491",
+            "source": "Lu and Steinhardt 2007, Decagonal and Quasi-Crystalline Tilings in Medieval Islamic Architecture, figure 3, for the tiles and how straps cross them. Their width is an estimate, https://doi.org/10.1126/science.1135491",
             "design": {
                 "form": "contact",
                 "corners": [
@@ -211,7 +222,7 @@
         "darb_e_imam_straps": {
             "base": "tenfold_middle",
             "title": "Darb-e Imam, straps over the tiles",
-            "source": "Lu and Steinhardt 2007, Decagonal and Quasi-Crystalline Tilings in Medieval Islamic Architecture, figure 3, https://doi.org/10.1126/science.1135491",
+            "source": "Lu and Steinhardt 2007, Decagonal and Quasi-Crystalline Tilings in Medieval Islamic Architecture, figure 3, for the tiles and how straps cross them. Their width is an estimate, https://doi.org/10.1126/science.1135491",
             "design": {
                 "corners": [
                     1.5388418, 0.5, 0.9510565, 1.309017, 0.0, 1.618034, -0.9510565, 1.309017, -1.5388418, 0.5, -1.5388418, -0.5, -0.9510565, -1.309017, 0.0, -1.618034, 0.9510565, -1.309017, 1.5388418, -0.5, 1.5388418, 0.5, 1.5388418, -0.5, 2.4898983, -0.190983, 3.4409548, -0.5, 3.4409548, 0.5, 2.4898983, 0.190983
@@ -220,7 +231,7 @@
                 "along": [2.4898983, 1.809017],
                 "up": [-2.4898983, 1.809017]
             },
-            "strap": { "width": 0.05, "gap": 0, "weave": 0, "dip": 0 },
+            "strap": { "width": 0.06, "gap": 0, "weave": 0, "dip": 0 },
             "size": 8.472136
         },
         "rosette_sixteen": {
@@ -247,7 +258,7 @@
         "plait_six": { "base": "plait_two", "title": "Plait of six strands", "design": { "corners": [0.0, -0.5, 1.0, -0.5, 1.0, 0.5, 0.0, 0.5, 0.0, 0.5, 1.0, 0.5, 1.0, 1.5, 0.0, 1.5], "tiles": [{ "corners": 4 }, { "corners": 4 }], "symmetry": { "turns": 1, "mirrored": 1 } } },
         "knot_frame": {
             "title": "Knotted frame",
-            "source": "studies/evidence/references/ornament.md, Celtic designs 41 and 49: a strap 1.8 times as wide on its free turns, a gap of a fifth to a quarter of it, turns pointed outside and round inside",
+            "source": "J. Romilly Allen, Celtic Art in Pagan and Christian Times, 1904, page 271, https://archive.org/details/cu31924030654879, for a plait whose cords turn back where it is cut",
             "design": { "form": "contact", "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "columns": 6, "single": 1, "courses": { "length": 1 } },
             "strap": "knotwork",
             "size": 1

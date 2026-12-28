@@ -117,14 +117,14 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
                 .steps = taken
             }};
         };
-        const auto volume = [&](scheduling_format format) { return scheduling_resource{.kind = scheduling_resource_kind_volume, .format = format, .extent = {frame.cells[0], frame.cells[1], 1U}}; };
+        const auto cells = std::to_array(frame.cells);
         const std::vector model{constant(simulation_reaction_constant_model, asked.model)};
 
         Plan plan{request, simulation_reaction_role_state};
-        const auto supplied = [&](simulation_reaction_role role) { return plan.supplied(role, volume(scheduling_format_any)); };
+        const auto supplied = [&](simulation_reaction_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
         const auto openness = supplied(simulation_reaction_role_openness);
         const auto raised = supplied(simulation_reaction_role_raised);
-        const auto amounts = volume(scheduling_format_rgba32_float);
+        const auto amounts = grid_of(scheduling_format_rgba32_float, cells);
         auto kept = amounts;
         kept.role = simulation_reaction_role_state;
         const auto state = plan.kept(simulation_reaction_role_state, kept);
@@ -138,21 +138,18 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const auto after = [&](std::uint32_t leg) { return leg == legs ? state.next : drafts[leg % drafts.size()]; };
         const auto first = lays ? after(0U) : state.previous;
         const Reads starting{.resources = {state.previous, raised, openness}, .records = {leg_of(0U)}, .constants = model};
-        std::ranges::for_each(std::views::indices(lays || legs == 0U ? 1 : 0), [&](int) {
-            const scheduling_pass raise{.function = "simulation_reaction_raise", .grid = {frame.cells[0], frame.cells[1], 1U}, .cut = scheduling_axis_flags_all};
-            plan.update(raise, lays ? first : state.next, starting, scheduling_access_written);
-        });
+        std::ranges::for_each(std::views::indices(lays || legs == 0U ? 1 : 0), [&](int) { run(plan, "simulation_reaction_raise", cells, {lays ? first : state.next}, starting); });
 
         // --- [STEPS]
 
         const auto prepared = plan.run({.function = "simulation_reaction_ground"},
-            std::array{volume(scheduling_format_rgba16_float), volume(scheduling_format_rgba16_float)},
+            std::array{grid_of(scheduling_format_rgba16_float, cells), grid_of(scheduling_format_rgba16_float, cells)},
             {.resources = {supplied(simulation_reaction_role_rates), supplied(simulation_reaction_role_pace), supplied(simulation_reaction_role_grain), openness},
                 .records = {leg_of(0U)},
                 .constants = model});
         std::ranges::for_each(std::views::indices(legs), [&](std::uint32_t leg) {
             constexpr auto padded = std::uint64_t{simulation_reaction_padded} * simulation_reaction_padded;
-            const auto groups = [](std::uint32_t cells) static { return (cells + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
+            const auto groups = [](std::uint32_t count) static { return (count + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
             const scheduling_pass advance{
                 .function = "simulation_reaction_advance",
                 .grid = {groups(frame.cells[0]), groups(frame.cells[1]), 1U},

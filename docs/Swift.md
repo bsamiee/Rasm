@@ -106,7 +106,7 @@ Packages outside root:
 
 Benchmark manifests:
 - `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
-- `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` entry. All Metal suites share `MetalBenchmarks`
+- `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` entry. All Metal workloads share `MetalBenchmarks`
 - Benchmark executables sit at `Benchmarks/<Suite>`
 - Benchmark manifests declare each remote package whose products a suite names
 - Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
@@ -404,8 +404,8 @@ Add a Metal suite:
 
 Add a suite under `tests/benchmarks/swift/`:
 - For headless cases, create `headless/Benchmarks/<Suite>Benchmarks/` and add the executable and its products to `suites` in `headless/Package.swift`
-- For Metal cases, add `<Suite>Suite.swift` under `metal/Benchmarks/MetalBenchmarks/` and call `<Suite>Suite.register()` in `MetalBenchmarks.swift`
-- Declare any additional Metal dependencies on the `MetalBenchmarks` target in `metal/Package.swift`
+- For Metal cases, add a `Workload` row to the list of its family under `metal/Benchmarks/MetalBenchmarks/`. `MetalBenchmarks.swift` registers each list
+- List any additional module in `products` of `metal/Package.swift`
 - Name the production change and affected metric for each case in `docs/benchmarks/swift.md`
 
 ## [09]-[TRAPS]

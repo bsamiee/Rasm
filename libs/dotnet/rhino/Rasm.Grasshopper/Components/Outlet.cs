@@ -210,11 +210,10 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private static Outlet Cases(Slot slot, StateShape.Cases cases) {
         Name key = slot.Named(cases.Type);
-        Alternatives alternatives = new(cases);
         bool union = cases.HasPayloads;
-        Outlet chooser = union ? s_empty : Single<int>(slot with { Key = Some(key), Range = None }, alternatives.Chooser, Access.Item, static Fin<object?> (held) => held);
-        Seq<Outlet> variants = cases.Variants.Map((variant, index) => !union && alternatives.Instance(index).IsSome
-            ? s_empty : variant.Shape.Read(new Result(alternatives.Under(slot, index)))).Strict();
+        Outlet chooser = union ? s_empty : Single<int>(slot with { Key = Some(key), Range = None }, Slot.Chooser(cases), Access.Item, static Fin<object?> (held) => held);
+        Seq<Outlet> variants = cases.Variants.Map((variant, index) => !union && Slot.Instance(cases, index).IsSome
+            ? s_empty : variant.Shape.Read(new Result(slot.Under(cases, index)))).Strict();
         Seq<Port> ports = variants.Map((variant, index) => Slot.Placed(variant.Ports, union
             ? new Placement.Optional(slot.Category(cases.Type)) { Hidden = false }
             : new Placement.Optional(cases.Variants[index].Name))).Bind(static row => row).Strict();

@@ -31,7 +31,7 @@ typedef struct SUBJECT(motion) effect_text_transition {
     float rise PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Points a letter stands aside, below or to the right of its place, before it has come") USUAL(-40.0F, 40.0F);
     float blur PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Points its motion spreads it to each side") USUAL(0.0F, 20.0F);
     float grain PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Points of a grain of ink it comes by, 0 for an even fade") USUAL(0.0F, 8.0F);
-    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its time a grain takes to come, 0 for all at once");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Half the share of a letter's change that one grain takes to come. 0 sets each grain down at once");
     uint32_t vertical;
     uint32_t leaving;
     uint32_t lines MEANING("Lines searched for the slot of a place. 0 where the layer holds the letter of the first slot alone, whose ink may reach past it");

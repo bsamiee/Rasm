@@ -195,7 +195,7 @@ inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern
     const auto sunk = [&] {
         const float radius = 0.5F * cell;
         const float seen = frequency_clamp(at.footprint() / cell);
-        const auto offset = in_plane(at) - cells(period).nearest(float2(0.0F), at.point.xy).origin;
+        const auto offset = in_plane(at) - cells(period.on(at)).nearest(float2(0.0F), at.point.xy).origin;
         const Dual<2> inside = max(1.0F - length_squared(offset) * (1.0F / (radius * radius)), 0.0F);
         const float slope = dimpling / radius;
         return (squared(inside) * seen + mean * (1.0F - seen)) * -dimpling + at.hidden(steepness * slope * slope, seen);
@@ -213,7 +213,7 @@ inline auto material_honeycomb::cut(const Surface_state held, const float depth,
     const float2 row = bearing(M_PI_F / 3.0F);
     const float3 outward = at.normal();
     const auto place = in_plane(at);
-    const Pattern_cell found = cells(held.period).cell(float2(0.0F), at.point.xy);
+    const Pattern_cell found = cells(held.period.on(at)).cell(float2(0.0F), at.point.xy);
     const auto offset = place - found.middle;
     const float half_wall = 0.5F * wall * (metal::abs(found.wall.x) > glued ? 2.0F : 1.0F);
 

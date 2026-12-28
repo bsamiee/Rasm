@@ -25,7 +25,7 @@ namespace Rasm.Metal.Pipelines;
 internal enum ShaderFunction {
     EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
     ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
-    ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
+    ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,

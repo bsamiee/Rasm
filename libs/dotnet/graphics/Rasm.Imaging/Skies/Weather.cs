@@ -27,6 +27,12 @@ public sealed partial record WeatherWind {
             velocity = new Vector3((float)VelocityX.MetersPerSecond, (float)VelocityY.MetersPerSecond, (float)VelocityZ.MetersPerSecond), roughness = (float)Roughness.Meters,
             gustiness = Gustiness, gust_length = (float)GustLength.Meters, gust_life = (float)GustLife.TotalSeconds, seed = Seed,
         };
+
+    [Description("Mean velocity at a height above the ground in meters a second along the axes of the world, as smoke, sparks and a flag take it there")]
+    public Vector3 Velocity(UnitsNet.Length height) {
+        Vector3 blown = ShadingTypes.shading_weather_wind_at(Parameters(), (float)height.Meters);
+        return new Vector3(blown.X, -blown.Z, blown.Y);
+    }
 }
 
 [Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]

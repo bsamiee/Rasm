@@ -108,15 +108,16 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> occlusion [[texture(5)]],
     const metal::texture2d<float, metal::access::read> source [[texture(6)]],
-    const constant viewport_occlusion& settings [[buffer(0)]]) {
+    const constant viewport_occlusion& settings [[buffer(0)]],
+    constant uint& rounds_left [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport::Surfaces<viewport::View> surfaces = given.surfaces(settings.camera);
     const auto read = [&](const uint2 at) {
         const float4 stored = occlusion.read(at);
         return shading::Occlusion_texel{stored.x, stored.yzw};
     };
-    const float shade = shading::filtered_occlusion(surfaces.places(), pixel, settings.filter, read);
-    output.write(shaded(source, pixel, metal::saturate(shade), metal::saturate(surfaces.place(int2(pixel)).w)), pixel);
+    const float shade = metal::saturate(shading::filtered_occlusion(surfaces.places(), pixel, settings.filter, read));
+    output.write(rounds_left > 0U ? float4(shade, read(pixel).normal) : shaded(source, pixel, shade, metal::saturate(surfaces.place(int2(pixel)).w)), pixel);
 }
 
 // --- [SHADOW]

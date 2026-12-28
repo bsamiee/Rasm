@@ -19,6 +19,8 @@ namespace Rasm.Materials.Forming;
 
 [Description("Texture a bake fills, with what each of its channels holds")]
 public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLane> Lanes) {
+    public MaterialPlane(SurfaceTexture texture, material_property property) : this(texture, Every(property)) { }
+
     [Description("Every lane of a property, each as it is")]
     public static Seq<TextureLane> Every(material_property property)
         => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
@@ -194,11 +196,19 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     // --- [EDITING]
 
-    [Description("Goes on with an edited design, or with strokes or walls of the surface's own, and forms again what lies after the first stage that changed. Pictures both designs show are kept")]
-    public IO<Unit> Edit(MaterialDesign design, Option<MaterialInstance> instance = default) => _session.InTurn(Edited(design, instance));
+    [Description("""
+        Goes on with an edited design, with surroundings measured in the meantime, or with strokes or walls of the surface's own, and forms again what lies after the first change.
+        New surroundings leave the relief a maker formed, up to the first wear. Pictures both designs show are kept
+        """)]
+    public IO<Unit> Edit(MaterialDesign design, Option<MaterialSurroundings> surroundings = default, Option<MaterialInstance> instance = default)
+        => _session.InTurn(Edited(design, surroundings, instance));
 
-    private IO<Unit> Edited(MaterialDesign design, Option<MaterialInstance> instance)
-        => from changed in _session.Edited(design, instance, (address, program, owner, error) => Library.Table->bake_edit((material_bake*)address, program, owner, error))
+    private IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
+        => from changed in _session.Edited(design, instance, (address, program, owner, error) => {
+            using PinnedMemory pins = new();
+            material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(Library, pins) })).IfNone(0);
+            return Library.Table->bake_edit((material_bake*)address, program, owner, around, error);
+        }, surroundings)
            from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
            select left;
 
@@ -207,7 +217,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         The one being formed always finishes, so a control that keeps moving keeps showing
         """)]
     public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
-        => _session.Newest(Edited(design, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
+        => _session.Newest(Edited(design, None, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
 
     [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
     internal IO<(SurfaceTexture Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
@@ -259,7 +269,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     [Description("Records a window into commands of the caller, and hands over each picture those commands go on to read")]
     internal IO<Unit> Recorded(nint commands, MaterialWindow window, Func<SurfaceTexture, Unit> read)
-        => _session.InTurn(IO.lift(() => _session.Called((address, error) => Sent(window, commands, 0u, null, null, address, error), window)
+        => _session.InTurn(IO.lift(() => _session.Called((address, error) => Sent(window, commands, 0u, cancelled: null, share: null, address, error), window)
             .Map(_ => _session.Program.Pictures.Textures.Iter(texture => ignore(read(texture))))));
 
     private material_status Sent(MaterialWindow window, nint commands, uint parts, uint* cancelled, double* share, nint address, material_error** error) {
@@ -284,7 +294,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                Some: static left => IO.pure(left.Planes),
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
            from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
-               Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture, MaterialPlane.Every(row.Property))).Strict(), Reduction = reduction,
+               Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture, row.Property)).Strict(), Reduction = reduction,
            }, Part(progress, MeasureShare, 1d - MeasureShare)).Catch(static error => !error.Is(Errors.Cancelled), error =>
                IO.lift(() => Abandoned(_unfinished)).Bind(_ => IO.fail<Unit>(error)))
            from finished in IO.lift(() => _unfinished.Swap(static _ => None))
@@ -317,7 +327,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                (from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))
                 from targets in varying.MapM(property => use(Library.Texture(size, property.Channel.Lanes)).Map(texture => (Property: property, Texture: texture)))
                 from written in Written(new MaterialWindow {
-                    Planes = targets.Map(static target => new MaterialPlane(target.Texture, MaterialPlane.Every(target.Property))).Strict(), First = window.Location,
+                    Planes = targets.Map(static target => new MaterialPlane(target.Texture, target.Property)).Strict(), First = window.Location,
                 }, Part(progress, window, area))
                 from planes in IO.lift(() => targets.Traverse(target =>
                     PropertyPlane.Of(target.Property, Extent, window, () => target.Texture.Texels<float>(), covered(target.Property))).As())

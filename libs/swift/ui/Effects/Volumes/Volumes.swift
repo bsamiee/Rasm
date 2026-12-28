@@ -15,9 +15,9 @@ public import ShadingLayout
         public var wind: SIMD3<Float>
         public var turning: Float
 
-        @safe public init(
-            _ form: effect_volume, at origin: SIMD3<Float>? = nil, carriedBy wind: SIMD3<Float> = .zero, turning: Float = 0, reading grids: [FieldMember<effect_volume>] = []
-        ) { (stated, self.origin, self.wind, self.turning) = (AuthoredRecord(form, grids), origin, wind, turning) }
+        @safe public init(_ form: effect_volume, at origin: SIMD3<Float>? = nil, carriedBy wind: SIMD3<Float> = .zero, turning: Float = 0, reading grids: [FieldMember<effect_volume>] = []) {
+            (stated, self.origin, self.wind, self.turning) = (AuthoredRecord(form, grids), origin, wind, turning)
+        }
 
         fileprivate var grids: [(offset: Int, picture: FieldPicture)] {
             stated.members.compactMap { member in
@@ -32,11 +32,9 @@ public import ShadingLayout
             var record = unsafe stated.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_volume.self) }
             let travel = wind * Float(time)
             unsafe (record.place.origin, record.drift) = (origin.map { packed_float3($0) } ?? record.place.origin, packed_float3(SIMD3(record.drift.x, record.drift.y, record.drift.z) + travel))
-            unsafe (record.turnover, record.flame.climb, record.flame.churn) = (
-                record.turnover + turning * Float(time), record.flame.climb + travel.y, record.flame.churn + turning * Float(time)
-            )
+            unsafe (record.turnover, record.flame.climb, record.flame.churn) = (record.turnover + turning * Float(time), record.flame.climb + travel.y, record.flame.churn + turning * Float(time))
             let place = unsafe MemoryLayout<field_picture_slot>.offset(of: \.slot) ?? 0
-            unsafe withUnsafeMutableBytes(of: &record) { bytes in
+            withUnsafeMutableBytes(of: &record) { bytes in
                 grids.enumerated().forEach { index, grid in unsafe bytes.storeBytes(of: UInt32(first + index + 1), toByteOffset: grid.offset + place, as: UInt32.self) }
             }
             return unsafe record
@@ -58,6 +56,11 @@ public import ShadingLayout
     @Init(label: "drawn") public var view: effect_volume_view
 
     public var drivers: EffectDriver { volumes.contains { volume in volume.wind != .zero || volume.turning != 0 } ? .clock : [] }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        volumes.flatMap(\.stated.refusals) + view.refusals + lamps.flatMap(\.record.refusals) + masks.flatMap(\.record.refusals)
+            + shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
+    }
 
     // --- [PASSES]
 
@@ -88,7 +91,7 @@ public import ShadingLayout
             textures.enumerated().compactMap { index, texture in effect_volume_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, .texture(texture)) } }
         }
         let views = try shades.map { shade throws(RenderingError) in
-            effect_volume_shade(view: try shade.camera.placed(width: shade.depth.width, height: shade.depth.height), lamp: UInt32(clamping: shade.lamp), bias: shade.bias)
+            effect_volume_shade(view: try shade.camera.placed(width: shade.depth.width, height: shade.depth.height), lamp: UInt32(clamping: shade.lamp), bias: shade.bias).held
         }
         let reading = given.merging(numbered) { given, _ in given }
         return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
@@ -97,12 +100,12 @@ public import ShadingLayout
             let lights = lamps.enumerated().map { index, lamp in
                 var light = lamp.record
                 (light.picture, light.profile, light.emitter) = (number(2 * index), number(2 * index + 1), 0)
-                return light
+                return light.held
             }
             let windows = masks.enumerated().map { index, mask in
                 var window = mask.record
                 window.picture = number(2 * lamps.count + index)
-                return window
+                return window.held
             }
             let starts = volumes.reductions(0) { place, volume in place + volume.grids.count }
             let records = unsafe zip(volumes, starts).map { volume, first in unsafe volume.record(at: time, numbering: first) }
@@ -112,7 +115,7 @@ public import ShadingLayout
             unsafe (scene.lamps, scene.lamp_count) = (arena.list(lights).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lights.count))
             unsafe (scene.masks, scene.mask_count) = (arena.list(windows).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: windows.count))
             unsafe (scene.shades, scene.shade_count) = (arena.list(views).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: views.count))
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene) { scene in unsafe effect_volume_plan(scene, request, storage, bytes, refusal) } }
+            return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held) { scene in unsafe effect_volume_plan(scene, request, storage, bytes, refusal) } }
         }
     }
 }

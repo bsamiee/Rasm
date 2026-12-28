@@ -104,7 +104,7 @@ internal static class QueueForecast {
 
     private static QueuedJob Read(WorkItem<JsonElement, JsonElement> item, Instant now, HashSet<string> known) {
         Fin<QueuedJob> read = RenderQueue.Decoded(item.Id, item.Data, item.Checkpoint);
-        QueuedJob job = read.IfFail(_ => new QueuedJob(item.Partition, 0, item.Partition, 0, new EncodedBytes(CodecKind.Json, default)) { Id = item.Id.To() });
+        QueuedJob job = read.IfFail(_ => new QueuedJob(item.Partition, 0, item.Partition, 0, new EncodedBytes(CodecKind.Json, default)) { Id = item.Id });
         return job with {
             Priority = item.Priority,
             State = item.Status switch {

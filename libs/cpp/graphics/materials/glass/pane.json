@@ -9,7 +9,12 @@
         "turquoise_glass": { "source": "refractiveindex.info specs/isuzu/filter/IEC508", "absorption": [477.0, 32.4, 15.3], "ior": 1.5316, "dispersion": 0.0186 },
         "amber_glass": { "source": "refractiveindex.info specs/isuzu/filter/ILA400. Dispersion assumed", "absorption": [200.6, 649.0, 2594.6], "ior": 1.5446, "dispersion": 0.0186 },
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
-        "ruby_glass": { "source": "Chosen so a flash of 0.4 mm passes 60, 2 and 4 percent of red, green and blue, no measurement found", "absorption": [1277.0, 9780.0, 8047.0], "ior": 1.5234, "dispersion": 0.0156 },
+        "ruby_glass": {
+            "source": "Hunault et al. 2022, doi 10.5802/crgeos.110, Figs. 15a and 10. Copper red S1 less clear N3, both 2.33 mm, gives optical densities of about 0.37, 1.54 and 1.82 at 611, 549 and 480 nm. Estimated for a 0.4 mm flash, with the last reading standing for blue and the index and dispersion of grey glass",
+            "absorption": [2110.0, 8880.0, 10500.0],
+            "ior": 1.5234,
+            "dispersion": 0.0156
+        },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
     "material_zoning": {

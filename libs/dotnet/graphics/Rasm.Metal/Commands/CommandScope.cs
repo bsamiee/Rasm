@@ -198,6 +198,9 @@ internal sealed class CommandScope {
             .Bind(frame => frame.Step(key, _ => create()))
             .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
+    [Description("Seconds of a step's own clock since the frame before, either way. 0 where it doesn't go on from one")]
+    internal IO<double> Elapsed(object key, double seconds) => Step(key, static () => Fin.Succ(new StepClock())).Map(held => held.State.Passed(seconds, held.Continues));
+
     [Description("What a step keeps from frame to frame, empty where it doesn't continue")]
     internal IO<GraphicsStream> Kept(object key)
         => Coding.Match(Some: IO.pure, None: () =>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/kernel.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -41,12 +41,10 @@ typedef struct Imaging_pyramid {
     Pyramid_reading reading MEANING("What is taken from the picture");
     float restraint MEANING("Share of its own light by which a texel weighs less in a mean, 0 for the plain mean, 1 to weigh light L by 1 / (1 + L)");
     float ceiling MEANING("Greatest value the format of the levels holds, 65504 for halves, 0 for no limit. A brighter mean is written as that value and counts in full for the levels above it");
-    metal_grid_origin origin MEANING("First pixel of the region to reduce");
-    metal_grid_origin extent MEANING("Pixels of that region, 0 for all up to the border. Levels hold this extent, halved as often, and nothing beyond it counts");
+    Sample_region region MEANING("Pixels to reduce, all 0 for every one. Levels hold the size of this region, halved as often, and nothing beyond it counts");
 } Imaging_pyramid;
 
 static_assert(sizeof(Imaging_pyramid) == 32U && alignof(Imaging_pyramid) == 4U);
-static_assert(__builtin_offsetof(Imaging_pyramid, origin) == 16U && __builtin_offsetof(Imaging_pyramid, extent) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

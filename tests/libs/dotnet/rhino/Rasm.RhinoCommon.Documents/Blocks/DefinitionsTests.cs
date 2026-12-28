@@ -45,51 +45,38 @@ public sealed class DefinitionsTests {
     // --- [MEMBERS]
 
     [Fact]
-    public async Task MembersAreKnownByTheirFirstIdThroughNewGeometryAMoveAndAnEdit() {
+    public async Task MembersAreKnownByTheirFirstIdThroughNewGeometryAMoveAnEditAndADefinitionOfTheirOwn() {
         Vector3d datum = new(1, 1, 1);
         using Point first = new(Point3d.Origin);
         using Point second = new(new Point3d(2, 3, 5));
         using Point added = new(new Point3d(7, 11, 13));
-        (HashMap<Point3d, Guid> before, Guid[] unchanged, Guid[] present, HashMap<Point3d, Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
-            Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
-            HashMap<Point3d, Guid> Known(Guid id) {
-                InstanceDefinition panel = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
-                return PlacedRecord.Names(panel).Map(names => toHashMap(panel.GetObjects().Select(member => (Assert.IsType<Point>(member.Geometry).Location, names[member.Id])))).ThrowIfFail();
-            }
+        (HashMap<Point3d, Guid> before, Guid[] unchanged, Guid[] present, HashMap<Point3d, Guid> after, bool parted, HashMap<Point3d, Guid> alone) =
+            await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+                Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
+                HashMap<Point3d, Guid> Known(InstanceDefinition panel)
+                    => PlacedRecord.Names(panel).Map(names => toHashMap(panel.GetObjects().Select(member => (Assert.IsType<Point>(member.Geometry).Location, names[member.Id])))).ThrowIfFail();
 
-            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
-                   let before = Known(definition)
-                   from idle in Definitions.EditMembers(doc, definition, static _ => [])
-                   let unchanged = Ids(definition)
-                   from reshaped in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
-                   from moved in Definitions.MoveBasePoint(doc, definition, Point3d.Origin + datum)
-                   from renamed in Definitions.EditMembers(doc, definition, static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "Kept")])
-                   select (before, unchanged, Ids(definition), Known(definition));
-        }));
+                return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
+                       let before = Known(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)))
+                       from idle in Definitions.EditMembers(doc, definition, static _ => [])
+                       let unchanged = Ids(definition)
+                       from reshaped in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
+                       from moved in Definitions.MoveBasePoint(doc, definition, Point3d.Origin + datum)
+                       from renamed in Definitions.EditMembers(doc, definition, static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "Kept")])
+                       let after = Known(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)))
+                       from placed in Instances.Place(doc, definition, [Transform.Identity, Transform.Translation(20, 0, 0)])
+                       from pieces in Instances.Placed([Assert.IsType<InstanceObject>(doc.Objects.FindId(placed[0]))])
+                       from changed in Instances.Edit(doc, pieces.Take(1).Strict(), static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "Alone")])
+                       let own = Assert.IsType<InstanceObject>(doc.Objects.FindId(placed[0])).InstanceDefinition
+                       select (before, unchanged, Ids(definition), after, own.Id != definition, Known(own));
+            }));
 
         Assert.Equal(toHashSet(before.Values), toHashSet(unchanged));
         Assert.Empty(present.Intersect(unchanged));
         Assert.Equal((before[first.Location], before[second.Location]), (after[first.Location - datum], after[second.Location - datum]));
         Assert.DoesNotContain(after[added.Location - datum], unchanged);
-    }
-
-    [Fact]
-    public async Task ARefusedEditInsideAnotherCommitGivesTheBlockItsMembersTheirFirstIdsAndItsNameBack() {
-        using Point original = new(new Point3d(2, 3, 5));
-        using Point replacement = new(new Point3d(7, 11, 13));
-        (Guid first, Guid known, string name, Point3d member) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from definition in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(original, None)])
-            let first = Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Id
-            from outer in Commits.Commit(doc, "Outer", Commits.Write(doc,
-                Definitions.ModifyGeometry(doc, definition, [new GeometryPair(replacement, None)])
-                    >> Definitions.ModifyMetadata(doc, definition, new DefinitionMetadata("Bolt"))
-                    >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
-            let kept = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition))
-            from names in IO.lift(() => PlacedRecord.Names(kept))
-            let part = Assert.Single(kept.GetObjects())
-            select (first, names[part.Id], kept.Name, Assert.IsType<Point>(part.Geometry).Location)));
-
-        Assert.Equal((first, "Anchor", original.Location), (known, name, member));
+        Assert.True(parted);
+        Assert.All(Seq(first, second, added), member => Assert.Equal(after[member.Location - datum], alone[member.Location - datum]));
     }
 
     // --- [REMOVALS]

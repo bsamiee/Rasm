@@ -19,7 +19,7 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Relighting sums the first and last lamps of a full table and reads one lit alone between them", "[gpu][depth]") {
+TEST_CASE("Relighting sums the first and last lamps of a full table, reads one lit alone between them, and keeps a gray scene gray once its light is evened out", "[gpu][depth]") {
     constexpr std::array prior{0.2F, 0.2F, 0.2F, 1.0F};
     @autoreleasepool {
         const test::metal::Operation_stage stage{8U, 8U};
@@ -28,10 +28,10 @@ TEST_CASE("Relighting sums the first and last lamps of a full table and reads on
         const auto depth = even({10.0F, 10.0F, 10.0F, 1.0F});
         const auto normals = even({0.0F, 0.0F, 1.0F, 0.0F});
         const auto albedo = even({0.5F, 0.5F, 0.5F, 1.0F});
-        const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share) {
+        const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share, float retained = 1.0F) {
             const auto lamps = std::views::indices(count) | std::views::transform([&](std::uint32_t row) {
                 const float held = std::invoke(share, row);
-                return Relighting_lamp{.place = {.x = 0.3F, .y = 0.2F, .z = 1.0F}, .radiance = {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held}};
+                return Relighting_lamp{.light = imaging_irradiance_lamp(metal_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
             }) | std::ranges::to<std::vector>();
             const Relit_scene asked{
                 .relighting =
@@ -41,11 +41,13 @@ TEST_CASE("Relighting sums the first and last lamps of a full table and reads on
                                         .lens = {.kind = shading_camera_projection_orthographic, .width = stage.size.width, .height = stage.size.height, .size = {1, 1}}},
                                 .depth = {.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U}},
                         .level = {.x = 1, .y = 1, .z = 1},
-                        .retained = 1.0F,
+                        .retained = retained,
+                        .ambient = {.x = 1, .y = 1, .z = 1},
                         .discontinuity = 0.5F,
                         .shadow_bias = 0.01F,
                         .roughness = 0.5F,
                         .lamps = count},
+                .present = {.reach = 0.5F, .likeness = 0.1F, .taps = 8U},
                 .lamps = lamps.data()
             };
             return stage.picture(imaging_relight_plan,
@@ -53,10 +55,11 @@ TEST_CASE("Relighting sums the first and last lamps of a full table and reads on
                 relighting_role_picture,
                 {{relighting_role_scene, scene}, {relighting_role_depth, depth}, {relighting_role_normals, normals}, {relighting_role_albedo, albedo}});
         };
-        constexpr std::uint32_t most = relighting_most_lamps;
+        constexpr std::uint32_t most = metal_most_lamps;
         const auto single = relit(1U, [](std::uint32_t) static { return 1.0F; });
         CHECK(relit(most, [](std::uint32_t row) static { return row == 0U || row + 1U == most ? 0.5F : 0.0F; }) == single);
         CHECK(relit(most, [](std::uint32_t row) static { return row == most / 2U ? 1.0F : 0.0F; }) == single);
+        CHECK(std::ranges::all_of(relit(0U, [](std::uint32_t) static { return 0.0F; }, 0.0F), [](const auto& texel) static { return texel[1] == texel[0] && texel[2] == texel[0]; }));
         CHECK(std::ranges::all_of(single, [](const auto& texel) static { return texel[0] > prior[0] && texel[1] > prior[1] && texel[2] > prior[2] && texel[3] == prior[3]; }));
     }
 }

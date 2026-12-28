@@ -220,8 +220,18 @@ inline auto material_heap::area(const Surface_location at) const -> float {
 inline auto material_heap::unseen(const Surface_location at, const Heap_reach reach) const -> float {
     const Boolean_model wanted = model(reach);
     const Boolean_model drawn = wanted.within(blades > 1U ? boolean_layer_visits : boolean_visits, at);
-    const auto left = [&] { return clustering.crowd(at, branch(seed, 1U)).missed(share * area(at) * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share))).none; };
-    return share > 0.0F ? -metal::log(metal::max(left(), FLT_MIN)) : 0.0F;
+    const auto bare = [&] {
+        const auto [square, cube] = wanted.moments();
+        const float seen = reach.seen(at);
+        const float kept = safe_div(drawn.share, wanted.share);
+        const float left = 1.0F - seen * kept;
+        const float lying = share * area(at) * left;
+        const float one = metal::powr(cube * cube / (square * square * square), 1.5F) * safe_div(1.0F - seen * seen * kept, left * left);
+        const Shot_noise number =
+            shot_noise(at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), at.tile(), float2(wanted.size * metal::sqrt(M_PI_4_F * square)), wanted.share / clustering.ceiling(), one, branch(seed, 2U));
+        return clustering.crowd(at, branch(seed, 1U)).missed(lying * number.share * (1.0F + 0.5F * lying * number.variance)).none;
+    };
+    return share > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
 }
 
 inline auto material_heap::typical(const Surface_location at, const Heap_reach reach, const uint kind) const -> Heaped {

@@ -402,8 +402,9 @@ inline auto material_knit::spacings() const -> metal::array<Pattern_steps, 3> {
 inline auto material_knit::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint loops = 7U;
     constexpr uint carried = 3U;
-    const Knit_lattice fabric = Knit_lattice::of(*this, held.period);
-    const Repeating_lattice stretches = repeating(spacings()[2], held.period);
+    const Pattern_period period = held.period.on(held.stock);
+    const Knit_lattice fabric = Knit_lattice::of(*this, period);
+    const Repeating_lattice stretches = repeating(spacings()[2], period);
     const float2 gauge = loop.gauge;
     const float flatness = 1.0F - loop.compression;
     const float loop_length = this->loop_length();

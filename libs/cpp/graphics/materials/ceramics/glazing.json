@@ -379,8 +379,8 @@
             "thickness": 0.0004,
             "shoulder": 0.0018,
             "bleeding": 0.0002,
-            "source": "Glazes parted by a line of manganese in grease, 1.0 mm wide and 80 µm deep on a Safavid tile, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
-            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.001, "thickness": 8e-5 }
+            "source": "Glazes parted by a line of manganese in grease, 80 µm deep on a Safavid tile, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf. Its width was measured over 1.4 m of line on a tile of 323 mm given to the public domain, Cleveland Museum of Art 1915.650, https://clevelandart.org/art/1915.650: 0.7, 1.4 and 1.9 mm at the 10th, 50th and 90th percentile, alike no further than 8 mm along a stroke",
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.0013, "thickness": 8e-5, "swelling": 0.4 }
         },
         "cobalt_cell": {
             "base": "cell",
@@ -405,10 +405,9 @@
         },
         "gold_leaf": {
             "step": "over",
-            "source": "Gold about a micron thick on Persian tiles, https://www.mdpi.com/2075-163X/13/7/977",
+            "source": "Gold about a micron thick on Persian tiles, https://www.mdpi.com/2075-163X/13/7/977. Laid without a black line on Cleveland Museum of Art 1915.650, https://clevelandart.org/art/1915.650",
             "thickness": 1e-6,
-            "luster": { "metal": [1.0, 0.78, 0.34], "metalness": 1.0, "roughness": 0.22 },
-            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.001, "thickness": 3e-5 }
+            "luster": { "metal": [1.0, 0.78, 0.34], "metalness": 1.0, "roughness": 0.22 }
         },
         "luster": {
             "step": "over",
@@ -576,11 +575,11 @@
                 { "name": "leaves", "motif": { "pieces": { "lot": "old" } } },
                 { "name": "heart", "motif": { "pieces": { "lot": "old" } } },
                 { "name": "border", "motif": { "pieces": { "lot": "old" } } },
-                { "base": "cobalt_cell", "name": "later_ground", "motif": { "base": "medallion", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 181 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
-                { "base": "tin_cell", "name": "later_petals", "motif": { "base": "medallion_petals", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 182 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
-                { "base": "yellow_cell", "name": "later_leaves", "motif": { "base": "medallion_leaves", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 183 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
-                { "base": "yellow_cell", "name": "later_heart", "motif": { "base": "medallion_heart", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 184 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
-                { "base": "tin_cell", "name": "later_border", "motif": { "base": "medallion_border", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 185 }, "outline": { "width": 0.0014 }, "wiped": 0.4 }
+                { "base": "cobalt_cell", "name": "later_ground", "motif": { "base": "medallion", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 181 }, "outline": { "width": 0.0018 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_petals", "motif": { "base": "medallion_petals", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 182 }, "outline": { "width": 0.0018 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_leaves", "motif": { "base": "medallion_leaves", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 183 }, "outline": { "width": 0.0018 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_heart", "motif": { "base": "medallion_heart", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 184 }, "outline": { "width": 0.0018 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_border", "motif": { "base": "medallion_border", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 185 }, "outline": { "width": 0.0018 }, "wiped": 0.4 }
             ]
         },
         "luster": { "base": "clear", "glazes": [{ "glaze": "tin_white" }], "decorations": [{ "base": "luster", "name": "ground", "motif": "azulejo_ground" }] },

@@ -1,3 +1,4 @@
+internal import Encoding
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,6 +15,21 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Varying: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
+        switch stated.stated ?? stated["value"]?.stated {
+        case let value?: self.init(value, follows: try stated["times"].map { times throws(RenderingError) in try Following(times.entries ?? ["field": times], by: parts) })
+        case nil: throw RenderingError.refused(.init(.malformed, stating: "\(stated.text) is no number, nor a value times what a field answers"))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let times = try follows.map { follows throws(RenderingError) in try follows.stated(by: DesignParts.of(encoder.userInfo)) }
+        try (times.map { times in JSONValue.object(["value": .stated(value), "times": .object(times)]) } ?? .stated(value)).encode(to: encoder)
+    }
+}
 
 extension Varying {
     public func scaled(by factor: Double) -> Self { Self(value * factor, follows: follows) }

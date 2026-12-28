@@ -142,7 +142,7 @@ auto clipped(const ON_4dPoint& transformed) -> simd_float4 {
 }
 
 auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {
-    const ON_4iRect& port = view.port;
+    const ON_4iRect& port = view.drawn;
     return {
         static_cast<float>(2.0 * (at.x - port.left) / (static_cast<double>(port.right) - port.left) - 1.0),
         static_cast<float>(2.0 * (at.y - port.bottom) / (static_cast<double>(port.top) - port.bottom) - 1.0)

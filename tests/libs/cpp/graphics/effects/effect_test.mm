@@ -2,10 +2,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <span>
@@ -13,7 +15,9 @@
 
 #include "client.h"
 #include "graphics/effects/effect.h"
+#include "graphics/effects/layers/backgrounds.h"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 namespace effects {
 
@@ -33,15 +37,19 @@ constexpr effect_placement everywhere{
     .down = metal_wrap_mode_code_clamp
 };
 
-auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
+auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
     return image.pass(
         {.entry = effect,
             .buffers =
                 {{.index = 0, .buffer = image.uniform(placement)},
                     {.index = 1, .buffer = image.uniform(record)},
-                    {.index = 2, .buffer = image.uniform(std::uint64_t{})},
+                    {.index = 2, .buffer = colors},
                     {.index = 3, .buffer = image.uniform(MTLResourceID{})}},
             .textures = {{.index = 1, .texture = picture}}});
+}
+
+auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
+    return drawn(image, effect, record, picture, placement, image.uniform(std::uint64_t{}));
 }
 
 }
@@ -72,6 +80,29 @@ TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu]
         std::ranges::for_each(std::views::zip(std::span{read.front()}.first(3), under, over), [&](const auto& channel) {
             const auto [found, below, above] = channel;
             CHECK_THAT(found, Catch::Matchers::WithinAbs(0.5 * double{below} + 0.5 * decoded(encoded(double{below}) * encoded(double{above})), 1e-4));
+        });
+    });
+}
+
+TEST_CASE("A steep color field paints the color of the nearest point however far it lies, up to the last point it may hold", "[gpu][effects]") {
+    constexpr NSUInteger side = 4;
+    constexpr std::size_t count = effect_background_most_points;
+
+    struct Colored {
+        effect_background_points record;
+        std::array<effect_background_point, count> points;
+    };
+
+    Colored field{.record = {.mixing = effect_background_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};
+    field.points.back().position = {1.0F, 1.0F};
+    std::vector colors(count, std::array<_Float16, 4>{0.125F16, 0.125F16, 0.125F16, 1.0F16});
+    colors.back() = {0.421875F16, 0.421875F16, 0.421875F16, 1.0F16};
+    imaging::with_image(side, side, [&](const Image& image) {
+        const auto page = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, side, side);
+        image.each_pixel(drawn(image, "effect_background_points", field, page, everywhere, imaging::checked(image.gpu.upload(colors))), [](NSUInteger x, NSUInteger y, const auto& texel) static {
+            const float gray = x + y < side ? 0.125F : 0.421875F;
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gray, gray, gray, 1.0F}, test::Tolerance{0, 1e-3}));
         });
     });
 }

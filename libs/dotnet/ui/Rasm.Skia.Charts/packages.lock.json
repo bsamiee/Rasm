@@ -193,6 +193,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -591,6 +592,15 @@
         "requested": "[6.0.0-pre021, )",
         "resolved": "6.0.0-pre021",
         "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
+      "UnitsNet.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP\u002BoPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
+        "dependencies": {
+          "UnitsNet": "6.0.0-pre021"
+        }
       },
       "Wacton.Unicolour": {
         "type": "CentralTransitive",

@@ -216,7 +216,7 @@ struct Stages::Tile_run {
             auto settings = standing(step, stages.region_within(tile, continued, found));
             settings.finest = maps.finest;
             settings.lane = maps.lane;
-            recorder.enqueue(stages.environment.supply(stages.at_points(Recorder::pass({.name = "material_surrounded"},
+            recorder.enqueue(stages.supplied(stages.at_points(Recorder::pass({.name = "material_surrounded"},
                 tile,
                 {maps.sky, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, maps.soil, maps.unworn},
                 {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}},
@@ -256,7 +256,8 @@ struct Stages::Tile_run {
             auto pass = evaluations.evaluating(kernel, tile, settings, evaluation, [&](std::size_t surface) { return surface == before && step.found == 0U ? ground : state(value(surface)); });
             pass.workload = workload;
             remember(pass, follows ? below(step) : Material_history{});
-            recorder.enqueue(stages.at_points(std::move(pass)));
+            pass = stages.at_points(std::move(pass));
+            recorder.enqueue(stated.measured.empty() ? pass : stages.supplied(pass));
         };
         std::ranges::for_each(std::exchange(evaluated[evaluation], wanted) != wanted ? std::optional{evaluation} : std::nullopt, run);
     }
@@ -275,12 +276,13 @@ struct Stages::Tile_run {
     auto start(const Forming_step& step) const -> void {
         const auto& bounds = recorder.domain.bounds;
         const auto maps = stages.placement.value_or(Placement_maps{});
-        const auto& environment = stages.environment;
-        auto placing = environment.supply(stages.at_points(Recorder::pass({.name = "material_placed"},
+        auto settings = standing(step, region());
+        settings.finest = stages.surveys.finest();
+        auto placing = stages.supplied(stages.at_points(Recorder::pass({.name = "material_placed"},
             tile,
-            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, environment.supplied(material_property_region)},
+            {borrowed(bounds.positions), borrowed(bounds.charts), maps.distances, maps.units},
             {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
-            standing(step, region()))));
+            settings)));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));
@@ -318,6 +320,13 @@ struct Stages::Tile_run {
         copy(known(step.replaced), nil);
         copy(ground, step.worn != 0U ? reached() : nil);
         recorder.enqueue(forming);
+        std::ranges::for_each(stages.restates(step) ? std::optional{after} : std::nullopt, [&](id<MTLBuffer> formed) {
+            auto finishing = stages.supplied(Recorder::pass(stage_kernel("material_finished", false, stages.losing_), tile, {}, {{4U, formed}}, standing(step, region())));
+            Material_history kept{};
+            kept.kept = history.kept;
+            remember(finishing, kept);
+            recorder.enqueue(finishing);
+        });
         surround(step, surveyed(&Stage_surveys::output, step.node + 1U), nil, after);
     }
 
@@ -401,6 +410,10 @@ auto Stages::at_points(Pass pass) const -> Pass {
     return pass;
 }
 
+auto Stages::supplied(Pass pass) const -> Pass { return environment.supply(std::move(pass), placement.value_or(Placement_maps{}).relief); }
+
+auto Stages::restates(const Forming_step& step) const -> bool { return step.work == Forming_work::stage && step.node + 1U == program->surfaces.formed && environment.restates(); }
+
 auto Stages::resize(std::uint32_t across) -> void {
     side = across;
     scratch_.clear();
@@ -481,6 +494,14 @@ auto Stages::shorten(std::size_t unchanged) -> void {
     std::ranges::for_each(kept_, [&](Surface_cut& cut) { cut.begun.resize(shared(cut)); });
     const auto twice = std::ranges::unique(kept_, {}, [](const Surface_cut& cut) static { return cut.begun.size(); });
     kept_.erase(twice.begin(), twice.end());
+}
+
+auto Stages::sheltered(std::size_t surface) const -> bool {
+    const auto wears = [this](std::size_t node) {
+        const auto definition = program->library->catalog->record(program->surfaces.nodes[node].stage);
+        return !definition || definition->role == material_role_wear;
+    };
+    return surveys.measured_before(surface) || std::ranges::any_of(plans_[surface].nodes(), wears);
 }
 
 auto Stages::keep_before(std::size_t unchanged) -> void {
@@ -581,16 +602,21 @@ auto Stages::forming(const Forming_step& step) const -> Dispatch {
             .workload = step.worn != 0U ? ~workload : workload
         };
     };
-    return step.work == Forming_work::start ? Dispatch{.kernel = {.name = "material_placed"}} : step.work == Forming_work::depths ? Dispatch{.kernel = {.name = "material_depths"}} : stage();
+    return step.work == Forming_work::start    ? Dispatch{.kernel = environment.supply(scheduling::Kernel{.name = "material_placed"})}
+           : step.work == Forming_work::depths ? Dispatch{.kernel = {.name = "material_depths"}}
+                                               : stage();
 }
 
 auto Stages::dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch> {
     const bool forms = step.work == Forming_work::loss || (step.work == Forming_work::stage && (step.taken == 0U || step.worn != 0U));
-    auto made = (forms ? evaluations.needed(step.node) : std::vector<std::size_t>{})
-                | std::views::transform([&](std::size_t evaluation) { return evaluating(step, evaluation); })
-                | std::ranges::to<std::vector>();
+    auto made = (forms ? evaluations.needed(step.node) : std::vector<std::size_t>{}) | std::views::transform([&](std::size_t evaluation) {
+        auto own = evaluating(step, evaluation);
+        own.kernel = evaluations.plan.evaluations[evaluation].measured.empty() ? own.kernel : environment.supply(own.kernel);
+        return own;
+    }) | std::ranges::to<std::vector>();
     made.insert(made.end(), plan.copies(step), Dispatch{.kernel = {.name = "material_copied"}});
     made.push_back(forming(step));
+    made.insert(made.end(), restates(step) ? 1U : 0U, Dispatch{.kernel = environment.supply(stage_kernel("material_finished", false, losing_))});
     return made;
 }
 

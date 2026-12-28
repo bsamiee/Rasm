@@ -548,7 +548,7 @@ struct Builder {
         return chain(step.chain, place).and_then([&](const Chain* held) {
             const auto stranger = std::ranges::find_if(step.handed, [&](const auto& row) { return !held->fields.contains(row.first); });
             const auto counted = held->fields.find(step.repeat.field);
-            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == constant_field; };
+            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == "field_value"; };
             const bool counts = step.repeat.field.empty() || (counted != held->fields.end() && constant(counted->second));
             const auto run = [&] {
                 return data::outcomes::fold(std::views::indices(step.repeat.times), start, [&](std::uint32_t last, std::uint32_t pass) {

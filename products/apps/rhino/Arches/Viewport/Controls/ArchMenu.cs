@@ -86,7 +86,7 @@ internal static class ArchMenu {
                     States = GuideDrawing.Hot(new WidgetStyle { Fill = WidgetStyleSheet.Tint(GuideDrawing.Ground, 0.72d) }),
                 },
             };
-            Scalar lit = open ? 1d : new Scalar.StateWeight(mark, WidgetStyleState.Hover, WidgetStyleState.Focused);
+            Scalar lit = open ? 1d : mark.Eased(WidgetStyleState.Hover, WidgetStyleState.Focused);
             Option<WidgetPaint> paint = GuideDrawing.Between(lit, GuideDrawing.Ink, GuideDrawing.Active);
             WidgetPart dots = new(Seq(-1d, 0d, 1d).Map(side => (Primitive)new Primitive.Path(
                 new ScalarPoint(position.X + side * (5.7d + 1.2d * lit), position.Y, 0d)))) {

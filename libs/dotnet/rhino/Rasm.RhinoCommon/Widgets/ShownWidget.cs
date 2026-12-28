@@ -41,8 +41,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
     internal Func<bool> IsAdopting { get; init; } = static () => false;
-    internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
-    internal Option<EditSamples> Edits { get; init; }
+    internal EditSamples Edits { get; init; } = new(static edits => edits);
 
     // --- [PRESENTATION]
 

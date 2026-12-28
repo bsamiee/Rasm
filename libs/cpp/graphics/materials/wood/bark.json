@@ -136,7 +136,6 @@
             "seed": 53
         }
     },
-    "material_fractures": { "ridged": { "network": "ridged" }, "plated": { "network": "plated" }, "corky": { "network": "corky" }, "diamond": { "network": "diamond" } },
     "material_section": {
         "furrow_ridged": {
             "corners": [
@@ -714,9 +713,9 @@
         },
         "redwood": { "girth": "redwood", "faces": ["grey", "redwood"], "cork": "cork_redwood", "wood": "dead_wood", "furrows": "stringy", "furrow": "furrow_corky", "strings": "bark_strings", "heading": 1.5708, "reach": 0.02, "seed": 85 },
         "gum": { "girth": "gum", "faces": ["gum"], "cork": "cork_plane", "wood": "dead_wood", "wounds": ["knobs"], "heading": 1.5708, "seed": 86 },
-        "palm": { "girth": "palm", "faces": ["palm"], "cork": "cork_beech", "wood": "dead_wood", "rings": "palm", "heading": 1.5708, "seed": 76 },
+        "palm": { "synonyms": ["king palm", "ringed palm trunk"], "girth": "palm", "faces": ["palm"], "cork": "cork_beech", "wood": "dead_wood", "rings": "palm", "heading": 1.5708, "seed": 76 },
         "royal_palm": { "base": "palm", "faces": ["royal_palm"], "rings": "royal_palm", "seed": 87 },
-        "fern": { "girth": "palm", "faces": ["fern"], "cork": "cork_beech", "wood": "dead_wood", "strings": "fern_roots", "heading": 1.5708, "seed": 77 },
+        "fern": { "synonyms": ["tree fern", "Cyathea arborea"], "girth": "palm", "faces": ["fern"], "cork": "cork_beech", "wood": "dead_wood", "strings": "fern_roots", "heading": 1.5708, "seed": 77 },
         "tropical": { "base": "oak", "girth": "tropical", "faces": ["grey", "tropical"] }
     },
     "chains": {
@@ -793,50 +792,6 @@
                 { "stage": "material_bark", "base": "oak" },
                 { "stage": "material_growth", "base": "algae" },
                 { "stage": "material_vines", "base": "ivy" }
-            ]
-        },
-        "lichened_ash_bark": {
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_bark", "base": "ash" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "lichened_redwood_bark": {
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_bark", "base": "redwood" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "king_palm_bark": {
-            "width": 1.2,
-            "synonyms": ["ringed palm trunk"],
-            "stages": [
-                { "stage": "material_bark", "base": "palm" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "royal_palm_bark": {
-            "width": 1.2,
-            "stages": [
-                { "stage": "material_bark", "base": "royal_palm" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "tree_fern_bark": {
-            "width": 0.4,
-            "synonyms": ["Cyathea arborea"],
-            "stages": [
-                { "stage": "material_bark", "base": "fern" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "tropical_furrowed_bark": {
-            "width": 0.9,
-            "stages": [
-                { "stage": "material_bark", "base": "tropical" },
-                { "stage": "material_growth", "base": "algae" }
             ]
         }
     }

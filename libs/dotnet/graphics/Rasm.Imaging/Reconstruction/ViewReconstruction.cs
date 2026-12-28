@@ -82,13 +82,9 @@ public sealed record CameraMotion(Camera Current, Camera Previous) {
 
     [Description("Number of the object each pixel shows, counted from 0, and how those objects moved")]
     public Option<(Picture Identifiers, Seq<ObjectMotion> Objects)> Moved { get; init; }
-
-    [Description("Part of the light that is mirrored, which moves with its image and so gathers apart from the rest. "
-        + "Distances are meters along the ray from the surface to that image, below 0 where a pane before it mirrors something nearer. Without roughness the mirror is clear")]
-    public Option<(Picture Light, Option<Picture> Distances, Option<Picture> Roughness)> Mirrored { get; init; }
 }
 
-[Description("A picture holds pixels to the previous place, trust from 0 to 1, and the change of distance in meters")]
+[Description("A picture of motion, or the cameras it is found from")]
 public readonly union SurfaceMotion(Picture, CameraMotion);
 
 public closed record ViewReconstruction {
@@ -97,16 +93,15 @@ public closed record ViewReconstruction {
 
     [Description("The picture enlarged with the detail of the frames before it")]
     public sealed record Temporal(
-        [property: Description("Depth as the view stores it")] Picture Depth,
-        [property: Description("Way of each pixel to its place in the frame before")] Picture Motion,
-        [property: Description("How depth is stored, and how many pixels the whole picture is moved right and down in this frame. "
-            + "Guides and a picture between two frames read the camera too, whose lens has to be one a matrix states. A renderer with two matrices makes its view by `shading_camera_view_of`")]
-        shading_camera_view View) : ViewReconstruction {
+        [property: Description("Distance to the surface of each pixel, as the view stores it")] Picture Depth,
+        [property: Description("Way of each point to its place in the frame before")] Picture Motion,
+        [property: Description("How depth is stored and the pixels the whole picture is moved right and down in this frame. Guides and a picture between two read the camera as well, which "
+            + "shading_camera_view_of makes of two matrices")] shading_camera_view View) : ViewReconstruction {
+        [Description("What the numbers of the motion picture mean, as Velocity writes them unless stated. They lead to the frame before, along the sides of the picture")]
+        public motion_field Vectors { get; init; } = ShadingTypes.motion_field_displacement(-1f);
+
         [Description("Removes noise on the way")]
         public Option<TemporalDenoiseGuides> Guides { get; init; }
-
-        [Description("How motion is stored, unset for pixels right and down. Vectors stand on this frame, lead to the one before and run along the sides of the picture")]
-        public Option<motion_field> Vectors { get; init; }
 
         [Description("Whether motion also holds the change of jitter")]
         public bool MotionJittered { get; init; }
@@ -136,12 +131,35 @@ public closed record ViewReconstruction {
         public Option<Picture> Distortion { get; init; }
     }
 
+    [Description("The picture of a moving view, as a scaler or a filter cleaned it at any size, led over to the light itself while the view rests. The light takes its place without a jump and ends at the true picture. "
+        + "Keep this step while the view moves too, as histories start anew when the steps of a frame change")]
+    public sealed record Refined(
+        [property: Description("Linear light of this frame as large as the result or smaller, every ray through the moved middle of its pixel. A pixel that holds no number was not drawn. "
+            + "None while the view moves, which shows the cleaned picture alone")] Option<Picture> Light,
+        [property: Description("Frames gathered since the view, its light or what it shows last changed, 0 to start anew")] uint Frame) : ViewReconstruction {
+        [Description("Pixels of the light the whole picture is moved right and down in this frame")]
+        public Vector2 Jitter { get; init; }
+
+        [Description("Samples each pixel of the light holds")]
+        [Range(1f, 65535f)] public float Samples { get; init; } = 1f;
+
+        [Description("Samples after which a pixel shows its own light alone. Its share grows evenly up to there, so no picture on the way has more grain than the last")]
+        [Range(1f, 65535f)] public float Settled { get; init; } = 256f;
+    }
+
     [Description("Running mean of a sampled layer, like light of a few samples a pixel, occlusion, shadow, fog or cloud")]
     public sealed record Accumulated(
         [property: Description("Meters to the surface of each pixel")] Picture Depth,
         SurfaceMotion Motion,
         [property: Description("Time since the previous frame")] NodaTime.Duration Interval) : ViewReconstruction {
         public Accumulation Settings { get; init; } = Accumulation.Default;
+
+        [Description("What the numbers of a picture of motion mean, as Velocity writes them unless stated: pixels to the previous place, trust from 0 to 1, and the change of distance in meters")]
+        public motion_field Vectors { get; init; } = ShadingTypes.motion_field_displacement(-1f);
+
+        [Description("Part of the light that is mirrored, which gathers apart from the rest. It moves with its image where motion is found from cameras, and with its surface beside a picture of motion. "
+            + "Distances are meters along the ray from the surface to that image, below 0 where a pane before it mirrors something nearer. Without roughness the mirror is clear")]
+        public Option<(Picture Light, Option<Picture> Distances, Option<Picture> Roughness)> Mirrored { get; init; }
 
         [Description("Unit normal in world space, the sign of the tangent in the fourth channel")]
         public Option<Picture> Normal { get; init; }

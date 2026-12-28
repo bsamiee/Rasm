@@ -371,7 +371,6 @@
 
     <ItemGroup Label="Functional Programming">
         <PackageVersion Include="LanguageExt.Core"                                        Version="5.0.0-beta-78.p1adbc611" />                   <!-- Option, Fin, IO, persistent collections, and functional traits -->
-        <PackageVersion Include="LanguageExt.Json"                                        Version="0.1.0" />                             <!-- JSON converters for Option, Seq, and other LanguageExt types -->
         <PackageVersion Include="LanguageExt.Parsec"                                      Version="5.0.0-beta-78" />                     <!-- Parser combinators returning LanguageExt results -->
         <PackageVersion Include="LanguageExt.Streaming"                                   Version="5.0.0-beta-78" />                     <!-- Sources, sinks, conduits, and pipes over IO effects -->
         <PackageVersion Include="LanguageExt.Sys"                                         Version="5.0.0-beta-78" />                     <!-- Console, file, time, and environment access as testable effects -->

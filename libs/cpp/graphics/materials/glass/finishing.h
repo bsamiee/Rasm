@@ -115,14 +115,14 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const auto rolled = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period).stated)[0]) * (math_tau / wavelength);
+        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period.on(at)).stated)[0]) * (math_tau / wavelength);
         const float cosine = metal::cos(phase.value);
         return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
     };
     const auto strained = [&] {
         constexpr float grouped = 4.0F;
         const auto& surface = held.surface;
-        const float2 place = repeating(spacings()[1], held.period).stated * at.point.xy;
+        const float2 place = repeating(spacings()[1], held.period.on(at)).stated * at.point.xy;
         const auto between = [&](const float way, const float pitch) {
             const float sine = metal::sinpi(way / pitch);
             return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;

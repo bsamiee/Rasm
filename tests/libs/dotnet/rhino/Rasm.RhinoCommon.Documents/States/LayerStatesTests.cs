@@ -17,7 +17,7 @@ public sealed class LayerStatesTests {
     [InlineData(RestoreLayerProperties.Color, KnownColor.Blue, false)]
     [InlineData(RestoreLayerProperties.Locked, KnownColor.Red, true)]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task AStateSavedInAnotherStyleLeavesItsLayerAloneAndRecallsOnlyTheRequestedProperty(RestoreLayerProperties property, KnownColor recalled, bool locks) {
+    public async Task SavingTemporaryLayerEditsRestoresTheLayerAndOnlyTheRequestedPropertyCanBeRecalled(RestoreLayerProperties property, KnownColor recalled, bool locks) {
         ((int Color, bool Locked) saved, (int Color, bool Locked) restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from layer in Layers.Table.Put(doc, "Survey", [Step.Set(static (Layer row) => row.Color, Color.Red)])
             let index = layer.Index

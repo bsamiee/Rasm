@@ -103,22 +103,19 @@ public closed record ImageFilter {
     }
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
-        [Description("Whether the picture is the exposure of each layer, as FilmProcess.Exposed gives it, in place of light")] public bool Layered { get; init; }
-        [Description("Stages of the film a caller holds, each in place of all that leads to it, and stops of dodging. The scene, its mask and its drawings come with the picture and the run")]
-        public HashMap<film_role, Picture> Held { get; init; }
-        [Description("Stage to give. Heat covers the whole frame, and taken once from a small picture of it lets a picture of any size and any part of one burn alike")]
-        public film_role Wanted { get; init; } = film_role.picture;
-        [Description("Whether exposure, dodging, negative and print lie straight in their frame where they are held or wanted, as a scan and FilmProcess.Exposed give them. "
-            + "Else they lie as the gate that shows the film holds this frame, and a stage given back makes the picture of the whole run")]
+        [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();
+        [Description("Stops of red, green and blue printer light added to each place of the print, and stops of contrast in alpha, as FilmPhotograph.Dodging states them")] public Option<Picture> Dodging { get; init; }
+        [Description("What a caller holds already, each in place of all that leads to it")] public HashMap<FilmRole, Picture> Held { get; init; }
+        [Description("What to give")] public FilmRole Wanted { get; init; } = FilmRole.Picture;
+        [Description("Whether exposure, dodging, negative and print lie straight in their frame, as in a scan. Else they lie as the gate that shows the film holds this frame, and one given back makes the picture of the whole run")]
         public bool Straight { get; init; }
     }
     [Description("A finished picture as worn film shows it")]
     public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
-    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
+    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha. Photographed burns the dyes of a strip it holds")]
     public sealed record Burned(FilmBurn Burn, FilmRun Run) : ImageFilter {
-        [Description("Stages a caller holds: heat of the whole frame, or dyes of a strip and the table of its process in place of the picture")]
-        public HashMap<imaging_film_burn_role, Picture> Held { get; init; }
-        [Description("Stage to give, the light that passes or the heat")] public imaging_film_burn_role Wanted { get; init; } = imaging_film_burn_role.transmitted;
+        [Description("Heat of the whole frame, as FilmRole.Heat describes it. Worked out from the picture without it, which is then all of the frame")] public Option<Picture> Heat { get; init; }
+        [Description("Gives that heat in place of the light")] public bool Heats { get; init; }
     }
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]

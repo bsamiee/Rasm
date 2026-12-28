@@ -25,13 +25,13 @@ internal import SwiftUI
             ? EffectChain { Grade([surface]) }
             : EffectChain {
                 blur
-                Grade([.cdl(slope: SIMD3(repeating: max(0, brightness)), saturation: max(0, saturation), in: .light), surface])
+                Grade([.cdl(slope: SIMD3(repeating: brightness), saturation: saturation, in: .light), surface])
             }
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { steps(in: context).passes(context: context, budget: budget) }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try steps(in: frame.context).encode(textures, in: frame, into: &graph)
-    }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { steps(in: frame.context).refusals(in: frame) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try steps(in: frame.context).encode(textures, in: frame, into: &graph) }
 }

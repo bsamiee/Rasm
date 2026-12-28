@@ -20,7 +20,6 @@ namespace graphics::effects {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr auto gravity = 9.80665F;
 inline constexpr auto water_density = 998.0F;
 inline constexpr auto hour_of_millimeters = 3.6e6F;
 

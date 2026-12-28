@@ -152,9 +152,8 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
             return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(max(1.0F - squared(away), 0.0F)) * (slope * place.radius)});
         };
         const auto merged = [&](const Layer_loss, const Layer_loss found, const Boolean_level level) {
-            const auto open = with<&Boolean_level::share>(level, level.share * burst * mean_mouth * opened.value * opened.value);
             const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.hidden(4.0F / 3.0F * level.share * slope * slope, level.seen);
-            return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + open.covered(), found.lift * level.seen + domes);
+            return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes);
         };
         return boolean_fold<2, boolean_layer_visits>(
             Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Layer_loss{}, lifted, merged);
@@ -198,7 +197,7 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
         const float seen = plate.shaped() ? frequency_clamp(metal::rsqrt(uniform * metal::min(plate.spread[0], plate.spread[1]))) : 1.0F;
         const float whole = plate.key != 0U ? breakage * seen : 0.0F;
         const float loose = 1.0F - whole;
-        const Surface_location anchor{site.point + (site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole, site.dx * loose, site.dy * loose, site.outward};
+        const Surface_location anchor = site.widened(loose).shifted((site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole);
         const float smooth = 1.0F - ground.surface.roughness * ground.surface.roughness;
         const float grip = 1.0F - metal::saturate(1.0F - ground.pores.value) * smooth;
         const Dual<2> thicker = (hold.thickness - 1.0F) / max(hold.thickness, 1.0F);
@@ -252,7 +251,7 @@ inline auto material_rind::operator()(const Surface_state held, const Dual<2> ta
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
     const Dual<2> stands = saturate(1.0F - taken * safe_div(1.0F, thickness));
     const Dual<2> lifted = loss.lift > 0.0F && stands.value > 0.0F ? loss.lost(held).lift * stands : Dual<2>();
-    return held.replaced(skin, stands, held.constituent, held.pores).raised(lifted);
+    return held.replaced(skin, stands, held.constituent, held.pores).with<&Surface_state::soaked_tint>(held.soaked_tint).raised(lifted);
 }
 
 #endif

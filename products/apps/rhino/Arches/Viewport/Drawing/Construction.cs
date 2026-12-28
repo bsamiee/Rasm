@@ -67,8 +67,8 @@ internal static class Construction {
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
         Scalar spacious = (width >= 105d) * (upright >= 56d);
-        Scalar unit = new Scalar.PointAt(center);
-        Scalar near = new Scalar.Proximity(center) < 31d + width * 0.34d + upright * 0.18d;
+        Scalar unit = center.PointLength();
+        Scalar near = center.PointerDistance() < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
         Scalar caught = scale.Detents.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
         (double edge, double top) = s_extents.GetValue(arch, static geometry => new(() => Extent(geometry))).Value;
@@ -76,7 +76,7 @@ internal static class Construction {
         double extent = edge + margin;
         double heightLimit = top + margin;
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
-        Scalar side = new Scalar.Taken(sides[0], sides[1]).Choose(-1d, 1d);
+        Scalar side = sides[0].GivesWayTo(sides[1]).Choose(-1d, 1d);
         Readout profile = ((Readout)(held.Title + "\n")).Weighted(Font.FontWeight.Semibold);
         Readout proportions = held.Reach.IsSome ? Readout.Of($"{Readout.Of(value / span, Scale.Percent.Notation)} of span")
             : Readout.Of($"Span {Readout.Length(span)}");
@@ -107,13 +107,13 @@ internal static class Construction {
             });
         Widget levels = !held.Type.HasSkewback ? Levels(held, scale, rise) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
-        Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(new Scalar.StateWeight(part, WidgetStyleState.Hover, WidgetStyleState.Focused)));
+        Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(part.Eased(WidgetStyleState.Hover, WidgetStyleState.Focused)));
         Widget drawing = datums + levels + s_settingOut.GetValue(arch, SettingOutOf).While(1d - preview);
         Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && !held.Type.HasSkewback
             ? CompassPulls(state, rise, scale, unit, follows)
             : [];
-        Scalar approach = targets.Fold(near.Max(crown.Grip.In(WidgetStyleState.Hover)), static (any, part) => any.Max(new Scalar.Proximity(part) < 96d));
-        Scalar reached = pulls.Fold(approach, static (any, pull) => any.Max(new Scalar.Proximity(pull.Grip) < 40d));
+        Scalar approach = targets.Fold(near.Max(crown.Grip.In(WidgetStyleState.Hover)), static (any, part) => any.Max(part.PointerDistance() < 96d));
+        Scalar reached = pulls.Fold(approach, static (any, pull) => any.Max(pull.Grip.PointerDistance() < 40d));
         Scalar engaged = state.Holds(ArchParameters.Rise) || held.Draft.IsSome ? 1d : state.Held ? 0d : reached;
         Scalar visible = engaged * spacious;
         Scalar field = spanEdit.IsSome || state.Holds(ArchParameters.Stilt) ? spacious : visible;
@@ -149,7 +149,7 @@ internal static class Construction {
                     .Filter(tick => tick.Step <= reach) : [];
             }).IfNone(divisions);
             return new(track, ticks) {
-                Facing = new RulerFacing.In(plane) { Grid = Some((across, 0.75d, 320d, 252d)) },
+                Facing = RulerFacing.In(plane) with { Grid = Some((across, 0.75d, 320d, 252d)) },
                 Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = lattice.IsNone ? Some(snap) : None,
             };
         }
@@ -230,7 +230,7 @@ internal static class Construction {
                 },
             };
             Scalar hot = named ? target.In(WidgetStyleState.Hover).Max(target.In(WidgetStyleState.Focused)) : 0d;
-            Scalar reveal = named ? new Scalar.StateWeight(target, WidgetStyleState.Hover, WidgetStyleState.Focused) : 0d;
+            Scalar reveal = named ? target.Eased(WidgetStyleState.Hover, WidgetStyleState.Focused) : 0d;
             WidgetPart line = Trace(new Primitive.Path(left, right), s_line.Faded(other.IsSome ? 0.6d : 0.44d) with { Dash = DashPattern.Of(7d, 3d), Width = Some<Scalar>(other.IsSome ? 1.2d : 1d) })
                 .While((1d - caught) * (1d - hot));
             Widget source = other.Map(neighbor => {
@@ -312,7 +312,7 @@ internal static class Construction {
                             ],
                             Frame = new PartFrame.Sized(plane),
                             Rank = 2,
-                            Style = s_pull with { PickboxRadius = 7d, Opacity = Some((1d - new Scalar.Proximity(grip) / 100d).Max(0.47d)) },
+                            Style = s_pull with { PickboxRadius = 7d, Opacity = Some((1d - grip.PointerDistance() / 100d).Max(0.47d)) },
                             Shown = Some(vector.Length >= 54d * unit),
                         });
                         return Marked(pull, arch, along, paint(arc.Center)).RuledAlong(at => ScalarPoint.On(plane, at, 21d * unit)) with {
@@ -325,7 +325,7 @@ internal static class Construction {
 
     private static Handle Marked(Handle handle, Arch arch, Vector3d direction, ColorBinding ink) {
         WidgetPart grip = handle.Grip;
-        Scalar distance = new Scalar.Proximity(grip);
+        Scalar distance = grip.PointerDistance();
         bool bar = grip.Frame is PartFrame.Sized;
         Rhino.Geometry.Plane plane = new(Point3d.Origin, direction, Vector3d.CrossProduct(arch.Facing.ZAxis, direction));
         WidgetPart arrows = new(Seq(1d, -1d).Map<Primitive>(static side => new Primitive.Path(

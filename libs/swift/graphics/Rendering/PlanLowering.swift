@@ -161,11 +161,11 @@ extension PassGraph {
 }
 
 extension Pass.Plan {
-    public var window: (margin: (across: Int?, down: Int?), step: Int) {
+    public var reach: PictureWindows.Reach {
         get throws(RenderingError) {
             try unsafe asked(following: [:]).read { stated in
-                let (across, down) = unsafe (Int(stated.reach.0), Int(stated.reach.1))
-                return ((across == 0 ? nil : across - 1, down == 0 ? nil : down - 1), max(unsafe Int(stated.step), 1))
+                let around = unsafe SIMD2(Int(stated.reach.0), Int(stated.reach.1))
+                return PictureWindows.Reach(margin: around.min() == 0 ? nil : around &- 1, step: unsafe Int(stated.step))
             }
         }
     }

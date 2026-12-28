@@ -283,7 +283,9 @@ public struct Pass: Sendable {
 
     // --- [TRANSFERS]
 
-    public static func copy(from source: any MTLTexture, to target: any MTLTexture, at origin: MTLOrigin? = nil) -> Self { Self(.transfer(.texture(source, to: target, at: origin))) }
+    public static func copy(from source: any MTLTexture, region: MTLRegion? = nil, to target: any MTLTexture, at origin: MTLOrigin? = nil) -> Self {
+        Self(.transfer(.texture(source, region: region, to: target, at: origin)))
+    }
 
     public static func copy(from source: any MTLBuffer, to target: any MTLBuffer, size: Int, sourceOffset: Int = 0, targetOffset: Int = 0) -> Self {
         Self(.transfer(.buffer(source, from: sourceOffset, to: target, at: targetOffset, size: size)))

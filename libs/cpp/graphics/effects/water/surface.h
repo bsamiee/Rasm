@@ -40,8 +40,9 @@ typedef struct SUBJECT(form) effect_water_window {
 } effect_water_window;
 
 typedef struct SUBJECT(form) effect_water_ripples {
-    packed_float2 corner PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Least corner of the region across x and z");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Sides of the region the heights cover");
+    packed_float2 corner PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Place across x and z where the heights start");
+    packed_float2 size PARAMETER(
+        parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way from there to where they end. Below 0 along an axis the heights run against, as in a scene whose second axis points the other way");
     float highest PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Greatest height given, up or down. A crest above it is cut from a low view") USUAL(0.0F, 0.1F);
 } effect_water_ripples;
 
@@ -56,7 +57,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
-    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same"),
+    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
     effect_water_role_ripples
     MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them")
 } effect_water_role;
@@ -184,16 +185,18 @@ struct Water_surface {
 
     // --- [RIPPLES]
 
-    auto texel() const -> float { return region.size.x / float(ripples.get_width()); }
+    auto texel() const -> float { return metal::abs(region.size.x) / float(ripples.get_width()); }
+
+    auto share(const float2 origin) const -> float2 { return (origin - float2(region.corner)) / float2(region.size); }
 
     auto carries(const float2 origin, const float footprint) const -> float {
-        const float2 place = origin - float2(region.corner);
-        return !metal::is_null_texture(ripples) && metal::all(place >= 0.0F && place <= float2(region.size)) ? resolved(footprint, texel()) : 0.0F;
+        const float2 place = share(origin);
+        return !metal::is_null_texture(ripples) && metal::all(place >= 0.0F && place <= 1.0F) ? resolved(footprint, texel()) : 0.0F;
     }
 
     auto ripple(const float2 origin) const -> float {
         constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return ripples.sample(smooth, float3((origin - float2(region.corner)) / float2(region.size), 0.5F), metal::level(0.0F)).r;
+        return ripples.sample(smooth, float3(share(origin), 0.5F), metal::level(0.0F)).r;
     }
 
     // --- [RELIEF]

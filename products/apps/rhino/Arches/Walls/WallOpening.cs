@@ -153,7 +153,7 @@ internal static class WallOpening {
                waiting: () => Drawn(shown.Value), requiredForPresentation: false));
 
     private static Widget Drawn(Option<Brep> wall)
-        => wall.Map(static piece => (ArchPreview.Relief with { Edges = new WireframeEdges.All() }).Of(piece)).IfNone(Widget.Empty);
+        => wall.Map(static piece => (ArchPreview.Relief with { Edges = WireframeEdges.All }).Of(piece)).IfNone(Widget.Empty);
 
     // --- [UPDATES]
 

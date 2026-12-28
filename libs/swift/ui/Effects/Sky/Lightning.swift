@@ -74,23 +74,23 @@ public import SwiftUI
             displacement: jitter, roughness: roughness, depth: UInt32(clamping: depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
             seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))
         let white = packed_float3(x: 1, y: 1, z: 1)
-        var bolt = effect_lightning()
-        bolt.channel = effect_lightning_channel(
+        var bolt = unsafe effect_lightning()
+        unsafe bolt.channel = effect_lightning_channel(
             width: thickness * side, unevenness: unevenness, taper: taper, forks: UInt32(clamping: branches), chance: branchChance, fork_length: branchReach, spread: Float(spread.radians), speed: 0,
             bends: bends)
-        bolt.flash = effect_lightning_flash(
+        unsafe bolt.flash = effect_lightning_flash(
             strokes: UInt32(clamping: strokes), pause: Float(pause), variety: variety, decay: Float(decay), repeat: restrike, afterglow: afterglow, cooling: Float(cooling), leader: leader,
             forks: branchLight)
-        bolt.gas = effect_lightning_gas(core: white, halo: white, cooling: white)
-        bolt.light = exp2(radiance)
-        bolt.glow = glowStops.map(exp2) ?? 0
-        bolt.air = glowReach * side / max(0.01, glowFalloff)
-        bolt.brightening = sceneFlash
-        bolt.seconds = rate > 0 ? Float((clock - event) / rate) : 0
-        bolt.shutter = rate > 0 ? Float(exposure) : 0
-        bolt.way_count = way.count
-        let refusals = bolt.refusals
-        bolt = bolt.held
+        unsafe bolt.gas = effect_lightning_gas(core: white, halo: white, cooling: white)
+        unsafe bolt.light = exp2(radiance)
+        unsafe bolt.glow = glowStops.map(exp2) ?? 0
+        unsafe bolt.air = glowReach * side / max(0.01, glowFalloff)
+        unsafe bolt.brightening = sceneFlash
+        unsafe bolt.seconds = rate > 0 ? Float((clock - event) / rate) : 0
+        unsafe bolt.shutter = rate > 0 ? Float(exposure) : 0
+        unsafe bolt.way_count = way.count
+        let refusals = unsafe bolt.refusals
+        unsafe bolt = bolt.held
         let bytes = way.withUnsafeBufferPointer { places in
             unsafe bolt.way = places.baseAddress
             return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count) }

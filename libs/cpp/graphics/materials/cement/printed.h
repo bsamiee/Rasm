@@ -55,7 +55,7 @@ inline auto material_printed_wall::spacings() const -> metal::array<Pattern_step
 
 inline auto material_printed_wall::operator()(const Surface_state substrate) const -> Surface_state {
     const Surface_location at = substrate.site;
-    const Pattern_period period = wall_period(substrate);
+    const Pattern_period period = substrate.period;
     const Dual<2> travel = plane_axis(at, float2(1.0F, 0.0F));
     const auto closed = [&](const float span) { return Lattice_repeat::fitted(period, float2(span, beads.height)); };
     const material_lifts courses = with<&material_lifts::height>(beads, closed(0.0F).pitch.y);

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 
 namespace Rasm.Imaging;
 
@@ -14,6 +16,12 @@ public interface IRenderer {
 
     [Description("Takes every measurement of the reading in one pass")]
     public IO<T> Measured<T>(Reading<T> reading);
+
+    [Description("How far a step reads around a pixel, for drawing a picture in windows. One whose result all of the picture decides is refused, and so is one that states no reach. A repair answers once it knows its widest hole, and noise reduction by a known profile")]
+    public Fin<EffectReach> Reach(PictureStep step);
+
+    [Description("How far the denoiser it draws with reads around a pixel, for cleaning a picture in windows that share one input scale")]
+    public Fin<EffectReach> Reach(GuidePrefilter prefilter);
 }
 
 public sealed record FramePixels(PixelExtent Extent) {

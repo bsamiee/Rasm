@@ -130,7 +130,7 @@ extension MarkLayer {
         try graph.encode(
             Pass.Plan(size: SIMD2(1, 1), reading: [.bins: binned.map { binned in .buffer(binned.bins) }], writing: writing, library: .bundle(EffectLibrary.bundle), reaching: buffers) {
                 request, storage, size, refusal in
-                unsafe figures.withUnsafeBufferPointer { shapes in
+                figures.withUnsafeBufferPointer { shapes in
                     unsafe withUnsafePointer(to: chart_marks_drawing(marks: record, shapes: shapes.baseAddress)) { drawing in unsafe chart_marks_plan(drawing, request, storage, size, refusal) }
                 }
             })

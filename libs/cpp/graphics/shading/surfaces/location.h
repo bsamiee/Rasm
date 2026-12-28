@@ -69,6 +69,17 @@ struct Surface_location {
 
     MEANING("The two sides of the tile in its plane") auto tile() const -> metal::float2x2 { return metal::float2x2(float3(sides[0]).xy, float3(sides[1]).xy); }
 
+    MEANING("Length after which it repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
+        const auto alone = [](const float3 side) {
+            constexpr float straight = 0x1p-12F;
+            const float3 size = metal::abs(side);
+            const float whole = metal::max3(size.x, size.y, size.z);
+            const bool along = size.x + size.y + size.z - whole <= straight * whole;
+            return metal::select(float3(0.0F), size, size == whole && bool3(along));
+        };
+        return metal::max(alone(sides[0]), alone(sides[1]));
+    }
+
     auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
 
     auto footprint() const -> float {

@@ -231,11 +231,13 @@ public closed record SceneCamera {
     public sealed record Placed(Camera Camera) : SceneCamera {
         [Description("What a depth plane stores. Omit for one that holds the whole scene")] public Option<DepthRange> Depth { get; init; }
 
-        internal static Fin<Placed> Of(shading_camera_view view, PixelExtent extent)
-            => ViewWindow.Validated(view.camera.lens.center, view.camera.lens.size).Map(window => new Placed(new Camera(view.camera.view_to_world,
-                view.camera.lens.kind is shading_camera_projection.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None)) {
-                Depth = Some(DepthRange.Of(view.depth)),
-            });
+        [Description("Where a camera stood, a placed one with the lens it was given")]
+        internal static Fin<Placed> Of(SceneCamera camera, shading_camera_view view, PixelExtent extent)
+            => (camera switch {
+                Placed placed => Fin.Succ(placed),
+                Framed => ViewWindow.Validated(view.camera.lens.center, view.camera.lens.size).Map(window => new Placed(new Camera(view.camera.view_to_world,
+                    view.camera.lens.kind is shading_camera_projection.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None))),
+            }).Map(stood => stood with { Depth = Some(DepthRange.Of(view.depth)) });
 
         internal shading_camera_view Parameters((Vector3 Least, Vector3 Most) bounds) {
             bool parallel = Camera.Lens is Projection.Orthographic;
@@ -262,9 +264,10 @@ public closed record SceneMethod {
     [Description("Paths gathered over passes, which end at the true light")]
     public sealed record Traced : SceneMethod;
 
-    [Description("A few paths rebuilt by MetalFX at the size of the picture, for a scene that moves")]
+    [Description("A few paths a frame, cleaned and enlarged to the size of the picture, for a scene that moves. While nothing changes its frames gather and lead over to the true light")]
     public sealed record Denoised : SceneMethod {
         [Description("Side of the traced picture over the side shown")] public float Scale { get; init; } = 1f;
+        [Description("Samples of every pixel with which a picture at rest is finished")] public uint Settled { get; init; } = 256u;
     }
 
     internal material_method Code
@@ -276,7 +279,7 @@ public sealed record SceneSampling {
     private static readonly material_sampling s_quick = NativeMethods.material_sampling_quick;
 
     public SceneMethod Method { get; init; } = new SceneMethod.Traced();
-    [Description("Samples of every pixel a finished picture holds. A denoised picture adds as many each time it is drawn")] public uint Samples { get; init; } = s_quick.samples;
+    [Description("Samples of every pixel a finished picture holds. A denoised picture draws as many in each frame")] public uint Samples { get; init; } = s_quick.samples;
     [Description("Most samples drawn between two pictures shown on the way")] public uint Step { get; init; } = 8u;
     [Description("Surfaces a path meets after the first")] public uint Bounces { get; init; } = s_quick.bounces;
     [Description("Scattering events along a path before diffusion takes over")] public uint Scatterings { get; init; } = s_quick.scatterings;
@@ -291,7 +294,8 @@ public sealed record SceneSampling {
         centered = Jitter.IsSome ? 1u : 0u,
         sampling = new() {
             method = Method.Code,
-            scale = Method is SceneMethod.Denoised denoised ? denoised.Scale : 0f,
+            scale = Method is SceneMethod.Denoised rebuilt ? rebuilt.Scale : 0f,
+            settled = Method is SceneMethod.Denoised rested ? rested.Settled : 0u,
             samples = Samples,
             bounces = Bounces,
             scatterings = Scatterings,

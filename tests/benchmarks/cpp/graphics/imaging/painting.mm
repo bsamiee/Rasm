@@ -13,6 +13,7 @@
 
 extern "C" {
 #include "graphics/imaging/color/dither.h"
+#include "graphics/imaging/color/presets.h"
 #include "graphics/imaging/painting/glyphs.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/mosaics.h"
@@ -65,9 +66,12 @@ auto brushed(const benchmark::State& state, float radius) -> Work {
 }
 
 auto rounded(const benchmark::State& state, bool diffuses) -> Work {
-    static constexpr std::array floyd_steinberg{0.0F, 0.0F, 7.0F / 16.0F, 3.0F / 16.0F, 5.0F / 16.0F, 1.0F / 16.0F};
     constexpr auto level = 0.3125F;
     const auto colors = static_cast<std::uint32_t>(state.range(2));
+    imaging_dither dither{
+        .rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F}},
+    };
+    dither.errors = diffuses ? imaging_error_diffusion_floyd_steinberg : dither.errors;
     std::vector<Given> given{{.role = imaging_dither_role_scene, .content = evenly(Texel::of(level, level, level))}};
     given.insert(given.end(),
         colors > 0U ? 1U : 0U,
@@ -78,20 +82,9 @@ auto rounded(const benchmark::State& state, bool diffuses) -> Work {
                     return Texel::of(light, light, light);
                 },
             .size = Extent{.width = colors, .height = 1U}});
-    return {
-        .plan =
-            {imaging_dither_plan,
-                imaging_dither{
-                    .rounding =
-                        {.max_code = 15.0F, .amount = 1.0F, .dither = {.offset = 1, .frames = 1U, .doublings = 3U, .source = diffuses ? threshold_code_white : threshold_code_dispersed, .cell = 1.0F}},
-                    .weights = floyd_steinberg.data(),
-                    .weight_count = diffuses ? floyd_steinberg.size() : 0UZ,
-                    .columns = 3U
-                }},
-        .given = std::move(given),
-        .wanted = imaging_dither_role_picture,
-        .expected = [](std::span<const Texel> texels) static { return varied(texels) && std::abs(mean_of(texels) - double{level}) < 0.04; }
-    };
+    return {.plan = {imaging_dither_plan, dither}, .given = std::move(given), .wanted = imaging_dither_role_picture, .expected = [](std::span<const Texel> texels) static {
+                return varied(texels) && std::abs(mean_of(texels) - double{level}) < 0.04;
+            }};
 }
 
 }

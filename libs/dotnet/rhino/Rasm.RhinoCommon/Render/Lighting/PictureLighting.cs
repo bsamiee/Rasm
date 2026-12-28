@@ -31,7 +31,7 @@ public sealed partial class LightingAspect {
     // --- [DECIDING]
 
     public static readonly LightingAspect Materials = new(
-        static _ => new ViewportStyle { Front = new ViewportFace { Source = ViewportFaceSource.Assigned } },
+        static _ => new ViewportStyle { Front = new ViewportFace { Source = ViewportFaceSource.RenderMaterial } },
         static (view, shown, rendered) => Stated(rendered.Materials && !shown.Materials, "{0} shows object colors in place of materials", view));
 
     public static readonly LightingAspect Source = new(
@@ -101,7 +101,7 @@ public sealed partial class LightingAspect {
         static (view, shown, rendered) => Stated(shown.Background != rendered.Background, "{0} has another background than the render", view));
 
     public static readonly LightingAspect Ground = new(
-        static _ => new ViewportStyle { Ground = new ViewportGround { Source = DisplayPipelineAttributes.GroundPlaneUsages.ByDocument } },
+        static _ => new ViewportStyle { GroundPlane = new ViewportGroundPlane { Source = DisplayPipelineAttributes.GroundPlaneUsages.ByDocument } },
         Copied(static settings => settings.GroundPlane),
         static (view, shown, rendered) => Compared(shown.Ground, rendered.Ground,
             Stated("{0} leaves out the ground plane", view), Stated("{0} shows a ground plane that the render leaves out", view),
@@ -110,12 +110,12 @@ public sealed partial class LightingAspect {
     // --- [COLOR]
 
     public static readonly LightingAspect Textures = new(
-        static _ => new ViewportStyle { Scene = new ViewportScene { BakeTextures = true } },
+        static _ => new ViewportStyle { Shading = new ViewportShading { BakeTextures = true } },
         static (view, shown, rendered) => Stated(rendered.HasProceduralTextures && rendered.BakesTextures && !shown.BakesTextures,
             "{0} approximates procedural textures, so their patterns differ from the render", view));
 
     public static readonly LightingAspect InputGamma = new(
-        static _ => new ViewportStyle { Workflow = new ViewportWorkflow { Source = DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument } },
+        static _ => new ViewportStyle { LinearWorkflow = new ViewportLinearWorkflow { Source = DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument } },
         Copied(static settings => settings.LinearWorkflow),
         static (view, shown, rendered) => Stated(
             (shown.ColorGamma, shown.TextureGamma) != (rendered.ColorGamma, rendered.TextureGamma),
@@ -305,10 +305,10 @@ public sealed record PictureLighting {
                 })).Bracket();
 
     public PictureLighting Through(ViewportStyle style, Option<(bool Effects, bool Raytraced)> realtime = default) {
-        (ViewportWorkflow flow, bool effects, bool raytraced) = (style.Workflow, realtime.Exists(static drawn => drawn.Effects), realtime.Exists(static drawn => drawn.Raytraced));
+        (ViewportLinearWorkflow flow, bool effects, bool raytraced) = (style.LinearWorkflow, realtime.Exists(static drawn => drawn.Effects), realtime.Exists(static drawn => drawn.Raytraced));
         bool own = !raytraced && flow.Source == Some(DisplayPipelineAttributes.LinearWorkflowUsages.Custom);
         bool lit = style.Lighting.Scheme == Some(DisplayPipelineAttributes.LightingSchema.SceneLighting);
-        bool materials = realtime.IsSome || style.Front.Source == Some(ViewportFaceSource.Assigned);
+        bool materials = realtime.IsSome || style.Front.Source == Some(ViewportFaceSource.RenderMaterial);
         bool casts = style.Shadows.Visible.IfNone(noneValue: false) && style.Shadows.Casting.IfNone(noneValue: false);
         return this with {
             LitByModel = lit,
@@ -319,21 +319,21 @@ public sealed record PictureLighting {
             LightColors = realtime.IsSome || style.Lighting.LightColors.IfNone(noneValue: true),
             Ambient = realtime.IsSome ? Ambient : style.Lighting.Ambient.IfNone(Ambient),
             Background = Background.Filter(_ => style.Background.Source == Some(DisplayPipelineAttributes.FrameBufferFillMode.Renderer)),
-            Ground = style.Ground.Source == Some(DisplayPipelineAttributes.GroundPlaneUsages.Custom)
-                ? style.Ground.Visible.Filter(identity).Map(_ => (style.Ground.ShadowOnly.IfNone(noneValue: false),
-                    style.Ground.Altitude.Filter(_ => !style.Ground.AutomaticAltitude.IfNone(noneValue: false)), Option<UInt128>.None))
+            Ground = style.GroundPlane.Source == Some(DisplayPipelineAttributes.GroundPlaneUsages.Custom)
+                ? style.GroundPlane.Visible.Filter(identity).Map(_ => (style.GroundPlane.ShadowOnly.IfNone(noneValue: false),
+                    style.GroundPlane.Altitude.Filter(_ => !style.GroundPlane.AutomaticAltitude.IfNone(noneValue: false)), Option<UInt128>.None))
                 : Ground,
             Materials = materials,
-            BakesTextures = realtime.IsSome || style.Scene.BakeTextures.IfNone(noneValue: false),
+            BakesTextures = realtime.IsSome || style.Shading.BakeTextures.IfNone(noneValue: false),
             Shadows = (realtime.IsSome, casts) switch {
                 (true, _) => 1d,
                 (false, true) => style.Shadows.Intensity.Map(static percent => percent / 100d).IfNone(1d),
                 (false, false) => 0d,
             },
             IgnoresShadowIntensity = raytraced,
-            ColorGamma = own ? Gamma(flow.InputGamma.IfNone(1f), flow.Colors.IfNone(noneValue: false)) : ColorGamma,
-            TextureGamma = own ? Gamma(flow.InputGamma.IfNone(1f), flow.Textures.IfNone(noneValue: false)) : TextureGamma,
-            OutputGamma = own ? Gamma(flow.OutputGamma.IfNone(1f), flow.FrameBuffer.IfNone(noneValue: false) && style.Rendering.PostGamma.IfNone(noneValue: true)) : OutputGamma,
+            ColorGamma = own ? Gamma(flow.InputGamma.IfNone(1f), flow.InputColors.IfNone(noneValue: false)) : ColorGamma,
+            TextureGamma = own ? Gamma(flow.InputGamma.IfNone(1f), flow.InputTextures.IfNone(noneValue: false)) : TextureGamma,
+            OutputGamma = own ? Gamma(flow.OutputGamma.IfNone(1f), flow.OutputImage.IfNone(noneValue: false) && style.Rendering.PostGamma.IfNone(noneValue: true)) : OutputGamma,
             ToneMapper = ToneMapper.Filter(_ => effects),
             Effects = effects ? Effects : [],
         };

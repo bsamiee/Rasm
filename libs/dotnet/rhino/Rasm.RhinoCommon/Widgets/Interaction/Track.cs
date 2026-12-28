@@ -167,12 +167,10 @@ public sealed record Track {
         => Mappings.Fold(Conversions.Present(value), (station, mapping) => station.Bind(at => mapping.Mapped(scope, at)))
             .Bind(station => Conversions.Present(Share(station).Value(scope))).ToFin(Fault.Of(RhinoReason.OutOfRange, (From, To, value)));
 
-    public Fin<Plane> At(double value, Option<ScalarScope> scope = default) => At(Seq(value), scope).Map(static frames => frames[0]);
+    public Fin<Plane> At(double value) => At(Seq(value)).Map(static frames => frames[0]);
 
-    public Fin<Seq<Plane>> At(Seq<double> values, Option<ScalarScope> scope = default) {
-        ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
-        return values.IsEmpty ? Seq<Plane>() : OnCurve(evaluated, curve => Located(evaluated, curve, values));
-    }
+    public Fin<Seq<Plane>> At(Seq<double> values)
+        => values.IsEmpty ? Seq<Plane>() : OnCurve(ScalarScope.Still, curve => Located(ScalarScope.Still, curve, values));
 
     internal Fin<Plane> Located(ScalarScope scope, Curve curve, double value) => Located(scope, curve, Seq(value)).Map(static frames => frames[0]);
 
@@ -228,13 +226,11 @@ public sealed record Track {
 
     // --- [PROJECTION]
 
-    public Fin<(double Value, Plane Frame)> Project(Point3d point, Option<double> near = default, Option<ScalarScope> scope = default, bool local = true) {
-        ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
-        return OnCurve(evaluated, curve =>
-            from reached in Reached(evaluated, curve, point, near, local)
+    public Fin<(double Value, Plane Frame)> Project(Point3d point, Option<double> near = default, bool local = true)
+        => OnCurve(ScalarScope.Still, curve =>
+            from reached in Reached(ScalarScope.Still, curve, point, near, local)
             from frame in Frame(curve, reached.Parameter)
             select (reached.Value, Frame: frame));
-    }
 
     private Fin<(double Value, double Parameter)> Reached(ScalarScope scope, Curve curve, Point3d point, Option<double> near, bool local)
         => from parameter in Nearest(scope, curve, point, local ? near : None)

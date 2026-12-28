@@ -59,6 +59,16 @@ auto validate_window(const Bake& bake, const material_window& window, const Outp
             {.holds = independent(outputs, bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
+// --- [INPUTS]
+
+auto given_maps(const Domain& domain, const Environment& environment) -> std::vector<id<MTLTexture>> {
+    const auto& bounds = domain.bounds;
+    return std::views::concat(
+               environment.maps(), std::array{borrowed(bounds.positions), borrowed(bounds.charts), borrowed(bounds.slots), borrowed(environment.outline ? environment.outline->mask : nullptr)})
+           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
+           | std::ranges::to<std::vector<id<MTLTexture>>>();
+}
+
 }
 
 // --- [INSTANCES]
@@ -125,7 +135,6 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto& passes = environment.passes;
     const auto* const outline = passes.outline;
     const auto supplies = data::outcomes::borrowed(environment.supplies, environment.supply_count);
-    const std::array inputs{borrowed(passes.ground), borrowed(passes.runoff), borrowed(passes.rainfall), borrowed(passes.hardness)};
     const std::array surfaces{borrowed(domain.positions), borrowed(outline != nullptr ? outline->mask : nullptr)};
     const std::array labels{borrowed(domain.charts), borrowed(domain.slots)};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
@@ -166,11 +175,9 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
                       && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
                 .reason = "wash and grouping read a lane their property does not have"},
             {.holds = std::ranges::all_of(surfaces, whole) && std::ranges::all_of(labels, whole), .reason = "positions, charts, slots and the mask of an outline have the size of the domain"},
-            {.holds = readable(inputs, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt),
-                .reason = "the input maps must be readable on this device, with unsigned charts and slots"},
-            {.holds = supplies.size() <= std::size_t{material_supplies_most} / material_plane_lanes && std::ranges::all_of(supplies, std::bind_front(states_supply, std::cref(library))),
-                .reason = "up to 32 supplies each give a texture readable on this device, a finite radius and lanes of properties a surface holds. Normals and regions are taken whole and as stored, "
-                          "regions from an unsigned texture"}});
+            {.holds = readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt), .reason = "the input maps must be readable on this device, with unsigned charts and slots"},
+            {.holds = supplies.size() <= std::size_t{material_supplies_most} / material_plane_lanes, .reason = "a surface takes up to 32 supplies"}})
+        .and_then([&] { return each(std::views::enumerate(supplies), [&](const auto& entry) { return states_supply(library, static_cast<std::size_t>(std::get<0>(entry)), std::get<1>(entry)); }); });
 }
 
 // --- [LIFETIME]
@@ -181,19 +188,14 @@ Bake::Bake(std::shared_ptr<const Program> stated, const Domain& over, Environmen
       recorder{.domain = domain, .queue = stated->library->queue, .storing = {.memory = stated->library->queue->memory()}},
       pace_{paced},
       budget_{bytes},
-      supplied_{
-          std::views::concat(environment.maps(),
-              std::array{borrowed(over.bounds.positions), borrowed(over.bounds.charts), borrowed(over.bounds.slots), borrowed(environment.outline ? environment.outline->mask : nullptr)})
-          | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
-          | std::ranges::to<std::vector<id<MTLTexture>>>()
-      },
+      supplied_{given_maps(domain, environment)},
       steps_{recorder, paced, {.settle = [this] { stages.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
       crosses_{crosses} {
     domain.hold(recorder.storing);
     environment.hold(recorder.storing);
     stages.open(std::move(stated));
     surveys.plan(*stages.program, stages.evaluations, stages.formings());
-    plan_overview();
+    plan_overview({});
 }
 
 auto Bake::create(const material_program& program,
@@ -234,7 +236,7 @@ auto Bake::forget() -> void {
 
 // --- [OVERVIEW]
 
-auto Bake::plan_overview() -> void {
+auto Bake::plan_overview(const std::optional<Environment>& around) -> void {
     surveys.storms = nullptr;
     const auto& bounds = domain.bounds;
     const bool drawn = environment.outline && environment.outlines == nil;
@@ -245,7 +247,7 @@ auto Bake::plan_overview() -> void {
     const auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
     const bool coarser = over.all().texels() < domain.all().texels() && std::min(over.extent.x, over.extent.y) >= Seams::least_side;
     auto taken = overview_ != nullptr && overview_->domain.extent == over.extent && overview_->crosses_ == weathers ? std::move(overview_) : nullptr;
-    std::ranges::for_each(data::outcomes::borrowed(coarser ? taken.get() : nullptr), [this](Bake& held) { held.adopt(stages.program, domain.owner); });
+    std::ranges::for_each(data::outcomes::borrowed(coarser ? taken.get() : nullptr), [&](Bake& held) { held.adopt(stages.program, domain.owner, around); });
     overview_ = !coarser ? nullptr : taken != nullptr ? std::move(taken) : std::make_unique<Bake>(stages.program, over, environment, budget_, pace_, weathers);
     surveys.storms = overview_ != nullptr && weathers ? &overview_->surveys : nullptr;
 }
@@ -602,33 +604,45 @@ auto Bake::compare(const material_program& program, std::optional<const material
 
 // --- [EDITING]
 
-auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner) -> void {
+auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around) -> void {
     const auto prior = stages.program;
     const bool same = std::exchange(domain.owner, owner) == owner && prior->library == stated->library;
     const auto unchanged = unchanged_stages(*prior, *stated);
+    const auto risen = [](const Environment& held) static { return std::tuple{held.supplied(material_property_height), held.normals(), held.outline.has_value()}; };
+    const bool restarts = around && (risen(*around) != risen(environment) || around->outline.has_value());
     steps_.clear();
     request_ = {};
     same ? stop() : forget();
+    std::ranges::for_each(around, [this](const Environment& next) {
+        environment = next;
+        environment.hold(recorder.storing);
+        supplied_ = given_maps(domain, environment);
+        stages.placement.reset();
+    });
     auto measured = std::exchange(surveys.held, {});
     surveys.forming.clear();
     recorder.queue = stated->library->queue;
     stages.open(std::move(stated));
     surveys.plan(*stages.program, stages.evaluations, stages.formings());
     const bool closes_alike = same && seams.stays(*prior, unchanged);
-    surveys.inherit(std::move(measured), closes_alike ? unchanged : 0U);
+    surveys.inherit(std::move(measured),
+        [&](const Relief_survey& survey) { return survey.source <= (closes_alike ? unchanged : 0U) && (!around || !(restarts || stages.sheltered(survey.source) || surveys.crosses(survey))); });
     surveys.measured = false;
-    stages.keep_before(unchanged);
+    stages.keep_before(around ? 0U : unchanged);
     seams.found = seams.found && closes_alike;
-    plan_overview();
+    plan_overview(around ? std::optional{environment} : std::nullopt);
 }
 
-auto Bake::edit(const material_program& program, std::optional<const material_instance&> instance) -> std::expected<void, Failure> {
+auto Bake::edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around) -> std::expected<void, Failure> {
     const auto taken = [&](std::shared_ptr<const Program> stated) -> std::expected<void, Failure> {
-        adopt(std::move(stated), owner_of(instance));
+        adopt(std::move(stated), owner_of(instance), around.transform([](const material_environment& next) static { return Environment{next}; }));
         fit(1U);
         return recorder.storing.outcome;
     };
-    const auto compatible = [&](std::shared_ptr<const Program> stated) { return validate_program(*stated, domain.bounds).transform([&] { return std::move(stated); }); };
+    const auto compatible = [&](std::shared_ptr<const Program> stated) {
+        const auto surrounded = [&] { return around ? validate_domain(*stated->library, domain.bounds, *around) : std::expected<void, Failure>{}; };
+        return validate_program(*stated, domain.bounds).and_then(surrounded).transform([&] { return std::move(stated); });
+    };
     return instanced(program.state, instance).and_then(compatible).and_then(taken);
 }
 
@@ -672,9 +686,12 @@ extern "C" auto material_bake_create(material_program* program,
 
 extern "C" auto material_bake_cost_read(const material_bake* bake) noexcept -> material_cost { return bake->cost(); }
 
-extern "C" auto material_bake_edit(material_bake* bake, material_program* program, const material_instance* _Nullable instance, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return bake->edit(*program, data::outcomes::borrowed(instance)); }));
+extern "C" auto material_bake_edit(material_bake* bake,
+    material_program* program,
+    const material_instance* _Nullable instance,
+    const material_environment* _Nullable environment,
+    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    return answered(data::outcomes::borrowed(error), contain([&] { return bake->edit(*program, data::outcomes::borrowed(instance), data::outcomes::borrowed(environment)); }));
 }
 
 extern "C" auto material_bake_measure(material_bake* bake,

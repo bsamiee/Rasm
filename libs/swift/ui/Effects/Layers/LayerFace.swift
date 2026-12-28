@@ -17,7 +17,7 @@ public import SwiftUI
     }
 
     public static func prism(_ crest: Float = 0.5, rounding: Float = 0) -> [field_section_corner] {
-        [field_section_corner(place: 0, height: 0, rounding: rounding), field_section_corner(place: min(max(crest, 0), 1), height: 1, rounding: rounding)]
+        [field_section_corner(place: 0, height: 0, rounding: rounding), field_section_corner(place: crest, height: 1, rounding: rounding)]
     }
 
     public var pitch: CGSize = .zero
@@ -66,7 +66,7 @@ extension LayerFace {
     }
 
     public static func embossed(_ source: effect_layer_relief_source = .alpha, depth: CGFloat, softness: CGFloat = 0) -> Self {
-        Self(relief: effect_layer_relief(source: source, depth: Float(depth), softness: Float(max(softness, 0))))
+        Self(relief: effect_layer_relief(source: source, depth: Float(depth), softness: Float(softness)))
     }
 
     public static func beaded(
@@ -74,8 +74,8 @@ extension LayerFace {
         passing: SIMD2<Float> = SIMD2(0.25, 0.1), seed: UInt32 = 0
     ) -> Self {
         let beading = effect_layer_beading(
-            size: Float(max(size, 0)), share: min(max(share, 0), 1), grades: UInt32(min(max(grades, 1), 10)), contact: min(max(Float(contact.radians), 0.05), 1.5), evenness: min(max(evenness, 0), 1),
-            flow: Float(max(flow, 0)), bare: min(max(bare, 0), 1), passing: life > 0 ? passing : .zero, age: 0, lives: 0, round: 0, seed: seed)
+            size: Float(size), share: share, grades: UInt32(clamping: grades), contact: Float(contact.radians), evenness: evenness, flow: Float(flow), bare: bare, passing: life > 0 ? passing : .zero,
+            age: 0, lives: 0, round: 0, seed: seed)
         return Self(beading: beading, livesPerSecond: life > 0 ? 1 / life : 0)
     }
 }
@@ -87,7 +87,7 @@ extension LayerFace {
 
     internal func record(in frame: EffectFrame, corners offset: Int) -> effect_layer_face {
         let context = frame.context
-        let unit = Float(max(frame.points(span), 0))
+        let unit = Float(frame.points(span))
         var (moved, brushing, relief, beading) = (swell, brushing, relief, lived(in: context))
         moved.phase = swell.phase + SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
         let change = Float(context.cycle(changesPerSecond))
@@ -100,10 +100,10 @@ extension LayerFace {
 
     private func lived(in context: EffectContext) -> effect_layer_beading {
         let rate = context.paced(livesPerSecond)
-        let lives = context.time * rate
+        let lives = context.time * rate + Double(beading.age)
         let whole = lives.rounded(.down)
         var beading = beading
-        beading.age += Float(lives - whole)
+        beading.age = Float(lives - whole)
         beading.lives &+= UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0)
         beading.round = context.round(of: rate) ?? beading.round
         return beading
@@ -114,7 +114,7 @@ extension LayerRibs {
     fileprivate func record(corners offset: Int, spanning unit: Float) -> field_pressing {
         let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(corners.count), offset: UInt32(offset))
         return unsafe field_pressing(
-            corners: rows, pitch: unit * SIMD2(Float(max(pitch.width, 0)), Float(max(pitch.height, 0))), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
-            depth: unit * Float(depth), fillet: unit * Float(max(fillet, 0)), crossing: min(max(crossing, 0), 2), alternation: min(max(alternation, 0), 1), skew: Float(skew.radians), path: 0)
+            corners: rows, pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians), depth: unit * Float(depth),
+            fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
     }
 }

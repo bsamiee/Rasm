@@ -5,14 +5,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <ranges>
-#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
 #include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 #include "poisson.hpp"
 
 namespace graphics::simulation {
@@ -20,7 +19,6 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::as_role;
-using scheduling::buffer;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::Record;
@@ -66,9 +64,6 @@ auto planned(const simulation_potential_problem& problem, const scheduling_reque
             .upper = {side, side, simulation_side_closed}
         };
         const auto made = [&](scheduling_format format) { return plan.scratch(grid_of(format, cells, scheduling_resource_kind_plane)); };
-        const auto run = [&](const char* function, std::vector<Resource> targets, scheduling::Reads reads, scheduling_access access = scheduling_access_updated) {
-            plan.update({.function = function, .grid = {cells[0], cells[1], 1U}, .cut = scheduling_axis_flags_all}, targets, reads, access);
-        };
 
         // --- [PREPARATION]
 
@@ -78,41 +73,21 @@ auto planned(const simulation_potential_problem& problem, const scheduling_reque
         std::ranges::generate(channels | std::views::take(problem.channels), [&] { return made(scheduling_format_r32_float); });
         const auto stated = [&](std::uint32_t channel) { return Record{simulation_potential_channel{.problem = problem, .width = request.width, .height = request.height, .channel = channel}}; };
         const auto prepare = [&](std::uint32_t channel) {
-            run("simulation_potential_prepare",
+            run(plan,
+                "simulation_potential_prepare",
+                cells,
                 {wanted, finest.faces, finest.drains, channels[channel]},
-                {.resources = {source, slopes, guide, mask, held}, .records = {stated(channel)}},
-                scheduling_access_written);
+                {.resources = {source, slopes, guide, mask, held}, .records = {stated(channel)}});
         };
         prepare(0U);
         const Multigrid grid{plan, domain, finest};
 
         // --- [CYCLES]
 
-        const auto cycled = [&](Resource solution) {
-            std::ranges::for_each(std::views::indices(problem.cycles), [&](std::uint32_t) { grid.cycle(plan, {.pressure = solution, .source = wanted}, true); });
+        const auto solve = [&](std::uint32_t channel) {
+            const Equation equation{.pressure = channels[channel], .source = wanted};
+            mask == Resource::none ? grid.solve(plan, equation, problem.cycles) : grid.steer(plan, equation, problem.cycles);
         };
-        const auto steered = [&](Resource solution) {
-            const auto way = made(scheduling_format_r32_float);
-            const auto curved = made(scheduling_format_r32_float);
-            std::vector<Resource> sums(problem.cycles);
-            std::ranges::generate(sums, [&] { return plan.scratch(buffer(pressure_sums * sizeof(float), true)); });
-            const auto advance = [&](std::uint32_t turn) {
-                run("simulation_pressure_measure", {curved, sums[turn]}, {.resources = {way, wanted, finest.faces, finest.drains}, .records = {Record{domain}}}, scheduling_access_written);
-                run("simulation_pressure_advance", {solution, wanted}, {.resources = {way, curved, sums[turn]}});
-            };
-            const auto turned = [&](std::uint32_t turn) {
-                const auto change = made(scheduling_format_r32_float);
-                const auto aligned = plan.scratch(buffer(sizeof(float), true));
-                grid.cycle(plan, {.pressure = change, .source = wanted}, false);
-                run("simulation_pressure_align", {aligned}, {.resources = {change, curved}});
-                run("simulation_pressure_search", {way}, {.resources = {change, aligned, sums[turn - 1U]}});
-                advance(turn);
-            };
-            grid.cycle(plan, {.pressure = way, .source = wanted}, false);
-            advance(0U);
-            std::ranges::for_each(std::views::iota(1U, problem.cycles), turned);
-        };
-        const auto solve = [&](std::uint32_t channel) { mask == Resource::none ? cycled(channels[channel]) : steered(channels[channel]); };
         solve(0U);
         std::ranges::for_each(std::views::iota(1U, problem.channels), [&](std::uint32_t channel) {
             prepare(channel);

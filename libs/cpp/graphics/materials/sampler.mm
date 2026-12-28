@@ -191,7 +191,7 @@ public:
         stages_.parts = closing_parts;
         relief_.levels.table.closing = {seams_.strip(0U), seams_.strip(1U)};
         open(surface.program);
-        relief_.plan(surveys_, {}, false);
+        relief_.plan(surveys_, {});
         describe();
     }
 
@@ -333,18 +333,13 @@ auto Sampler::edit(std::shared_ptr<const Program> stated, Host_object owner, std
     const auto earlier = surveys_.held;
     open(std::move(stated));
     const bool closes_alike = seams_.stays(*prior, unchanged);
-    const auto wears = [&](std::size_t node) {
-        const auto definition = library().catalog->record(stages_.program->surfaces.nodes[node].stage);
-        return !definition || definition->role == material_role_wear;
-    };
-    const auto sheltered = [&](std::size_t source) { return surveys_.measured_before(source) || std::ranges::any_of(stages_.formings()[source].nodes(), wears); };
     const auto stays = [&](const Relief_survey& survey) -> std::optional<std::size_t> {
         const auto known = std::ranges::find_if(earlier, [&](const Relief_survey& held) { return held.answers(survey); });
-        const bool holds = known != earlier.end() && survey.source <= unchanged && closes_alike && !restarts && (!around || !sheltered(survey.source));
+        const bool holds = known != earlier.end() && survey.source <= unchanged && closes_alike && !restarts && (!around || !stages_.sheltered(survey.source));
         return holds ? std::optional{static_cast<std::size_t>(known - earlier.begin())} : std::nullopt;
     };
     const auto kept = surveys_.held | std::views::transform(stays) | std::ranges::to<std::vector>();
-    relief_.plan(surveys_, kept, !around);
+    relief_.plan(surveys_, kept);
     const bool holds = !around && kept == itself(earlier.size()) && closes_alike;
     coarsest_ = holds ? coarsest_ : 0.0F;
     std::erase_if(overviews_, [=](const auto&) { return !holds; });
@@ -441,7 +436,7 @@ auto Sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
     const auto asked = surveys_.wanted;
     surveys_.ask(wanted.output.measures());
     std::ranges::for_each(asked != surveys_.wanted ? std::optional{itself(surveys_.held.size())} : std::nullopt, [this](const auto& same) {
-        relief_.plan(surveys_, same, true);
+        relief_.plan(surveys_, same);
         stages_.keep_before(0U);
     });
     std::erase_if(overviews_, [this](const auto& entry) { return !std::ranges::contains(entries_, entry.first); });
@@ -619,7 +614,7 @@ auto Sampler::survey_tasks(std::size_t index) -> std::vector<Forming_task> {
         const id<MTLBuffer> records = relief_.records(pages, entries_);
         const auto runs = map == 0U ? std::ranges::fold_left(pages, std::vector<Run>{}, listed) : std::vector<Run>{};
         made.append_range(batches_of(runs, stages_.side) | std::views::transform([&](const Batch& batch) { return raised(records, batch); }));
-        const auto measure = [=, this, count = pages.size()] { relief_.measure(index, map, records, count, environment_); };
+        const auto measure = [=, this, count = pages.size()] { relief_.measure(index, map, records, count); };
         made.insert(made.end(), map != 0U ? 1U : 0U, Forming_task{.run = measure, .work = static_cast<double>(pages.size() * page_texels)});
         made.push_back({.run = [] static {}, .settled = [=, this] { relief_.mark(relief_.surveys[index].maps[map], pages); }});
     };
@@ -643,7 +638,7 @@ auto Sampler::surround(std::uint32_t entry) -> void {
         const Exposure_maps around{
             .sky = pages.sky != 0U ? pages.maps[pages.sky].texture : nil,
             .ground = found.ground,
-            .runoff = requests.runoff != nil ? requests.runoff : found.runoff,
+            .runoff = found.runoff,
             .regions = found.regions,
             .heights = requests.finest > 0.0F ? pages.maps.front().texture : nil,
             .washed = found.washed,

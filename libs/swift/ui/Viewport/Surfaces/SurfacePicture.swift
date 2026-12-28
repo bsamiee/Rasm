@@ -175,7 +175,7 @@ extension SurfacePicture {
             SurfaceRole(viewport_tone_role.tint): tint
         ])
         let plan = Pass.Plan(reading: inputs, writing: [SurfaceRole(viewport_tone_role.picture): .texture(picture)], library: Self.library) { [table, colors] request, storage, size, refusal in
-            unsafe colors.withUnsafeBufferPointer { colors in
+            colors.withUnsafeBufferPointer { colors in
                 unsafe withUnsafePointer(to: viewport_toning(table: table, colors: colors.baseAddress)) { toning in unsafe viewport_tone_plan(toning, request, storage, size, refusal) }
             }
         }
@@ -183,8 +183,8 @@ extension SurfacePicture {
     }
 
     public func relieved(_ relief: viewport_relief, over color: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        var record = relief
-        (record.camera, record.pixel) = (try camera.view(of: picture), pixel)
+        var record = relief.held
+        (record.camera, record.whole, record.pixel) = (try camera.view(of: picture), try camera.whole(of: picture), pixel)
         return Pass.Plan(
             viewport_relief_plan, record, reading: reading([SurfaceRole(viewport_relief_role.color): color]), writing: [SurfaceRole(viewport_relief_role.picture): .texture(picture)],
             library: Self.library)

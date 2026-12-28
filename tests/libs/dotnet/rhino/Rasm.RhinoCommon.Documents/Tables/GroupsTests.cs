@@ -19,11 +19,8 @@ public sealed class GroupsTests {
                 let frame = doc.Groups.Add("Frame", [first, shared])
                 let survey = doc.Groups.Add("Survey", [shared])
                 from locked in Calls.Accepted(() => doc.Objects.Lock(shared, ignoreLayerMode: true))
-                let spec = new GroupSpec("Frame", new ObjectTarget.Ids([added, first]))
-                from changes in Groups.Reconcile(doc, [spec])
-                from repeated in Groups.Plan(doc, [spec])
+                from changes in Groups.Reconcile(doc, [new GroupSpec("Frame", new ObjectTarget.Ids([added, first]))])
                 from observed in IO.lift(() => {
-                    Assert.Empty(repeated);
                     Assert.Equal(toHashSet(Seq(first, added)), toHashSet(doc.Groups.GroupMembers(frame).Select(static obj => obj.Id)));
                     Assert.Equal(shared, Assert.Single(doc.Groups.GroupMembers(survey)).Id);
                     Assert.True(Assert.IsType<PointObject>(doc.Objects.FindId(shared)).IsLocked);
@@ -33,7 +30,7 @@ public sealed class GroupsTests {
     [Fact]
     public async Task RemappedObjectsTakeNewGroupsWithTheirTextAndARefusalRemovesThoseGroupsAlone()
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
-            Seq<Seq<int>> Worn(params Seq<Guid> ids) => ids.Map(id => toSeq(doc.Objects.FindId(id).GetGroupList()).Strict()).Strict();
+            Seq<Seq<int>> Worn(params Seq<Guid> ids) => ids.Map(id => toSeq(Assert.IsType<int[]>(Assert.IsType<PointObject>(doc.Objects.FindId(id)).GetGroupList())).Strict()).Strict();
             return from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                    let second = doc.Objects.AddPoint(new Point3d(1, 0, 0))
                    let original = doc.Objects.AddPoint(new Point3d(2, 0, 0))

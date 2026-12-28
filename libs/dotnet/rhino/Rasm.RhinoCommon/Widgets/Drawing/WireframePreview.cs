@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
@@ -10,19 +12,20 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record WireframeEdges {
-    public sealed record None : WireframeEdges;
+[Description("Which edges of a shape are drawn")]
+public sealed record WireframeEdges {
+    private WireframeEdges(rhino_geometry_display display, double angle = 0d) => (Display, Angle) = (display, angle);
 
-    public sealed record All : WireframeEdges;
+    public static WireframeEdges None { get; } = new(rhino_geometry_display.@default);
+    public static WireframeEdges All { get; } = new(rhino_geometry_display.edges);
+    public static WireframeEdges Boundary { get; } = new(rhino_geometry_display.boundary);
 
-    public sealed record Boundary : WireframeEdges;
+    [Description("Open edges, and those where two faces meet at more than an angle in radians")]
+    public static WireframeEdges Features(double angle)
+        => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle).Map(_ => new WireframeEdges(rhino_geometry_display.features, angle)).ThrowIfFail();
 
-    public sealed record Features : WireframeEdges {
-        public Features(double angle)
-            => Angle = angle is > 0d and <= double.Pi ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
-
-        public double Angle { get; }
-    }
+    internal rhino_geometry_display Display { get; }
+    internal double Angle { get; }
 }
 
 public sealed record WireframePreview {
@@ -34,7 +37,7 @@ public sealed record WireframePreview {
         WidgetRole.Preview, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Sweep, WidgetRole.Falloff,
     ];
 
-    public WireframeEdges Edges { get; init; } = new WireframeEdges.All();
+    public WireframeEdges Edges { get; init; } = WireframeEdges.All;
 
     public WidgetStyle Wires { get; init; } = new() {
         Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.7d),
@@ -58,16 +61,11 @@ public sealed record WireframePreview {
     public Widget Of(Primitive.Built geometry) => Of(new WidgetPart(geometry));
 
     public Widget Of(Widget source) {
-        (rhino_geometry_display display, double angle) = Edges switch {
-            WireframeEdges.None or WireframeEdges.All => (rhino_geometry_display.edges, 0d),
-            WireframeEdges.Boundary => (rhino_geometry_display.boundary, 0d),
-            WireframeEdges.Features feature => (rhino_geometry_display.features, feature.Angle),
-        };
         Option<WidgetPaint> face = Faces.Fill | Face | Pattern.Map(static pattern => (WidgetPaint)RhinoTheme.ToUnicolour(pattern.Diffuse))
             | Material.Bind(static _ => WidgetStyleSheet.Tint(ColorBinding.Ground, 1d));
         Seq<(rhino_geometry_display Channel, WidgetStyle Style)> layers = Seq(
             face.Map(fill => (rhino_geometry_display.faces, s_faces.Combine(Faces) with { Fill = Some(fill) })),
-            Conversions.Present(Edges is not WireframeEdges.None, (display, Wires with { Fill = Some(WidgetPaint.Transparent) })),
+            Conversions.Present(Edges != WireframeEdges.None, (Edges.Display, Wires with { Fill = Some(WidgetPaint.Transparent) })),
             Silhouette.Map(style => (rhino_geometry_display.silhouette, (Wires with { Depth = WidgetDepth.Visible, Fill = Some(WidgetPaint.Transparent) }).Combine(style)))).Somes();
         return layers.IsEmpty ? Widget.Empty : source.Scoped().Project(widget => {
             Seq<WidgetPart> projected = widget.Parts.Bind(Layers).Strict();
@@ -102,7 +100,7 @@ public sealed record WireframePreview {
         Option<Primitive> Projected(Primitive primitive, rhino_geometry_display channel, bool drawn, bool filled) => primitive switch {
             Primitive.Geometry shape => Geometry(shape, channel),
             Primitive.Built built => built with { Project = shape => built.Project(shape).Bind(ready => Projected(ready, channel, drawn, filled)) },
-            Primitive.Path { ScreenRectangle: false, Through.Count: >= 2 } path when drawn => channel switch {
+            Primitive.Path { ScreenRectangle: false } path when drawn && (path.Through.Count > 1 || path.Sampled.IsSome) => channel switch {
                 rhino_geometry_display.faces => Conversions.Present<Primitive>(path.Closed && (filled || path.Fill.IsSome || path.Hatch.IsSome),
                     path with { Fill = None, Hatch = None, Start = DimensionStyle.ArrowType.None, End = DimensionStyle.ArrowType.None }),
                 rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features => path with { Fill = None, Hatch = None },
@@ -116,9 +114,7 @@ public sealed record WireframePreview {
             },
             Primitive.Shape shape when drawn => Conversions.Present<Primitive>(
                 channel is rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features, shape),
-            Primitive.Samples { Values.Count: >= 2 } samples when drawn => Conversions.Present<Primitive>(
-                channel is rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features, samples),
-            Primitive.Path or Primitive.Sector or Primitive.Shape or Primitive.Samples or Primitive.Ruler or Primitive.Label or Primitive.Field
+            Primitive.Path or Primitive.Sector or Primitive.Shape or Primitive.Ruler or Primitive.Label or Primitive.Field
                 or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => None,
         };
 
@@ -138,7 +134,7 @@ public sealed record WireframePreview {
                     shape.Display is rhino_geometry_display.@default or rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features,
                     shape with {
                         Display = shape.HasFaces || shape.Value is Curve or Hatch ? channel : rhino_geometry_display.@default,
-                        FeatureAngle = angle,
+                        FeatureAngle = Edges.Angle,
                         Fill = None,
                         Texture = None,
                         Material = None,

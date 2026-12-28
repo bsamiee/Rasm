@@ -53,7 +53,7 @@ extension LayerStyle {
 
     public static func lifted(_ height: CGFloat, color: EffectColor = .theme(\.shadow), opacity: Float = 1) -> Self {
         var style = effect_layer_style.lifted
-        style.height = Float(max(height, 0))
+        style.height = Float(height)
         return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
@@ -83,7 +83,7 @@ extension LayerStyle {
 
     public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
         var style = effect_layer_style.wall.placed(radius: radius, offset: offset)
-        style.foot = min(max(foot, 0), 1)
+        style.foot = foot
         return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
@@ -99,7 +99,7 @@ extension effect_layer_style {
 
     fileprivate func placed(radius: CGFloat, offset: CGSize = .zero, spread: CGFloat = 0) -> Self {
         var style = self
-        (style.radius, style.offset, style.spread) = (Float(max(radius, 0)), SIMD2(Float(offset.width), Float(offset.height)), Float(spread))
+        (style.radius, style.offset, style.spread) = (Float(radius), SIMD2(Float(offset.width), Float(offset.height)), Float(spread))
         return style
     }
 }
@@ -146,11 +146,11 @@ extension LayerStyle {
         row.color = color(in: context)
         (row.first_knot, row.knot_count) = (UInt32(held.knots.count), UInt32(curve.count))
         row.line = drawn == nil ? 0 : UInt32(held.lines.count + 1)
-        (row.ink, row.first_color, row.pull) = (source, UInt32(tones.count), Float(max(pull, 0)))
+        (row.ink, row.first_color, row.pull) = (source, UInt32(tones.count), Float(pull))
         row.blending = space.blending(mode)
         return LoweredStyles(
             styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self), knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) },
-            colors: tones + regions.map { color in color.displayP3(in: context) }, reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
+            colors: tones + regions.map { color in color.displayP3(in: context) }, reach: max(held.reach, effect_layer_style_reach(row.held, (drawn?.line ?? effect_layer_line()).held, lean)))
     }
 }
 

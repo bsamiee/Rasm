@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -263,7 +264,7 @@ auto visible_objects(CRhinoView& view, std::optional<const rhino_region&> region
         ON_SimpleArray<const CRhinoObject*> objects{};
         const bool search = !client.IsRectEmpty() && (!requested || clipped.IntersectRect(client, *requested));
         const int appended = search ? view.GetVisibleObjects(clipped, objects) : 0;
-        return objects | std::views::take(std::max(appended, 0)) | std::views::transform(borrowed<const CRhinoObject>) | std::views::join | std::views::transform([](const CRhinoObject& found) static {
+        return objects | std::views::take(std::max(appended, 0)) | values::present_objects | std::views::transform([](const CRhinoObject& found) static {
             return values::identity_of(found).id;
         }) | std::ranges::to<std::vector>();
     });

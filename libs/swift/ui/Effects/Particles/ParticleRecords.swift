@@ -26,7 +26,7 @@ public struct ParticleRow<Kind: RawRepresentable<UInt32>>: Equatable, Sendable {
     }
 
     internal func stated<Record: ParticleRecord & BitwiseCopyable>(as _: Record.Type) -> Record? {
-        type == Record.kind.rawValue ? record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } : nil
+        unsafe type == Record.kind.rawValue ? record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } : nil
     }
 }
 

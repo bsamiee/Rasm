@@ -73,10 +73,16 @@ typedef struct SUBJECT(pattern) material_layup {
     auto cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting = 0.0F) const -> Surface_state;
 
 private:
-    template <typename Beyond>
-    auto run(const Beyond beyond) const -> struct Ply_run;
+    struct Run {
+        material_ply ply;
+        uint first;
+        float top;
+    };
 
-    auto seated(const struct Ply_run held, const float steps, const uint lap, const bool turned, const struct Ply_stack stack) const -> struct Laid_ply;
+    template <typename Beyond>
+    auto run(const Beyond beyond) const -> Run;
+
+    auto seated(const Run held, const float steps, const uint lap, const bool turned, const struct Ply_stack stack) const -> struct Laid_ply;
 
     auto met(const float below, const struct Ply_stack stack) const -> struct Laid_ply;
 #endif
@@ -86,12 +92,6 @@ static_assert(sizeof(material_ply) == 40U && alignof(material_layup) == 8U);
 
 #ifdef __METAL_VERSION__
 
-struct Ply_run {
-    material_ply ply;
-    uint first;
-    float top;
-};
-
 struct Ply_stack {
     uint order;
     float period;
@@ -100,13 +100,13 @@ struct Ply_stack {
     float depth;
 };
 
-struct Ply_piece {
-    float2 middle;
-    Dual<2> inside;
-    uint key;
-};
-
 struct Laid_ply {
+    struct Piece {
+        float2 middle;
+        Dual<2> inside;
+        uint key;
+    };
+
     material_ply ply;
     uint index;
     float top;
@@ -116,20 +116,20 @@ struct Laid_ply {
         return (lay_axes(turn - turned, 1.0F) * at).moved(float3(0.0F, 0.0F, 1.0F), top - above);
     }
 
-    auto piece(const Surface_location seat, const uint key) const -> Ply_piece;
+    auto piece(const Surface_location seat, const uint key) const -> Piece;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Beyond>
-inline auto material_layup::run(const Beyond beyond) const -> Ply_run {
-    const auto next = [&](const uint index, const Ply_run held) { return Ply_run{plies.first[index + 1U], held.first + held.ply.plies(), held.top + held.ply.depth()}; };
+inline auto material_layup::run(const Beyond beyond) const -> Run {
+    const auto next = [&](const uint index, const Run held) { return Run{plies.first[index + 1U], held.first + held.ply.plies(), held.top + held.ply.depth()}; };
     const material_ply face = plies.count > 0U ? material_ply(plies.first[0]) : material_ply{};
-    return fold(Steps<field_rows_limit>(metal::subsat(plies.count, 1U)), Ply_run{face, 0U, 0.0F}, next, beyond);
+    return fold(Steps<field_rows_limit>(metal::subsat(plies.count, 1U)), Run{face, 0U, 0.0F}, next, beyond);
 }
 
 inline auto material_layup::whole() const -> Ply_stack {
-    const Ply_run last = run([](const Ply_run) { return true; });
+    const Run last = run([](const Run) { return true; });
     const uint order = last.first + last.ply.plies();
     const float period = last.top + last.ply.depth();
     const uint laps = metal::max(repeats, 1U);
@@ -142,7 +142,7 @@ inline auto material_layup::holds(const material_ply_body body) const -> bool {
     return fold(Steps<field_rows_limit>(plies.count), false, [&](const uint index, const bool held) { return held || plies.first[index].body == body; });
 }
 
-inline auto material_layup::seated(const Ply_run held, const float steps, const uint lap, const bool turned, const Ply_stack stack) const -> Laid_ply {
+inline auto material_layup::seated(const Run held, const float steps, const uint lap, const bool turned, const Ply_stack stack) const -> Laid_ply {
     const uint place = lap * stack.order + held.first + uint(steps);
     const float above = float(lap) * stack.period + held.top + steps * held.ply.thickness;
     return {held.ply, turned ? stack.count - 1U - place : place, turned ? stack.depth - above - held.ply.thickness : above, held.ply.turn + steps * held.ply.crossing};
@@ -152,7 +152,7 @@ inline auto material_layup::laid(const uint index, const Ply_stack stack) const 
     const bool turned = index >= stack.order * stack.laps;
     const uint place = turned ? stack.count - 1U - index : index;
     const uint within = place % stack.order;
-    const Ply_run held = run([&](const Ply_run at) { return within >= at.first + at.ply.plies(); });
+    const Run held = run([&](const Run at) { return within >= at.first + at.ply.plies(); });
     return seated(held, float(within - held.first), place / stack.order, turned, stack);
 }
 
@@ -161,7 +161,7 @@ inline auto material_layup::met(const float below, const Ply_stack stack) const 
     const float within = turned ? stack.depth - below : below;
     const float lap = metal::clamp(metal::floor(safe_div(within, stack.period)), 0.0F, float(stack.laps - 1U));
     const float rest = within - lap * stack.period;
-    const Ply_run held = run([&](const Ply_run at) { return rest >= at.top + at.ply.depth(); });
+    const Run held = run([&](const Run at) { return rest >= at.top + at.ply.depth(); });
     return seated(held, metal::clamp(metal::floor(safe_div(rest - held.top, held.ply.thickness)), 0.0F, float(held.ply.plies() - 1U)), uint(lap), turned, stack);
 }
 
@@ -169,7 +169,7 @@ inline auto material_layup::missed(const Surface_location at, const uint element
     return with<&material_patches::seed>(dry, branch(element ^ seed ^ dry.seed, line))(at * float3(1.0F, 1.0F, 0.0F), parting);
 }
 
-inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -> Ply_piece {
+inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -> Piece {
     const float2 size(ply.piece);
     const bool2 divided = size > 0.0F;
     const float row = divided.y ? metal::floor(seat.point.y / size.y) : 0.0F;
@@ -221,7 +221,7 @@ template <typename Form>
     const auto joined = [&](const uint step, const Surface_state section) __attribute__((always_inline)) {
         const Laid_ply ply = step > 0U ? laid(beside, stack) : own;
         const Surface_location seat = ply.seat(flat);
-        const Ply_piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));
+        const Laid_ply::Piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));
         const Surface_location within = seat.shifted(-float3(piece.middle, 0.0F));
         const auto unit = with<&Surface_unit::within>(held.unit, within * float3(1.0F, -1.0F, 1.0F));
         const Dual<2> open = shape_coverage(piece.inside) - shape_coverage(piece.inside + ply.ply.opening);

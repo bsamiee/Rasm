@@ -96,6 +96,13 @@ public abstract record Port {
 
     internal abstract Option<BarControl> Row(IDocumentObject owner);
 
+    internal static DropDown<T> Listed<T>(Nomen nomen, IEnumerable<Preset<T>> presets, Option<T> current) {
+        DropDown<T> choice = new(nomen);
+        _ = toSeq(presets).Iter(preset => choice.AddOption(preset.Value, new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), nomen.Info)));
+        _ = current.Iter(value => ignore(choice.SetValue(value)));
+        return choice;
+    }
+
     internal bool Reaches(Type owner, Seq<string> chain)
         => !chain.IsEmpty && MemberPaths.Exists(path => path.Count - chain.Count is >= 0 and var start
             && owner.IsAssignableFrom(path[start].Owner)
@@ -191,116 +198,83 @@ public sealed record Port<T> : Port where T : notnull {
 
     // --- [CONTROLS]
 
-    internal override Option<BarControl> Row(IDocumentObject owner)
-        => Placement is Placement.Panel
-            ? Default.Map(fallback => owner.Held(Saved, fallback)).Bind(current => Faced(owner, current))
-            : None;
+    internal override Option<BarControl> Row(IDocumentObject owner) => Placement is Placement.Panel ? Default.Bind(fallback => Faced(owner, fallback)) : None;
 
-    private Option<BarControl> Faced(IDocumentObject owner, T current) {
-        Fin<T> Read() => Try.lift(() => owner.Held(Saved, Default.IfNone(current))).Run();
-        Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
-                                                                      from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
-                                                                      from checkedValue in Entered(value)
-                                                                      from stored in Session.Run(owner.Revise(Saved, latest, _ => Fin.Succ(checkedValue), ("Set", Nomen.Name), gesture))
-                                                                      select checkedValue;
-        T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
+    private Option<BarControl> Faced(IDocumentObject owner, T fallback) {
+        T Read() => owner.Held(Saved, fallback);
+        Fin<T> Write(T value, Guid gesture) => from entered in Entered(value)
+                                               from stored in Session.Run(owner.Revise(Saved, fallback, _ => Fin.Succ(entered), ("Set", Nomen.Name), gesture))
+                                               select entered;
+        T Changed(Fin<T> offered, Guid gesture) => offered.Bind(value => Write(value, gesture)).IfFail(error => Session.Failed(error).Return(Read()));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
             ? typed.Presets
             : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone(DerivedDefaults<T>.Presets);
-        return (current switch {
+        return (Read() switch {
             bool state => Some<BarItem>(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state)),
-            _ when !presets.IsEmpty => Some<BarItem>(Chosen(value => Changed(value, Guid.NewGuid()), current, presets)),
+            var current when !presets.IsEmpty => Some<BarItem>(Chosen(value => Changed(value, Guid.NewGuid()), current, presets)),
             _ => None,
         }).Map(Barred)
-            || Slid(Read, Changed, current)
-            || Typed(Read, (value, matches) => Write(value, matches, Guid.NewGuid()), current).Map(Barred);
+            || Slid(Read, Changed)
+            || Typed(Read, value => Write(value, Guid.NewGuid())).Map(Barred);
     }
 
     private static BarControl Barred(BarItem row) => new(new Bar(row) { Style = BarStyle.Default.WithoutCategories() });
 
+    private static Action<TShown> Answering<TShown>(TShown current, Func<TShown, TShown> accept, Action<TShown> show) where TShown : notnull {
+        Atom<TShown> shown = Atom(current);
+        return offered => _ = Conversions.Present(!EqualityComparer<TShown>.Default.Equals(shown.Value, offered), offered).Map(accept).Iter(accepted => show(shown.Swap(_ => accepted)));
+    }
+
     private RadioToggle Toggled(Func<bool, bool> write, bool current) {
-        Atom<bool> shown = Atom(current);
         RadioToggle toggle = new(icon: null, Nomen, current);
-        toggle.StateChanged += (_, offered) => _ = shown.Value == offered
-            ? unit
-            : fun(() => {
-                bool accepted = write(offered);
-                _ = shown.Swap(_ => accepted);
-                toggle.SetState(accepted);
-            })();
+        Action<bool> answer = Answering(current, write, toggle.SetState);
+        toggle.StateChanged += (_, offered) => answer(offered);
         return toggle;
     }
 
     private DropDown<T> Chosen(Func<T, T> write, T current, Seq<Preset<T>> presets) {
-        DropDown<T> choice = new(Nomen);
-        presets.Iter(preset => choice.AddOption(preset.Value, new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), Nomen.Info)));
-        choice.SetValue(current);
+        DropDown<T> choice = Listed(Nomen, presets, Some(current));
         choice.ValueChanged += (_, offered) => ignore(choice.SetValue(write(offered)));
         return choice;
     }
 
-    private Option<BarControl> Slid(Func<Fin<T>> read, Func<T, Guid, T> write, T current) {
-        Option<UiNumber> bounds = Hint.Filter(static limits => limits.HasLowerLimit && limits.HasUpperLimit);
-        return from limits in bounds
-               from number in Domain.Number(current).Filter(double.IsFinite)
-               let initial = limits.WithValue(decimal.CreateSaturating(number))
-               select fun(() => {
-                   Option<Guid> gesture = None;
-                   Atom<decimal> shown = Atom(initial.Value);
-                   NumberSlider slider = new(Nomen, initial);
-                   BarControl control = Barred(slider);
-                   control.MouseDown += (_, args) => gesture = args.Buttons is MouseButtons.Primary ? Some(Guid.NewGuid()) : None;
-                   control.MouseUp += (_, _) => gesture = None;
-                   control.LostFocus += (_, _) => gesture = None;
-                   slider.StateChanged += (_, offered) => _ = shown.Value == offered
-                       ? unit
-                       : fun(() => {
-                           T accepted = Accepted(read, write, offered, gesture, current);
-                           decimal display = Domain.Number(accepted)
-                               .Filter(double.IsFinite)
-                               .Map(value => limits.WithValue(decimal.CreateSaturating(value)).Value)
-                               .IfNone(initial.Value);
-                           _ = shown.Swap(_ => display);
-                           slider.Slider.Values.Assign(display);
-                       })();
-                   return control;
-               })();
-    }
+    private Option<BarControl> Slid(Func<T> read, Func<Fin<T>, Guid, T> write)
+        => from limits in Hint.Filter(static limits => limits.HasLowerLimit && limits.HasUpperLimit)
+           from initial in DerivedDefaults<T>.Stepped(limits, read())
+           select fun(() => {
+               Option<Guid> gesture = None;
+               NumberSlider slider = new(Nomen, limits.WithValue(initial));
+               BarControl control = Barred(slider);
+               control.MouseDown += (_, args) => gesture = args.Buttons is MouseButtons.Primary ? Some(Guid.NewGuid()) : None;
+               control.MouseUp += (_, _) => gesture = None;
+               control.LostFocus += (_, _) => gesture = None;
+               Action<decimal> answer = Answering(initial, offered => DerivedDefaults<T>.Stepped(limits,
+                   write(DerivedDefaults<T>.Numbered(Some(read()), offered), gesture.IfNone(Guid.NewGuid))).IfNone(initial), slider.Slider.Values.Assign);
+               slider.StateChanged += (_, offered) => answer(offered);
+               return control;
+           })();
 
-    private static T Accepted(Func<Fin<T>> read, Func<T, Guid, T> write, decimal offered, Option<Guid> gesture, T current)
-        => read().Bind(prior => Domain.Numbered(Some(prior), (double)offered).IfNone(() => Fault.Of(RhinoReason.OutOfRange, offered)))
-            .Match(
-                Succ: next => write(next, gesture.IfNone(Guid.NewGuid)),
-                Fail: error => Session.Failed(error).Return(read().IfFail(current)));
-
-    private Option<BarItem> Typed(Func<Fin<T>> read, Func<T, Func<T, bool>, Fin<T>> write, T current) {
+    private Option<BarItem> Typed(Func<T> read, Func<T, Fin<T>> write) {
         TypeAssistantServer.FindOrMake(out ITypeAssistant<T> editor);
         return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
-            Atom<T> shown = Atom(current);
-            TextField field = new(icon: null,
-                Nomen.WithInfo(Conversions.Present(Nomen.Info)
-                    .Map(static text => string.Join(Environment.NewLine, text, "Press Enter to apply."))
-                    .IfNone("Press Enter to apply.")),
-                assistant.Format(current));
-            Fin<Pear<T>> Parse(string text) => ParameterValue.Parse(assistant, text, Garden.Pear(shown.Value));
-            Unit Report<TValue>(Fin<TValue> outcome, Action<TValue> accept) => outcome.Match(
-                Succ: value => fun(() => { field.ClearSquiggle(); accept(value); })(),
-                Fail: error => fun(() => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, error.Message))());
-            void Display(T value) {
-                _ = shown.Swap(_ => value);
-                field.SetText(assistant.Format(value));
-            }
+            Atom<T> shown = Atom(read());
+            TextField field = new(icon: null, Nomen.WithInfo(string.Join(Environment.NewLine, Conversions.Present(Nomen.Info).ToSeq().Add("Press Enter to apply."))), assistant.Format(shown.Value));
+            Fin<T> Parsed() => ParameterValue.Parse(assistant, field.Text.Text, Garden.Pear(shown.Value)).Map(static pear => pear.Item);
+            Option<string> Show(T value) => fun(() => field.SetText(assistant.Format(shown.Swap(_ => value))))().Return(Option<string>.None);
+            void Report(Fin<Option<string>> notice) => notice.IfFail(static error => Some(error.Message)).Match(
+                Some: text => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, text),
+                None: field.ClearSquiggle);
 
-            field.TextChanged += (_, text) => ignore(Report(
-                from pear in Parse(text)
-                from accepted in Entered(pear.Item)
-                select (Offered: pear.Item, Accepted: accepted),
-                outcome => ignore(assistant.Same(outcome.Offered, outcome.Accepted)
-                    ? unit
-                    : fun(() => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, $"Value will be set to {assistant.Format(outcome.Accepted)}."))())));
-            field.EnterPressed = () => _ = Report(Parse(field.Text.Text)
-                .Bind(pear => write(pear.Item, latest => assistant.Same(shown.Value, latest))), Display);
-            field.EscapePressed = () => _ = Report(read(), Display);
+            field.TextChanged += (_, _) => Report(
+                from value in Parsed()
+                from accepted in Entered(value)
+                select assistant.Same(value, accepted) ? None : Some($"Value will be set to {assistant.Format(accepted)}."));
+            field.EnterPressed = () => Report(
+                from value in Parsed()
+                from unchanged in Fault.Unless(assistant.Same(shown.Value, read()), RhinoReason.Declined, Key)
+                from accepted in write(value)
+                select Show(accepted));
+            field.EscapePressed = () => Report(Show(read()));
             return (BarItem)field;
         });
     }

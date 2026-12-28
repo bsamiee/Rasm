@@ -32,11 +32,10 @@ endif()
 foreach(library IN LISTS libraries)
     target_interface(${library})
     target_exports(${library} material_)
-    target_sources(${library} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents} listing.jq)
     target_link_libraries(
         ${library}
-        PUBLIC rasm-imaging rasm-meshes rasm-scheduling-abi rasm-shading rasm-vector rasm-viewport
-        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-outcomes utf8proc::utf8proc
+        PUBLIC rasm-meshes
+        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-imaging rasm-outcomes rasm-scheduling-abi rasm-shading rasm-vector utf8proc::utf8proc
     )
     install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endforeach()

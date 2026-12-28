@@ -170,7 +170,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     private IO<Unit> Changes
         => (DocumentEvents.AttributesChanged.Choose(static args => Some((Serial: args.DocumentSerialNumber, Id: Some(args.RhinoObject.Id))))
             + DocumentEvents.ObjectReplacing.Choose(static args => Some((Serial: args.DocumentSerialNumber, Id: Some(args.ObjectId))))
-            + DocumentEvents.SelectionChanged.Choose(static args => Some((Serial: args.DocumentSerial, Id: Option<Guid>.None))))
+            + DocumentEvents.SelectionChanged.Choose(static args => Some((Serial: args.DocumentSerialNumber, Id: Option<Guid>.None))))
             .PerTurn().Within(changes => IO.lift(() => _context.Filter(_ => !_editing).Iter(current => {
                 Seq<Option<Guid>> updated = changes.Filter(change => change.Serial == current.Serial).Map(static change => change.Id).Strict();
                 HashSet<Guid> ids = toHashSet(updated.Somes());

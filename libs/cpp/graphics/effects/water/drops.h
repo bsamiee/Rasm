@@ -20,7 +20,12 @@
 extern "C" {
 #endif
 
-enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops_most_strokes = 64 };
+enum {
+    effect_drops_most = 16384,
+    effect_drops_most_arrivals = 512,
+    effect_drops_most_strokes = 64,
+    effect_drops_beside MEANING("Pixels aside at which the water is read again, to find how far apart neighboring pixels see the scene") = 1
+};
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),

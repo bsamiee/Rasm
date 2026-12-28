@@ -23,6 +23,7 @@
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "light_leaks.h"
 #include "stocks.h"
@@ -43,6 +44,7 @@ using graphics::scheduling::Reach;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
+using graphics::scheduling::standing_whole;
 using graphics::scheduling::stated;
 using graphics::scheduling::texels;
 using graphics::scheduling::within;
@@ -62,8 +64,16 @@ struct Exposed_strip {
     const Film_stage& stage;
     Film_frame frame;
     scheduling_resource image;
+    metal_grid_origin whole;
+    film_role returned;
     Resource table;
     Supplied_marks marks;
+};
+
+struct Returned_light {
+    Resource light;
+    metal_grid_origin origin;
+    metal_grid_origin whole;
 };
 
 struct Fitted_gate {
@@ -153,7 +163,7 @@ auto diffused(Plan& plan, const Exposed_strip& film, Resource light, const packe
     return along(along(light, 0U), 1U);
 }
 
-auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
+auto gathered_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     constexpr float longest_texel = 60.0F;
     constexpr float outermost = 1.0F - 0.5F / static_cast<float>(film_halation_rays);
     const auto& [shares, thickness, index, antihalation] = film.stage.stock.halation;
@@ -166,7 +176,18 @@ auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
     const auto texel = pixel * static_cast<float>(film.image.extent[0]) / static_cast<float>(content.extent[0]);
     const Film_halo halo{.shares = shares * std::pow(10.0F, -2.0F * film.stage.backing * antihalation), .thickness = film.stage.halation_size * thickness / texel, .index = index};
     const auto farthest = texels((film_halation_radius(halo.thickness, outermost) + 1.0F) * texel / pixel / static_cast<float>(halvings > 0U ? half.step : 1U));
-    return plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {Reach{.across = farthest, .down = farthest}}});
+    return plan.delivered(
+        film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {Reach{.across = farthest, .down = farthest}}}));
+}
+
+auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Returned_light {
+    const auto& shares = film.stage.stock.halation.shares;
+    const bool returns = std::max({shares.x, shares.y, shares.z, shares.w}) > 0.0F;
+    return plan.holds(film.returned)
+               ? Returned_light{.light = plan.supplied(film.returned, standing_whole(plane(scheduling_format_any, 0U, 0U))), .origin = film.frame.origin, .whole = film.whole}
+               : Returned_light{
+                     .light = returns || plan.wants(film.returned) ? gathered_by_base(plan, film, light) : Resource::none, .origin = {}, .whole = {.x = film.image.extent[0], .y = film.image.extent[1]}
+                 };
 }
 
 // --- [DEVELOPMENT]
@@ -178,9 +199,10 @@ auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resourc
     const auto formed = plan.run({.function = "imaging_film_inhibition"}, film.image, {.resources = {soft, film.table}, .records = {frame}, .reach = {Reach{}}});
     const auto stillness = 1.0F - film.stage.development.agitation;
     const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
+    const auto returned = returned_by_base(plan, film, light);
     return plan.run({.function = "imaging_film_development"},
         film.image,
-        {.resources = {soft, returned_by_base(plan, film, light), inhibitor, film.table}, .records = {frame}, .reach = {Reach{}, Reach{.across = 1U, .down = 1U}}});
+        {.resources = {soft, returned.light, inhibitor, film.table}, .records = {frame, Record{returned.origin, returned.whole}}, .reach = {Reach{}, Reach{.across = 1U, .down = 1U}}});
 }
 
 auto widest_cloud(const Film_granularity& crystals) -> float {
@@ -385,10 +407,14 @@ auto burning_of(const Film_photograph& photograph, const Film_frame& frame) -> I
     return {.seconds = photograph.seconds, .before = photograph.before, .burn = *photograph.burn, .stop = stop_of(photograph), .frame = frame};
 }
 
+auto whole_of(const Film_photograph& photograph, const scheduling_request& request) -> metal_grid_origin {
+    return photograph.width == 0U || photograph.height == 0U ? metal_grid_origin{.x = request.width, .y = request.height} : metal_grid_origin{.x = photograph.width, .y = photograph.height};
+}
+
 auto camera_frame(const Film_photograph& photograph, const scheduling_request& request) -> Film_frame {
-    const bool whole = photograph.width == 0U || photograph.height == 0U;
+    const auto whole = whole_of(photograph, request);
     const auto running = photograph.seconds - imaging_film_stood(stop_of(photograph), photograph.seconds);
-    auto frame = film_frame_shown(photograph.gauge, whole ? request.width : photograph.width, whole ? request.height : photograph.height, running);
+    auto frame = film_frame_shown(photograph.gauge, whole.x, whole.y, running);
     frame.stage = film_stage_code_camera;
     frame.index += photograph.first;
     frame.reel = photograph.camera.reel;
@@ -465,7 +491,17 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto showing = stands_in(!straight || !burns(photograph));
     const auto motion = straight ? imaging_film_motion{} : imaging_film_gate_moved(showing.gate);
 
-    const Exposed_strip camera{.strip = photograph.camera, .stage = process.camera, .frame = moved(negative_frame, motion, 1.0F / enlargement), .image = image, .table = table, .marks = marks};
+    const auto whole = whole_of(photograph, request);
+    const Exposed_strip camera{
+        .strip = photograph.camera,
+        .stage = process.camera,
+        .frame = moved(negative_frame, motion, 1.0F / enlargement),
+        .image = image,
+        .whole = whole,
+        .returned = film_role_returned,
+        .table = table,
+        .marks = marks
+    };
     const auto loaded = fitted(photograph.taking, negative_frame);
     const auto taking = over_moved_film(loaded, through_lens(camera.frame, imaging_film_gate_moved(loaded.gate)));
     const auto taken = passed_through(plan, taking, marks, image, scene);
@@ -473,7 +509,16 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     exposure.flicker += photograph.starting * std::exp2(-2.0F * std::abs(static_cast<float>(negative_frame.index - photograph.first)));
     const auto light = exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(film_role_light, image));
     const auto negative = strip_image(plan, camera, film_role_negative, light);
-    const Exposed_strip print{.strip = photograph.print, .stage = process.print, .frame = printed_frame(photograph, camera.frame), .image = image, .table = table, .marks = marks};
+    const Exposed_strip print{
+        .strip = photograph.print,
+        .stage = process.print,
+        .frame = printed_frame(photograph, camera.frame),
+        .image = image,
+        .whole = whole,
+        .returned = film_role_print_returned,
+        .table = table,
+        .marks = marks
+    };
     const auto printed = [&] {
         const auto through = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, plan.supplied(film_role_dodging), table}, .reach = {Reach{}}});
         return strip_image(plan, print, film_role_print, through);

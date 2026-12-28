@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
@@ -211,7 +212,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
 
     internal static IO<Unit> Watch(RhinoDoc doc, StateSource<WorkspaceView> view)
         => (DisplayModes.Changed.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
-            + ViewEvent.Events.Of<ViewEvent.DisplayModeWritten>().Choose(static change => Some((Viewport: Option<Guid>.None, change.Mode)))
+            + ApplicationEvents.DisplayModeSettingsChanged.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
             + Viewports.ModeSwitched.In(doc).Choose(static change => Optional(change.Viewport)
                 .Map(viewport => (Viewport: Some(viewport.Id), Mode: change.ChangedDisplayModeId))))
             .PerTurn().Within(changes => view.Read.Bind(views => views.Head.Bind(static state => state.ViewportComparison)
@@ -234,7 +235,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
     private ViewportComparison Refreshed(ViewportStyleChoice current, Seq<ViewportStyleChoice> catalog, Seq<Guid> modes) {
         HashSet<Guid> changed = toHashSet(modes);
         HashMap<Guid, long> changes = Changes.AddOrUpdateRange(current.Cons(catalog).Filter(choice => changed.Contains(choice.Id)
-                || choice.Style.Exists(style => style.Inheritance != Some(DisplayModeBasis.Factory) && changed.Contains(style.Basis)))
+                || choice.Style.Exists(style => changed.Contains(style.Basis)))
             .Map(choice => (choice.Id, Changes.Find(choice.Id).IfNone(0L) + 1L)));
         ViewportComparison refreshed = this with { Styles = catalog, Changes = changes };
         return refreshed with { Current = refreshed.Known(current), Page = ComparisonPage.Clamped(Page, ComparisonPage.Count(catalog.Count + SavedStyles.Count)) };
@@ -263,7 +264,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
         return (from before in ready
                 from mode in registered.Match(Some: IO.pure, None: () => choice.Style.Map(style => DisplayModes.Ensure(Owner, style.Mode)).IfNone(() => IO.pure(choice.Id)))
                 from still in ready
-                from displayed in DisplayModes.Show(doc, Target, mode)
+                from displayed in DisplayModes.Of(doc, Target).Write(mode)
                 from closed in Workspace.Write(doc, view => Stays(view.ViewportComparison) ? view with {
                     ViewportComparison = None,
                     ShowViewport = true,

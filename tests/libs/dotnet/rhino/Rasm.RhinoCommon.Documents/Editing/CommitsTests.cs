@@ -1,3 +1,6 @@
+using LanguageExt.ClassInstances;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -12,8 +15,23 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CommitsTests {
+    private sealed record ModelState(
+        Seq<Guid> Objects, Point3d Place, int Layer, string? Stroke, Seq<string> Layers, string? Height, bool Shallow, string Block, Point3d Member, Guid Known) {
+        internal static ModelState Of(RhinoDoc doc, Guid point, Guid definition) {
+            PointObject mark = Assert.IsType<PointObject>(doc.Objects.FindId(point));
+            InstanceDefinition block = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition));
+            RhinoObject member = Assert.Single(block.GetObjects());
+            return new(
+                toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings())).Map(static held => held.Id).Strict(),
+                mark.PointGeometry.Location, mark.Attributes.LayerIndex, mark.Attributes.GetUserString("Stroke"),
+                toSeq(doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath)).Strict(),
+                doc.Strings.GetValue("Height"), string.IsNullOrEmpty(doc.Strings.GetValue("Depth")),
+                block.Name, Assert.IsType<Point>(member.Geometry).Location, PlacedRecord.Names(block).ThrowIfFail()[member.Id]);
+        }
+    }
+
     [Fact]
-    public async Task ACommitInsideTheCallersRecordJoinsItAndOneUndoTakesAllItsWritesBack() {
+    public async Task AJoinedCommitLeavesTheCallersRecordOpenAndAllThreeWritesUndoTogether() {
         (uint begun, Recording inner, uint open, string name, int placed, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from begun in IO.lift(() => doc.BeginUndoRecord("Outer"))
             from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
@@ -31,35 +49,37 @@ public sealed class CommitsTests {
     }
 
     [Fact]
-    public async Task ARefusedJoinedEditPutsBackItsLayerAndObjectWritesAndKeepsTheCallersEarlierWrite() {
-        Error refusal = Error.New(nameof(ARefusedJoinedEditPutsBackItsLayerAndObjectWritesAndKeepsTheCallersEarlierWrite));
-        (uint record, uint current, Fin<Committed<Unit>> result, Guid kept, Guid[] present, Point3d location, string? stroke, int layer, bool added) =
-            await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
-                from kept in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
-                let layer = Assert.IsType<PointObject>(doc.Objects.FindId(kept)).Attributes.LayerIndex
-                from attempt in Commits.Record(doc, "Finish",
-                    from finish in Layers.Table.Put(doc, "Finish", [])
-                    from mark in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                    from styled in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([kept]), _ => [Step.Of<ObjectAttributes>(attributes => {
-                        attributes.LayerIndex = finish.Index;
-                        return attributes.SetUserString("Stroke", "Bold");
-                    })])
-                    from moved in ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([kept]), static _ => [Step.Transformed<Point>(Transform.Translation(7, 0, 0))])
-                    from refused in IO.fail<Unit>(refusal)
-                    select refused, new Redraw.Silent()).Try().Run().As()
-                let current = doc.CurrentUndoRecordSerialNumber
-                let live = Assert.IsType<PointObject>(doc.Objects.FindId(kept))
-                let present = doc.Objects.GetObjectList(new ObjectEnumeratorSettings()).Select(static found => found.Id).ToArray()
-                from finish in Layers.Table.TryFind(doc, "Finish")
-                from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
-                select (record, current, attempt, kept, present, live.PointGeometry.Location, live.Attributes.GetUserString("Stroke"),
-                    live.Attributes.LayerIndex - layer, finish.IsSome)));
+    public async Task ARefusedJoinedEditTakesBackEveryKindOfWriteAndKeepsTheCallersEarlierOne() {
+        Error refusal = Error.New(nameof(ARefusedJoinedEditTakesBackEveryKindOfWriteAndKeepsTheCallersEarlierOne));
+        using Point original = new(new Point3d(2, 3, 5));
+        using Point replacement = new(new Point3d(7, 11, 13));
+        (uint record, uint current, Fin<Unit> result, ModelState before, ModelState after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from noted in IO.lift(() => doc.Strings.SetString("Height", "2"))
+            from block in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(original, None)])
+            from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
+            from kept in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
+            from before in IO.lift(() => ModelState.Of(doc, kept, block))
+            from attempt in Commits.Commit(doc, "Finish",
+                from finish in Layers.Table.Put(doc, "Finish", [])
+                from mark in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+                from styled in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([kept]), _ => [Step.Of<ObjectAttributes>(attributes => {
+                    attributes.LayerIndex = finish.Index;
+                    return attributes.SetUserString("Stroke", "Bold");
+                })])
+                from moved in ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([kept]), static _ => [Step.Transformed<Point>(Transform.Translation(7, 0, 0))])
+                from written in UserText.Write(doc, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq(("Height", Some("7")), ("Depth", Some("3")))))
+                from reshaped in Definitions.ModifyGeometry(doc, block, [new GeometryPair(replacement, None)])
+                from renamed in Definitions.ModifyMetadata(doc, block, new DefinitionMetadata("Bolt"))
+                from refused in IO.fail<Unit>(refusal)
+                select refused, new Redraw.Silent()).Try().Run().As()
+            let current = doc.CurrentUndoRecordSerialNumber
+            from after in IO.lift(() => ModelState.Of(doc, kept, block))
+            from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
+            select (record, current, attempt, before, after)));
 
         Assert.Same(refusal, result.RequireFailure());
         Assert.Equal(record, current);
-        Assert.Equal([kept], present);
-        Assert.Equal((new Point3d(2, 3, 5), (string?)null, 0, false), (location, stroke, layer, added));
+        Assert.Equal(before, after);
     }
 
     [Theory]
@@ -79,7 +99,7 @@ public sealed class CommitsTests {
                 from noted in IO.lift(() => reached.Swap(_ => Place(doc, id)))
                 from refused in IO.fail<Unit>(refusal)
                 select refused).Try().Run().As())
-            select (outcome, reached.Value, Place(doc, id), doc.Objects.FindId(id).IsLocked)));
+            select (outcome, reached.Value, Place(doc, id), doc.Objects.FindId(id) is { IsLocked: true })));
 
         Assert.Same(refusal, result.RequireFailure());
         Assert.Equal((new Point3d(4, 7, 3), new Point3d(1, 2, 3), true, 0), (moved, place, locked, returned.Value));
@@ -95,7 +115,7 @@ public sealed class CommitsTests {
         }
 
         static Point3d Place(RhinoDoc doc, Guid id)
-            => doc.Objects.FindId(id).Geometry switch {
+            => doc.Objects.FindId(id)?.Geometry switch {
                 InstanceReferenceGeometry { Xform: var xform } => xform * Point3d.Origin,
                 ClippingPlaneSurface { Plane.Origin: var origin } => origin,
                 Light { Location: var location } => location,
@@ -117,6 +137,21 @@ public sealed class CommitsTests {
 
         Assert.Equal([new Recording.Own(serial), new Recording.Empty(), new Recording.Unrecorded()], recordings);
         Assert.Equal(2, placed);
+    }
+
+    [Fact]
+    public async Task WhatFollowsAnEditJoinsTheUndoStepItWasMadeIn() {
+        (int records, int placed, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            (from followed in Commits.Follow(doc, "Mark", DocumentEvents.ObjectAdded.In(doc), _ => IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)).Map(unit))
+             from begun in IO.lift(() => doc.BeginUndoRecord("Place"))
+             from line in IO.lift(() => doc.Objects.AddLine(new Line(Point3d.Origin, new Point3d(1, 0, 0))))
+             from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
+             let records = doc.GetUndoRecords().Length
+             let placed = doc.Objects.ObjectCount(new ObjectEnumeratorSettings())
+             from undone in Calls.Accepted(doc.Undo)
+             select (records, placed, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()))).Bracket()));
+
+        Assert.Equal((1, 2, 0), (records, placed, left));
     }
 
     [Fact]

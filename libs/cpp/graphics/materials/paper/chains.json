@@ -1,147 +1,77 @@
 {
     "chains": {
-        "folded_letter": {
-            "width": 0.21,
+        "machine_finish": { "synonyms": ["calendered finish"], "width": 0.05, "stages": [{ "stage": "material_pressing", "base": "machine", "with": [] }] },
+        "copy_paper": { "width": 0.05, "stages": [{ "stage": "material_paper", "base": "copy" }, { "chain": "machine_finish" }] },
+        "bible_paper": { "width": 0.05, "stages": [{ "stage": "material_paper", "base": "bible" }, { "chain": "machine_finish" }] },
+        "tracing_paper": { "width": 0.05, "stages": [{ "stage": "material_paper", "base": "tracing" }, { "chain": "machine_finish" }] },
+        "kraft_paper": { "width": 0.05, "stages": [{ "stage": "material_paper", "base": "kraft" }, { "chain": "machine_finish" }] },
+        "white_top_kraft": { "width": 0.05, "stages": [{ "stage": "material_paper", "base": "kraft" }, { "stage": "material_paper_coating", "base": "white_top" }, { "chain": "machine_finish" }] },
+        "matt_coated_paper": {
+            "source": "Leveling fitted to a mean height of 1.3 um over 50 mm (Nanovea, paper surface finish). Coat weight and scattering estimated",
+            "width": 0.05,
             "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "letter" }
+                { "stage": "material_paper", "base": "coating_base" },
+                { "stage": "material_paper_coating", "base": "matt" }
             ]
         },
-        "old_letter": {
-            "synonyms": ["antique letter"],
-            "width": 0.21,
+        "art_paper": {
+            "source": "Gloss range of coated art paper from the PITA test guide. Leveling and pressure fitted to a mean height of 0.6 um over 50 mm (Nanovea, paper surface finish). Coat weight and scattering estimated",
+            "width": 0.05,
             "stages": [
-                { "stage": "material_paper", "base": "laid" },
-                { "stage": "material_folding", "base": "old_letter" },
-                { "stage": "material_dye", "base": "rag_browned" }
+                { "stage": "material_paper", "base": "coating_base" },
+                { "stage": "material_paper_coating", "base": "gloss" },
+                { "stage": "material_pressing", "base": "super", "with": [] }
             ]
         },
-        "road_map": {
-            "synonyms": ["folded map"],
-            "width": 0.4,
+        "hot_pressed_paper": {
+            "source": "Watercolor sheet pressed between polished plates, estimated",
+            "width": 0.05,
             "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "road_map" }
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "grade": { "density": 850.0 } }, "seed": 3 },
+                { "stage": "material_pressing", "base": "plate", "with": [] }
             ]
         },
-        "worn_map": {
-            "synonyms": ["old map", "map worn through at its folds"],
-            "source": "Folds, holes and bands of a railroad map of 1891, Library of Congress 95682120 (public domain). Browning estimated",
-            "width": 0.4,
-            "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "old_map" },
-                { "stage": "material_dye", "base": "rag_browned" }
-            ]
-        },
-        "miura_fold": {
-            "synonyms": ["Miura-ori"],
-            "width": 0.18,
-            "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_folding", "base": "miura" }
-            ]
-        },
-        "crushed_paper": {
-            "synonyms": ["crumpled paper"],
-            "width": 0.21,
-            "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "crushed_paper" }
-            ]
-        },
-        "wrapping_tissue": {
-            "width": 0.21,
-            "stages": [
-                { "stage": "material_paper", "base": "tissue" },
-                { "stage": "material_folding", "base": "tissue" }
-            ]
-        },
-        "kraft_bag": {
-            "width": 0.42,
-            "stages": [
-                { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "kraft_bag" }
-            ]
-        },
-        "wrapped_parcel": {
-            "width": 0.4,
-            "stages": [
-                { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_folding", "base": "parcel" }
-            ]
-        },
-        "torn_page": {
-            "width": 0.1,
-            "stages": [
-                { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_tearing", "base": "torn_copy" }
-            ]
-        },
-        "corrugated_board": {
-            "synonyms": ["cardboard box"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_pressing", "base": "machine", "with": [] },
-                { "stage": "material_corrugation", "base": "washboard_c" }
-            ]
-        },
-        "torn_corrugated_board": {
-            "synonyms": ["torn cardboard", "torn carton"],
-            "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. Distances estimated",
-            "width": 0.3,
-            "fields": { "tips": { "stage": "field_pressing", "base": "c_flute" } },
-            "stages": [
-                { "stage": "material_paper", "base": "kraft", "seed": 8 },
-                { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.05, 0.0], "end": [0.0, 0.0, 0.0] } }, "stray": 0.003, "seed": 8 },
-                {
-                    "stage": "material_mounting",
-                    "base": "loose",
-                    "thickness": 0.0038,
-                    "with": [
-                        { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.36, 0.24, 0.14] }, "seed": 7 },
-                        { "stage": "material_corrugation", "base": "medium_c" },
-                        {
-                            "stage": "material_layer",
-                            "share": {
-                                "field": "tips",
-                                "knots": [
-                                    [-0.00035, 0.0],
-                                    [-0.0001, 0.8]
-                                ],
-                                "blend": "linear"
-                            },
-                            "thickness": 5e-5,
-                            "with": [{ "stage": "material_paper", "base": "kraft", "seed": 9 }]
-                        },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.07, 0.0], "end": [0.0, 0.0, 0.0] } }, "stray": 0.003, "seed": 9 }
-                    ]
-                },
-                {
-                    "stage": "material_mounting",
-                    "base": "loose",
-                    "thickness": 0.004,
-                    "with": [
-                        { "stage": "material_paper", "base": "kraft" },
-                        { "stage": "material_corrugation", "base": "washboard_c" },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.3, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.11, 0.0], "end": [0.0, 0.0, 0.0] } } }
-                    ]
+        "watermarked_paper": {
+            "source": "Three crescents, the mark of Venetian paper made for the Ottoman trade, bent in wire of 0.8 mm. Sizes estimated",
+            "synonyms": ["tre lune", "watermark"],
+            "width": 0.44,
+            "fields": {
+                "wire": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "oval", "shape": { "first": [0.017, 0.017, 2.0, 0.0], "frame": { "rows": { "[2]": [0.031, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0153, 0.0153, 2.0, 0.0], "frame": { "rows": { "[2]": [0.02386, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "oval", "shape": { "first": [0.014, 0.014, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.003, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0126, 0.0126, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.00888, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "oval", "shape": { "first": [0.011, 0.011, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.03, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0099, 0.0099, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.03462, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "shape": { "operation": "union" } },
+                        { "shape": { "operation": "banded", "first": [0.0008, 0.0, 0.0, 0.0] } }
+                    ],
+                    "place": { "origin": [0.325, 0.165, 0.0] },
+                    "depth": 3
                 }
-            ]
-        },
-        "corrugated_board_edge": {
-            "width": 0.04,
+            },
             "stages": [
-                { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_board_edge", "base": "double_wall_bc" }
+                {
+                    "stage": "material_paper",
+                    "base": "laid_sheet",
+                    "mold": {
+                        "base": "deckled",
+                        "watermark": {
+                            "field": "wire",
+                            "knots": [
+                                [-0.0002, 4.5e-5],
+                                [0.0002, 0.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
             ]
         },
         "linen_finish": {
@@ -171,6 +101,116 @@
                         }
                     ]
                 }
+            ]
+        },
+        "marbled_paper": {
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paper", "base": "laid" },
+                { "stage": "material_marbling", "base": "nonpareil" }
+            ]
+        },
+        "ebru_paper": {
+            "synonyms": ["Turkish marbled paper", "hatip"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paper", "base": "laid" },
+                { "stage": "material_marbling", "base": "turkish_flowers" }
+            ]
+        },
+        "pastedown": {
+            "source": "Marbled leaf pasted over the board of a book",
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_mounting", "base": "pasted", "on": [{ "stage": "material_paper", "base": "gray_board" }], "with": [{ "chain": "marbled_paper" }] },
+                { "stage": "material_dye", "base": "rag_browned" }
+            ]
+        },
+        "folded_letter": { "width": 0.21, "stages": [{ "chain": "copy_paper" }, { "stage": "material_folding", "base": "letter" }] },
+        "old_letter": {
+            "synonyms": ["antique letter"],
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "laid" },
+                { "stage": "material_folding", "base": "old_letter" },
+                { "stage": "material_dye", "base": "rag_browned" }
+            ]
+        },
+        "road_map": { "synonyms": ["folded map"], "width": 0.4, "stages": [{ "chain": "copy_paper" }, { "stage": "material_folding", "base": "road_map" }] },
+        "worn_map": {
+            "synonyms": ["old map", "map worn through at its folds"],
+            "source": "Folds, holes and bands of a railroad map of 1891, Library of Congress 95682120 (public domain). Browning estimated",
+            "width": 0.4,
+            "stages": [{ "chain": "copy_paper" }, { "stage": "material_folding", "base": "old_map" }, { "stage": "material_dye", "base": "rag_browned" }]
+        },
+        "miura_fold": {
+            "synonyms": ["Miura-ori"],
+            "width": 0.18,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_folding", "base": "miura" }
+            ]
+        },
+        "crushed_paper": { "synonyms": ["crumpled paper"], "width": 0.21, "stages": [{ "chain": "copy_paper" }, { "stage": "material_folding", "base": "crushed_paper" }] },
+        "wrapping_tissue": {
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "tissue" },
+                { "stage": "material_folding", "base": "tissue" }
+            ]
+        },
+        "kraft_bag": { "width": 0.42, "stages": [{ "chain": "kraft_paper" }, { "stage": "material_folding", "base": "kraft_bag" }] },
+        "wrapped_parcel": { "width": 0.4, "stages": [{ "chain": "kraft_paper" }, { "stage": "material_folding", "base": "parcel" }] },
+        "torn_page": { "width": 0.1, "stages": [{ "chain": "copy_paper" }, { "stage": "material_tearing", "base": "torn_copy" }] },
+        "corrugated_board": { "synonyms": ["cardboard box"], "width": 0.2, "stages": [{ "chain": "kraft_paper" }, { "stage": "material_corrugation", "base": "washboard_c" }] },
+        "torn_corrugated_board": {
+            "synonyms": ["torn cardboard", "torn carton"],
+            "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. The tears lie 25 degrees off the flutes and step from one to the next, as in EveryTexture 00040. Distances estimated",
+            "width": 0.3,
+            "fields": { "tips": { "stage": "field_pressing", "base": "c_flute" } },
+            "stages": [
+                { "stage": "material_paper", "base": "kraft", "seed": 8 },
+                { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.11, 0.15, 0.0], "end": [0.01937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 8 },
+                {
+                    "stage": "material_mounting",
+                    "base": "loose",
+                    "thickness": 0.0038,
+                    "with": [
+                        { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.36, 0.24, 0.14] }, "seed": 7 },
+                        { "stage": "material_corrugation", "base": "medium_c" },
+                        {
+                            "stage": "material_layer",
+                            "share": {
+                                "field": "tips",
+                                "knots": [
+                                    [-0.00035, 0.0],
+                                    [-0.0001, 0.8]
+                                ],
+                                "blend": "linear"
+                            },
+                            "thickness": 5e-5,
+                            "with": [{ "stage": "material_paper", "base": "kraft", "seed": 9 }]
+                        },
+                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.14, 0.15, 0.0], "end": [0.04937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 9 }
+                    ]
+                },
+                {
+                    "stage": "material_mounting",
+                    "base": "loose",
+                    "thickness": 0.004,
+                    "with": [
+                        { "stage": "material_paper", "base": "kraft" },
+                        { "stage": "material_corrugation", "base": "washboard_c" },
+                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.3, "outline": { "field": { "stage": "field_ramp", "start": [0.18, 0.15, 0.0], "end": [0.08937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 5 }
+                    ]
+                }
+            ]
+        },
+        "corrugated_board_edge": {
+            "width": 0.04,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_board_edge", "base": "double_wall_bc" }
             ]
         }
     }

@@ -29,12 +29,11 @@ struct Neighbor {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Bent>
-[[gnu::always_inline]] inline auto relief_at(const Bent bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float reach, const int radius)
-    -> Relief {
+[[gnu::always_inline]] inline auto relief_at(
+    const Bent bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float height, const float reach, const int radius) -> Relief {
     constexpr uint pairs = 4U;
     const thread viewport::View& view = surfaces.view;
     const float depth = view.distance(center);
-    const float height = view.extent.y * metal::length(view.screen[1]);
     const auto beside = [&](const int2 offset) {
         const float4 point = surfaces.place(int2(pixel) + offset);
         const float distance = view.distance(point);
@@ -173,7 +172,7 @@ template <typename Bent>
             };
             return metal::is_null_texture(given.normals) ? -2.0F * metal::copysign(metal::length(folded), metal::dot(folded, eye)) : turned();
         };
-        const auto read = [&](const int radius) { return relief_at(bent, surfaces, pixel, center, relief.reach, radius); };
+        const auto read = [&](const int radius) { return relief_at(bent, surfaces, pixel, center, relief.whole.camera.lens.size.y, relief.reach, radius); };
         const int near = surfaces.view.pixels(relief.near_radius, relief.pixel);
         const int far = surfaces.view.pixels(relief.far_radius, relief.pixel);
         const Relief fine = relief.far_share < 1.0F || near == far ? read(near) : Relief{0.0F, 0.0F};

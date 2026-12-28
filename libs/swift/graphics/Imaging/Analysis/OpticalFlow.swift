@@ -9,7 +9,7 @@ extension Imaging_flow {
     public func plan(from first: any MTLTexture, to second: any MTLTexture, forward: any MTLTexture, backward: (any MTLTexture)? = nil) -> Pass.Plan {
         let writing: [imaging_flow_role: Pass.Plan.Resource?] = [.forward: .texture(forward), .backward: backward.map { .texture($0) }]
         return Pass.Plan(
-            imaging_flow_plan, self, size: SIMD2(first.width, first.height), reading: [.first: .texture(first), .second: .texture(second)], writing: writing.compactMapValues(\.self), library: .imaging)
+            unsafe imaging_flow_plan, self, size: SIMD2(first.width, first.height), reading: [.first: .texture(first), .second: .texture(second)], writing: writing.compactMapValues(\.self), library: .imaging)
     }
 }
 
@@ -22,6 +22,6 @@ extension Imaging_frame_between {
         let reading: [imaging_flow_role: Pass.Plan.Resource?] = [
             .first: .texture(first), .second: .texture(second), .forward: forward.map { .texture($0) }, .backward: backward.map { .texture($0) }
         ]
-        return Pass.Plan(imaging_frame_between_plan, self, reading: reading, writing: [.picture: .texture(picture)], library: .imaging)
+        return Pass.Plan(unsafe imaging_frame_between_plan, self, reading: reading, writing: [.picture: .texture(picture)], library: .imaging)
     }
 }

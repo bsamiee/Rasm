@@ -227,7 +227,7 @@ template <typename Rich>
                 before.shown(drawn.pressed, drawn.tone), resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), min(before.wall, drawn.wall));
             const auto faded = [&]() -> Impression {
                 const float2 deep = depths * level.size;
-                const float count = level.share / (slender * ceiling);
+                const float count = level.laid(1.0F / (slender * ceiling));
                 const auto bare = [&](const auto below) {
                     const decltype(below) inverse = 1.0F / easing;
                     return 1.0F - 0.5F * (metal::powr(metal::min(below / deep.x, 1.0F), inverse) + metal::powr(metal::min(below / deep.y, 1.0F), inverse));

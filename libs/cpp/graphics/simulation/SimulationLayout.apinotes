@@ -1,7 +1,5 @@
 ---
 Name: SimulationLayout
-Tags:
-    - { Name: simulation_medium, SwiftConformsTo: Swift.Equatable }
 Globals:
     - { Name: simulation_reaction_parameters_maze, SwiftName: simulation_reaction_parameters.maze }
     - { Name: simulation_reaction_parameters_stripes, SwiftName: simulation_reaction_parameters.stripes }

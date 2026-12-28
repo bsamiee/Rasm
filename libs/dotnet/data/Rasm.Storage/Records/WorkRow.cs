@@ -5,7 +5,7 @@ namespace Rasm.Storage.Records;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkStatus Status, int Priority, Instant VisibleAt, Instant UpdatedAt, CodecKind DataCodec, byte[] Data,
+internal sealed record WorkRow(string Queue, Guid Id, string Partition, WorkStatus Status, int Priority, Instant VisibleAt, Instant UpdatedAt, CodecKind DataCodec, byte[] Data,
     int MaxAttempts, int Attempts = 0, long Fence = 0, Guid? Token = null, string? OwnerHost = null, int? OwnerProcess = null, Instant? OwnerStart = null,
     Instant? HeartbeatAt = null, CodecKind? CheckpointCodec = null, byte[]? Checkpoint = null, bool CancelRequested = false, string? Detail = null, string? DedupeKey = null,
     NodaTime.Duration? DedupeFor = null, string? HeldKey = null) {
@@ -47,18 +47,16 @@ internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkSt
 
     internal WorkRow Reopened(Instant at) => Moved(WorkStatus.Ready, at) with { Fence = Fence + 1, VisibleAt = at };
 
-    internal WorkRow Advanced(LeaseAction action, Instant at)
-        => (action switch {
-            LeaseAction.Renew { Extension: var extension } => Moved(WorkStatus.Leased, at).Extended(at + extension),
-            LeaseAction.Checkpoint { State: var state, Extension: var extension } => extension.Fold(
-                Moved(WorkStatus.Leased, at) with { Checkpoint = state.Bytes.ToArray(), CheckpointCodec = state.Kind },
-                (row, span) => row.Extended(at + span)),
-            LeaseAction.Finish { Outcome: WorkOutcome.Complete } => Moved(WorkStatus.Completed, at),
-            LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } =>
-                Moved(WorkStatus.Ready, at) with { VisibleAt = at + delay, Detail = detail.ValueUnsafe() },
-            LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var detail } } => Moved(WorkStatus.DeadLettered, at) with { Detail = detail },
-            LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => Moved(WorkStatus.Cancelled, at),
-        }) with { HeartbeatAt = at };
+    internal WorkRow Updated(LeaseUpdate update, Instant at) {
+        WorkRow moved = Moved(update.Outcome.Map(static outcome => outcome.Status).IfNone(WorkStatus.Leased), at) with { HeartbeatAt = at };
+        WorkRow saved = update.Checkpoint.Fold(moved, static (row, state) => row with { Checkpoint = state.Bytes.ToArray(), CheckpointCodec = state.Kind });
+        WorkRow extended = update.Extension.Fold(saved, (row, span) => row with { VisibleAt = Instant.Max(row.VisibleAt, at + span) });
+        return update.Outcome.Fold(extended, (row, outcome) => outcome.Status switch {
+            WorkStatus.Ready => row with { VisibleAt = at + outcome.Delay, Detail = outcome.Detail.ValueUnsafe() },
+            WorkStatus.DeadLettered => row with { Detail = outcome.Detail.ValueUnsafe() },
+            WorkStatus.Completed or WorkStatus.Cancelled or WorkStatus.Leased => row,
+        });
+    }
 
     internal Option<WorkRow> Released(ReleaseAction action, Instant at)
         => action switch {
@@ -83,6 +81,4 @@ internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkSt
             Status = CancelRequested ? WorkStatus.Cancelled : next is WorkStatus.Ready && Attempts >= MaxAttempts ? WorkStatus.DeadLettered : next,
             UpdatedAt = at,
         };
-
-    private WorkRow Extended(Instant expiry) => this with { VisibleAt = Instant.Max(VisibleAt, expiry) };
 }

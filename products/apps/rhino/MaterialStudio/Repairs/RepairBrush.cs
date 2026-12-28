@@ -14,7 +14,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
-using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -216,7 +215,7 @@ internal sealed class RepairBrush {
     private Option<PaintedStroke> At(FaceHit hit) => _shown.Value.Find(row => row.Placed.Path == hit.Piece.Path).Bind(row => row.Overrides.StrokeAt(hit.At));
 
     internal static Widget Outlined(WidgetState<StudioState> state)
-        => state.Value.Bench.Original || !state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Paint) ? Widget.Empty
+        => state.Value.Bench.Original || !state.Session.Shows(StudioTools.Paint) ? Widget.Empty
             : Monoid.combine(toSeq(state.Value.Painted.Bind(static row => row.Overrides.Strokes).DistinctBy(static row => row.Stroke.Id)).Map<Widget>(row => new WidgetPart(
                 new Primitive.Geometry(row.Stroke.Strip(state.Value.Units.Tolerances.Absolute))) {
                 Style = new WidgetStyle {
@@ -229,7 +228,7 @@ internal sealed class RepairBrush {
     private static Option<string> Unshown(StudioState state)
         => (state.Painted.IsEmpty, DesignMaterial.Forming.IsSucc, state.Painted.Exists(static row => !row.Placed.Within.IsEmpty)) switch {
             (true, _, _) or (false, true, false) => None,
-            (false, false, _) => "Changed strokes show as outlines. The wall shows them once a Mac opens this model.",
+            (false, false, _) => "Changed strokes show as outlines. The wall shows them once this model is opened where materials can form.",
             (false, true, true) => "Walls inside a block show their repairs as outlines.",
         };
 

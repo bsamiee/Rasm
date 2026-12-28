@@ -48,7 +48,7 @@ internal static class GuideDrawing {
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark) => Some<WidgetPaint>(new ColorBinding.Pair(Faded(color, light), Faded(color, dark)));
 
     internal static Option<WidgetPaint> Between(Scalar at, params Seq<ColorBinding> inks)
-        => Some<WidgetPaint>(new WidgetPaint.Ramp(at, inks.Map(static (ink, index) => new GradientStop((double)index, ink)).Strict()));
+        => Some<WidgetPaint>(WidgetPaint.Between(at, inks.Map(static (ink, index) => new GradientStop((double)index, ink)).Strict()));
 
     internal static HashMap<WidgetStyleState, WidgetStyle> Hot(WidgetStyle style) => HashMap((WidgetStyleState.Hover, style), (WidgetStyleState.Focused, style));
 
@@ -154,7 +154,7 @@ internal static class GuideDrawing {
         double across = mark.Side < 0 ? normal.Imaginary : normal.Real;
         Complex tick = Reflect(double.CopySign(1d, across) * normal, side);
         Complex shift = 18d * mark.Side * tick;
-        Scalar unit = new Scalar.PointAt(start);
+        Scalar unit = start.PointLength();
         ScalarPoint At(Complex at, double end = 0d) => ((ScalarPoint)arch.At(Reflect(at, side)))
             .Offset(arch.Facing, (shift.Real + tick.Real * end) * unit, (shift.Imaginary + tick.Imaginary * end) * unit);
         WidgetPart spine = Traces(style, [new Primitive.Path(At(mark.From), At(mark.To)),
@@ -168,7 +168,7 @@ internal static class GuideDrawing {
     private static Widget Opened(Arch arch, Mark.Angle mark, WidgetStyle style, double side) {
         Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(Reflect(mark.At, side)) };
         WidgetPart vertex = WidgetPart.Anchored(plane.Origin);
-        Scalar radius = (30d * new Scalar.PointAt(vertex)).Min(0.16d * arch.Length);
+        Scalar radius = (30d * vertex.PointLength()).Min(0.16d * arch.Length);
         double from = side > 0d ? mark.From : double.Pi - mark.From;
         double to = side > 0d ? mark.To : double.Pi - mark.To;
         return vertex
@@ -245,7 +245,7 @@ internal static class GuideDrawing {
         (Vector3d along, Vector3d normal, _) = placement.Laid(ground);
         Rhino.Geometry.Plane plane = new(at, along, Vector3d.CrossProduct(normal, along));
         WidgetPart center = WidgetPart.Anchored(at);
-        Scalar unit = new Scalar.PointAt(center);
+        Scalar unit = center.PointLength();
         Widget axes = center + Traces(s_enclosing with { Stroke = Some<WidgetPaint>(Active) },
             new Primitive.Path(ScalarPoint.On(plane, -32d * unit, 0d), ScalarPoint.On(plane, 32d * unit, 0d)),
             new Primitive.Path(ScalarPoint.On(plane, 0d, -32d * unit), ScalarPoint.On(plane, 0d, 32d * unit)));

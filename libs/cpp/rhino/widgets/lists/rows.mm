@@ -177,6 +177,7 @@ auto check(const Rows& rows, const rhino_format& format) -> std::expected<void, 
         within(rows.pieces.size(), format.pieces),
         values::enumerator_of(format.kind),
         from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
+        require(ON_IsValidUnicodeCodePoint(format.zero) != 0 && ON_IsValidUnicodeCodePoint(format.zero + 9U) != 0, values::Rhino_error::invalid),
         require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), values::Rhino_error::invalid),
         require(format.kind != rhino_format_kind_number || std::isnormal(format.factor), values::Rhino_error::invalid));
 }
@@ -713,6 +714,7 @@ auto reads_in(const Rows& rows, const Programs& programs, const auto&... nodes) 
                     reads.components.insert_range(std::sorted_unique, source.components);
                     reads.sights = reads.sights || source.sights;
                     reads.measures = reads.measures || source.measures;
+                    reads.pins = reads.pins || source.pins;
                     reads.varies = reads.varies || source.varies;
                 }}(nodes...);
     return reads;
@@ -1015,6 +1017,10 @@ auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Ref
                 rows.facts[row.group].members.push_back(part);
                 menu = menu_backdrop(row) ? std::optional{part} : magic_enum::enum_flags_test(row.flags, rhino_part_flags_menu) ? menu : std::nullopt;
                 rows.facts[part].menu = menu;
+            });
+            std::ranges::for_each(order, [&](std::uint32_t part) {
+                const Program_reads& frame = parts[part].frame;
+                rows.facts[part].pinned = frame.pins || std::ranges::any_of(frame.parts, [&rows](std::uint32_t source) { return rows.facts[source].pinned; });
             });
             return with_refreshes(std::move(rows), programs, parts, primitives, std::move(order));
         });

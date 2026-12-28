@@ -6,7 +6,7 @@ internal import Foundation
 public enum Measurement: String, CaseIterable, Sendable {
     case instructions, counted, timed
 
-    public static let current: Self = {
+    static let current: Self = {
         let mode = ProcessInfo.processInfo.environment["BENCHMARK_MODE"] ?? Self.timed.rawValue
         switch Self(rawValue: mode) {
         case .timed?:
@@ -22,22 +22,15 @@ public enum Measurement: String, CaseIterable, Sendable {
         return (host.thermalState == .nominal ? [] : ["thermal state \(host.thermalState.rawValue) is above nominal"]) + (host.isLowPowerModeEnabled ? ["Low Power Mode is on"] : [])
     }
 
-    public func configuration(
-        tags: [String: String] = [:], timing additions: [BenchmarkMetric] = [], from defaults: Benchmark.Configuration = Benchmark.defaultConfiguration
-    ) -> Benchmark.Configuration {
-        let metrics: [BenchmarkMetric] =
+    func configuration(timedBy clocks: [BenchmarkMetric], moving costs: Set<Self>) -> Benchmark.Configuration {
+        let (metrics, duration, iterations): ([BenchmarkMetric], Duration, Int) =
             switch self {
-            case .instructions: [.instructions]
-            case .counted: [.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta]
-            case .timed: [.wallClock, .cpuTotal] + additions
+            case .instructions: ([.instructions], .milliseconds(100), 10_000)
+            case .counted: ([.mallocCountTotal, .mallocBytesCount, .memoryLeakedBytes, .retainCount, .releaseCount, .retainReleaseDelta], .milliseconds(100), 10_000)
+            case .timed: clocks.isEmpty ? ([.wallClock, .cpuTotal], .seconds(1), 10_000) : (clocks, .seconds(10), 240)
             }
-        let positions = Dictionary(metrics.enumerated().lazy.map { ($0.element, $0.offset) }, uniquingKeysWith: min)
-        let selected = metrics.enumerated().compactMap { positions[$0.element] == $0.offset ? $0.element : nil }
-        var configuration = defaults
-        configuration.metrics = selected
-        configuration.tags = defaults.tags.merging(tags) { _, value in value }
-        configuration.timeUnits = .nanoseconds
-        configuration.units = Dictionary(uniqueKeysWithValues: selected.lazy.filter(\.countable).map { ($0, .count) })
-        return configuration
+        return Benchmark.Configuration(
+            metrics: metrics, timeUnits: .nanoseconds, units: Dictionary(uniqueKeysWithValues: metrics.lazy.filter(\.countable).map { ($0, .count) }), warmupIterations: 3, maxDuration: duration,
+            maxIterations: iterations, skip: !costs.contains(self))
     }
 }

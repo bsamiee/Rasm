@@ -90,7 +90,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                     _ => _angles,
                 },
             },
-            ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
+            ReadoutFormat.Measured { Notation: Notation.Time } => _formats.Rows[(int)Format(ReadoutFormat.Clock)],
             ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.number,
                 factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase switch {
@@ -108,7 +108,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
             },
         }));
 
-    private rhino_format Split(Seq<SplitPiece> pieces)
+    private rhino_format Split(Seq<(double Radix, string Separator, int Padding)> pieces)
         => new() {
             kind = rhino_format_kind.split,
             dimension = 1,
@@ -278,10 +278,12 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         => _stops.AddAlternates([.. stops.AsEnumerable().Select(stop => Stop(stop, environment, floor, opaque))]);
 
     private (rhino_stop Shown, rhino_stop Alternate) Stop(GradientStop stop, StyleEnvironment environment, double floor, bool opaque)
-        => stop.Color.Match(
-            Left: binding => Each(Colors(binding, environment, floor, opaque),
+        => stop.Color switch {
+            WidgetPaint.Fixed { Color: var binding } => Each(Colors(binding, environment, floor, opaque),
                 new rhino_stop { position = programs.Lowered(stop.Position) }, static (row, color) => row with { color = color }),
-            Right: hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) }));
+            WidgetPaint.Hsv hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) }),
+            WidgetPaint.Ramp or WidgetPaint.Shifted => rows.Failing(Fault.Of(RhinoReason.Unsupported, stop), default((rhino_stop Shown, rhino_stop Alternate))),
+        };
 
     private rhino_range Hued(WidgetPaint.Hsv paint) => programs.Lowered(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha));
 

@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"

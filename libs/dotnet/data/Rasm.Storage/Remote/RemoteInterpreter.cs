@@ -139,31 +139,25 @@ internal sealed class RemoteInterpreter(
 
     // --- [QUEUES]
 
-    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Value(new Command.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe));
 
     protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive)
-        => Value(maxActive.IsNone
-            ? (ICommand<Reply.Leases>)new Command.Lease(queue, worker, lease, count, partition)
-            : new Command.LeaseBounded(queue, worker, lease, count, partition, maxActive));
+        => Value(new Command.Lease(queue, worker, lease, count, partition, maxActive));
 
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => features.HasFlag(WireFeatures.WorkControls)
-            ? Value(new Command.ApplyLease(queue, id, token, action))
-            : Unary(new Command.UpdateLease(queue, id, token, action), static result => new LeaseTransition(result.Value, None));
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => Value(new Command.ApplyLease(queue, id, token, update));
 
-    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action)
         => Value(new Command.Release(queue, id, action));
 
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
         => Value(new Command.Inspect(queue, where));
 
-    protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
-        => features.HasFlag(WireFeatures.WorkControls)
-            ? Value(new Command.InspectSummary(queue, where))
-            : base.InspectSummary(queue, where);
+    protected internal override Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
+        => Value(new Command.InspectSummary(queue, where));
 
     // --- [BLOBS]
 

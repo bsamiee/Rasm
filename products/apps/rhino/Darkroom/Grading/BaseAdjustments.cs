@@ -153,7 +153,7 @@ internal static class BaseAdjustments {
             Readout = None,
             Style = GripStyle(s_white, 4.2d) with { PickboxRadius = 11d },
         });
-        Scalar pixels = new Scalar.PointAt(center.Grip);
+        Scalar pixels = center.Grip.PointLength();
         Handle light = Arrow(workspace, Light, plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white);
         Readout exposure = sample.Filter(read => workspace.Holds(Light) && read.SceneRgb.IsSome)
             .Map(read => (Readout)Wording.Write(format.Culture, "Light.NowReads", ("stops", Stops(format, read.Stops + ExposureGain(state)))))
@@ -232,9 +232,9 @@ internal static class BaseAdjustments {
         WidgetPart tip = hand.Grip with {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = Some(Entry(bound, linear.Notation)),
-            Style = GripStyle(high, GripRadius, Some<WidgetPaint>(new WidgetPaint.Ramp(
+            Style = GripStyle(high, GripRadius, Some<WidgetPaint>(WidgetPaint.Between(
                 linear.Detents.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
-                [new GradientStop(0d, high), new GradientStop(1d, s_caught)]))),
+                new GradientStop(0d, high), new GradientStop(1d, s_caught)))),
         };
         ScalarPoint start = ScalarPoint.On(axis, 0d, 0d, 2d * GripRadius * pixels);
         ScalarPoint end = ScalarPoint.Of(tip);
@@ -262,7 +262,7 @@ internal static class BaseAdjustments {
         };
 
     private static Readout Entry(Bound bound, Notation notation)
-        => new(new ReadoutRun.Field(bound, notation) { Weight = Font.FontWeight.Semibold }, new ReadoutRun.Text($"  {bound.Name}"));
+        => Readout.Field(bound, notation).Weighted(Font.FontWeight.Semibold) + $"  {bound.Name}";
 
     private static string Stops(QuantityFormat format, double stops)
         => double.IsNegativeInfinity(stops) ? Wording.Write(format.Culture, "Light.Black") : format.Write(CoverageControls.Stops, stops);
@@ -280,9 +280,8 @@ internal static class BaseAdjustments {
         Seq<string> details = sample.Object.Bind(id => Wording.OwnerName(workspace.Document, id)).ToSeq()
             + sample.Material.Bind(id => Wording.OwnerName(workspace.Document, id)).ToSeq()
             + sample.Distance.Map(distance => widget.Units.Format(distance)).ToSeq();
-        Readout reading = new(new ReadoutRun.Text("■  ") { Accent = 1d, Size = Some<Scalar>(11d) },
-            new ReadoutRun.Text(Stops(format, sample.Stops)) { Weight = Font.FontWeight.Semibold });
-        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{format.Listed(details)}"));
+        Readout reading = ((Readout)"■  ").Accented(1d).Sized(11d) + ((Readout)Stops(format, sample.Stops)).Weighted(Font.FontWeight.Semibold);
+        Readout surface = details.IsEmpty ? new Readout() : $"\n{format.Listed(details)}";
         Readout prior = workspace.Run.Running ? $"\n{Wording.Write(format.Culture, "Light.PassOld", ("view", workspace.Now.Label))}" : new Readout();
         Option<string> neutral = balance.Map(_ => Wording.Write(format.Culture, "Light.BalanceSample"));
         Readout correction = neutral.Map<Readout>(static label => $"\n{label}").IfNone(new Readout());
@@ -319,16 +318,16 @@ internal static class BaseAdjustments {
     private static Detent Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
 
     private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
-        Vector3d forward = -camera.Pose.Frame.ZAxis;
+        Vector3d forward = -camera.Frame.ZAxis;
         Vector3d flat = new(forward.X, forward.Y, 0d);
-        Plane plane = camera.Pose.Frame;
+        Plane plane = camera.Frame;
         return (from measure in distance
                 where !flat.IsTiny(RhinoMath.ZeroTolerance)
                 let span = Quantities.As(measure, camera.Unit)
                 let ray = origin - plane.Origin
                 let at = ray * forward
                 where at > RhinoMath.ZeroTolerance
-                let seen = camera.Pose.Lens is CameraLens.Parallel ? origin + forward * (span - at) : plane.Origin + ray * (span / at)
+                let seen = camera.Lens is CameraLens.Parallel ? origin + forward * (span - at) : plane.Origin + ray * (span / at)
                 let next = seen + flat / flat.Length * span * 0.25d
                 from screen in camera.Map(CoordinateSystem.World, CoordinateSystem.Screen).ToOption()
                 let movement = screen * next - screen * seen

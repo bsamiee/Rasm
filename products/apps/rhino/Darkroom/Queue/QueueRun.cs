@@ -33,7 +33,7 @@ internal static partial class QueueRun {
         AllDocuments = ViewRendering.Changed + RenderJob.Changed
             + KeptFrames.Changed.Signal()
             + HostEvent.Of(PlugInSettings.Stored.State.Changed)
-            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal(),
+            + RenderEvents.EngineBusy.Signal(),
     };
 
     private static IO<RunReading> Read(RhinoDoc doc, bool review = false)

@@ -138,17 +138,23 @@ typedef struct material_lane {
 } material_lane;
 
 typedef enum __attribute__((enum_extensibility(closed))) material_supply_basis : uint32_t {
-    material_supply_basis_finished MEANING("The finished surface, as it is. What the bake would measure of the property by itself is left out"),
-    material_supply_basis_object MEANING("The object alone, joined with the relief the stages form: openness to the sky multiplied, curvature added")
+    material_supply_basis_finished
+    MEANING("The surface as its maker leaves it. It holds from the start and once more where the forming ends, before any wear, so a scanned color lies on what the stages laid and a "
+            "height is the face itself, cut or filled to it. Where it covers everything, the bake measures nothing of that property"),
+    material_supply_basis_object MEANING("The object alone, known before the first stage, which goes on from it: a height starts the relief, openness to the sky is multiplied and curvature added")
 } material_supply_basis;
 
 typedef struct material_supply {
-    void* texture MEANING("Values of the surface before the first stage, spanning the domain at a size of their own");
-    material_lane lanes MEANING("Lanes of the stored properties each channel holds. geometry_normal is a normal map, y up, whose heights are found where no supply gives a height. It and a region, an "
-                                "integer texture, are taken as they are stored")[4];
+    void* texture MEANING("What is known of the surface, spanning the domain at a size of its own. Where it holds no number, or 0 for a name, nothing is known");
+    material_lane lanes
+        MEANING("Lanes of the stored properties each channel holds. A lane of coverage is the share of the place the others hold on, whose values go on past it. geometry_normal is a normal "
+                "map alone, y up, whose heights are found where no supply gives a height. A region, an element, a lot or another name is a whole number of an unsigned texture")[4];
     uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
-    float radius PARAMETER(
-        parameter_unit_meter, 0.0F, INFINITY, "Radius a convexity was measured within, 0 for no size. Of several, a stage or field reads the first as wide as it asks for, or the widest");
+    float radius PARAMETER(parameter_unit_meter,
+        0.0F,
+        INFINITY,
+        "Radius a convexity or a sky was measured within, 0 for no size. A stage or field that asks for a size between two of one property reads between them, past the last "
+        "it reads the last, and weather meets the widest sky. Of one size, a later supply lies over an earlier one where it covers");
     material_supply_basis basis;
     uint32_t reserved;
 } material_supply;
@@ -161,10 +167,6 @@ typedef struct material_passes {
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
-    void* _Nullable ground MEANING("Bed, loose matter and water in meters, and in alpha the deposit that water carried here, 0 for none, in place of weathering");
-    void* _Nullable runoff MEANING("Direction and amount of water leaving a texel, in place of what weathering finds");
-    void* _Nullable rainfall MEANING("Factor weathering takes on the rain in red and on the matter that falls in green, null for the rain of the surface and all of that matter");
-    void* _Nullable hardness MEANING("Hardness by which the bed resists weathering, Mohs over 10, null for that of the surface");
     float finest PARAMETER(parameter_unit_meter,
         0.0F,
         1.0F,
@@ -174,7 +176,9 @@ typedef struct material_passes {
 } material_passes;
 
 typedef struct material_environment {
-    const material_supply* _Nullable supplies MEANING("What is known of the surface before it is formed, which every stage and field reads as it reads what a stage left");
+    const material_supply* _Nullable supplies
+        MEANING("What is known of the surface, at most 32, which every stage and field reads as it reads what a stage left. A storm run elsewhere is the finished "
+                "height, loose, water, washed and runoff it left");
     size_t supply_count;
     material_passes passes MEANING("What the bake finds from the relief");
 } material_environment;
@@ -240,8 +244,14 @@ typedef struct material_cost {
     OPERATION(bake_cost_read, material_cost, (const material_bake* bake), MEANING("What a write will hold and how long it takes. The one call that can run beside another on the same bake")) \
     OPERATION(bake_edit, \
         material_status, \
-        (material_bake * bake, material_program * program, const material_instance* _Nullable instance, const material_error* _Nullable* _Nullable error), \
-        MEANING("Goes on with an edited program or instance, copied as in bake_create. What the stages before the first change found stays as long as it fits, and an unfinished window ends")) \
+        (material_bake * bake, \
+            material_program * program, \
+            const material_instance* _Nullable instance, \
+            const material_environment* _Nullable environment MEANING("Null keeps the surroundings it has"), \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Goes on with an edited program or instance, or with surroundings measured anew, copied as in bake_create. What the stages before the first change found stays as long as it fits. " \
+                "New " \
+                "surroundings leave the relief a maker formed, up to the first stage of wear. An unfinished window ends")) \
     OPERATION(bake_measure, \
         material_status, \
         (material_bake * bake, \

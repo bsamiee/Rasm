@@ -60,11 +60,6 @@ struct Shape_fields {
 
     auto surface(const uint) const -> Field_sample { return Field_sample(); }
 
-    template <typename Map>
-    auto measured(const Map, const float4 otherwise) const -> Field_sample {
-        return Field_sample(otherwise);
-    }
-
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const auto turned = [&](const float3 way) { return shading::inverse_rotated(float4(shape.turn), way); };
         const Field_site piece = with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::sides>(

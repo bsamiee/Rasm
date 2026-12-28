@@ -25,5 +25,5 @@
 }
 
 [[stitchable]] auto imaging_density_step(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return run<density_applied>(color, {shading::sample_position(position), float2(extent)}, step);
+    return Step_call::run<density_applied>(color, {shading::sample_position(position), float2(extent)}, step);
 }

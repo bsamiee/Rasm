@@ -7,13 +7,13 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ImagePrint: Sendable {
+@MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
     @MemberwiseInit(.public) public struct Plate: Sendable {
         public var name: String
         public var record: Print_plate
     }
 
-    @MemberwiseInit(.public) public struct Sheet: Sendable {
+    @MemberwiseInit(.public) public struct Sheet: RecordGroup, Sendable {
         public var paper: Paper_sheet = unsafe Whole_sheet.flat.paper
         public var folds: [Sheet_crease] = []
         public var curls: [Paper_curl] = []
@@ -22,6 +22,17 @@ public import ShadingLayout
         public var fasteners: [Paper_fastener] = []
         public var waves: [Paper_waves] = []
         public var marks: [Paper_marks] = []
+
+        public mutating func hold(in holder: inout RecordHolder) {
+            holder.hold(&paper)
+            holder.hold(&folds)
+            holder.hold(&curls)
+            holder.hold(&rips)
+            holder.hold(&points)
+            holder.hold(&fasteners)
+            holder.hold(&waves)
+            holder.hold(&marks)
+        }
 
         @unsafe fileprivate func whole(in arena: RecordArena) -> Whole_sheet {
             unsafe Whole_sheet(
@@ -74,6 +85,16 @@ public import ShadingLayout
     public var interval: Float = 0
     public var motion: motion_field = .init()
 
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&process)
+        plates.indices.forEach { index in holder.hold(&plates[index].record) }
+        sheet.hold(in: &holder)
+        holder.hold(&lamp)
+        holder.hold(&light)
+        holder.hold(&head)
+        holder.hold(&setter)
+    }
+
     // --- [PLANS]
 
     public func plan(
@@ -91,7 +112,7 @@ public import ShadingLayout
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
                 columns: UInt32(clamping: drawn?.width ?? 1), rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
                 setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
+            return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }
 
@@ -151,7 +172,7 @@ extension Imaging_scan {
             let scanned = unsafe Scanned_picture(
                 scan: self, keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list([copier].compactMap(\.self)),
                 copies: copier == nil ? 0 : UInt32(clamping: copies), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
+            return withExtendedLifetime(arena) { withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
         }
     }
 }
@@ -161,6 +182,6 @@ extension Imaging_page_photograph {
         var photographed = self
         (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
         let reading = planes.merging([.imaging_scan_role_reflectance: page]) { _, page in page }
-        return Pass.Plan(imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
+        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
     }
 }

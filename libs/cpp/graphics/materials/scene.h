@@ -182,7 +182,7 @@ typedef struct material_cleaning {
 
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
-                           "denoised picture takes a format MetalFX writes");
+                           "denoised picture takes a format MetalFX writes, in a texture shaders write too");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
                                       "kind. A denoised picture has none");
     void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "

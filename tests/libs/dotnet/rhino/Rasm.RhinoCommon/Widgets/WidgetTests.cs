@@ -56,7 +56,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             select unit);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
-                .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
+                .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, ("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
                         Removed = _ => IO.lift(() => ignore(released.TrySetResult())),

@@ -38,15 +38,6 @@
         "resolved": "5.0.0-beta-78.p1adbc611",
         "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
       },
-      "LanguageExt.Json": {
-        "type": "Direct",
-        "requested": "[0.1.0, )",
-        "resolved": "0.1.0",
-        "contentHash": "JQxCqXcdi7J0yvVbQ3qVKzZZ\u002BdVIxGwg3cQfb1GhTKPJaYeXivSoWdUPUoA48Ibey5VcfnI9vRg\u002B3BbYqb0OGw==",
-        "dependencies": {
-          "LanguageExt.Core": "5.0.0-beta-77"
-        }
-      },
       "MathNet.Numerics": {
         "type": "Direct",
         "requested": "[6.0.0-beta2, )",
@@ -289,6 +280,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }

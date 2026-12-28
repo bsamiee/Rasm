@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
@@ -35,43 +35,10 @@ public closed record DitherPattern {
         public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = Noise_mask_domain_code.uniform }));
     }
 
-    [Description("Spreads what each pixel loses over the pixels still to be written")]
-    public sealed record Diffusion : DitherPattern {
-        public ReadOnlyMemory2D<float> Weights { get; }
-        public int Offset { get; }
-
-        private Diffusion(ReadOnlyMemory2D<float> weights, int offset) => (Weights, Offset) = (weights, offset);
-
-        [MethodShape]
-        public static Fin<Diffusion> Validated(ReadOnlyMemory2D<float> weights, int offset)
-            => (PixelExtent.Validated(weights.Width, weights.Height), Fault.Unless(offset >= 0 && offset < weights.Width, ImagingReason.Range, offset))
-                .Apply(static (extent, _) => extent).As()
-                .Bind(Fin<Diffusion> (extent) => {
-                    float[,] copied = weights.ToArray();
-                    ReadOnlySpan<float> values = copied.AsSpan();
-                    return TensorPrimitives.Min(values) >= 0f && TensorPrimitives.Sum(values) is > 0f and < float.PositiveInfinity && !values[..(offset + 1)].ContainsAnyExcept(0f)
-                        ? new Diffusion(copied, offset)
-                        : Fault.Of(ImagingReason.Range, (extent, offset));
-                });
-
-        internal static Diffusion Normalized(int rows, ReadOnlySpan<byte> weights, Option<float> divisor = default) {
-            int width = weights.Length / rows;
-            float[] scaled = GC.AllocateUninitializedArray<float>(weights.Length);
-            TensorPrimitives.ConvertSaturating(weights, scaled.AsSpan());
-            TensorPrimitives.Divide(scaled.AsSpan(), divisor.IfNone(TensorPrimitives.Sum(scaled)), scaled.AsSpan());
-            return new Diffusion(new(scaled, rows, width), (width - 1) / 2);
-        }
-    }
+    [Description("Passes what each pixel loses on to the pixels still to be written")]
+    public sealed record Diffusion(ErrorDiffusion Errors) : DitherPattern;
 
     public static Noise BlueNoise { get; } = new(Some((PixelExtent.Validated(64, 64).ThrowIfFail(), new ProceduralField.NoiseMask())));
-
-    [Description("Pixels after which the pattern repeats, none for one that runs over the whole picture")]
-    public Option<int> Repeat
-        => this switch {
-            Ordered ordered => Some(ordered.Thresholds.Width),
-            Noise noise => noise.Tile.Filter(static tile => tile.Extent.Width == tile.Extent.Height).Map(static tile => tile.Extent.Width),
-            Diffusion => None,
-        };
 
     public static Fin<Ordered> Bayer(int side)
         => Ranked(side, (column, row) => Digits(row, side) | ((Digits(row, side) ^ Digits(column, side)) << 1));
@@ -105,18 +72,15 @@ public sealed partial class Dither {
     public static readonly Dither ClusteredDot8 = new("clustered-dot-8", DitherPattern.ClusteredDot(8).ThrowIfFail());
     public static readonly Dither Lines4 = new("lines-4", DitherPattern.Lines(4).ThrowIfFail());
     public static readonly Dither DiagonalLines4 = new("diagonal-lines-4", DitherPattern.DiagonalLines(4).ThrowIfFail());
-    public static readonly Dither FloydSteinberg = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(FloydSteinberg)), DitherPattern.Diffusion.Normalized(2, [0, 0, 7, 3, 5, 1]));
-    public static readonly Dither Atkinson = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Atkinson)), DitherPattern.Diffusion.Normalized(3, [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0], divisor: 8f));
-    public static readonly Dither Burkes = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Burkes)), DitherPattern.Diffusion.Normalized(2, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2]));
-    public static readonly Dither JarvisJudiceNinke = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(JarvisJudiceNinke)),
-        DitherPattern.Diffusion.Normalized(3, [0, 0, 0, 7, 5, 3, 5, 7, 5, 3, 1, 3, 5, 3, 1]));
-    public static readonly Dither Sierra2 = new("sierra-2", DitherPattern.Diffusion.Normalized(2, [0, 0, 0, 4, 3, 1, 2, 3, 2, 1]));
-    public static readonly Dither Sierra3 = new("sierra-3", DitherPattern.Diffusion.Normalized(3, [0, 0, 0, 5, 3, 2, 4, 5, 4, 2, 0, 2, 3, 2, 0]));
-    public static readonly Dither SierraLite = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(SierraLite)), DitherPattern.Diffusion.Normalized(2, [0, 0, 2, 1, 1, 0]));
-    public static readonly Dither StevensonArce = new(
-        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(StevensonArce)),
-        DitherPattern.Diffusion.Normalized(4, [0, 0, 0, 0, 0, 32, 0, 12, 0, 26, 0, 30, 0, 16, 0, 12, 0, 26, 0, 12, 0, 5, 0, 12, 0, 12, 0, 5]));
-    public static readonly Dither Stucki = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stucki)), DitherPattern.Diffusion.Normalized(3, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2, 1, 2, 4, 2, 1]));
+    public static readonly Dither FloydSteinberg = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(FloydSteinberg)), new DitherPattern.Diffusion(ErrorDiffusion.FloydSteinberg));
+    public static readonly Dither Atkinson = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Atkinson)), new DitherPattern.Diffusion(ErrorDiffusion.Atkinson));
+    public static readonly Dither Burkes = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Burkes)), new DitherPattern.Diffusion(ErrorDiffusion.Burkes));
+    public static readonly Dither JarvisJudiceNinke = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(JarvisJudiceNinke)), new DitherPattern.Diffusion(ErrorDiffusion.JarvisJudiceNinke));
+    public static readonly Dither Sierra2 = new("sierra-2", new DitherPattern.Diffusion(ErrorDiffusion.Sierra2));
+    public static readonly Dither Sierra3 = new("sierra-3", new DitherPattern.Diffusion(ErrorDiffusion.Sierra3));
+    public static readonly Dither SierraLite = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(SierraLite)), new DitherPattern.Diffusion(ErrorDiffusion.SierraLite));
+    public static readonly Dither StevensonArce = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(StevensonArce)), new DitherPattern.Diffusion(ErrorDiffusion.StevensonArce));
+    public static readonly Dither Stucki = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stucki)), new DitherPattern.Diffusion(ErrorDiffusion.Stucki));
 
     public DitherPattern Pattern { get; }
 
@@ -130,13 +94,23 @@ public closed record QuantizationScheme {
         [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")] public float Evenness { get; init; }
         [Description("Share of the hue that rounding single channels may not turn")] public float PreserveHue { get; init; }
         [Description("Side in pixels of the square that shares one threshold")] public float Cell { get; init; } = 1f;
+        [Description("Pixel of the whole picture that the first one is, so windows drawn apart round alike")] public Point First { get; init; }
     }
 
     [Description("Every color becomes one of a palette, which holds a number of the picture's own or the lights of another picture")]
-    public sealed record Palettized(Either<int, Picture> Colors, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
+    public sealed record Palettized(Either<int, Picture> Colors, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme {
+        [Description("Pixel of the whole picture that the first one is, so windows drawn apart round alike")] public Point First { get; init; }
+    }
 
     [Description("A picture in display code values as JPEG files give it back, each saved from the one before")]
     public sealed record Jpeg(Seq<Video.JpegSave> Saves) : QuantizationScheme;
+
+    internal Option<EffectReach> Reach(EffectContext context)
+        => this switch {
+            Uniform { Amount: 0f } or Uniform { Pattern: not DitherPattern.Diffusion } => new EffectReach(0),
+            Palettized { Colors.IsRight: true, Strength: 0f } or Palettized { Colors.IsRight: true, Pattern: not DitherPattern.Diffusion } => new EffectReach(0),
+            Uniform or Palettized or Jpeg => context.Reads.Bind(reads => reads(this).ToOption()),
+        };
 }
 
 public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
@@ -151,11 +125,14 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual
 
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
-    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Pattern.Repeat.Map(static pixels => new EffectReach(0, pixels));
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Depth.Bind(static depth => depth.Levels).Match(Some: levels => Rounded(levels, context).Reach(context), None: static () => new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, new QuantizationScheme.Uniform(
-            levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness }));
+        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, Rounded(levels, context)));
+
+    private QuantizationScheme.Uniform Rounded(Quantizer levels, EffectContext context)
+        => new(levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness, First = context.Origin };
 }
 
 public sealed record Posterize(
@@ -168,8 +145,10 @@ public sealed record Posterize(
     [Description("Side of one ordered dither cell, one pixel unless set")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<ShortSideLength> DitherCell { get; init; }
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Quantizer.Validated(Levels).Map(levels => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Uniform(levels, Dither.Bayer8, DitherStrength) {
-            Encoding = context.Signal, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f),
+            Encoding = context.Signal, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f), First = context.Origin,
         })));
 }

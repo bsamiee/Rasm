@@ -105,30 +105,12 @@
                 {
                     "stage": "material_layer",
                     "name": "label",
-                    "share": {
-                        "field": "label",
-                        "knots": [
-                            [-5e-5, 1.0],
-                            [5e-5, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "label", "lane": "w" },
                     "thickness": 8e-5,
                     "leveling": 0.4,
                     "with": [
                         { "stage": "material_paper", "base": "copy" },
-                        {
-                            "stage": "material_impression",
-                            "base": "offset",
-                            "cover": {
-                                "field": "print",
-                                "knots": [
-                                    [-3e-5, 1.0],
-                                    [3e-5, 0.0]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
+                        { "stage": "material_impression", "base": "offset", "cover": { "field": "print", "lane": "w" } }
                     ]
                 },
                 { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.00013, "bridging": 0.004 }, "roughness": 0.65 }], "load": { "field": "rubbed" }, "seed": 22 }
@@ -183,7 +165,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
                 { "stage": "material_molding", "base": "housing" },
-                { "stage": "material_parting_line", "base": "insert" }
+                { "stage": "material_seam", "base": "insert" }
             ]
         },
         "stress_whitened_abs": {
@@ -212,7 +194,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene" },
                 { "stage": "material_molding", "base": "opposed_gates" },
-                { "stage": "material_parting_line", "base": "insert" }
+                { "stage": "material_seam", "base": "insert" }
             ]
         },
         "haircell_polypropylene": {
@@ -284,7 +266,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "silicone" },
                 { "stage": "material_marks", "base": "vdi_18" },
-                { "stage": "material_parting_line", "base": "molded_halves" }
+                { "stage": "material_seam", "base": "molded_halves" }
             ]
         },
         "polyethylene_crate": {
@@ -517,7 +499,7 @@
             ]
         },
         "bath_suds": {
-            "synonyms": ["bubble bath", "soap foam", "dish suds"],
+            "synonyms": ["bubble bath", "soap foam", "dish suds", "lather"],
             "source": "A raft of suds parting over a quarter of a meter of water in a white tub. Reach and share of the raft assumed",
             "width": 0.3,
             "fields": { "raft": { "stage": "material_patches", "share": 0.75, "size": 0.25, "finest": 0.01, "hurst": 0.8, "border": 0.004, "seed": 31 } },
@@ -545,7 +527,7 @@
                 { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
                 { "stage": "material_molding", "base": "housing" },
-                { "stage": "material_parting_line", "base": "insert" }
+                { "stage": "material_seam", "base": "insert" }
             ]
         },
         "handled_housing": { "synonyms": ["polished-by-hand plastic", "worn keyboard case"], "width": 0.25, "stages": [{ "chain": "silver_housing" }, { "stage": "material_fading", "base": "window_sill" }, { "stage": "material_abrasion", "base": "handled" }, { "stage": "material_bloom", "base": "rubbed" }] },

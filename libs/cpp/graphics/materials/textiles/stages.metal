@@ -1,10 +1,9 @@
+#include "cordage.h"
 #include "graphics/materials/forming.h"
 #include "hairs.h"
 #include "knit.h"
-#include "netting.h"
 #include "pile.h"
 #include "pilling.h"
-#include "plaiting.h"
 #include "stitching.h"
 #include "weave.h"
 
@@ -18,6 +17,8 @@ MATERIAL_STAGE(material_knit);
 MATERIAL_SPACINGS(material_knit);
 MATERIAL_STAGE(material_laid_work);
 MATERIAL_SPACINGS(material_laid_work);
+MATERIAL_STAGE(material_lashing);
+MATERIAL_SPACINGS(material_lashing);
 MATERIAL_STAGE(material_netting);
 MATERIAL_SPACINGS(material_netting);
 MATERIAL_STAGE(material_pile);

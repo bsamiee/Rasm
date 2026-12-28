@@ -4,6 +4,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
@@ -66,9 +67,9 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is film_role.heat ? Films.Cells : source),
+            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is FilmRole.Heat ? Films.Cells : source),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
-            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Wanted is imaging_film_burn_role.heat ? Films.Cells : source),
+            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Heats ? Films.Cells : source),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>
@@ -148,9 +149,7 @@ internal static class Filtering {
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
-        Fin<EffectReach> Bounded(PlannedOperation plan)
-            => plan.Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
-                .ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType())));
+        Fin<EffectReach> Bounded(PlannedOperation plan) => plan.Reach(filter.GetType());
     }
 
     // --- [CONVOLUTION]

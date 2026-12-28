@@ -32,11 +32,12 @@ public sealed record ScenePicture([property: Description("Linear light with cove
     [Description("Share of light the surface scatters")] public Option<IMTLTexture> Diffuse { get; init; }
     [Description("Share of light it mirrors straight on")] public Option<IMTLTexture> Specular { get; init; }
     [Description("Distance along the view, as the camera stores it")] public Option<IMTLTexture> Depths { get; init; }
-    [Description("Pixels right and down from this picture to the one before in the same texture. Two lanes more hold the share of its history a pixel keeps and the meters the surface stood farther away then")] public Option<IMTLTexture> Motions { get; init; }
+    [Description("Pixels right and down from this picture to the one before. Two lanes more hold the share of its history a pixel keeps and the meters the surface stood farther away then")] public Option<IMTLTexture> Motions { get; init; }
     public Option<IMTLTexture> Roughness { get; init; }
     [Description("Meters from the surface to what a mirror there would show")] public Option<IMTLTexture> Reflections { get; init; }
     [Description("1 where the shape seen changed its material or form since the picture before")] public Option<IMTLTexture> Changes { get; init; }
     [Description("Object or part, material and cut in two 32-bit unsigned channels")] public Option<IMTLTexture> Identities { get; init; }
+    [Description("Texture this view was drawn into before, for one that goes through a ring of them. Omit for the same texture. Motion counts from there and a denoised picture keeps its frames, while other light starts anew")] public Option<IMTLTexture> Follows { get; init; }
     [Description("Forgets the samples the light holds, as for a texture whose pixels came from elsewhere")] public bool Restarts { get; init; }
 
     internal unsafe material_picture Parameters {
@@ -44,6 +45,7 @@ public sealed record ScenePicture([property: Description("Linear light with cove
             return new() {
                 radiance = (void*)(nint)Radiance.Handle, reflected = Pointer(Reflected), normals = Pointer(Normals), diffuse = Pointer(Diffuse), specular = Pointer(Specular), depths = Pointer(Depths),
                 motions = Pointer(Motions), roughness = Pointer(Roughness), reflections = Pointer(Reflections), changes = Pointer(Changes), identities = Pointer(Identities),
+                follows = Pointer(Follows),
             };
 
             static void* Pointer(Option<IMTLTexture> texture) => (void*)texture.Map(static held => (nint)held.Handle).IfNone(0);
@@ -59,7 +61,7 @@ public sealed class SceneFrame : IDisposable {
     private readonly MetalRenderer _renderer;
 
     [Description("Linear light with coverage in alpha, one camera beside another from the left")] public TextureLease Picture { get; }
-    [Description("Samples every pixel holds")] public uint Samples { get; }
+    [Description("Samples every pixel holds. A denoised picture counts those it gathered at rest")] public uint Samples { get; }
     [Description("Where each camera stood, to hold a framing while the scene moves")] public Seq<SceneCamera.Placed> Cameras { get; }
     [Description("Least and most corner of the scene in meters")] public (Vector3 Least, Vector3 Most) Bounds { get; }
 
@@ -95,8 +97,8 @@ public sealed class SceneRenderer : IDisposable {
         _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
     }
 
-    public unsafe bool Supports(SceneMethod method)
-        => Library.Native.Retained(address => MetalMaterials.Interface->method_supports((material_library*)address, method.Code));
+    [Description("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")]
+    public unsafe bool Supported => Library.Native.Retained(static address => MetalMaterials.Interface->scene_supported((material_library*)address));
 
     // --- [DRAWING]
 
@@ -165,6 +167,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     private Option<Standing> _standing;
     private Option<NativeLighting> _lighting;
     private Option<TextureLease> _gathering;
+    private Option<TextureLease> _outgrown;
     private Option<(MaterialScene Scene, NativeHandle Texture)> _drawn;
     private CancellationTokenSource _latest = new();
 
@@ -245,12 +248,12 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                    ScenePicture { Radiance: var radiance } => PixelExtent.Validated((int)radiance.Width / count, (int)radiance.Height),
                }
                from views in scene.Cameras.Traverse(camera => View(native, camera, bounds, extent)).As()
-               from placed in views.Traverse(view => SceneCamera.Placed.Of(view, extent)).As()
+               from placed in scene.Cameras.Zip(views).Traverse(row => SceneCamera.Placed.Of(row.First, row.Second, extent)).As()
                from radiance in target switch {
                    PixelExtent => PixelExtent.Validated(extent.Width * count, extent.Height).Bind(size => Gathering(renderer, size, scene.Sampling.Method)),
                    ScenePicture picture => TextureLease.Lent(picture.Radiance),
                }
-               select new Aim(renderer, target is ScenePicture given ? given : new ScenePicture(radiance.Texture), radiance, target is ScenePicture,
+               select new Aim(renderer, target is ScenePicture given ? given : new ScenePicture(radiance.Texture) { Follows = _outgrown.Map(static held => held.Texture) }, radiance, target is ScenePicture,
                    views.Map(scene.Sampling.Shot).Strict(), placed.Strict(), bounds);
     }
 
@@ -266,36 +269,42 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             : new(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
         return _gathering.Filter(held => held.Shape == shape).Match(Some: Fin.Succ, None: () => renderer.Textures.Leased(shape).Map(made => {
             ignore(made.Detached());
-            ignore(_gathering.Iter(static held => held.Dispose()));
-            _gathering = Some(made);
+            ignore(_outgrown.Iter(static held => held.Dispose()));
+            (_outgrown, _gathering) = (_gathering, Some(made));
             return made;
         }));
     }
 
     private IO<uint> Gathered(
         CancellationToken asked, Standing standing, MaterialScene scene, NativeLighting lighting, Aim aim, Func<SceneFrame, IO<Unit>>? shown, WorkPace pace) {
-        uint goal = scene.Sampling.Samples;
+        uint whole = scene.Sampling.Samples;
+        uint goal = scene.Sampling.Method is SceneMethod.Denoised moving ? moving.Settled : whole;
         NativeHandle texture = aim.Picture.Radiance.Handle;
         return from start in IO.lift(() => {
             bool follows = !aim.Picture.Restarts && _drawn.Exists(last => last.Texture == texture && last.Scene.GathersWith(scene));
             _drawn = None;
             return follows ? standing.Native.Samples(aim.Picture.Radiance) : 0u;
         })
-               from samples in scene.Sampling.Method is SceneMethod.Denoised
-                   ? Step(start, goal)
-                   : Enumerable.InfiniteSequence(0, 1).FoldWhileM(start, (held, _) => held > 0u && (held >= goal || asked.IsCancellationRequested)
-                       ? IO.pure(Next.Done<uint, uint>(held))
-                       : Step(held, held is 0u ? 1u : shown is null ? goal - held : uint.Min(uint.Clamp(held, 1u, uint.Max(scene.Sampling.Step, 1u)), goal - held))
-                           .Bind(total => (total < goal ? Shown(total) : unitIO).Map(_ => Next.Loop<uint, uint>(total))))
-               select samples;
+               from held in Enumerable.InfiniteSequence(0, 1).FoldWhileM((Samples: start, Drawn: start > 0u), (state, _) => state.Drawn && (state.Samples >= goal || asked.IsCancellationRequested)
+                   ? IO.pure(Next.Done<(uint Samples, bool Drawn), (uint Samples, bool Drawn)>(state))
+                   : Step(state.Drawn, Added(state.Samples))
+                       .Bind(total => (total < goal ? Shown(total) : unitIO).Map(_ => Next.Loop<(uint Samples, bool Drawn), (uint Samples, bool Drawn)>((total, true)))))
+               select held.Samples;
 
-        IO<uint> Step(uint held, uint samples)
+        uint Added(uint held)
+            => scene.Sampling.Method is SceneMethod.Denoised ? whole
+                : held is 0u ? 1u
+                : shown is null ? goal - held
+                : uint.Min(uint.Clamp(held, 1u, uint.Max(scene.Sampling.Step, 1u)), goal - held);
+
+        IO<uint> Step(bool drawn, uint samples)
             => IO.lift(environment => {
-                using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, held is 0u ? CancellationToken.None : asked);
-                return standing.Native.Render(aim.Picture, [.. aim.Shots.Map(shot => shot with {
-                    sampling = shot.sampling with { samples = samples }, restarts = aim.Picture.Restarts && held is 0u ? 1u : 0u,
+                using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, drawn ? asked : CancellationToken.None);
+                return standing.Native.Render(drawn ? aim.Picture with { Follows = None } : aim.Picture, [.. aim.Shots.Map(shot => shot with {
+                    sampling = shot.sampling with { samples = samples }, restarts = aim.Picture.Restarts && !drawn ? 1u : 0u,
                 })], lighting, pace, either.Token).Map(total => {
-                    _drawn = Some((scene, texture));
+                    ignore(_outgrown.Iter(static held => held.Dispose()));
+                    (_outgrown, _drawn) = (None, Some((scene, texture)));
                     return total;
                 });
             }).Catch(static error => error.HasReason(MaterialReason.Stalled), error =>
@@ -310,7 +319,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             ignore(held.Released(HashMap<MaterialDesign, MaterialProgram>(), HashMap<MeshBody, PinnedMesh>()));
         }));
         ignore(_lighting.Iter(static held => held.Dispose()));
-        ignore(_gathering.Iter(static held => held.Dispose()));
+        ignore((_gathering.ToSeq() + _outgrown.ToSeq()).Iter(static held => held.Dispose()));
         _latest.Dispose();
         _turn.Dispose();
     }

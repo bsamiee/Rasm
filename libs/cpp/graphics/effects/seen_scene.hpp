@@ -35,12 +35,17 @@ struct Seen_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto softened(scheduling::Plan& plan, scheduling::Resource picture) -> scheduling::Resource {
-    return imaging::leveled(plan,
-        picture,
-        plan.picture(scheduling_format_rgba16_float),
-        std::numeric_limits<std::uint32_t>::max(),
-        {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+inline auto given_whole(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Resource { return plan.supplied(role, scheduling::standing_whole(plan.picture(scheduling_format_any))); }
+
+inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std::uint32_t whole, bool wide) -> scheduling::Resource {
+    const auto softened = [&] {
+        return imaging::leveled(plan,
+            picture,
+            plan.picture(scheduling_format_rgba16_float),
+            std::numeric_limits<std::uint32_t>::max(),
+            {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+    };
+    return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : scheduling::Resource::none;
 }
 
 inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated, const shading_camera_view& whole, const scheduling_request& request, const Scene_roles& roles, bool mirrors)
@@ -56,12 +61,10 @@ inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated
         .seen = wide ? entire : view,
         .picture = picture,
         .depth = depth,
-        .light = !mirrors                  ? scheduling::Resource::none
-                 : wide                    ? plan.supplied(roles.whole)
-                 : plan.holds(roles.scene) ? softened(plan, picture)
-                                           : scheduling::Resource::none,
-        .beyond = !wide               ? depth
-                  : roles.whole_depth ? plan.supplied(*roles.whole_depth)
+        .light = mirrors ? seen_light(plan, picture, roles.whole, wide) : scheduling::Resource::none,
+        .beyond = !mirrors            ? scheduling::Resource::none
+                  : !wide             ? depth
+                  : roles.whole_depth ? given_whole(plan, *roles.whole_depth)
                                       : scheduling::Resource::none
     };
 }

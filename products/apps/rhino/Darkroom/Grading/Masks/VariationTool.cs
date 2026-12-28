@@ -6,20 +6,18 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -29,155 +27,115 @@ namespace Darkroom.Grading.Masks;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class VariationTool {
-    internal static Fin<IO<Unit>> Open(Workspace workspace, Effect effect, Key setting)
-        => Varied(effect, setting).Bind(varied =>
-            (Mode(varied).IsNone ? varied.Driven(CoverageControls.DefaultRamp) : effect).Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
-                    >> Workspace.Write(workspace.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None })));
+    private static readonly Sizing s_track = new Sizing.Fixed(new StyleLength(168f));
 
-    // --- [CHOICES]
+    internal static Fin<IO<Unit>> Open(Workspace workspace, Effect effect, Key setting)
+        => Varied(effect, setting)
+            .Bind(varied => varied.Axis.IsNone ? varied.Along(Some<VariationAxis>(new VariationAxis.Place(CoverageControls.DefaultRamp))) : effect)
+            .Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
+                >> Workspace.Write(workspace.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None }));
 
     private static Fin<EffectVariation> Varied(Effect effect, Key setting) => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting));
 
-    private static Option<VaryBy> Mode(EffectVariation varied)
-        => varied.Moves ? Some(VaryBy.Frames) : varied.Differs ? Some(VaryBy.Unlike)
-            : varied.Layers.Head.Map(static layer => layer.Source is CoverageSource.Distance ? VaryBy.Distance
-                : layer.Source is CoverageSource.Light ? VaryBy.Light : layer.Source is CoverageSource.Clouds ? VaryBy.Patches : VaryBy.Place);
+    private static Property<Workspace, T> Held<T>(Guid effect, Property<Effect, T> property) where T : notnull
+        => property.Under<Workspace>(state => state.Stack.Find(effect), static (state, next) => state.Edited(next.Id, _ => next))
+            with { Key = property.Key.Under(PanelInterface.KeyOf(effect)) };
 
-    private static Fin<Effect> Switched(Effect effect, Key setting, VaryBy mode, Option<UnitsNet.Length> depth, Option<NodaTime.Duration> length)
-        => Varied(effect, setting).Bind(varied => Mode(varied) == Some(mode) && (mode != VaryBy.Place || varied.Layers.Head.Exists(static layer => layer.Source is CoverageSource.Ramp))
-            ? effect : mode.Switch<Fin<Effect>>(
-                place: () => varied.Driven(CoverageControls.DefaultRamp),
-                distance: () => varied.Driven(depth.Filter(at => at > UnitsNet.Length.FromMeters(2d))
-                    .Map(at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
-                light: () => varied.Driven(CoverageSource.Light.Default with { Levels = new LevelRange(Metering.Light(-2d), Metering.Light(2d)), LuminanceRamp = true }),
-                patches: () => varied.Driven(CoverageSource.Clouds.Default),
-                frames: () => length.ToFin(Fault.Of(SkiaReason.Unfit, setting)).Bind(end => varied.Driven(end)),
-                unlike: () => varied.Scattered()));
+    // --- [ROWS]
 
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Vary tool, Effect effect) {
-        Option<EffectVariation> setting = EffectVariation.Of(effect, tool.Setting);
-        VaryBy mode = setting.Bind(Mode).IfNone(VaryBy.Place);
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
-        Option<AnimationSeries> series = workspace.Chosen.Bind(static entry => entry.Series).Filter(static take => take.Count > 1 && take.Rate is > 0d and < double.PositiveInfinity);
-        Option<NodaTime.Duration> length = series.Map(static take => NodaTime.Duration.FromSeconds((take.Count - 1d) / take.Rate));
-        Option<UnitsNet.Length> depth = workspace.Picture.Sample(workspace.View.Spot).Bind(static result => result.Distance);
-        Seq<Property<Effect, float>> scatter = setting.Map(static varied => varied.Elements).IfNone([]);
-        Option<string> range = from varied in setting
-                               from ends in varied.Ends
-                               let notation = varied.Setting.Measure(effect).IfNone(Scale.Free).Notation
-                               select Wording.Write(format.Culture, "Vary.Range", ("low", format.Write(notation, double.Min(ends.First, ends.Second))),
-                                   ("high", format.Write(notation, double.Max(ends.First, ends.Second))));
-        Seq<Row<Workspace>> frames = (from take in series
-                                      from keys in setting.Bind(static varied => varied.Keys)
-                                      select EndpointRows(effect.Id, tool.Setting).Add(FrameTrack(tool.Setting, take.Count, take.Rate, keys))).IfNone([]);
-        Option<string> Refusal(VaryBy choice) => (choice == VaryBy.Frames && length.IsNone, choice == VaryBy.Distance && !MaskTool.Available(workspace, PartBy.Distance)) switch {
-            (true, _) => Some(Wording.Write(format.Culture, "Refusal.Vary.Single")),
-            (_, true) => Some(Wording.Write(format.Culture, "Refusal.Vary.Depth")),
-            _ => None,
-        };
-        return [
-            CoverageControls.Title(nameof(PictureTool.Vary), string.Join(' ', effect.Kind.Name, setting.Map(static varied => varied.Setting.Name).IfNone(tool.Setting.Identifier)), range),
-            .. toSeq(VaryBy.Items).Filter(choice => choice != VaryBy.Unlike || !scatter.IsEmpty)
-                .Map(Row<Workspace> (choice) => {
-                    Option<string> refusal = Refusal(choice);
-                    return Row.Change<Workspace>(Wording.Write(format.Culture, choice.Caption),
-                        state => refusal.Match(Some: static reason => Error.New(reason),
-                            None: () => state.Edited(effect.Id, current => Switched(current, tool.Setting, choice, depth, length)))) with {
-                        Emphasis = choice == mode ? Emphasis.Primary : Emphasis.Standard,
-                        Help = refusal,
-                    };
+        CultureInfo culture = format.Culture;
+        return [.. EffectVariation.Of(effect, tool.Setting).Map(Offered).IfNone([]), Overlays.Done(culture)];
+
+        Seq<Row<Workspace>> Offered(EffectVariation varied) {
+            Option<AnimationSeries> series = workspace.Chosen.Bind(static entry => entry.Series).Filter(static take => take.Count > 1 && take.Rate is > 0d and < double.PositiveInfinity);
+            Option<UnitsNet.Length> depth = workspace.Picture.Sample(workspace.View.Spot).Bind(static result => result.Distance).Filter(static at => at > UnitsNet.Length.FromMeters(2d));
+            Notation notation = varied.Setting.Measure(effect).IfNone(Scale.Free).Notation;
+            Seq<(string Caption, Option<VariationAxis> Axis, Option<string> Refusal)> choices = [
+                ("Vary.Place", new VariationAxis.Place(CoverageControls.DefaultRamp), None),
+                ("Pill.Distance", new VariationAxis.Place(depth.Map(static at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
+                    workspace.Picture.Frame.Exists(static frame => frame.DepthRange.IsSome) ? None : Some("Refusal.Vary.Depth")),
+                ("Pill.Light", new VariationAxis.Place(CoverageSource.Light.Default with { Levels = new LevelRange(Metering.Light(-2d), Metering.Light(2d)), LuminanceRamp = true }), None),
+                ("Vary.Patches", new VariationAxis.Place(CoverageSource.Clouds.Default), None),
+                ("Vary.Frames", varied.Over(series.Map(static take => NodaTime.Duration.FromSeconds((take.Count - 1d) / take.Rate)).IfNone(NodaTime.Duration.Zero))
+                    .Map<VariationAxis>(static curve => new VariationAxis.Time(curve)), series.IsSome ? None : Some("Refusal.Vary.Single")),
+                ("Vary.Unlike", varied.Elements.IsEmpty ? None : Some<VariationAxis>(new VariationAxis.Element()), None),
+            ];
+            return [
+                Overlays.Said($"{effect.Kind.Name} {varied.Setting.Name}", varied.Ends.Map(ends => Wording.Write(culture, "Vary.Range",
+                    ("low", format.Write(notation, double.Min(ends.First, ends.Second))), ("high", format.Write(notation, double.Max(ends.First, ends.Second)))))),
+                .. choices.Choose(choice => choice.Axis.Map(axis => Choice(choice.Caption, axis, choice.Refusal.Map(key => Wording.Write(culture, key))))),
+                .. varied.Axis.ToSeq().Bind(axis => axis switch {
+                    VariationAxis.Place => Swapping(),
+                    VariationAxis.Time { Curve: var curve } => series.ToSeq().Bind(take => Timed(take, curve)),
+                    VariationAxis.Element => varied.Elements.Map(Row<Workspace> (field) => Row.Of(Held(effect.Id, field))),
                 }),
-            .. mode == VaryBy.Unlike ? ScatterRows(effect.Id, scatter) : mode == VaryBy.Frames ? frames : [],
-            Row.Change<Workspace>(Wording.Write(LocalText.Culture, "Vary.Swap"), state => state.Edited(effect.Id, current => Varied(current, tool.Setting).Bind(static varied => varied.Swapped()))) with {
-                Shown = _ => range.IsSome && mode != VaryBy.Unlike && (mode != VaryBy.Frames || length.IsSome),
-            },
-            Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Vary.One"), state => CoverageControls.Leaving(state, effect.Id, current => Varied(current, tool.Setting).Bind(static varied => varied.Flattened()))),
-            CoverageControls.Done,
-        ];
+                Row.Change<Workspace>(Wording.Write(culture, "Vary.One"), state => Changed(state, static held => held.Along(None)).Map(static next => next.Tooled(None))),
+            ];
+
+            Row<Workspace> Choice(string caption, VariationAxis axis, Option<string> refusal) {
+                bool current = varied.Axis.Exists(axis.Alike);
+                return (Row.Change<Workspace>(Wording.Write(culture, caption), state => refusal.Match<Fin<Workspace>>(
+                    Some: static reason => Error.New(reason),
+                    None: () => current ? state : Changed(state, held => held.Along(Some(axis))))) with { Help = refusal }).Chosen(current);
+            }
+
+            Seq<Row<Workspace>> Swapping()
+                => varied.Ends.IsSome ? [Row.Change<Workspace>(Wording.Write(culture, "Vary.Swap"), state => Changed(state, static held => held.Swapped()))] : [];
+
+            Seq<Row<Workspace>> Timed(AnimationSeries take, MotionCurve curve)
+                => curve is MotionCurve.Keys keys ? [
+                    Row.Of(Held(effect.Id, EffectVariation.EndsOf(varied.Setting))).Drawn(static bound => new Slider<(double First, double Second)>(bound) { Ends = true, Width = s_track }),
+                    Track(take, keys),
+                    .. Swapping(),
+                ] : [];
+
+            Fin<Workspace> Changed(Workspace state, Func<EffectVariation, Fin<Effect>> change) => state.Edited(effect.Id, held => Varied(held, tool.Setting).Bind(change));
+        }
+
+        Field<Workspace, int> Track(AnimationSeries take, MotionCurve.Keys keys)
+            => Row.Of(static (Workspace state) => state.View.Moment).Drawn(bound => {
+                SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(take.Count, rate: take.Rate).ThrowIfFail();
+                SequenceCoordinates<int> frames = domain.Indices<int>();
+                return new Timeline<(int Frame, int Ordinal)>(new Key.Named(nameof(VariationAxis.Time)).Under(tool.Setting), bound.Name, domain.Track().ThrowIfFail(),
+                    keys.Points.Map((point, index) => ((int)domain.IndexAt(point.Time), index)), static mark => new Key.Ordinal((uint)mark.Ordinal),
+                    mark => frames.PointAt(mark.Frame, StyleRole.Mark)) {
+                    Domain = Some<SequenceDomain>(domain),
+                    Playhead = frames.Playhead(bound),
+                    TrackHeight = Some(new StyleLength(23f)),
+                    Width = s_track,
+                };
+            });
     }
 
     // --- [HANDLES]
 
     internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect) {
-        Rectangle3d sheet = frame.Camera.Sheet;
-        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => !held.Moves && !held.Differs)
+        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
+        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.Axis.Exists(static axis => axis is VariationAxis.Place))
+                from held in varied.Ends
                 from layer in workspace.Under(setting.Under(PanelInterface.KeyOf(effect.Id)),
-                    state => state.Stack.Find(effect.Id).Bind(held => EffectVariation.Of(held, setting)).Bind(static held => held.Layers.Head),
-                    (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(held => held.WithLayers(next.Cons(held.Layers.Skip(1))))))
-                select layer.Value.Source switch {
-                    CoverageSource.Ramp => CoverageControls.Gradient(layer, sheet, Wording.Write(LocalText.Culture, "Vary.Place"),
-                        varied.Ends.Exists(static ends => double.Abs(ends.First) > double.Abs(ends.Second)), place => ViewEnds(workspace, sheet, effect.Id, setting, place)),
-                    CoverageSource.Distance when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.Distances(layer, frame, (at, first) => Wording.Write(LocalText.Culture,
-                        "Vary.AtDistance", ("value", EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
-                    CoverageSource.Light => CoverageControls.Lights(layer, sheet, ("A", "B")),
-                    CoverageSource.Clouds => Patches(layer, sheet),
-                    CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Dust
-                        or CoverageSource.Elevation or CoverageSource.Distance
-                        or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
-                }).IfNone(Widget.Empty);
-    }
+                    state => state.Stack.Find(effect.Id).Bind(found => EffectVariation.Of(found, setting)).Bind(static found => found.Layers.Head),
+                    (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(found => found.WithLayers(next.Cons(found.Layers.Skip(1))))))
+                let ends = workspace.Of(Held(effect.Id, EffectVariation.EndsOf(varied.Setting)))
+                let scale = ends.Domain.Measure.IfNone(Scale.Free)
+                select CoverageControls.Drawn(layer, frame,
+                    (at, first) => Wording.Write(format.Culture, "Vary.AtDistance", ("value", format.Write(scale.Notation, first ? held.First : held.Second)), ("distance", at)),
+                    (at, first) => End(ends, scale, at, first))).IfNone(Widget.Empty);
 
-    private static Widget ViewEnds(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, UnitLine line)
-        => Monoid.combine(Seq(line.From, line.To).Map((point, index) => {
-            Bound<double> value = workspace.Of(Endpoint(id, setting, index));
-            Point3d at = sheet.PointAt(point);
-            Plane plane = sheet.Plane with { Origin = at };
-            Readout field = new(new ReadoutRun.Field(value, value.Domain is Domain<double>.Measured measured ? measured.Scale.Notation : Scale.Free.Notation));
-            return (Widget)new WidgetPart(new Primitive.Label(field, new ScalarPoint(0d, 15d, 0d)) { Places = LabelPlace.Beside }) {
+        Widget End(Bound<(double First, double Second)> ends, Scale scale, UnitPoint at, bool first) {
+            Bound<double> value = ends.Focused(pair => Some(first ? pair.First : pair.Second), (pair, to) => first ? (to, pair.Second) : (pair.First, to),
+                Some<Domain<double>>(new Domain<double>.Measured(scale))) with { Key = new Key.Ordinal(first ? 0u : 1u).Under(ends.Key) };
+            Plane plane = frame.Camera.Sheet.Plane with { Origin = frame.Camera.Sheet.PointAt(at) };
+            Readout field = Readout.Field(value, scale.Notation);
+            return new WidgetPart(new Primitive.Label(field, new ScalarPoint(0d, 15d, 0d)) { Places = LabelPlace.Beside }) {
                 Role = WidgetRole.Label,
                 Frame = new PartFrame.Sized(plane),
                 Readout = Some(field),
                 Step = value,
-                Input = new PartInput.Hold(new Drag(new PartMotion.Translate(value, new Plane(at, sheet.Plane.XAxis), Axes.Z))),
+                Input = new PartInput.Hold(new Drag(new PartMotion.Translate(value, new Plane(plane.Origin, plane.XAxis), Axes.Z))),
             };
-        }));
-
-    private static Seq<Row<Workspace>> ScatterRows(Guid id, Seq<Property<Effect, float>> fields)
-        => fields.Map(Row<Workspace> (property) => new Field<Workspace, float>(property.Under<Workspace>(
-            workspace => workspace.Stack.Find(id),
-            static (workspace, next) => workspace.Edited(next.Id, _ => next))));
-
-    private static Seq<Row<Workspace>> EndpointRows(Guid id, Key setting)
-        => Seq<Row<Workspace>>(new Field<Workspace, double>(Endpoint(id, setting, 0)), new Field<Workspace, double>(Endpoint(id, setting, 1)));
-
-    private static Field<Workspace, int> FrameTrack(Key setting, int count, double rate, MotionCurve.Keys keys)
-        => Row.Of(static (Workspace state) => state.View.Moment).Drawn(bound => {
-            SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(count, rate: rate).ThrowIfFail();
-            SequenceCoordinates<int> frames = domain.Indices<int>();
-            return new Timeline<(int Frame, int Ordinal)>(new Key.Named(nameof(VaryBy.Frames)).Under(setting), bound.Name, domain.Track().ThrowIfFail(),
-                keys.Points.Map((point, index) => ((int)domain.IndexAt(point.Time), index)), static mark => new Key.Ordinal((uint)mark.Ordinal), mark => frames.PointAt(mark.Frame, StyleRole.Mark)) {
-                Domain = Some<SequenceDomain>(domain),
-                Playhead = frames.Playhead(bound),
-                TrackHeight = Some(new StyleLength(23f)),
-                Width = new Sizing.Fixed(new StyleLength(168f)),
-            };
-        });
-
-    private static Property<Workspace, double> Endpoint(Guid id, Key setting, int index)
-        => Workspace.Control(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,
-            effect => EffectVariation.Of(effect, setting).Bind(static varied => varied.Ends).Map(pair => index is 0 ? pair.First : pair.Second),
-            (effect, value) => from varied in Varied(effect, setting)
-                               from prior in varied.Ends.ToFin(Fault.Of(SkiaReason.Unfit, setting))
-                               from next in varied.WithEnds(index is 0 ? (value, prior.Second) : (prior.First, value))
-                               select next) with {
-            Domain = workspace => new Domain<double>.Measured(workspace.Stack.Find(id).Bind(effect => EffectVariation.Of(effect, setting)
-                .Map(varied => varied.Setting.Measure(effect).IfNone(Scale.Free))).IfNone(Scale.Free)),
-        };
-
-    private static string EndText(Workspace workspace, Effect effect, Key setting, bool first)
-        => (from varied in EffectVariation.Of(effect, setting)
-            from ends in varied.Ends
-            select RhinoQuantities.Of(workspace.Document).Write(varied.Setting.Measure(effect).IfNone(Scale.Free).Notation, first ? ends.First : ends.Second)).IfNone(setting.Identifier);
-
-    private static Widget Patches(WidgetState<CoverageLayer> layer, Rectangle3d sheet) {
-        Bound<float> size = layer.Of(CoverageControls.Setting<CoverageSource.Clouds, float>(Wording.Write(LocalText.Culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d),
-            static clouds => Some((float)clouds.Noise.ScaleX), static (clouds, width) => ShortSideLength.TryCreate(width, out ShortSideLength? next, out Fault<ImagingReason>? fault)
-                ? clouds.Noise.Rescaled(next).Map(noise => clouds with { Noise = noise }) : fault));
-        Bound<float> softness = layer.Of(CoverageControls.Setting<CoverageSource.Clouds, float>(Wording.Write(LocalText.Culture, "Vary.Softness"), Scale.Percent,
-            static clouds => clouds.Noise.Basis is Perlin ? Some(1f - clouds.Noise.Octaves.Roughness) : None,
-            static (clouds, share) => clouds with { Noise = clouds.Noise with { Octaves = clouds.Noise.Octaves with { Roughness = 1f - share } } }));
-        Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
-        return Handles.Radius(size, plane, 12d, 104d)
-            + softness.Value.Map(_ => (Widget)Handles.Along(softness, new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)))).IfNone(Widget.Empty);
+        }
     }
 }

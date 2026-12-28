@@ -156,7 +156,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             },
             Scalar.PointAt { Of: var part } => new() { kind = rhino_operation_kind.point_at, component = Index(part) },
             Scalar.State { Of: var part, Test: var test } => new() {
-                kind = rhino_operation_kind.state, component = Index(part), second = test.Map(static state => 1u + (uint)state.Lowered).IfNone(0u),
+                kind = rhino_operation_kind.state, component = Index(part), second = 1u + (uint)test.Lowered,
             },
             Scalar.StateWeight { Of: var part, States: var states } => new() {
                 kind = rhino_operation_kind.state_weight, component = Index(part), second = states.Fold(0u, static (mask, state) => mask | (1u << (int)state.Lowered)),

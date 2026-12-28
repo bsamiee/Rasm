@@ -8,7 +8,6 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/shrinkage.h"
 #include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
@@ -16,12 +15,10 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -169,14 +166,15 @@ struct Plaster_sample {
 
         const float3 path(mix.matrix.body.solved().free_path);
         const auto veiled = [&] {
-            const Band_spectrum turned = Band_spectrum::reflecting(shading::two_stream_scattering * depth.value * shading::scattering_albedo(shown.surface.base.rgb, 0.0F) / path);
-            return recolored(shown.surface, Pigment{Pigment::from(shown.bands()).absorption * turned, turned}.over(ground.bands()));
+            const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path};
+            return recolored(shown.surface, paste.over(surface_color(ground.surface), depth.value));
         };
         const auto covering = [&] {
             const Dual<2> edge = metal::isfinite(loss.inside.value) ? -loss.inside : Dual<2>(material_texel_unformed().edge_distance);
             const Surface_state coat =
                 ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
-                    .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture>(shown.pores, shown.pore_depth, max(ground.moisture.field(), shown.moisture.field()))
+                    .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::soaked_tint>(
+                        shown.pores, shown.pore_depth, max(ground.moisture.field(), shown.moisture.field()), shown.soaked_tint)
                     .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
                     .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
                         shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)

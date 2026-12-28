@@ -18,13 +18,13 @@ extension imaging_noise {
 
     public func plan(of picture: any MTLTexture, profile: (any MTLTexture)? = nil, into quiet: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_noise_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .profile: profile.map { .texture($0) }]
-        return Pass.Plan(imaging_noise_plan, self, reading: reading, writing: [.quiet: .texture(quiet)], library: .imaging)
+        return Pass.Plan(unsafe imaging_noise_plan, self, reading: reading, writing: [.quiet: .texture(quiet)], library: .imaging)
     }
 }
 
 extension imaging_extremum {
     public func plan(of picture: any MTLTexture, into extreme: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(imaging_extremum_plan, self, reading: [imaging_extremum_role.picture: .texture(picture)], writing: [.extreme: .texture(extreme)], library: .imaging)
+        Pass.Plan(unsafe imaging_extremum_plan, self, reading: [imaging_extremum_role.picture: .texture(picture)], writing: [.extreme: .texture(extreme)], library: .imaging)
     }
 }
 
@@ -42,7 +42,7 @@ extension imaging_deconvolution {
         var sized = self
         (sized.filter.width, sized.filter.height) = (UInt32(clamping: spread?.width ?? 0), UInt32(clamping: spread?.height ?? 0))
         let reading: [imaging_deconvolution_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .spread: spread.map { .texture($0, version: version) }]
-        return Pass.Plan(imaging_deconvolution_plan, sized, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
+        return Pass.Plan(unsafe imaging_deconvolution_plan, sized, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
 
@@ -54,7 +54,7 @@ extension imaging_guided_filter {
 
     public func plan(of picture: any MTLTexture, guide: (any MTLTexture)? = nil, weights: (any MTLTexture)? = nil, into smoothed: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_guided_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .guide: guide.map { .texture($0) }, .weights: weights.map { .texture($0) }]
-        return Pass.Plan(imaging_guided_filter_plan, self, reading: reading, writing: [.smoothed: .texture(smoothed)], library: .imaging)
+        return Pass.Plan(unsafe imaging_guided_filter_plan, self, reading: reading, writing: [.smoothed: .texture(smoothed)], library: .imaging)
     }
 }
 
@@ -71,7 +71,7 @@ extension Flicker_removal: ImageKernel {
 extension Antialias {
     public func plan(of picture: any MTLTexture, keeping kept: (any MTLTexture)? = nil, into smooth: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_antialiasing_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .kept: kept.map { .texture($0) }]
-        return Pass.Plan(imaging_antialiasing_plan, self, reading: reading, writing: [.smooth: .texture(smooth)], library: .imaging)
+        return Pass.Plan(unsafe imaging_antialiasing_plan, self, reading: reading, writing: [.smooth: .texture(smooth)], library: .imaging)
     }
 }
 

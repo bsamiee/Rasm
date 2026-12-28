@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "sky_view.h"
@@ -75,13 +76,6 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
     imaging_relief_role_count = imaging_relief_role_carried + relief_planes
 } imaging_relief_role;
 
-typedef struct imaging_relief_part {
-    uint32_t x;
-    uint32_t y;
-    uint32_t width MEANING("Texels across, 0 for all up to the right edge");
-    uint32_t height MEANING("Texels down, 0 for all up to the bottom edge");
-} imaging_relief_part;
-
 typedef struct SUBJECT(relief) imaging_relief {
     Relief_domain domain;
     Relief_relaxation relaxation MEANING("Passes that settle heights found from normals");
@@ -90,15 +84,16 @@ typedef struct SUBJECT(relief) imaging_relief {
     Relief_downslope downslope;
     Relief_transport transport;
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the picture that holds the heights");
-    imaging_relief_part part MEANING("Texels to measure, as where a brush has changed the heights. The heights around them still count, and the texels outside keep what they held. Mip levels are "
-                                     "made whole");
+    Sample_region region
+        MEANING("Texels to measure, all 0 for every one, as where a brush has changed the heights. The heights around them still count, and the texels outside keep what they held. Mip levels are "
+                "made whole");
     uint32_t complete MEANING("1 where every texel holds a height, which spares the passes that fill holes, 0 where some may be missing");
 } imaging_relief;
 
 static_assert(sizeof(Relief_relaxation) == 8U && sizeof(Relief_curvature) == 4U && sizeof(Relief_downslope) == 16U && sizeof(Relief_transport) == 24U);
 static_assert(__builtin_offsetof(Relief_downslope, radius) == 8U && __builtin_offsetof(Relief_transport, steps) == 12U);
-static_assert(sizeof(imaging_relief_part) == 16U && sizeof(imaging_relief) == 104U && alignof(imaging_relief) == 4U);
-static_assert(__builtin_offsetof(imaging_relief, curvature) == 36U && __builtin_offsetof(imaging_relief, transport) == 56U && __builtin_offsetof(imaging_relief, part) == 84U);
+static_assert(sizeof(imaging_relief) == 104U && alignof(imaging_relief) == 4U);
+static_assert(__builtin_offsetof(imaging_relief, curvature) == 36U && __builtin_offsetof(imaging_relief, transport) == 56U && __builtin_offsetof(imaging_relief, region) == 84U);
 
 #ifndef __METAL_VERSION__
 

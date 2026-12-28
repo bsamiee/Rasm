@@ -10,6 +10,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -168,6 +169,10 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         * ON_Xform::TranslationTransformation(ON_3dVector{static_cast<double>(std::min(view.port.left, view.port.right)), static_cast<double>(std::min(view.port.top, view.port.bottom)), 0.0})
         * ON_Xform::DiagonalTransformation(std::abs(view.port.Width()), std::abs(view.port.Height()), 1.0);
     evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
+    evaluation.pinned_depth =
+        view.viewport
+            .transform([&view](const ON_Viewport& camera) { return (view.device * (camera.CameraLocation() - std::midpoint(camera.FrustumNear(), camera.FrustumFar()) * camera.CameraZ())).z; })
+            .value_or(0.0);
     const Values_key key{
         .lettering = {.defined = list.defined, .formatting = formatting_of(document_of(view), format_space(view.serial)), .dark = view.dark},
         .revision = list.revision,
@@ -186,11 +191,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         };
         evaluation.prepared = view.viewport ? frozen() : nullptr;
         evaluation.revision += 1U;
-        std::ranges::for_each(due.frames, [&](std::uint32_t part) {
-            Part_frame& frame = evaluation.placements[part].frame;
-            frame.inverse = ON_Xform::IdentityTransformation;
-            frame = part_frame_of(Reader{list, evaluation, part}, view);
-        });
+        std::ranges::for_each(due.frames, [&](std::uint32_t part) { evaluation.placements[part].frame = part_frame_of(Reader{list, evaluation, part}, view); });
         const auto revision = evaluation.revision;
         take(list, evaluation, view);
         return evaluate_parts(list, evaluation, view, !redefined && revision != evaluation.revision ? rows.valued : due, now);

@@ -79,13 +79,15 @@ internal closed record Command {
     internal sealed record Enqueue(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<Dedupe> Dedupe)
         : Command, ICommand<Reply.Work>;
 
-    internal sealed record Lease(string Queue, WorkerId Worker, NodaTime.Duration Duration, int Count, Option<string> Partition) : Command, ICommand<Reply.Leases>;
+    internal sealed record Lease(string Queue, WorkerId Worker, NodaTime.Duration Duration, int Count, Option<string> Partition, Option<int> MaxActive) : Command, ICommand<Reply.Leases>;
 
-    internal sealed record UpdateLease(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action) : Command, ICommand<Reply.LeaseStatus>;
+    internal sealed record ApplyLease(string Queue, Guid Id, DeliveryToken Token, LeaseUpdate Update) : Command, ICommand<Reply.LeaseResult>;
 
-    internal sealed record Release(string Queue, WorkId Id, ReleaseAction Action) : Command, ICommand<Reply.Flag>;
+    internal sealed record Release(string Queue, Guid Id, ReleaseAction Action) : Command, ICommand<Reply.Flag>;
 
     internal sealed record Inspect(string Queue, WorkFilter Where) : Command, ICommand<Reply.WorkItems>;
+
+    internal sealed record InspectSummary(string Queue, WorkFilter Where) : Command, ICommand<Reply.WorkSummaries>;
 
     internal sealed record HeadBlob(string Key) : Command, ICommand<Reply.Blobs>;
 
@@ -132,12 +134,6 @@ internal closed record Command {
 
     internal sealed record ExistsRows(string Type, Option<FilterExpression> Where) : Command, ICommand<Reply.Flag>, IRegisteredCommand;
 
-    internal sealed record LeaseBounded(string Queue, WorkerId Worker, NodaTime.Duration Duration, int Count, Option<string> Partition, Option<int> MaxActive) : Command, ICommand<Reply.Leases>;
-
-    internal sealed record ApplyLease(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action) : Command, ICommand<Reply.LeaseResult>;
-
-    internal sealed record InspectSummary(string Queue, WorkFilter Where) : Command, ICommand<Reply.WorkSummaries>;
-
     internal sealed record RemoveCacheKey(string Region, string Key, CacheRemoval Mode) : Command, ICommand<Reply.Void>;
 
     internal sealed record EvictTags(string Region, Seq<string> Tags) : Command, ICommand<Reply.Void>;
@@ -164,9 +160,7 @@ internal closed record Command {
         DeleteRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
         Maintain => (StoreCapabilities.Maintain, WireFeatures.None, None),
         AppendEvents or ReadEvents => (StoreCapabilities.Events, WireFeatures.None, None),
-        LeaseBounded or ApplyLease or InspectSummary or UpdateLease { Action: LeaseAction.Checkpoint { Extension.IsSome: true } }
-            or Inspect { Where: { Partition.IsSome: true } or { Statuses.IsEmpty: false } } => (StoreCapabilities.Queues, WireFeatures.WorkControls, None),
-        Enqueue or Lease or UpdateLease or Release or Inspect => (StoreCapabilities.Queues, WireFeatures.None, None),
+        Enqueue or Lease or ApplyLease or Release or Inspect or InspectSummary => (StoreCapabilities.Queues, WireFeatures.None, None),
         HeadBlob or WriteBlob or CopyBlob or DeleteBlob or ListBlobs => (StoreCapabilities.Blobs, WireFeatures.None, None),
         PresignBlob => (StoreCapabilities.PresignBlob, WireFeatures.None, None),
         PreparePublication or LookupStage or CommitPublication or RecoverPublications => (StoreCapabilities.Stages, WireFeatures.StagePublication, None),
@@ -274,11 +268,9 @@ internal closed record Reply {
 
     internal sealed record Events(Seq<RecordedEvent<EncodedBytes>> Value) : Reply, IValueReply<Seq<RecordedEvent<EncodedBytes>>>;
 
-    internal sealed record Work(WriteOutcome<WorkId> Value) : Reply, IValueReply<WriteOutcome<WorkId>>;
+    internal sealed record Work(WriteOutcome<Guid> Value) : Reply, IValueReply<WriteOutcome<Guid>>;
 
     internal sealed record Leases(Seq<Lease<EncodedBytes, EncodedBytes>> Value) : Reply, IValueReply<Seq<Lease<EncodedBytes, EncodedBytes>>>;
-
-    internal sealed record LeaseStatus(LeaseOutcome Value) : Reply, IValueReply<LeaseOutcome>;
 
     internal sealed record WorkItems(Seq<WorkItem<EncodedBytes, EncodedBytes>> Value) : Reply, IValueReply<Seq<WorkItem<EncodedBytes, EncodedBytes>>>;
 
@@ -296,7 +288,7 @@ internal closed record Reply {
 
     internal sealed record LeaseResult(LeaseTransition Value) : Reply, IValueReply<LeaseTransition>;
 
-    internal sealed record WorkSummaries(Seq<WorkSummary> Value) : Reply, IValueReply<Seq<WorkSummary>>;
+    internal sealed record WorkSummaries(Seq<WorkItem<Unit, Unit>> Value) : Reply, IValueReply<Seq<WorkItem<Unit, Unit>>>;
 
     internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : class
         => index >= 0 && index < values.Count && values[index] is T reply

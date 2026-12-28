@@ -1,6 +1,5 @@
 #include "pyramids.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -8,6 +7,7 @@
 #include <vector>
 
 #include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "pyramids.h"
@@ -25,14 +25,13 @@ using scheduling::within;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const Imaging_pyramid& pyramid, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto longest = 32768U;
-    const auto [left, top] = pyramid.origin;
-    const auto width = pyramid.extent.x != 0U ? pyramid.extent.x : std::max(request.width, left) - left;
-    const auto height = pyramid.extent.y != 0U ? pyramid.extent.y : std::max(request.height, top) - top;
-    return every(within("origin.x", left, 0U, longest),
-        within("origin.y", top, 0U, longest),
-        within("extent.x", width, 1U, longest),
-        within("extent.y", height, 1U, longest),
+    constexpr auto longest = pixel_maximum_texture_side;
+    const auto region = region_of(pyramid.region, request.width, request.height);
+    const auto [width, height] = region_extent(region);
+    return every(within("region.left", region.left, 0, longest),
+        within("region.top", region.top, 0, longest),
+        within("region.right", width, 1, longest),
+        within("region.bottom", height, 1, longest),
         within("restraint", pyramid.restraint, 0.0, greatest_finite),
         within("ceiling", pyramid.ceiling, 0.0, greatest_finite))
         .transform([&] {

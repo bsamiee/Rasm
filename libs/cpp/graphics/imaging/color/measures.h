@@ -11,6 +11,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct Sample_region {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} Sample_region;
+
 typedef struct Light_weights {
     packed_float3 rgb MEANING("Shares of red, green and blue in light, which follow the primaries the picture is stored in");
 
@@ -25,6 +32,7 @@ typedef struct Light_weights {
 #endif
 } Light_weights;
 
+static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
 static_assert(sizeof(Light_weights) == 12U && alignof(Light_weights) == 4U);
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint32_t {
@@ -58,6 +66,22 @@ typedef struct imaging_measures {
 static_assert(sizeof(imaging_measures) == 16U && alignof(imaging_measures) == 4U);
 
 #ifdef __METAL_VERSION__
+
+struct Pixel_bounds {
+    uint2 first;
+    uint2 end;
+
+    static auto of(const Sample_region region, const uint2 extent, const int2 origin = int2(0)) -> Pixel_bounds {
+        const int4 stated(region.left, region.top, region.right, region.bottom);
+        const auto inside = [&](const int2 corner) { return metal::min(uint2(metal::max(corner - origin, int2(0))), extent); };
+        const uint2 start = inside(stated.xy);
+        return metal::all(stated == 0) ? Pixel_bounds{uint2(0U), extent} : Pixel_bounds{start, metal::max(inside(stated.zw), start)};
+    }
+
+    auto size() const -> uint2 { return end - first; }
+
+    auto holds(const uint2 at) const -> bool { return metal::all(at >= first && at < end); }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

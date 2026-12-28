@@ -11,30 +11,6 @@
         },
         "culm_lichen": { "base": "culm_mold", "color": [0.42, 0.44, 0.36], "dark": [0.3, 0.32, 0.24], "marks": { "share": 0.1278, "size": 0.0312, "depth": -0.025, "halvings": 3, "seed": 122 } }
     },
-    "material_cord": {
-        "palm_twine": {
-            "source": "Dyed windmill palm twine of a garden fence, two strands of about 3 mm. Sizes and color estimated",
-            "strand": {
-                "fiber": { "diameter": 0.0002, "roughness": 0.45, "ior": 1.55, "disorder": 0.16, "mottle": 0.14, "relief": 0.25, "clumping": 0.85, "tuft": 3.0, "run": 150.0, "roundness": 0.7 },
-                "color": [0.034, 0.027, 0.02],
-                "diameter": 0.0017,
-                "plies": 3,
-                "ply_press": 0.25,
-                "ply_twist": -90.0,
-                "twist": 160.0,
-                "unevenness": 0.06,
-                "reach": 0.03,
-                "drift": 5.3,
-                "looseness": 0.2,
-                "shade": 0.06,
-                "wander": 0.04
-            },
-            "strands": 2,
-            "turn": 0.012,
-            "compression": 0.1
-        },
-        "binding_wire": { "source": "Annealed wire of about 1.6 mm, black with oxide. Color estimated", "strand": { "fiber": { "diameter": 0.001, "roughness": 0.45, "ior": 1.9, "mottle": 0.1, "tuft": 1.0, "run": 2000.0, "roundness": 0.05 }, "color": [0.07, 0.055, 0.045], "diameter": 0.0016, "reach": 1.0 } }
-    },
     "material_culm_nodes": {
         "green": {
             "source": "Moso, whose sheath leaves the one clear ring and whose ridge stands out only where a branch grew: McClure, USDA Agriculture Handbook 114. Rim: darkest hundredth of ambientCG Bamboo001A. Heights and wax estimated, the wax gray with age",
@@ -194,13 +170,6 @@
         "split_strips": { "base": "moso", "source": "Strips woven into a wall. Color: Poly Haven bamboo_wall_03, its middle half and palest tenth", "ground": [0.418, 0.254, 0.143], "strand": [0.25, 0.142, 0.072], "nodes": { "color": [0.19, 0.1, 0.05] }, "lining": [0.42, 0.27, 0.16], "seed": 12 },
         "raw_strips": { "base": "moso", "source": "Color: raw moso at L* 63.9, a* 5.0, b* 20.9, Forests 2022, f13071091. The strands are darker by estimate", "ground": [0.47, 0.332, 0.197], "strand": [0.31, 0.2, 0.105], "nodes": { "color": [0.29, 0.18, 0.09] }, "seed": 13 },
         "veneer": { "base": "moso", "source": "Color: Poly Haven bamboo_veneer, its paler third and darkest tenth", "ground": [0.661, 0.437, 0.231], "strand": [0.55, 0.33, 0.155], "nodes": { "color": [0.52, 0.31, 0.145] }, "seed": 14 }
-    },
-    "material_lashing": {
-        "fence_twine": { "cord": "palm_twine", "turns": 3, "spacing": 0.45, "heading": -1.5708, "lean": 0.12, "stray": 0.4, "seed": 1 },
-        "crossed_twine": { "cord": "palm_twine", "turns": 3, "crossed": 1, "spacing": 0.6, "heading": -1.5708, "lean": 0.75, "stray": 0.3, "seed": 2 },
-        "wire": { "source": "Rows about 0.45 m apart: read off Poly Haven bamboo_wall", "cord": "binding_wire", "turns": 2, "spacing": 0.45, "heading": -1.5708, "lean": 0.05, "stray": 1.0, "seed": 3 },
-        "cane": { "cord": "cane", "turns": 8, "spacing": 0.6, "heading": -1.5708, "lean": 0.04, "stray": 0.1, "seed": 4 },
-        "scaffold_rope": { "cord": { "base": "hawser", "strand": { "diameter": 0.0045 }, "turn": 0.032 }, "turns": 4, "crossed": 1, "spacing": 1.2, "heading": -1.5708, "lean": 0.6, "stray": 0.5, "seed": 5 }
     },
     "material_sawing": {
         "strip": { "source": "Strip split from the wall of a stalk of 100 mm", "distance": 0.045, "stem_scatter": 5.0, "pith_scatter": 0.006, "turn_scatter": 6.2832, "seed": 5 },

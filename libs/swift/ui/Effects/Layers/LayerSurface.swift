@@ -80,20 +80,19 @@ extension LayerProfile {
         let share = SIMD2(size.width > 0 ? Float(middle.x / size.width) : 0.5, size.height > 0 ? Float(middle.y / size.height) : 0.5)
         let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(drawn.count), offset: UInt32(offset))
         return unsafe effect_layer_outline(
-            source: edge.source, flow: Float(max(edge.flow, 0)), bezel: SIMD2(Float(max(own.points(width), 0)), Float(max(cornerShare, 0))), rise: Float(own.points(rise)), section: section,
-            dome: Float(own.points(dome)), center: share, stretch: SIMD2(Float(max(stretch.width, 0x1p-6)), Float(max(stretch.height, 0x1p-6))), feather: Float(max(own.points(feather), 0)),
-            growth: Float(own.points(growth)), reserved: 0, corners: rows)
+            source: edge.source, flow: Float(edge.flow), bezel: SIMD2(Float(own.points(width)), Float(cornerShare)), rise: Float(own.points(rise)), section: section, dome: Float(own.points(dome)),
+            center: share, stretch: SIMD2(Float(stretch.width), Float(stretch.height)), feather: Float(own.points(feather)), growth: Float(own.points(growth)), reserved: 0, corners: rows)
     }
 }
 
 extension LayerBacking {
     internal func record(under index: Float, in frame: EffectFrame) -> (backing: effect_layer_backing, roughness: Float) {
-        let (thick, away) = (max(frame.points(thickness), 0), max(frame.points(distance), 0))
+        let (thick, away) = (frame.points(thickness), frame.points(distance))
         let bend = max(index, 1)
         let frosted = effect_layer_roughness(Float(max(frame.points(frost), 0)), Float(hypot(thick / Double(bend) + away, away)), bend, 1)
         let record = effect_layer_backing(
-            thickness: Float(thick), distance: Float(away), roughness: max(frosted, min(max(roughness, 0), 1)), saturation: max(saturation, 0), brightness: max(brightness, 0),
-            opacity: min(max(opacity, 0), 1), legibility: min(max(legibility, 0), 1), contrast: SIMD2(contrast.lowerBound, contrast.upperBound))
+            thickness: Float(thick), distance: Float(away), roughness: max(frosted, roughness), saturation: saturation, brightness: brightness, opacity: opacity, legibility: legibility,
+            contrast: SIMD2(contrast.lowerBound, contrast.upperBound))
         return (record, frosted)
     }
 }

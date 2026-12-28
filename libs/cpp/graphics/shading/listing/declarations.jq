@@ -44,19 +44,14 @@ def declared($kind): [.inner[] | select(.kind == $kind and .name != null)];
 def records: declared("RecordDecl") | INDEX(.name) | map_values(
     if .completeDefinition then {notes: annotations, fields: [.inner[]? | if .kind == "RecordDecl" and .tagUsed == "union" and .name == null then .inner[] | {either: true} + select(.kind == "FieldDecl") else . end | select(.kind == "FieldDecl" and .name != null) | {name, either, line: (.loc | .line // .expansionLoc.line), notes: annotations} + held]} else null end);
 
-def enumerations: declared("EnumDecl") | INDEX(.name) | map_values(.name as $type | {
-    underlying: (.fixedUnderlyingType.qualType // "uint32_t"),
-    notes: annotations,
-    flags: any(.inner[]?; .kind == "FlagEnumAttr"),
-    cases: (reduce (.inner[]? | select(.kind == "EnumConstantDecl")) as $case ([]; . + [($case | annotations) as $notes | {
-        name: ($case.name | short($type)),
-        symbol: $case.name,
-        value: (first($case.inner[]? | select(.kind == "ConstantExpr") | .value | tonumber) // ((last.value // -1) + 1)),
-        notes: $notes
-    }]))
-});
+def numbered: reduce (.inner[]? | select(.kind == "EnumConstantDecl")) as $case ([]; . + [$case | {
+        symbol: .name, notes: annotations, value: first(.inner[]? | select(.kind | endswith("Attr") | not) | .. | objects | select(.kind == "ConstantExpr") | .value | tonumber) // null}]
+    | .[-1].value //= (.[-2].value // -1) + 1);
 
-def kinds($book): [.inner[] | select(.kind == "EnumDecl" and .name == null) | .inner[]? | select(.kind == "EnumConstantDecl") | {value: (first(.inner[]? | select(.kind == "ConstantExpr") | .value | tonumber) // null), notes: annotations}] as $added
+def enumerations: declared("EnumDecl") | INDEX(.name) | map_values(.name as $type
+    | {underlying: (.fixedUnderlyingType.qualType // "uint32_t"), notes: annotations, flags: any(.inner[]?; .kind == "FlagEnumAttr"), cases: (numbered | map({name: (.symbol | short($type))} + .))});
+
+def kinds($book): [.inner[] | select(.kind == "EnumDecl" and .name == null) | numbered[]] as $added
     | $book.enumerations | .field_kind.cases += $added | map_values([.cases[]? | select(.notes.record != null) | {key: .notes.record[0], value}] | from_entries | select(. != {}));
 
 def functions($prefixes): INDEX(declared("FunctionDecl")[] | select(.storageClass != "static" and (.name as $name | any($prefixes[]; . as $prefix | $name | startswith($prefix)))); .name)
@@ -151,7 +146,7 @@ def book($given; joined; claimed): ($given.own | paths) as $own | records as $re
         | .[$name] = $members | reduce (($members[] | select(.kind != "entry" and ($supplied or (.supplied | not))) | .part // empty), ($book.documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;
     (reduce ($records | to_entries[] | select(.value != null and ($book.chosen[.key] != null or ({name: .key, notes: .value.notes, $enumerations} | joined))) | .key) as $name ({}; reached($name; false)))
     | reduce ([.[][] | select(.supplied) | .part // empty] | unique[]) as $part (.; reached($part; true)))
-    | .faults = [(.fields[][] | .refused // empty), ($book.chosen | keys[] | select(IN("$schema", "synonyms", claimed[]) or $records[.] != null | not) | $book.stated[.] + {what: "\(.) names no record of the headers beside it"})]
+    | .faults = [(.fields[][] | .refused // empty), ($book.chosen | keys[] | select(IN("synonyms", claimed[]) or $records[.] != null | not) | $book.stated[.] + {what: "\(.) names no record of the headers beside it"})]
     | .fields[] |= with_entries(select(.value.kind != null) | del(.value.refused));
 
 # --- [INTERFACE]

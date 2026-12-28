@@ -101,7 +101,7 @@ public sealed class ReadModelTests {
     public async Task AFailedRefreshKeepsTheLastPublishedValueUntilTheNextReadableChange() {
         Atom<uint> marks = Atom(0u);
         Atom<Option<int>> depth = Atom(Some(3));
-        Atom<Seq<Transition<int>>> changes = Atom(Seq<Transition<int>>());
+        Atom<Seq<(int Before, int After)>> changes = Atom(Seq<(int Before, int After)>());
         ReadModel<int> model = new(HostEvent.Of(marks), _ => IO.lift(() => depth.Value.ToFin(Fault.Of(RhinoReason.Unreadable, nameof(depth)))));
 
         await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
@@ -110,6 +110,6 @@ public sealed class ReadModelTests {
                 (depth.SwapIO(_ => next).Map(unit) >> marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit)).OnMainThread >> MainLoop.Turn)
             select unit)));
 
-        Assert.Equal(new Transition<int>(3, 17), Assert.Single(changes.Value));
+        Assert.Equal((3, 17), Assert.Single(changes.Value));
     }
 }

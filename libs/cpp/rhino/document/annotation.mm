@@ -15,6 +15,7 @@
 #include <expected>
 #include <flat_set>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <optional>

@@ -86,8 +86,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
 
-    [Description("How far the renderer that draws this reads around a pixel of a filter it plans itself, unset where nothing tells")]
-    public Option<Func<ImageFilter, Fin<EffectReach>>> Reads { get; init; }
+    [Description("How far the renderer that draws this reads around a pixel in a step it plans itself, unset where nothing tells")]
+    public Option<Func<PictureStep, Fin<EffectReach>>> Reads { get; init; }
 
     [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
     public uint Stream { get; init; }
@@ -133,7 +133,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<ViewSurface> Surface
         => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
-            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Canvas = Canvas, PrintWidth = PrintWidth, Stream = Stream,
+            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
             Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Shot.Map(static shot => shot.Rate).IfNone(24d)))),
             Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
         }).As();
@@ -162,7 +162,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
     internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
-        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
+        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number)))
+            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
             .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
 
     [Description("Direction toward the sun of the scene")]

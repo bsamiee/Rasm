@@ -37,7 +37,7 @@ extension ClipSound {
             var settings: [String: Any] = [AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: channels]
             var layout = AudioChannelLayout()
             layout.mChannelLayoutTag = kAudioChannelLayoutTag_AAC_5_1
-            settings[AVChannelLayoutKey] = channels == surround ? unsafe withUnsafeBytes(of: layout) { bytes in unsafe Data(bytes) } : nil
+            settings[AVChannelLayoutKey] = channels == surround ? withUnsafeBytes(of: layout) { bytes in unsafe Data(bytes) } : nil
             return settings
         }
 

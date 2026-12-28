@@ -146,8 +146,10 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = colors(in: frame.context)
         let field = record(in: frame, colors: colors.count)
+        var asked = field
+        asked.crowding = stars.density.follows == nil ? field.crowding : 0
         return EffectDraw(
-            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: field, by: effect_star_field_fits))
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: asked, by: effect_star_field_fits))
     }
 
     private func placement(in size: CGSize) -> Scatter {

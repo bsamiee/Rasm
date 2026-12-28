@@ -65,7 +65,7 @@ typedef struct effect_sky_scene {
         MEANING("Camera in meters with y up, over the ground of the site at y = 0. An equirectangular lens gives every direction at once, and shading_camera_part gives the view of a piece");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. Every other role is linear");
     float most PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
-    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which the history of the clouds is forgotten");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which wind carries the clouds and they grow");
     uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order");
     const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");
     const effect_sky_fog* _Nullable fogs;

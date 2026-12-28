@@ -224,7 +224,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [QUEUES]
 
-    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Enqueue(partition, data, priority, maxAttempts, delay, dedupe), Some(IsolationLevel.ReadCommitted));
 
@@ -232,20 +232,20 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
         Option<string> partition, Option<int> maxActive)
         => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Lease(worker, lease, count, partition, maxActive), Some(IsolationLevel.ReadCommitted));
 
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Apply(id, token, action), Some(IsolationLevel.ReadCommitted))
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Apply(id, token, update), Some(IsolationLevel.ReadCommitted))
             .Map(plan => AmbientScope.IsSome ? plan : Execution.Direct(plan.Run()
                     | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
                         static _ => IO.pure(new LeaseTransition(LeaseOutcome.Busy, None))),
                 static transition => transition.Outcome is LeaseOutcome.Applied or LeaseOutcome.Cancelled ? transition : null));
 
-    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action)
         => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Release(id, action));
 
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
         => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Inspect(where));
 
-    protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
+    protected internal override Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
         => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Summarize(where));
 
     // --- [MAINTENANCE]

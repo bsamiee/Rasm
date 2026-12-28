@@ -89,14 +89,15 @@ inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 3> {
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     const bool walled = ridged();
     const float2 rib = ribs();
-    const Lattice_repeat grid = Lattice_repeat::fitted(held.period, pitch(), repeat());
-    const Repeating_lattice stretches = repeating(spacings()[2], held.period);
+    const Pattern_period tile = held.period.on(held.stock);
+    const Lattice_repeat grid = Lattice_repeat::fitted(tile, pitch(), repeat());
+    const Repeating_lattice stretches = repeating(spacings()[2], tile);
     const float wide = rib.x * grid.pitch.x / rib.y;
     const field_pressing ridge =
         with<&field_pressing::pitch, &field_pressing::origin>(wale, packed_float2(wide, 0.0F), packed_float2(wale.origin.x + metal::fract(0.5F * (rib.y - 1.0F)) * wide, wale.origin.y));
     const float narrow = metal::min(grid.pitch.x, grid.pitch.y);
     const bool drawn = carving.figure.field != 0U;
-    const material_nap combed = nap.closing(held.period).wetted(wet);
+    const material_nap combed = nap.closing(tile).wetted(wet);
     const material_tufts soaked = tufts.wetted(wet);
     const material_tufts trod = with<&material_tufts::disorder, &material_tufts::droop, &material_tufts::crimp>(
         soaked, soaked.disorder + matted, metal::mix(soaked.droop, 1.0F, matted), metal::length(float2(soaked.crimp * (1.0F + matted), yarn.wander)));
@@ -291,7 +292,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float apart = walled ? metal::sqrt(metal::max(safe_div((length.value * length.value + length.variance) * grown, length.value * length.value) - 1.0F, 0.0F)) : 0.0F;
         const float reached = walled ? metal::min(grown + 1.8F * trod.disorder * crown.value / wide, 1.0F) : grown;
         const auto variation = [&](const uint stream, const float size, const float deviation) {
-            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(held.period.length, float2(size))(center, width);
+            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(tile.length, float2(size))(center, width);
             const float visible = metal::saturate(1.0F - dye.variance);
             return deviation * (dye.value - 0.5F * deviation * visible);
         };

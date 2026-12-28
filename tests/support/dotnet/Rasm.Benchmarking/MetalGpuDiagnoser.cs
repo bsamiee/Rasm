@@ -35,7 +35,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     }
 }
 
-internal sealed class MetalGpuMeter {
+internal sealed class MetalGpuMeter(TimeProvider clock) {
     private const string GpuDuration = "metal.gpu.duration";
     private const string ScheduleDuration = "metal.schedule.duration";
 
@@ -67,7 +67,7 @@ internal sealed class MetalGpuMeter {
     internal async ValueTask<(ImmutableArray<double> Gpu, ImmutableArray<double> Schedule)> CompletedAsync(CancellationToken cancellationToken) {
         long expected = Expected;
         int count = (int)(expected - _taken);
-        double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).WaitAsync(TimeSpan.FromSeconds(8), TimeProvider.System, cancellationToken).ConfigureAwait(false);
+        double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).WaitAsync(TimeSpan.FromSeconds(8), clock, cancellationToken).ConfigureAwait(false);
         _taken = expected;
         return _schedule.Reader.Count is 0
             ? ([.. seconds[0]], [.. seconds[1]])
@@ -80,7 +80,11 @@ internal sealed class MetalGpuMeter {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MetalGpuDiagnoser {
-    internal static MetalGpuMeter Meter { get; } = new();
+    private static MetalGpuMeter? s_meter;
+
+    internal static MetalGpuMeter Meter => s_meter ?? throw new InvalidOperationException(nameof(BenchHost.Metal));
+
+    internal static MeterListener Listen(TimeProvider clock) => (s_meter = new(clock)).Listen();
 
     public static void ExpectCommandBuffers(int count = 1) => Meter.Expect(count);
 }

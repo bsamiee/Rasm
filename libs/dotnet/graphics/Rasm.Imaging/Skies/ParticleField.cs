@@ -6,10 +6,13 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -17,10 +20,8 @@ namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Dust, motes and lights that float between the camera and the scene, in depth and through the opening of a lens")]
+[Description("Dust, motes and lights that float between the camera and the scene, in depth, through the opening of a lens and an open shutter")]
 public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleField> {
-    private const int Layers = 4;
-
     public static Seq<DomainRule<ParticleField>> Domains { get; } = [
         DomainRule.Of(static (ParticleField state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
     ];
@@ -42,6 +43,8 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         Rim = 0.55f,
         CatEye = 0.45f,
         Radiance = -0.25f,
+        Twinkle = 0f,
+        Shutter = Shutter.Instant,
         Colors = Ramps.Between(
             new Unicolour(ColourSpace.RgbLinear, 1d, 0.46d, 0.09d), new Unicolour(ColourSpace.RgbLinear, 0.16d, 0.52d, 1d)),
         Coating = Ramps.Between(
@@ -88,6 +91,15 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     [Description("Radius over which particles gather the light of the picture around them, and none shows them in their own colors")]
     public Option<ShortSideLength> Diffusion { get; init; }
 
+    [Description("Share of its light a particle loses and wins back as it turns")]
+    [Range(0d, 1d)] public float Twinkle { get; init; } = 0.4f;
+
+    [Description("How often it does so each second")]
+    [Range(0d, double.PositiveInfinity)] public float TwinkleRate { get; init; } = 1.5f;
+
+    [Description("Share of the picture that particles too fine to see singly cover, in which the farther ones fade")]
+    [Range(0d, 1d)] public float Haze { get; init; }
+
     // --- [MOTION]
 
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
@@ -107,9 +119,15 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     [Range(0d, double.PositiveInfinity)]
     public float DepthVariation { get; init; } = 1f;
 
+    [Description("Distance of the nearest particles, which hides those behind the scene. None lets all lie before it")]
+    public Option<UnitsNet.Length> Nearest { get; init; }
+
     [Description("Way from the nearest particles, 0, to the farthest, 1, at which the lens is sharp")] public float Focus { get; init; } = 0.5f;
 
     // --- [LENS]
+
+    [Description("Exposure over which a particle that travels is drawn as a streak")]
+    public Shutter Shutter { get; init; } = Shutter.Cine;
 
     public Iris Aperture { get; init; } = Iris.Round;
     [Description("Radius the lens adds to a particle far out of focus. None keeps all sharp")] public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
@@ -125,32 +143,85 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1f && (Covering || Radiance.IsSome);
 
-    private bool Deep => ScreenSpeed is not 0f && DepthVariation > 0f && Depth > 1f;
+    private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? 4 : 1;
 
-    public EffectNeeds Needs => Visible ? Elements.Needs + (ScreenSpeed is 0f && Turbulence.IsNone ? Elements.Timed(Clock) : Clock.Needs) : EffectNeeds.None;
+    private bool Still => ScreenSpeed is 0f && Turbulence.IsNone && Twinkle * TwinkleRate is 0f;
+
+    [Description("The particles, whose light follows a noise as fine as they stand apart")]
+    private Scatter Glinting
+        => Twinkle is 0f ? Elements : Elements with {
+            Brightness = Elements.Brightness with {
+                Least = Elements.Brightness.Follows.IsSome ? Elements.Brightness.Least : 0f,
+                Follows = new Coverage(Elements.Brightness.Follows.Map(static place => place.Layers).IfNone([]).Add(new CoverageLayer(new CoverageSource.Clouds(NoiseSource.Default with {
+                    ScaleX = ShortSideLength.Create((float)Elements.Spacing / 2f),
+                    ScaleY = ShortSideLength.Create((float)Elements.Spacing / 2f),
+                    Evolution = TwinkleRate,
+                }, Elements.Seed) { Clock = Clock }) {
+                    Response = ResponseCurve.Validated([new UnitPoint(Fraction.MinValue, Fraction.Clamped(1f - Twinkle)), new UnitPoint(Fraction.MaxValue, Fraction.MaxValue)]).ThrowIfFail(),
+                })),
+            },
+        };
+
+    public EffectNeeds Needs
+        => Visible ? Glinting.Needs + (Still ? Elements.Timed(Clock) : Clock.Needs) + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None
-            : from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (Depth, DepthVariation))
+            : from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity && Nearest.ForAll(static near => near > UnitsNet.Length.Zero),
+                  ImagingReason.Range, (Depth, DepthVariation, Nearest))
               from optics in Fault.Unless(Softness is >= 0f and <= 1f && Rim is >= 0f and < float.PositiveInfinity && RimWidth is >= 0f and <= 1f && CatEye is >= 0f and <= 1f,
                   ImagingReason.Range, (Softness, Rim, RimWidth, CatEye))
               from eddies in Fault.Unless(Turbulence.ForAll(sway => sway >= 0f && Eddy > 0f), ImagingReason.Range, (Turbulence, Eddy))
-              let seconds = Clock.At(context).Held
-              let layers = Deep ? Layers : 1
-              from placed in context.Scattered(input, Elements with { Layers = layers, Recession = float.Pow(Depth, 1f / layers) }, seconds, reach: 0f)
+              from scene in Nearest.Traverse(_ => context.Required(PlaneRole.Depth)).As()
               from colors in context.Ramp(Colors)
               from coating in context.Ramp(Coating)
               from inks in RampTable.From([.. colors.Samples.Zip(coating.Samples, Inked)])
-              let heading = double.SinCos(Heading.Radians)
-              let layer = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with {
-                  Travel = placed.Travel + ScreenSpeed * (float)seconds.TotalSeconds * new Vector2((float)heading.Cos, (float)heading.Sin),
-              }), inks) {
-                  Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * (float)seconds.TotalSeconds),
-                  Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
-                      Defocus = radius, Focus = float.Pow(Depth, -Focus), Spread = float.Pow(Depth, DepthVariation / layers), Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
-                  }),
-              })
-              select Some<EffectResult>(new EffectResult.Layer(context.Diffused(layer, input, Diffusion)) { AddsLight = !Covering });
+              let step = float.Pow(Depth, 1f / Layers)
+              from places in (Glinting with { Layers = Layers, Recession = step }).Fitted(context.Canvas)
+              from veil in Covering && Haze > 0f ? Veil(inks, context).Map(static even => Some(even)) : Option<Picture>.None
+              from layers in toSeq(Range(0, Layers)).Rev().Traverse(layer => Motes(input, context, places with { Layers = 1, ExpectedCount = None }, inks, veil, scene, float.Pow(step, layer), (uint)layer)).As()
+              select Some<EffectResult>(new EffectResult.Layer(context.Diffused(layers.Aggregate((under, over) =>
+                  BlendingMode.Normal.Composite(under, over, 1f, [], Covering ? AlphaComposition.SrcOver : AlphaComposition.Light, Some(context.Blending))), input, Diffusion)) { AddsLight = !Covering });
+
+    // --- [LAYERS]
+
+    [Description("Particles so many times as far away as the nearest, over the finer ones around them, as far as the scene leaves them in sight")]
+    private Fin<Picture> Motes(
+        Picture input, EffectContext context, Scatter places, RampTable inks, Option<Picture> veil, Option<Picture> scene, float distance, uint layer) {
+        (float up, float along) = float.SinCos((float)Heading.Radians);
+        float spread = float.Pow(Depth, DepthVariation / Layers);
+        float speed = ScreenSpeed / distance;
+        float seconds = (float)Clock.At(context).Held.TotalSeconds;
+        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, reach: 0f, draw: layer)
+               let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + speed * seconds * new Vector2(along, up) }), inks) {
+                   Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
+                   Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
+                       Defocus = (float)radius / distance, Focus = distance * float.Pow(Depth, -Focus), Spread = spread, Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
+                   }),
+               })
+               from streaked in Streaked(drawn, context, speed * new Vector2(along, -up), layer)
+               let laid = veil.Fold(streaked, static (motes, even) => BlendingMode.Normal.Composite(even, motes, 1f, []))
+               select (from plane in scene
+                       from near in Nearest
+                       let meters = (float)near.Meters * distance
+                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
+    }
+
+    [Description("A layer whose elements travel so many short sides a second, right and down, as the shutter exposes it")]
+    private Fin<Picture> Streaked(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
+        float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
+        return crossed * context.Canvas.ShortSide <= 0.5f ? drawn
+            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => context.Field(new Reprojection.Blur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
+                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Sampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer),
+            }));
+    }
+
+    [Description("The mean of the particles in every pixel, as dense as each layer of it needs to be for all of them to cover their share")]
+    private Fin<Picture> Veil(RampTable inks, EffectContext context) {
+        Vector4 sum = inks.Samples.Aggregate(Vector4.Zero, static (held, ink) => held + new Vector4(ink.AsVector3() * ink.W, ink.W));
+        return context.Associated([new Vector4(sum.AsVector3() / sum.W, 1f - float.Pow(1f - Haze, 1f / Layers))])
+            .Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
+    }
 
     [Description("Light and cover of a particle in one color")]
     private Vector4 Inked(Vector4 light, Vector4 coating) {

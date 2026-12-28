@@ -1,6 +1,10 @@
 using System.Drawing;
+using Eto.Forms;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
+using Rhino.Commands;
 using Rhino.Display;
 using Rhino.UI;
 
@@ -12,6 +16,28 @@ internal readonly record struct ViewportIdentity(uint Document, uint View, Guid 
     internal static Option<ViewportIdentity> Of(RhinoView? view, Guid id)
         => view is { Document: { IsClosing: false } owner } && id != Guid.Empty
             ? Some(new ViewportIdentity(owner.RuntimeSerialNumber, view.RuntimeSerialNumber, id)) : None;
+}
+
+internal abstract class ViewControl<T>()
+    : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Screen.DisplayBounds.Width, (int)Screen.DisplayBounds.Height)) {
+    protected Option<T> Submitted { get; set; }
+
+    protected Unit Submit(MouseState mouse, T work) {
+        Submitted = work;
+        RunCommand(mouse);
+        return unit;
+    }
+
+    protected abstract IO<Unit> Ran(RhinoDoc doc, T work);
+
+    protected sealed override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse) {
+        Option<T> submitted = Submitted;
+        Submitted = None;
+        return submitted.Match(
+            Some: work => Session.Run(Ran(doc, work)).Match(Succ: static _ => Result.Success,
+                Fail: static error => error.IsCancellation || error.Only(RhinoReason.Declined) ? Result.Cancel : Result.Failure),
+            None: static () => Result.Nothing);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

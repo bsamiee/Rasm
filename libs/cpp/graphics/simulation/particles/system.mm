@@ -16,7 +16,7 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/fluids/flow.hpp"
-#include "graphics/simulation/graphs.hpp"
+#include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/world.hpp"
 #include "solver.h"
 #include "solver.hpp"

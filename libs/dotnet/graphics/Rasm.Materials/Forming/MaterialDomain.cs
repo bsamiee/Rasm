@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
@@ -67,14 +68,17 @@ public sealed record MaterialAtlas(
     public void Dispose() => ignore(Textures.Iter(static texture => texture.Dispose()));
 }
 
-[Description("Map of what is known of a surface before it forms. Every stage and field reads it as it reads what a stage left. A height starts the relief, and a normal map with y up is turned into one where no height is given")]
+[Description("""
+    Map of what is known of a surface. Every stage and field reads it as it reads what a stage left. Where it holds no number, or 0 for a name, nothing is known.
+    Of two for one property and radius the later lies over the earlier. A storm run elsewhere is the finished height, loose, water, washed and runoff it left
+    """)]
 public sealed record MaterialSupply(SurfaceTexture Texture,
-    [property: Description("What each channel holds, of properties the surface record stores. Normals and regions come alone, whole and as they are, a region in whole numbers")]
+    [property: Description("What each channel holds, of properties the surface record stores. A lane of coverage is the share of the place the others hold on. A normal map with y up comes alone, and gives the relief where no height does. A region, an element or another name is a whole number")]
     params Seq<TextureLane> Lanes) {
-    [Description("Radius a convexity was measured within. Omit for one of no size. Of several, a stage reads the first as wide as it asks for, else the widest")]
+    [Description("Radius a convexity or a sky was measured within. Omit for one of no size. A stage that asks for a size between two reads between them, and past the last it reads the last")]
     public Option<UnitsNet.Length> Radius { get; init; }
 
-    [Description("Finished for the surface as it will be, in place of measuring it. Object for the object alone, whose sky and convexity are joined with those of the relief")]
+    [Description("Finished for the surface as its maker leaves it, in place of measuring it: a scanned color lies on what the stages laid, and a height is the face itself. Object for the object alone, from which the first stage goes on: a height starts the relief, and its sky and convexity are joined with those of the relief")]
     public material_supply_basis Basis { get; init; }
 
     public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
@@ -154,7 +158,7 @@ public closed record GivenOutline {
 
     [Description("Outlines of the units, whose edges stay exact at any size")]
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
-        public VectorFillRule Rule { get; init; }
+        public vector_fill_rule Rule { get; init; }
 
         [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
@@ -170,29 +174,38 @@ public closed record GivenOutline {
             Seq<string> names = design.Names;
             FrozenDictionary<string, Option<string>> known = pieces.Bind(static piece => piece.Words).Distinct().ToFrozenDictionary(identity,
                 word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
-            Vector3 spread = new VectorPath(pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds.Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
+            Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
-                Rule = VectorFillRule.EvenOdd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+                Rule = vector_fill_rule.evenodd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
             };
 
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
         }
 
+        [Description("A tile the drawing fills, at its size and ending at its edges, with so many texels along the longer side")]
+        public Fin<MaterialDomain.Tile> Tile(int texels)
+            => from box in Around(Units.Map(static unit => unit.Outline)).ToFin(Fault.Of(MaterialReason.Invalid, nameof(Units)))
+               let texel = double.Max(box.Size.X, box.Size.Y) / texels
+               from extent in PixelExtent.Validated((int)double.Round(box.Size.X / texel), (int)double.Round(box.Size.Y / texel))
+               select new MaterialDomain.Tile(extent) {
+                   Width = UnitsNet.Length.FromMeters(texel * extent.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp), OriginMeters = new Vector3((float)box.Min.X, (float)-box.Max.Y, 0f),
+                   Surroundings = new() { Outline = this },
+               };
+
+        private static Option<Bounds> Around(Seq<VectorPath> outlines) => new VectorPath(outlines.Bind(static outline => outline.Subpaths).Strict()).Bounds;
+
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
-            VectorOutlines outlines = new();
-            ignore(Units.Iter(unit => ignore(outlines.Add(unit.Outline))));
+            (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
             return pins.Of<material_drawing>(new[] {
                 new material_drawing {
                     paths = pins.Of<vector_paths>(new[] {
                         new vector_paths {
-                            paths = pins.Of<vector_path>(outlines.Paths.ToArray()), path_count = (nuint)outlines.Paths.Count,
-                            verbs = pins.Of<vector_verb>(outlines.Verbs.ToArray()), verb_count = (nuint)outlines.Verbs.Count,
-                            points = pins.Of<Vector2>(outlines.Points.ToArray()), point_count = (nuint)outlines.Points.Count,
-                            weights = pins.Of<float>(outlines.Weights.ToArray()), weight_count = (nuint)outlines.Weights.Count,
+                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<vector_verb>(verbs), verb_count = (nuint)verbs.Length,
+                            points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
                         },
                     }),
                     units = pins.Of<material_set_unit>(Units.Map(static (unit, index) => unit.Parameters(index)).ToArray()),
-                    rule = Rule.Code, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
+                    rule = Rule, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
                 },
             });
         }
@@ -220,18 +233,6 @@ public sealed record MaterialSurroundings {
     [Description("Erosion and deposition. Omit for a sheltered surface")]
     public Option<Relief_erosion> Erosion { get; init; }
 
-    [Description("Bed, loose matter and water in meters, in place of eroding the surface")]
-    public Option<SurfaceTexture> Ground { get; init; }
-
-    [Description("Direction and amount of the water leaving each texel, in place of what erosion finds")]
-    public Option<SurfaceTexture> Runoff { get; init; }
-
-    [Description("Factor on the rain that erodes in red, and one on the matter that falls in green. Omit for the rain the surface holds, as a supply of it says or an eave leaves it, and all of that matter")]
-    public Option<SurfaceTexture> Rainfall { get; init; }
-
-    [Description("Hardness by which the bed resists erosion, Mohs over 10. Omit for that of the surface")]
-    public Option<SurfaceTexture> Hardness { get; init; }
-
     [Description("Matter that water carries down the relief")]
     public Option<material_wash> Wash { get; init; }
 
@@ -254,7 +255,7 @@ public sealed record MaterialSurroundings {
 
     internal Seq<SurfaceTexture> Textures
         => Supplies.Map(static supply => supply.Texture)
-            + Seq(Ground, Runoff, Rainfall, Hardness, Outline.Bind(static outline => outline is GivenOutline.Mask mask ? Some(mask.Texture) : None)).Somes();
+            + Outline.Bind(static outline => outline is GivenOutline.Mask mask ? Some(mask.Texture) : None).ToSeq();
 
     internal unsafe material_environment Parameters(MaterialLibrary library, PinnedMemory pins) {
         return new() {
@@ -267,10 +268,6 @@ public sealed record MaterialSurroundings {
                 wash = Pinned(Wash),
                 grouping = Pinned(Grouping),
                 outline = Pinned(Outline.Map(held => held.Parameters(library, pins))),
-                ground = library.Address(Ground, pins),
-                runoff = library.Address(Runoff, pins),
-                rainfall = library.Address(Rainfall, pins),
-                hardness = library.Address(Hardness, pins),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },
         };

@@ -8,6 +8,7 @@ using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Commands;
@@ -66,6 +67,11 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
             NativeMemory.AlignedFree(storage);
         }
     }
+
+    [Description("How far the operation reads around a pixel, refused where the whole picture decides")]
+    internal Fin<EffectReach> Reach(Type subject)
+        => Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
+            .ToFin(Fault.Of(ImagingReason.Unsupported, subject)));
 
     private static unsafe PlannedWindow Stated(scheduling_plan* plan)
         => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step);
