@@ -31,7 +31,7 @@ constexpr double tolerance = 1.0e-6;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Read_control {
-    rhino_control_definition stated{};
+    rhino_control_definition stated{.kind = rhino_control_kind_cage};
     std::vector<std::unique_ptr<ON_Geometry>> guides;
     std::vector<double> points;
     std::vector<double> knots;
