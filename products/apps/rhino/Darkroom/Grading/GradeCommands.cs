@@ -193,14 +193,14 @@ internal static class GradeCommands {
 
     // --- [PROMPTS]
 
-    private static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
+    internal static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
         => (Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                 error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
                     .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
             .OnMainThread;
 
-    private static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
+    internal static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => items.IsEmpty
             ? IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Command.Empty")))
             : (Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named) with { TransparentCommands = false }).Ask(doc);

@@ -21,12 +21,12 @@ internal sealed partial class LookPlace {
 
     public bool Writable => this != Included;
 
-    internal static LookPlace Of(PresetLocation<SavedLook> location)
+    internal static LookPlace Of<T>(PresetLocation<T> location) where T : notnull
         => location switch {
-            PresetLocation<SavedLook>.Stock => Included,
-            PresetLocation<SavedLook>.Document => Document,
-            PresetLocation<SavedLook>.User => Library,
-            PresetLocation<SavedLook>.Shared => Studio,
+            PresetLocation<T>.Stock => Included,
+            PresetLocation<T>.Document => Document,
+            PresetLocation<T>.User => Library,
+            PresetLocation<T>.Shared => Studio,
         };
 }
 

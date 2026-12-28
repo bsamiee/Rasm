@@ -111,10 +111,10 @@ internal static class ProceduralKernels {
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
             ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
-            ProceduralField.ReferenceScene scene =>
-                from table in PixelTable.Row([.. scene.Highlights.Bind(static highlight => Seq(new Vector4(highlight.Center,
-                    highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])
-                select (Work)Dispatch(scene.Lighting.Parameters(), [], taps: table.Width, tables: [table]),
+            ProceduralField.ReferencePicture { Lighting: var lighting } =>
+                from table in PixelTable.Row([.. lighting.Highlights.Bind(static lamp => Seq(
+                    new Vector4(lamp.Center, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Color, 0f))), Vector4.Zero])
+                select (Work)new Work.Kernel(Parameters.Of(lighting.Parameters()).Called("imaging_reference_picture", table.Width), Tables: [table]),
             ProceduralField.Flare flare =>
                 from visible in Visible(flare, generated.Extent)
                 let ramps = Seq<(Option<(RampTable Colors, float Stops)> Band, Func<Flare_spectra, Flare_ramp, Flare_spectra> Place)>(

@@ -1,0 +1,180 @@
+{
+    "imaging_gel": {
+        "neutral": { "color": [1, 1, 1] },
+        "warm": { "color": [1, 0.78, 0.5] },
+        "deep_warm": { "color": [1, 0.58, 0.28] },
+        "cool": { "color": [0.6, 0.72, 1] },
+        "sky": { "color": [0.5, 0.68, 1] },
+        "magenta": { "color": [1, 0.3, 0.85] },
+        "cyan": { "color": [0.2, 0.85, 0.95] },
+        "pink": { "color": [1, 0.45, 0.7] },
+        "blue": { "color": [0.3, 0.5, 1] },
+        "green": { "color": [0.45, 0.95, 0.5] },
+        "fire": { "color": [1, 0.5, 0.2] },
+        "teal": { "color": [0.2, 0.72, 0.72] }
+    },
+    "imaging_highlight": { "lamp": { "center": [0, 0], "sharpness": 1.2, "intensity": 0.8, "gel": "neutral" } },
+    "imaging_rim": { "edge": { "amount": 0.6, "radius": 0.5, "falloff": 1.4, "gel": "neutral" } },
+    "imaging_blinds": { "venetian": { "slats": 6, "shade": 0.45 } },
+    "imaging_dapples": { "scattered": { "count": 12, "seed": 0, "sharpness": 8, "sharpness_spread": 14, "intensity": 0.3, "intensity_spread": 0.5 } },
+    "imaging_reference_lighting": {
+        "softbox": { "family": "studio", "level": 0.5, "tint": "neutral", "highlights": [{ "center": [0, 0.4], "sharpness": 0.6, "intensity": 0.5, "gel": "neutral" }] },
+        "softbox_left": { "family": "studio", "level": 0.18, "tint": "neutral", "highlights": [{ "center": [-0.6, 0.35], "sharpness": 0.9, "intensity": 0.8, "gel": "neutral" }] },
+        "softbox_right": { "family": "studio", "level": 0.18, "tint": "neutral", "highlights": [{ "center": [0.6, 0.35], "sharpness": 0.9, "intensity": 0.8, "gel": "neutral" }] },
+        "beauty_dish": { "family": "studio", "level": 0.2, "tint": "neutral", "highlights": [{ "center": [0, 0.45], "sharpness": 1.6, "intensity": 0.9, "gel": "neutral" }], "rim": { "base": "edge", "amount": 0.25 } },
+        "ring_light": { "family": "studio", "level": 0.18, "tint": "neutral", "highlights": [{ "center": [0, 0], "sharpness": 0.8, "intensity": 0.7, "gel": "neutral" }], "rim": { "base": "edge", "amount": 0.7 } },
+        "clamshell": {
+            "family": "studio",
+            "level": 0.25,
+            "tint": "neutral",
+            "highlights": [
+                { "center": [0, 0.6], "sharpness": 1.2, "intensity": 0.7, "gel": "neutral" },
+                { "center": [0, -0.6], "sharpness": 1.2, "intensity": 0.45, "gel": "neutral" }
+            ]
+        },
+        "broad_light": { "family": "studio", "level": 0.16, "tint": "neutral", "highlights": [{ "center": [-0.45, 0.25], "sharpness": 1, "intensity": 0.85, "gel": { "color": [1, 0.96, 0.9] } }] },
+        "short_light": { "family": "studio", "level": 0.12, "tint": "neutral", "highlights": [{ "center": [0.55, 0.3], "sharpness": 1.3, "intensity": 0.85, "gel": { "color": [1, 0.96, 0.9] } }], "vignette": 0.2 },
+        "high_key": { "family": "studio", "level": 0.7, "tint": "neutral", "highlights": [{ "center": [0, 0.5], "sharpness": 0.7, "intensity": 0.4, "gel": "neutral" }] },
+        "low_key": { "family": "studio", "level": 0.03, "tint": "neutral", "highlights": [{ "center": [0.45, 0.2], "sharpness": 2.2, "intensity": 1, "gel": { "color": [1, 0.97, 0.92] } }], "vignette": 0.5 },
+        "golden_hour": { "family": "sky", "level": 0.2, "gradient": [0.9, 0.1], "tint": "warm", "highlights": [{ "center": [0.7, 0.3], "sharpness": 1.2, "intensity": 0.7, "gel": "warm" }] },
+        "sunrise": { "family": "sky", "level": 0.16, "gradient": [0.5, 0.2], "tint": { "color": [1, 0.7, 0.45] }, "highlights": [{ "center": [-0.6, -0.2], "sharpness": 1.4, "intensity": 0.8, "gel": { "color": [1, 0.65, 0.4] } }] },
+        "sunset": { "family": "sky", "level": 0.18, "gradient": [0.6, 0], "tint": "deep_warm", "highlights": [{ "center": [0.6, -0.25], "sharpness": 1.3, "intensity": 0.9, "gel": "deep_warm" }], "vignette": 0.3 },
+        "blue_hour": { "family": "sky", "level": 0.12, "gradient": [0, 0.6], "tint": "cool" },
+        "twilight": { "family": "sky", "level": 0.1, "gradient": [0, 0.5], "tint": { "color": [0.7, 0.6, 1] }, "highlights": [{ "center": [0, 0.8], "sharpness": 1, "intensity": 0.4, "gel": "magenta" }] },
+        "midday": { "family": "sky", "level": 0.4, "gradient": [0, 0.5], "tint": "neutral", "highlights": [{ "center": [0.1, 0.8], "sharpness": 1.4, "intensity": 0.6, "gel": "neutral" }] },
+        "harsh_noon": { "family": "sky", "level": 0.25, "tint": "neutral", "highlights": [{ "center": [0, 0.85], "sharpness": 3, "intensity": 1.1, "gel": "neutral" }], "vignette": 0.45 },
+        "overcast": { "family": "sky", "level": 0.55, "gradient": [0, 0.25], "tint": { "color": [0.95, 0.97, 1] } },
+        "foggy_morning": { "family": "sky", "level": 0.5, "gradient": [0, 0.3], "tint": { "color": [0.9, 0.95, 1] }, "vignette": 0.2 },
+        "night_sky": { "family": "sky", "level": 0.04, "gradient": [0, 0.25], "tint": "cool", "highlights": [{ "center": [0.4, 0.8], "sharpness": 6, "intensity": 0.5, "gel": { "color": [0.8, 0.9, 1] } }] },
+        "top_sky": { "family": "sky", "level": 0.08, "gradient": [0, 0.95], "tint": { "color": [0.85, 0.92, 1] } },
+        "butterfly": { "family": "portrait", "level": 0.2, "tint": "neutral", "highlights": [{ "center": [0, 0.55], "sharpness": 1.4, "intensity": 0.85, "gel": { "color": [1, 0.95, 0.9] } }] },
+        "rembrandt": { "family": "portrait", "level": 0.06, "tint": "neutral", "highlights": [{ "center": [-0.5, 0.45], "sharpness": 1.6, "intensity": 1.1, "gel": "warm" }] },
+        "rembrandt_right": { "family": "portrait", "level": 0.06, "tint": "neutral", "highlights": [{ "center": [0.5, 0.45], "sharpness": 1.6, "intensity": 1.1, "gel": "warm" }] },
+        "loop": { "family": "portrait", "level": 0.12, "tint": "neutral", "highlights": [{ "center": [0.35, 0.3], "sharpness": 1.4, "intensity": 0.95, "gel": { "color": [1, 0.95, 0.88] } }] },
+        "split": { "family": "portrait", "level": 0.05, "tint": "neutral", "highlights": [{ "center": [0.85, 0.1], "sharpness": 2, "intensity": 1.1, "gel": { "color": [1, 0.97, 0.92] } }], "vignette": 0.35 },
+        "under_light": { "family": "portrait", "level": 0.06, "tint": "neutral", "highlights": [{ "center": [0, -0.7], "sharpness": 1.6, "intensity": 1, "gel": { "color": [1, 0.95, 0.9] } }] },
+        "hair_light": { "family": "portrait", "level": 0.1, "tint": "neutral", "highlights": [{ "center": [0, 0.5], "sharpness": 1, "intensity": 0.5, "gel": "neutral" }], "rim": { "base": "edge", "amount": 0.9 } },
+        "noir": { "family": "cinematic", "level": 0.02, "tint": "neutral", "highlights": [{ "center": [-0.8, 0.35], "sharpness": 2.4, "intensity": 1.2, "gel": "neutral" }], "vignette": 0.55, "blinds": { "base": "venetian", "slats": 6 } },
+        "teal_orange": {
+            "family": "cinematic",
+            "title": "Teal & Orange",
+            "level": 0.08,
+            "tint": "neutral",
+            "highlights": [
+                { "center": [0.6, 0.25], "sharpness": 1.2, "intensity": 0.9, "gel": "deep_warm" },
+                { "center": [-0.6, -0.1], "sharpness": 1, "intensity": 0.6, "gel": "teal" }
+            ]
+        },
+        "neon_magenta_cyan": {
+            "family": "cinematic",
+            "level": 0.04,
+            "tint": "neutral",
+            "highlights": [
+                { "center": [-0.55, 0.3], "sharpness": 1.2, "intensity": 0.9, "gel": "magenta" },
+                { "center": [0.55, -0.1], "sharpness": 1.2, "intensity": 0.9, "gel": "cyan" }
+            ]
+        },
+        "neon_blue_pink": {
+            "family": "cinematic",
+            "level": 0.04,
+            "tint": "neutral",
+            "highlights": [
+                { "center": [-0.5, 0], "sharpness": 1.2, "intensity": 0.9, "gel": "blue" },
+                { "center": [0.55, 0.3], "sharpness": 1.2, "intensity": 0.9, "gel": "pink" }
+            ]
+        },
+        "candlelight": { "family": "cinematic", "level": 0.05, "tint": "neutral", "highlights": [{ "center": [0, -0.1], "sharpness": 1.8, "intensity": 1, "gel": "fire" }], "vignette": 0.5 },
+        "firelight": { "family": "cinematic", "level": 0.06, "gradient": [0, -0.1], "tint": "fire", "highlights": [{ "center": [0, -0.5], "sharpness": 1, "intensity": 0.9, "gel": "fire" }], "vignette": 0.35 },
+        "moonlight": { "family": "cinematic", "level": 0.05, "tint": "neutral", "highlights": [{ "center": [-0.4, 0.5], "sharpness": 1.4, "intensity": 0.7, "gel": "sky" }], "vignette": 0.3 },
+        "moonlit_window": { "family": "cinematic", "level": 0.04, "tint": "neutral", "highlights": [{ "center": [0.5, 0.2], "sharpness": 1, "intensity": 0.8, "gel": "sky" }], "vignette": 0.35, "blinds": { "base": "venetian", "slats": 5 } },
+        "horror_uplight": { "family": "cinematic", "level": 0.04, "tint": "neutral", "highlights": [{ "center": [0, -0.7], "sharpness": 1.6, "intensity": 1, "gel": "green" }], "vignette": 0.45 },
+        "window_light": { "family": "environment", "level": 0.12, "tint": "neutral", "highlights": [{ "center": [0.55, 0.35], "sharpness": 0.8, "intensity": 0.85, "gel": { "color": [1, 0.98, 0.92] } }] },
+        "window_blinds": { "family": "environment", "level": 0.1, "tint": "neutral", "highlights": [{ "center": [0.5, 0.3], "sharpness": 0.8, "intensity": 0.9, "gel": "warm" }], "blinds": { "base": "venetian", "slats": 7 } },
+        "forest_dapple": { "family": "environment", "level": 0.1, "gradient": [0, 0.3], "tint": "green", "dapples": { "base": "scattered", "count": 14, "seed": 7 } },
+        "underwater": { "family": "environment", "level": 0.12, "gradient": [0, 0.4], "tint": "teal", "dapples": { "base": "scattered", "seed": 3 } },
+        "snow_bounce": { "family": "environment", "level": 0.6, "gradient": [0, 0.2], "tint": { "color": [0.95, 0.98, 1] }, "highlights": [{ "center": [0, -0.5], "sharpness": 0.8, "intensity": 0.3, "gel": "neutral" }] },
+        "desert": { "family": "environment", "level": 0.35, "gradient": [0.2, 0.4], "tint": { "color": [1, 0.85, 0.6] }, "highlights": [{ "center": [0.3, 0.7], "sharpness": 1.4, "intensity": 0.6, "gel": "warm" }] },
+        "street_lamp": { "family": "environment", "level": 0.03, "tint": "neutral", "highlights": [{ "center": [0, 0.4], "sharpness": 2, "intensity": 1, "gel": { "color": [1, 0.8, 0.5] } }], "vignette": 0.6 },
+        "stage_spot": { "family": "environment", "level": 0.02, "tint": "neutral", "highlights": [{ "center": [0, 0.6], "sharpness": 2.6, "intensity": 1.2, "gel": "neutral" }], "vignette": 0.6 },
+        "concert_rgb": {
+            "family": "environment",
+            "title": "Concert RGB",
+            "level": 0.04,
+            "tint": "neutral",
+            "highlights": [
+                { "center": [-0.6, 0.4], "sharpness": 1.4, "intensity": 0.8, "gel": "blue" },
+                { "center": [0, 0.5], "sharpness": 1.4, "intensity": 0.8, "gel": "magenta" },
+                { "center": [0.6, 0.4], "sharpness": 1.4, "intensity": 0.8, "gel": "cyan" }
+            ]
+        },
+        "sci_fi_panel": { "family": "environment", "title": "Sci-Fi Panel", "level": 0.06, "tint": "neutral", "highlights": [{ "center": [0.5, 0], "sharpness": 1, "intensity": 0.7, "gel": "cyan" }], "vignette": 0.3, "blinds": { "base": "venetian", "slats": 4 } }
+    },
+    "imaging_reference_distribution": {
+        "balanced": {
+            "areas": [{ "across": [-0.8, 0.8], "up": [-0.7, 0.85], "gels": ["warm", "deep_warm", "neutral", "cool", "sky", "magenta", "cyan", "pink", "blue", "green", "fire", "teal"] }],
+            "sets": [
+                { "share": 1, "areas": [1] },
+                { "share": 1, "areas": [1, 1] },
+                { "share": 1, "areas": [1, 1, 1] }
+            ],
+            "tints": ["warm", "deep_warm", "neutral", "cool", "sky", "magenta", "cyan", "pink", "blue", "green", "fire", "teal"],
+            "sharpness": [0.7, 2.4],
+            "intensity": [0.5, 1.1],
+            "level": [0.03, 0.5],
+            "gradient": [0, 0.6],
+            "rim_chance": 0.4,
+            "rim": [0, 1.2],
+            "vignette_chance": 0.5,
+            "vignette": [0, 0.5],
+            "blinds_chance": 0.4,
+            "blinds": [
+                { "base": "venetian", "slats": 5 },
+                { "base": "venetian", "slats": 7 }
+            ],
+            "dapples_chance": 0.25,
+            "dapples": ["scattered"]
+        },
+        "vivid": {
+            "areas": [
+                { "across": [-0.7, -0.54], "up": [0.1, 0.26], "gels": [{ "color": [1.4, 0.12, 0.85] }] },
+                { "across": [0.54, 0.7], "up": [0.1, 0.26], "gels": [{ "color": [0.15, 0.75, 1.35] }] },
+                { "across": [-0.08, 0.08], "up": [0.5, 0.66], "gels": [{ "color": [1.35, 0.55, 0.05] }] },
+                { "across": [-0.46, -0.3], "up": [-0.5, -0.34], "gels": [{ "color": [0.25, 1.05, 0.35] }] },
+                { "across": [0.3, 0.46], "up": [-0.5, -0.34], "gels": [{ "color": [0.75, 0.25, 1.35] }] }
+            ],
+            "sets": [
+                { "share": 3, "areas": [1, 2, 4] },
+                { "share": 3, "areas": [1, 2, 5] },
+                { "share": 3, "areas": [1, 3, 5] },
+                { "share": 3, "areas": [2, 3, 5] },
+                { "share": 4, "areas": [1, 2, 3, 4] },
+                { "share": 4, "areas": [1, 2, 4, 5] },
+                { "share": 4, "areas": [1, 3, 4, 5] },
+                { "share": 12, "areas": [1, 2, 3, 4, 5] }
+            ],
+            "tints": [{ "color": [0.42, 0.46, 0.52] }],
+            "sharpness": [1.3, 2.1],
+            "intensity": [0.85, 1.45],
+            "level": [0.03, 0.1],
+            "gradient": [0, 0.15],
+            "rim_chance": 0.25,
+            "rim": [0, 0.5],
+            "vignette_chance": 1,
+            "vignette": [0.15, 0.45]
+        },
+        "soft": {
+            "areas": [{ "across": [-0.45, 0.45], "up": [-0.35, 0.55], "gels": [{ "color": [1, 0.96, 0.92] }, { "color": [0.94, 0.96, 1] }, { "color": [0.98, 0.95, 0.9] }] }],
+            "sets": [
+                { "share": 1, "areas": [1] },
+                { "share": 1, "areas": [1, 1] }
+            ],
+            "tints": [{ "color": [0.97, 0.95, 0.92] }, { "color": [0.93, 0.95, 0.98] }],
+            "sharpness": [0.55, 1],
+            "intensity": [0.35, 0.65],
+            "level": [0.32, 0.55],
+            "gradient": [0, 0.25],
+            "vignette_chance": 0.3,
+            "vignette": [0, 0.2]
+        }
+    }
+}

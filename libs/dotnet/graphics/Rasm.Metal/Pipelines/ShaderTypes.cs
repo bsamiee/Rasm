@@ -348,7 +348,18 @@ public static partial class ShaderTypes {
 
     internal static partial Shape_layer Parameters(this ProceduralField.ShapeCopies source, Matrix3x2 frame, metal_noise_source_parameters gate, uint inverted);
 
-    internal static partial Reference_scene Parameters(this ReferenceLighting source);
+    internal static imaging_reference_lighting Parameters(this ReferenceLighting source)
+        => new() {
+            tint = source.Tint.Parameters(), level = source.Level, gradient = source.Gradient, vignette = source.Vignette,
+            rim = source.Rim.Map(static rim => new imaging_rim { amount = rim.Amount, radius = rim.Radius, falloff = rim.Falloff, gel = rim.Gel.Parameters() }).IfNone(default(imaging_rim)),
+            blinds = source.Blinds.Map(static blinds => new imaging_blinds { slats = blinds.Slats, shade = blinds.Shade }).IfNone(default(imaging_blinds)),
+            dapples = source.Dapples.Map(static dapples => new imaging_dapples {
+                count = UnsignedCount(dapples.Count), seed = dapples.Seed, sharpness = dapples.Sharpness, sharpness_spread = dapples.SharpnessSpread,
+                intensity = dapples.Intensity, intensity_spread = dapples.IntensitySpread,
+            }).IfNone(default(imaging_dapples)),
+        };
+
+    private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
 
     internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
 
