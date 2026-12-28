@@ -50,7 +50,6 @@ TEXELS: Final = 2**23
 SMALLEST: Final = 64
 GRAY: Final = 0.18
 RULING: Final = 0.01
-SAMPLES: Final = 64
 NAMESPACE: Final = "window"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -244,22 +243,11 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
     """A window of a surface formed at any place and pitch, so an area of it holds the texels the whole would."""
 
     former: Former
-    window: windows.Window
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        """Columns and rows of the window."""
-        return self.window.texels
-
-    @property
-    def covered(self) -> tuple[float, float]:
-        """The whole window, as a surface formed anywhere has no end."""
-        return self.window.across
-
-    @property
-    def tiled(self) -> bool:
-        """Never, as it goes on without an end."""
-        return False
+    origin: tuple[float, float]
+    pitch: float
+    shape: tuple[int, int]
+    covered: tuple[float, float]
+    tiled: bool = False
 
     @property
     def shading(self) -> tuple[str, ...]:
@@ -268,13 +256,13 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
 
     def raster(self, pitch: float, shape: tuple[int, int], /, *, shift: tuple[float, float] = (0.0, 0.0)) -> Raster:
         """Lays rows and columns of texels over the surface from the window's corner or some meters right of it and below."""
-        (x, y), (right, down) = self.window.origin, shift
+        (x, y), (right, down) = self.origin, shift
         return required(self.former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp"), origin=(x + right, y + down)))
 
     def baked(self, area: Box, properties: tuple[str, ...], /) -> MaterialMaps:
         """Forms an area on the texel grid of the window."""
         (left, top, right, bottom), (columns, rows) = area, self.shape
-        return required(self.raster(self.window.pitch, (rows, columns)).maps(properties, window=Window(left, top, right - left, bottom - top)))
+        return required(self.raster(self.pitch, (rows, columns)).maps(properties, window=Window(left, top, right - left, bottom - top)))
 
     def coarse(self) -> MaterialMaps:
         """Forms texels as wide as the narrower side of a cell, the middle of the first on the first vertex."""
@@ -288,9 +276,8 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
         def color(pitch: float, side: int, shift: float, /) -> Plane:
             return required(self.raster(pitch, (side, side), shift=(shift, 0.0)).maps("color"))["color"][..., :3]
 
-        pitch = self.window.pitch
         means = numpy.array([color(0.064 / side, side, 0.0).mean((0, 1)) for side in (256, 64, 16)])
-        shifted = [xyz_to_oklab(color(pitch, SMALLEST, shift * pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
+        shifted = [xyz_to_oklab(color(self.pitch, SMALLEST, shift * self.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
 
@@ -304,11 +291,11 @@ class Scanned(msgspec.Struct, frozen=True, kw_only=True):
     def read(cls, files: Iterable[Path], covered: tuple[float, float], relief: float, /, *, tiled: bool) -> Outcome[Self]:
         """Reads the maps that cover some meters, the full range of their heights standing for those of the relief."""
 
-        def shown(maps: MaterialMaps, /) -> Self:
+        def shown(maps: MaterialMaps, /) -> MaterialMaps:
             seen = {name: maps.values[held][..., :lanes] for name, held, lanes in (("color", "base_color", 3), ("resolved_roughness", "specular_roughness", 1)) if held in maps.values}
-            return cls(maps=msgspec.structs.replace(maps, values={**maps.values, **seen}, uv_map=None if tiled else ""), covered=covered)
+            return msgspec.structs.replace(maps, values={**maps.values, **seen}, uv_map=None if tiled else "")
 
-        return TextureSet.read(files, size=covered).bind(lambda held: held.maps(depth=relief)).map(shown)
+        return TextureSet.read(files, size=covered).bind(lambda held: held.maps(depth=relief)).map(lambda maps: cls(maps=shown(maps), covered=covered))
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -675,7 +662,7 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
 def staged(name: str, /) -> bpy.types.Scene:
     """Makes an empty scene that Cycles samples alike wherever a part of a picture lies."""
     scene = bpy.data.scenes.new(name)
-    cycles: dict[str, str | int | bool] = {"device": "CPU", "use_denoising": False, "use_adaptive_sampling": False, "samples": SAMPLES}
+    cycles: dict[str, str | int | bool] = {"device": "CPU", "use_denoising": False, "use_adaptive_sampling": False, "samples": 64}
     required(
         assigned(
             scene,
@@ -843,7 +830,7 @@ def drawn(folder: Path, out: Path, /) -> Report:
     match job.covered:
         case None:
             former: Former = required(SurfaceLibrary.open(built)) if (built / "surface.so").is_file() else Evaluator.open(built)
-            surface: Surface = Formed(former=former, window=window)
+            surface: Surface = Formed(former=former, origin=window.origin, pitch=window.pitch, shape=window.texels, covered=window.across)
         case covered:
             surface = required(Scanned.read((folder / "maps").iterdir(), covered, job.relief, tiled=tiled))
     shown = tuple(frame for frame in window.frames if frame.channel is not None)

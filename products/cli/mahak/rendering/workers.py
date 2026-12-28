@@ -38,9 +38,6 @@ REQUEST: Final = "request.json"
 REPORT: Final = "report.json"
 WORKER: Final = "worker.json"
 OUT: Final = "out"
-TOGETHER: Final = 6
-SPOKEN: Final = 2000
-LINES: Final = 8
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -100,7 +97,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
     async def tried(self, files: Mapping[str, bytes | Path], work: tuple[Work, ...], /, *, spare: bool) -> Outcome[tuple[tuple[Worker, Mapping[Path, tuple[str, ...]]], ...]]:
         """Sends windows side by side, and those a failure left again."""
-        sent = accumulated(await gathered(*(self.sent(files, batch) for batch in batched(work, TOGETHER if self.words else max(len(work), 1)))))
+        sent = accumulated(await gathered(*(self.sent(files, batch) for batch in batched(work, 6 if self.words else max(len(work), 1)))))
         left = tuple(held for held in work if not (held.folder / REPORT).is_file())
         match sent:
             case Error() if spare or len(left) < len(work):
@@ -192,10 +189,10 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
     return Ok(None)
 
 
-def refusal(printed: str | bytes, /) -> str:
+def refusal(printed: str | bytes, /, *, most: int = 8) -> str:
     """Tells why a tool refused by what it printed, the first lines that name an error before the last ones, few enough to pass whole through a machine's own report."""
     lines = (printed if isinstance(printed, str) else printed.decode(errors="replace")).strip().splitlines()
-    return "\n".join(dict.fromkeys((*[line for line in lines if "error" in line.casefold()][:LINES], *lines[-LINES:])))[:SPOKEN]
+    return "\n".join(dict.fromkeys((*[line for line in lines if "error" in line.casefold()][:most], *lines[-most:])))[:2000]
 
 
 def found(blender: Path | None, /) -> Outcome[str]:
