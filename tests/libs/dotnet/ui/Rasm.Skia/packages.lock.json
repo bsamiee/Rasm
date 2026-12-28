@@ -317,6 +317,25 @@
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
+      "rasm.skia.nodegraphs": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "GraphShape": "[1.2.1, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Msagl": "[1.2.1, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "QuikGraph": "[2.5.0, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
+          "SkiaSharp": "[4.159.0, )",
+          "Sugiyama": "[0.20.2, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.testing": {
         "type": "Project",
         "dependencies": {
@@ -549,6 +568,12 @@
         "resolved": "10.0.16",
         "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
       },
+      "Msagl": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.1, )",
+        "resolved": "1.2.1",
+        "contentHash": "IlKyVvu9DCcc/xDAW2yw9N1i3xMzaogrL7oa4dE8/IFH3pt0loQo4O2TUKKeAvPgAKgNz45YSyD2/8qdTj8l6Q=="
+      },
       "NCalc.Core": {
         "type": "CentralTransitive",
         "requested": "[7.7.0, )",
@@ -636,6 +661,12 @@
           "SkiaSharp.Resources": "4.159.0",
           "SkiaSharp.SceneGraph": "4.159.0"
         }
+      },
+      "Sugiyama": {
+        "type": "CentralTransitive",
+        "requested": "[0.20.2, )",
+        "resolved": "0.20.2",
+        "contentHash": "yK57Xu344P5RemFUbWturCghCOLW9tZneJ/IFa1Jee480DH59QVn\u002BDmJH3ZhOqywwLq28Ej3iBUK0OCNNmYDbA=="
       },
       "SuperLinq": {
         "type": "CentralTransitive",
