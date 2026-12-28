@@ -59,8 +59,8 @@ static inline auto note_range(device Texel_range& range, const material_texel he
         const uint most = metal::simd_max(covered ? rank : 0U);
         const auto lowest = reinterpret_cast<device metal::atomic_uint*>(&range.least[lane]);
         const auto highest = reinterpret_cast<device metal::atomic_uint*>(&range.most[lane]);
-        noting&& least < metal::atomic_load_explicit(lowest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_min_explicit(lowest, least, metal::memory_order_relaxed)) : void();
-        noting&& most > metal::atomic_load_explicit(highest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_max_explicit(highest, most, metal::memory_order_relaxed)) : void();
+        (noting && least < metal::atomic_load_explicit(lowest, metal::memory_order_relaxed)) ? void(metal::atomic_fetch_min_explicit(lowest, least, metal::memory_order_relaxed)) : void();
+        (noting && most > metal::atomic_load_explicit(highest, metal::memory_order_relaxed)) ? void(metal::atomic_fetch_max_explicit(highest, most, metal::memory_order_relaxed)) : void();
     });
 }
 

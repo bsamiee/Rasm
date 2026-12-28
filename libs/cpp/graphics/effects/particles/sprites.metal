@@ -283,7 +283,7 @@ struct Stack {
             waiting = kept + 1U;
         };
         const bool shows = layer.opacity > 0.0F || metal::any(layer.light != 0.0F);
-        shows&& orders_pixels ? held() : void(seen = shows ? seen.passing(layer) : seen);
+        (shows && orders_pixels) ? held() : void(seen = shows ? seen.passing(layer) : seen);
     }
 
     [[gnu::always_inline]] auto finish() -> void {

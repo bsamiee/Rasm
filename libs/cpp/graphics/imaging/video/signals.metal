@@ -233,7 +233,7 @@
                 timing.write(float4(float(line), next.phase, gain, set.leveling * next.levels.y), uint2(1U, uint(row)));
                 timing.write(float4(next.color(clock, set), 1.0F, 1.0F), uint2(2U, uint(row)));
             };
-            index >= before&& row >= 0 && row < int(raster.active) ? draw() : void();
+            (index >= before && row >= 0 && row < int(raster.active)) ? draw() : void();
             return next;
         });
     timing.write(float4(last.phase, last.down, float(last.field), 1.0F), uint2(0U, 0U));

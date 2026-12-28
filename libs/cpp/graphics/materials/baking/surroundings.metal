@@ -145,5 +145,5 @@ auto combine_curvatures(const float2 relief, const float2 mesh) -> float2 {
         const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
-    reached != nullptr&& reached[texel.index] == 0U ? void() : surround();
+    (reached != nullptr && reached[texel.index] == 0U) ? void() : surround();
 }

@@ -317,7 +317,7 @@ struct Ribbon_line {
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_starts(
     device uint* const steps [[buffer(0)]], const device vector_ribbon_path* const paths [[buffer(1)]], constant uint& count [[buffer(2)]], const uint path [[thread_position_in_grid]]) {
-    path < count&& paths[path].joint_count > 0U ? void(steps[paths[path].first_joint] = Ribbon_sum{0.0F, true}.stored()) : void();
+    (path < count && paths[path].joint_count > 0U) ? void(steps[paths[path].first_joint] = Ribbon_sum{0.0F, true}.stored()) : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_totals(
