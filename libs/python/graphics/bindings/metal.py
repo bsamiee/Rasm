@@ -184,6 +184,12 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         plane = (int(held.height()), int(held.width()), lanes)
         return Ok(self._texture(held, (held, keeper), scalar, (int(held.depth()), *plane) if deep else plane, 0))
 
+    def rows(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> "NDArray[numpy.generic]":
+        """Copies the rows of a buffer a library wrote, whose owner `keeper` holds it meanwhile."""
+        held = self._object(address, keeper)
+        size = int(held.length()) // kind.itemsize * kind.itemsize
+        return numpy.frombuffer(self._copied(size, lambda encoder, target: encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)), kind)
+
     # --- [STEPS]
 
     def _object(self, address: int, keeper: object | None = None, /) -> _Object:
@@ -222,21 +228,27 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         row, depth = columns * lanes * numpy.dtype(scalar).itemsize, slices[0] if slices else 1
         origin, extent = self.metal.MTLOriginMake(0, 0, 0), self.metal.MTLSizeMake(columns, rows, depth)
 
+        def copy(encoder: _Object, target: _Object, /) -> object:
+            return encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
+                texture, 0, 0, origin, extent, target, 0, row, row * rows
+            )
+
         def read() -> Pixels:
-            """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""
-            with self.pool():
-                target = self.device.newBufferWithLength_options_(row * rows * depth, self.metal.MTLResourceStorageModeShared)
-                commands = self.copies.commandBuffer()
-                encoder = commands.blitCommandEncoder()
-                encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
-                    texture, 0, 0, origin, extent, target, 0, row, row * rows
-                )
-                encoder.endEncoding()
-                commands.commit()
-                commands.waitUntilCompleted()
-                return numpy.frombuffer(target.contents().as_buffer(row * rows * depth), scalar).reshape(shape).copy()
+            return numpy.frombuffer(self._copied(row * rows * depth, copy), scalar).reshape(shape)
 
         return Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, version=version, read=read)
+
+    def _copied(self, size: int, copy: Callable[[_Object, _Object], object], /) -> bytearray:
+        """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""
+        with self.pool():
+            target = self.device.newBufferWithLength_options_(size, self.metal.MTLResourceStorageModeShared)
+            commands = self.copies.commandBuffer()
+            encoder = commands.blitCommandEncoder()
+            copy(encoder, target)
+            encoder.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            return bytearray(target.contents().as_buffer(size))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

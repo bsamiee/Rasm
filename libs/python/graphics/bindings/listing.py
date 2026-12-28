@@ -32,12 +32,18 @@ class Parameter(NativeType, frozen=True):
 
 
 class Field(Parameter, frozen=True, kw_only=True):
-    """Storage of a single value or an array in a native record. A pointer to a function is one to `void`."""
+    """Storage of a single value or an array in a native record. A pointer to a function is one to `void`.
+
+    A list of `field_node` states what its nodes hold: a record of each kind its enumeration `kinds` numbers, or `record` alone. A pointer to
+    `void` with a `record` is a buffer of those.
+    """
 
     type: str = "void"
     pointer: int = 1
     offset: int = 0
     count: int = 1
+    kinds: str = "field_kind"
+    record: str | None = None
 
 
 class Signature(msgspec.Struct, frozen=True, kw_only=True):
@@ -62,12 +68,13 @@ class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
-    """Declarations and measured representations a library was built with, its exported functions by name."""
+    """Declarations and measured representations a library was built with, its exported functions by name, and by enumeration the records its `kinds` number."""
 
     digest: str
     records: Mapping[str, Record]
     scalars: Mapping[str, str]
     cases: Mapping[str, Mapping[str, int]]
+    kinds: Mapping[str, Mapping[str, int]] = msgspec.field(default_factory=dict)
     functions: Mapping[str, Signature] = msgspec.field(default_factory=dict)
 
 
