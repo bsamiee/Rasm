@@ -37,24 +37,14 @@ internal static class ProceduralKernels {
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),
-            ProceduralField.AirTable table => Atmospheres.Encode(table),
-            ProceduralField.ClearSky sky => Atmospheres.Encode(sky, generated.Extent),
-            ProceduralField.CloudDeck clouds => Atmospheres.Encode(clouds, generated.Extent),
-            ProceduralField.AirLayer air => Atmospheres.Encode(air, generated.Extent),
+            ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
+            ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             DrawnVectors drawn => VectorPicture.Lowered(drawn),
-            ProceduralField.Fog fog =>
-                from noise in fog.Variation is 0f ? default(metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
-                select (Work)Dispatch(bind => new Fog_layer {
-                    density = fog.Density.Parameters(plane => bind(plane)), falloff = fog.Falloff, up = fog.Up, sun = fog.Sun, glow = fog.Glow, forward = fog.Forward,
-                    view = new Camera(Matrix4x4.Identity, fog.Lens, None).Metric(), noise = noise, frame = fog.Frame, seed = fog.Seed.Parameters(),
-                    start = fog.Extinction.Start, extinction = 1f / fog.Extinction.AttenuationLength,
-                    cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
-                }, [ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
             ProceduralField.Starfield { Settings: var sky, Stars: var stars } starfield =>
                 from nebula in sky.UsesNebulaNoise ? sky.Nebula.Parameters(stars.Elements.Time) : default(metal_noise_source_parameters)
                 from dust in (sky.Dust > 0f ? sky.DustNoise : default).Traverse(source => source.Parameters(stars.Elements.Time)).As()

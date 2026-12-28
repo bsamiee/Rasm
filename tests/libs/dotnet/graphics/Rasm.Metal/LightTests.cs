@@ -101,8 +101,9 @@ public sealed class LightTests {
     public void APanoramaHoldsTheSunWhereMaterialsLookForItAndDimsUnderACloudDeck() {
         PixelExtent extent = PixelExtent.Validated(256, 128).ThrowIfFail();
         Vector3 sun = Vector3.Normalize(new Vector3(0.3f, 0.8f, 0.5f));
-        Sky clear = Sky.Default with { Sun = sun };
-        Vector4[] Light(Sky sky) => [.. TestHost.Renderer.Rendered(sky.Panorama(extent).ThrowIfFail(), extent).Run().View.Span];
+        Sky clear = Sky.Default with { Lights = [new SkyLight(sun)] };
+        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        Vector4[] Light(Sky sky) => [.. TestHost.Renderer.Rendered(sky.Panorama(context).ThrowIfFail(), extent).Run().View.Span];
         double Upward(Vector4[] light) => light.Take(extent.Width * extent.Height / 2)
             .Select((pixel, at) => (double)pixel.Y * double.CosPi(0.5d - (at / extent.Width + 0.5d) / extent.Height)).Sum();
 

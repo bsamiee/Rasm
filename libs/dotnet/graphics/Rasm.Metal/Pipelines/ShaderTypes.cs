@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -23,8 +26,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    AirLayer, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, ChartScaledColors, ClearSky, ClearSkyScattering, CloudLayer, CloudShading,
-    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    BrushResolve, ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
     EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
     ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
@@ -130,6 +132,18 @@ public static partial class ShaderTypes {
             double wrapped = (travel % period + residual % period) % period;
             return (float)(wrapped / period);
         }
+    }
+
+    internal static metal_noise_source_parameters Parameters(this NoiseSource source) => source.Parameters(time: 0d).ThrowIfFail();
+
+    [Description("The noise as a field, its scales counted in a width and its drift and change moving with the time of the graph")]
+    internal static field_noise Field(this NoiseSource source, float width, HashSeed seed) {
+        metal_noise_source_parameters basis = source.Basis.Parameters();
+        return new() {
+            wavelength = width * new Vector3(source.ScaleX, source.ScaleY, basis.dimensions > 2 ? (float)source.ScaleX : 0f), drift = width * new Vector3(source.DriftX, source.DriftY, 0f),
+            evolution = float.Abs(source.Evolution), seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([seed])), distortion = basis.distortion, stages = (uint)source.Stages,
+            basis = basis.basis, octaves = basis.octaves, perlin = basis.perlin, voronoi = basis.voronoi, gabor = basis.gabor, impulses = 4u, magic = basis.magic, wave = basis.wave, shard = basis.shard,
+        };
     }
 
     public static metal_noise_source_parameters Parameters(this NoiseBasis basis) {

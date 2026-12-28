@@ -228,6 +228,28 @@ public sealed partial class ShardNoise {
 [JsonDerivedType(typeof(White), nameof(White))]
 [JsonDerivedType(typeof(Shard), nameof(Shard))]
 public closed record NoiseBasis {
+    [Description("The basis a native record states")]
+    public static NoiseBasis Of(metal_noise_source_parameters stated) {
+        return stated.basis switch {
+            metal_noise_basis_code.perlin => new Perlin(PerlinNoise.Create(
+                Sized(), Folded(), stated.distortion, Fractal.Items.First(item => item.Code == stated.perlin.fractal), stated.perlin.offset, stated.perlin.gain)),
+            metal_noise_basis_code.voronoi => new Voronoi(VoronoiNoise.Create(
+                Sized(), Folded(), VoronoiFeature.Items.First(item => item.Code == stated.voronoi.feature), stated.voronoi.exponent, stated.voronoi.randomness, stated.voronoi.smoothness)),
+            metal_noise_basis_code.gabor => new Gabor(GaborNoise.Create(Sized(), stated.gabor.frequency, stated.gabor.anisotropy, Angle.FromRadians(stated.gabor.orientation))),
+            metal_noise_basis_code.magic => new Magic(MagicNoise.Create((int)stated.magic.depth, stated.distortion)),
+            metal_noise_basis_code.wave => new Wave(WaveNoise.Create(
+                Sized(), Folded(), stated.distortion, WaveType.Items.First(item => item.Code == stated.wave.type), WaveProfile.Items.First(item => item.Code == stated.wave.profile),
+                Angle.FromRadians(stated.wave.phase), stated.wave.detail_scale)),
+            metal_noise_basis_code.shard => new Shard(ShardNoise.Create(Sized(), Folded(), stated.distortion, stated.shard.sharpness, (int)stated.shard.count)),
+            _ => new White(Sized()),
+        };
+
+        NoiseDimensions Sized() => NoiseDimensions.Get(stated.dimensions);
+
+        Octaves Folded() => Octaves.Create(stated.octaves.detail, stated.octaves.roughness, stated.octaves.lacunarity,
+            new OctaveSlope(stated.octaves.damping, stated.octaves.advection, Angle.FromRadians(stated.octaves.turn)));
+    }
+
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
         public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f, default)).ThrowIfFail();
         public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity, default)).ThrowIfFail();
@@ -303,6 +325,10 @@ public sealed record EmberStyle {
 
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
+
+    [Description("The noise a native record states")]
+    public static NoiseSource Of(metal_noise_source_parameters stated)
+        => new(NoiseBasis.Of(stated), ShortSideLength.Create(stated.scale_x), ShortSideLength.Create(stated.scale_y), stated.drift_x, stated.drift_y, stated.evolution) { Stages = (int)stated.stages };
 
     [Description("Times the distortion of the basis bends itself")] public int Stages { get; init; }
 

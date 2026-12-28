@@ -22,10 +22,12 @@ internal sealed record FieldNode<TSource>(uint Kind, BoundRecord<TSource> Record
 
     internal static FieldNode<TSource> Of<T>(field_kind kind, T record) where T : unmanaged => new((uint)kind, BoundRecord.Of<T, TSource>(record));
 
-    [Description("Picture laid whole over the one it is read for, each lane as it is stored. Without one, the picture under the effect")]
-    internal static FieldNode<TSource> Over(Option<TSource> picture, field_sampling sampling = field_sampling.linear) {
+    [Description("Picture laid whole over the one it is read for, each lane as it is stored. Without one, the picture under the effect. Over a frame it lies on the view, whatever the points stand for")]
+    internal static FieldNode<TSource> Over(Option<TSource> picture, field_sampling sampling = field_sampling.linear, field_basis basis = field_basis.site) {
         metal_wrap_mode_code edge = WrapMode.Clamp.Code;
-        FieldNode<TSource> whole = Of(field_kind.picture, new field_picture { fit = picture_fit.stretched, sides = new[] { edge, edge, edge }, sampling = sampling });
+        FieldNode<TSource> whole = Of(field_kind.picture, new field_picture {
+            place = new field_placement { basis = basis }, extent = basis is field_basis.frame ? new Vector3(1f, 1f, 0f) : Vector3.Zero, fit = picture_fit.stretched, sides = new[] { edge, edge, edge }, sampling = sampling,
+        });
         return whole with { Record = whole.Record with { Handles = picture.ToSeq().Map(static read => ((int)Marshal.OffsetOf<field_picture>(nameof(field_picture.picture)), read)).Strict() } };
     }
 }

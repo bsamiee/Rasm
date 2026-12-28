@@ -89,13 +89,14 @@ public closed record ProceduralField {
 
     // --- [ATMOSPHERE]
 
-    public sealed record AirTable(shader_sky_air Air, AirTableKind Kind) : ProceduralField;
-
-    public sealed record ClearSky(shader_sky_air Air, Camera Camera, float Limb) : ProceduralField;
-
-    public sealed record CloudDeck(metal_cloud_layer Clouds, shader_sky_air Air, Camera Camera, Picture Depth, int Cells) : ProceduralField;
-
-    public sealed record AirLayer(shader_sky_air Air, Option<metal_cloud_layer> Clouds, Camera Camera, Picture Depth, int Cells) : ProceduralField;
+    [Description("A sky from a camera in the world, or a scene seen through its air and before it. Linear Rec.709")]
+    public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, double Time, uint Stream) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+        public Seq<Option<Picture>> Faces { get; init; }
+        public Option<Picture> Galaxy { get; init; }
+        public Seq<KernelVolume> Volumes { get; init; }
+    }
 
     public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
@@ -117,8 +118,8 @@ public closed record ProceduralField {
     // --- [ATMOSPHERE]
 
     public sealed record Fog(
-        Projection Lens, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame,
-        HashSeed Seed, Extinction Extinction, VaryingNumber Density, float Falloff, Vector3 Up, Vector3 Sun, float Glow, float Forward)
+        Camera Camera, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Width, float Variation, double Time,
+        HashSeed Seed, Extinction Extinction, VaryingNumber Density, Option<float> Rise, Vector3 Sun, float Glow, float Forward, int Samples)
         : ProceduralField;
 
     public sealed record Starfield(
@@ -309,12 +310,3 @@ public closed record ProceduralField {
     }
 }
 
-[SmartEnum]
-public sealed partial class AirTableKind {
-    public static readonly AirTableKind Depths = new(256, 96);
-    public static readonly AirTableKind Scattering = new(48, 32);
-    public static readonly AirTableKind Radiance = new(192, 160);
-
-    public int Width { get; }
-    public int Height { get; }
-}

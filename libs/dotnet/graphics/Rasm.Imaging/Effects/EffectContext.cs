@@ -50,6 +50,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
 
+    [Description("Volumes on the graphics card that settings name by number, counted from 1, as a solved plume among the clouds of a sky")]
+    public Seq<KernelVolume> Volumes { get; init; }
+
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
 

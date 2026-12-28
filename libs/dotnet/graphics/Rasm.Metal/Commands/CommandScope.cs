@@ -364,7 +364,7 @@ internal sealed class CommandScope {
             _ => IO.pure(new KernelArgument(Option<IMTLTexture>.None)),
         };
 
-    private IO<IMTLTexture> Volume(KernelVolume volume)
+    internal IO<IMTLTexture> Volume(KernelVolume volume)
         => volume switch {
             KernelVolume.Written => Texture(volume),
             KernelVolume.Held held => IO.lift(() => held.Resource.Texture(Stream.Resources)),
