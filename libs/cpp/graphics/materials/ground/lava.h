@@ -13,7 +13,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/metals/treated.h"
+#include "graphics/materials/metals/heat.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"

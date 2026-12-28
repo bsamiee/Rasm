@@ -109,35 +109,6 @@
             "seed": 1061
         }
     },
-    "material_heat": { "torch": { "temperature": 600.0, "ambient": 450.0, "origin": 0.02, "reach": 0.09, "unevenness": 0.02, "patch": 0.03, "seed": 94 }, "oven": { "temperature": 568.0, "ambient": 568.0, "unevenness": 0.012, "patch": 0.05, "seed": 95 } },
-    "material_glow": {
-        "forging": { "heat": { "temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "unevenness": 0.05, "patch": 0.05, "seed": 91 }, "chill": 170.0 },
-        "pouring": { "heat": { "temperature": 1830.0, "ambient": 1200.0, "unevenness": 0.04, "patch": 0.03, "seed": 93 }, "chill": 380.0 },
-        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "unevenness": 0.04, "patch": 0.08, "seed": 92 }, "chill": 60.0 }
-    },
-    "material_heat_tint": {
-        "temper": {
-            "source": "Fujimura, J. Japan Soc. Precision Eng. 38 (1972) 902: straw 26 nm, purple 38 nm, blue 54 nm. Shop colors at 493, 538 and 568 K. Time law of McAdam and Geil, NBS RP1221 (1939)",
-            "heat": "torch",
-            "film": { "matter": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 }, "thickness": 5.4e-8, "spread": 0.05, "size": 0.05, "seed": 96 },
-            "hold": 2400.0,
-            "period": 2400.0,
-            "reference": 568.0,
-            "order": 0.16,
-            "activation": 2730.0
-        },
-        "blued": { "base": "temper", "heat": "oven" },
-        "stainless_weld": {
-            "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K",
-            "heat": { "temperature": 900.0, "ambient": 420.0, "origin": 0.008, "reach": 0.05, "unevenness": 0.02, "patch": 0.02, "seed": 97 },
-            "film": { "matter": { "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 150000.0, "ior": 2.5 }, "thickness": 5.4e-8, "spread": 0.05, "size": 0.03, "seed": 98 },
-            "hold": 3600.0,
-            "period": 3600.0,
-            "reference": 813.0,
-            "order": 0.16,
-            "activation": 1330.0
-        }
-    },
     "material_treated_metal": {
         "anodized_black": { "metal": { "alloy": "aluminum", "finish": "bead_blasted" }, "coating": "anodic_black" },
         "anodized_red": { "metal": { "alloy": "aluminum", "finish": "satin" }, "coating": "anodic_red" },
