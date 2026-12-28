@@ -14,7 +14,7 @@ import PyOpenColorIO
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, transform_direction
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, transform_direction
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
@@ -246,7 +246,7 @@ def spanned(points: tuple[Expr, ...], white: Input) -> Expr:
         for column, point in enumerate(points, 1)
         for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
     })
-    return multiply_matrices(columns, combine_transform(scale=transform_direction(white, invert_matrix(columns))))
+    return columns @ combine_transform(scale=transform_direction(white, invert_matrix(columns)))
 
 
 # --- [GRADING]

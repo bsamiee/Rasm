@@ -19,7 +19,7 @@ from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
-from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, StructureType
+from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, StructureType
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.declarations import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ATTRIBUTE_TYPES: Final[Mapping[str, str]] = MappingProxyType({"VECTOR": "FLOAT_VECTOR", "RGBA": "FLOAT_COLOR", "ROTATION": "QUATERNION", "MATRIX": "FLOAT4X4"})
 VIEWER_ITEMS: Final[Mapping[str, str]] = MappingProxyType({"Geometry": "Item_0", "Value": "Item_1"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -261,9 +260,8 @@ class SocketItem(Item, frozen=True):
     def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
         properties, native = definition.properties, self.socket_type
         kinds = try_downcast(bpy.types.EnumProperty, properties.get("data_type"))
-        attribute = kinds is not None and native not in kinds.enum_items_static
         stated: dict[str, Value] = {
-            "socket_type" if kinds is None else "data_type": ATTRIBUTE_TYPES.get(native, native) if attribute else native,
+            "socket_type" if kinds is None else "data_type": native if kinds is None else next(filter(kinds.enum_items_static.__contains__, carriers(self.kind)), native),
             "structure_type": self.structure_type if "structure_type" in properties else None,
             "attribute_domain" if "attribute_domain" in properties else "domain": self.domain,
         }

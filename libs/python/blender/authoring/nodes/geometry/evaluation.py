@@ -24,7 +24,7 @@ from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.geometry.attributes import store_named_attribute, STORED_ATTRIBUTES
+from rasm.nodes.geometry.attributes import STORED_ATTRIBUTES
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
@@ -85,7 +85,7 @@ def evaluate_fields(
     label = ".sampled"
     names = (name for index in count() if (name := f"{label}_{index}") not in columns)
     outputs = tuple(zip(islice(names, len(roots)), roots, strict=True))
-    geometry = reduce(lambda geometry, pair: store_named_attribute(geometry, *pair), outputs, group_input(GEOMETRY_SOCKET))
+    geometry = reduce(lambda held, pair: Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, held, None, *pair), outputs, group_input(GEOMETRY_SOCKET))
 
     with ExitStack() as scratch:
         scene = bpy.data.scenes.new(label)

@@ -18,7 +18,7 @@ from rasm.compositing.operations.motion import Clock, LENGTH, OPENING, origin, R
 from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.matrices import invert_matrix, multiply_matrices, transform_point
+from rasm.nodes.expressions.matrices import invert_matrix
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.interfaces.controls import item_key, replace_controls
@@ -126,7 +126,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
                 return turned_camera(held, lens, view.heading, view.elevation, share, forward=forward)
 
             start = tilting(pinning(fraction, forward=True)) if forward else fraction
-            moved = transform_point(vector_math("MULTIPLY", start, frame.extent), matrix if forward else invert_matrix(matrix))
+            moved = (matrix if forward else invert_matrix(matrix)) @ vector_math("MULTIPLY", start, frame.extent)
             target = vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), start["Z"], vector_math("DIVIDE", moved, frame.extent))
             end = target if forward else pinning(tilting(target), forward=False)
             return vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), end["Z"] * invert_matrix(matrix).at("Invertible", bpy.types.NodeSocketBool), vector_math("MULTIPLY", end, (1.0, 1.0, 0.0)))
@@ -161,7 +161,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             (0.5, 0.5, 0.0),
         )
         moved = frame.placement(vector_math("SCALE", blur.travel, offset), math("MULTIPLY", blur.turn, offset), math("POWER", 2.0, math("MULTIPLY", blur.zoom, offset)), (0.0, 0.0, 0.0), placed.pivot)
-        return multiply_matrices(moved, multiply_matrices(shaken, frame.placement(placed.position, placed.rotation, placed.scale, placed.skew, placed.pivot)))
+        return moved @ (shaken @ frame.placement(placed.position, placed.rotation, placed.scale, placed.skew, placed.pivot))
 
     @property
     def still(self) -> Expr:

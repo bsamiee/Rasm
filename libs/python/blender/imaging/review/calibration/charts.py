@@ -12,7 +12,6 @@ import bpy
 from expression import Ok, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -34,6 +33,8 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.materials.surfaces.inputs import color_matrix
+from rasm.nodes.trees.editing import select_node
+from rasm.nodes.trees.links import insert_on_links
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.records.faults import combined, Fault, Outcome
@@ -195,7 +196,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 outlet = None if after is None else next((socket for socket in after.outputs if socket.enabled), None)
                 values = {**rows, "gain": math.exp2(calibration.exposure)}
                 with ExitStack() as rollback:
-                    made = insert_group(live.tree, color_matrix.group, call.addon.manifest.id, values, after=after, location=live.cursor, scope=rollback)
+                    made = color_matrix.group.insert(live.tree, call.addon.manifest.id, values, after=after, location=live.cursor, scope=rollback)
                     routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=rollback))
                     return commit(routed.bind(partial(select_node, scope=rollback)), rollback)
 

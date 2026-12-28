@@ -9,12 +9,11 @@ import msgspec.structs
 
 from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, placed_normal, Stored, ZERO
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_direction
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, float_to_integer, Input, integer_math, math, positive, vector_math
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, positive, vector_math
 from rasm.nodes.expressions.zones import mapped, repeat_zone, simulation_zone
-from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, POSITION
-from rasm.nodes.geometry.meshes import accumulate_field, domain_size, EdgeFaces, face_corner_sum, face_of_corner, join_geometry, mesh_to_points, next_edge_value, sum_points_on_faces
-from rasm.nodes.geometry.queries import sample_index, self_object_transform
+from rasm.nodes.geometry.attributes import capture_attribute, INDEX, POSITION
+from rasm.nodes.geometry.meshes import EdgeFaces, face_corner_sum, next_edge_value, self_object_transform, sum_points_on_faces
 from rasm.nodes.groups.functions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -160,7 +159,7 @@ def transport(
         prefix, received, evaporated and released amounts counting this interval alone, with a
         `Packet` record on a point for each outlet and step when enabled.
     """
-    frame = multiply_matrices(combine_transform(scale=positive(flow.meters_per_unit)), self_object_transform())
+    frame = combine_transform(scale=positive(flow.meters_per_unit)) @ self_object_transform()
     inverse, determinant = invert_matrix(frame), Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
 
     # --- [GEOMETRY]
@@ -174,7 +173,7 @@ def transport(
     mesh, crossing = Crossing.captured(mesh, flow.chart)
 
     start = transform_direction(POSITION, frame)
-    span = evaluate_at_index(start, "CORNER", Expr.of(bpy.types.GeometryNodeOffsetCornerInFace, INDEX, 1, socket_type=bpy.types.NodeSocketInt)) - start
+    span = Expr.of(bpy.types.GeometryNodeFieldAtIndex, start, Expr.of(bpy.types.GeometryNodeOffsetCornerInFace, INDEX, 1), domain="CORNER") - start
     axis, length = vector_math("NORMALIZE", span), vector_math("LENGTH", span)
     outward = vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", vector_math("SCALE", axis, math("SIGN", determinant)), face.normal))
     lever = start + span * 0.5 - face.center
@@ -197,13 +196,13 @@ def transport(
     beside = crossing.facing(face.normal)
     fold = crossing.shared * 0.5 * way.length * math("ARCTAN2", vector_math("DOT_PRODUCT", beside, way.outward), vector_math("DOT_PRODUCT", face.normal, beside))
     mesh, capillary = capture_attribute(mesh, "FACE", {"Damping": face_corner_sum(way.coupling) / face.area, "Curvature": face_corner_sum(fold) / face.area})
-    edges, own = EdgeFaces.of(flow.chart), face_of_corner(INDEX)
+    edges, own = EdgeFaces.of(flow.chart), Expr.of(bpy.types.GeometryNodeFaceOfCorner, INDEX)
     mesh, rim = capture_attribute(mesh, "EDGE", {"Corner": edges.first, "Open": edges.boundary})
 
     # --- [INTERVALS]
 
     soaking, rest, longest = (positive(interval) for interval in (exposure.wet_time, exposure.dry_time, exposure.time_step))
-    wet_steps, dry_steps = (float_to_integer(interval / longest, rounding_mode="CEILING") for interval in (soaking, rest))
+    wet_steps, dry_steps = (Expr.of(bpy.types.FunctionNodeFloatToInt, interval / longest, rounding_mode="CEILING") for interval in (soaking, rest))
     dated = compare("NOT_EQUAL", exposure.events_attribute, "")
     arrivals, arriving = Packet.arriving(geometry, exposure.events_attribute, Fate.LANDED)
 
@@ -232,7 +231,8 @@ def transport(
         work, asked = capture_attribute(work, "CORNER", {"Demand": demand, "Stiffness": stiffness})
         work, damped = capture_attribute(work, "FACE", {"Rate": face_corner_sum(asked["Stiffness"] + crossing.shared * crossing.across(asked["Stiffness"]))})
         work, slowed = capture_attribute(work, "CORNER", {"Flux": asked["Demand"] / (1.0 + elapsed * math("MAXIMUM", damped["Rate"], crossing.shared * crossing.facing(damped["Rate"])))})
-        return work, slowed["Flux"] * math("MINIMUM", 1.0, mobile * face.area / (elapsed * accumulate_field(slowed["Flux"], own, "CORNER"))), passing
+        demanded = Expr.of(bpy.types.GeometryNodeAccumulateField, slowed["Flux"], own, socket="Total", domain="CORNER")
+        return work, slowed["Flux"] * math("MINIMUM", 1.0, mobile * face.area / (elapsed * demanded)), passing
 
     def step(iteration: Expr, held: March) -> March:
         stock = held.stock
@@ -280,26 +280,28 @@ def transport(
         surface, left = capture_attribute(work, "FACE", left)
 
         speed = given.water / (way.length * passing)
-        launch = vector_math("SCALE", way.outward, speed) + vector_math("SCALE", vector_math("PROJECT", evaluate_at_index(velocity, "FACE", own), way.axis), speed > 0.0)
-        rate = given.each(lambda part: evaluate_at_index(part, "CORNER", rim["Corner"]) * rim["Open"])
+        launch = vector_math("SCALE", way.outward, speed) + vector_math(
+            "SCALE", vector_math("PROJECT", Expr.of(bpy.types.GeometryNodeFieldAtIndex, velocity, own, domain="FACE"), way.axis), speed > 0.0
+        )
+        rate = given.each(lambda part: Expr.of(bpy.types.GeometryNodeFieldAtIndex, part, rim["Corner"], domain="CORNER") * rim["Open"])
         released = Outflow(
             release=rate.water,
             release_solute=rate.salt,
-            release_velocity=vector_math("SCALE", evaluate_at_index(launch, "CORNER", rim["Corner"]), rim["Open"]),
+            release_velocity=vector_math("SCALE", Expr.of(bpy.types.GeometryNodeFieldAtIndex, launch, rim["Corner"], domain="CORNER"), rim["Open"]),
             release_volume=held.outflow.release_volume + rate.water * elapsed,
             released_solute=held.outflow.released_solute + rate.salt * elapsed,
         )
         surface, released = capture_attribute(surface, "EDGE", released)
         packet = Packet(water=released.release * elapsed, salt=released.release_solute * elapsed, start=begin, duration=elapsed, launch=released.release_velocity)
-        packets = packet.published(mesh_to_points(surface, selection=released.release > 0.0, mode="EDGES"), attribute, "POINT")
-        return March(mesh=surface, stock=left, outflow=released, packets=switch(exposure.release_events, held.packets, join_geometry(held.packets, packets)))
+        packets = packet.published(Expr.of(bpy.types.GeometryNodeMeshToPoints, surface, released.release > 0.0, None, 0.0, mode="EDGES"), attribute, "POINT")
+        return March(mesh=surface, stock=left, outflow=released, packets=switch(exposure.release_events, held.packets, Expr.of(bpy.types.GeometryNodeJoinGeometry, (held.packets, packets))))
 
     # --- [STATE]
 
-    nothing = mesh_to_points(mesh, selection=False)
-    earlier = switch(domain_size(exposure.initial_geometry, "FACE") > 0.0, geometry, exposure.initial_geometry)
+    nothing = Expr.of(bpy.types.GeometryNodeMeshToPoints, mesh, False)
+    earlier = switch(Expr.of(bpy.types.GeometryNodeAttributeDomainSize, exposure.initial_geometry, socket="Face Count") > 0.0, geometry, exposure.initial_geometry)
     source = switch(compare("NOT_EQUAL", exposure.initial_attribute, ""), nothing, earlier)
-    prior = mapped(Exposed.under(exposure.initial_attribute), lambda field: positive(sample_index(source, field, INDEX, domain="FACE")))
+    prior = mapped(Exposed.under(exposure.initial_attribute), lambda field: positive(Expr.of(bpy.types.GeometryNodeSampleIndex, source, field, INDEX, domain="FACE")))
     stretch = switch(prior.area > 0.0, 1.0, prior.area / face.area)
     pore_water, pore_solute = prior.pore_water * stretch, prior.pore_solute * stretch
     kept = math("MINIMUM", pore_water, pores.pore_capacity)
@@ -313,9 +315,9 @@ def transport(
         contact=prior.contact,
     )
     mesh, initial = capture_attribute(mesh, "FACE", initial)
-    end = repeat_zone(integer_math("ADD", wet_steps, dry_steps), March(mesh=mesh, stock=initial, outflow=Outflow(), packets=nothing), step)
+    end = repeat_zone(Expr.of(bpy.types.FunctionNodeIntegerMath, wet_steps, dry_steps, operation="ADD"), March(mesh=mesh, stock=initial, outflow=Outflow(), packets=nothing), step)
     exposed = Exposed(**msgspec.structs.asdict(end.stock), area=face.area, pinned=math("MINIMUM", end.stock.film, contact.pinning_depth), absorbed=end.stock.pore_water / pores.pore_capacity)
-    return join_geometry(end.outflow.published(exposed.published(end.mesh, attribute, "FACE"), attribute, "EDGE"), end.packets)
+    return Expr.of(bpy.types.GeometryNodeJoinGeometry, (end.outflow.published(exposed.published(end.mesh, attribute, "FACE"), attribute, "EDGE"), end.packets))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

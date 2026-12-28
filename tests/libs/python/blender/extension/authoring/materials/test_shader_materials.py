@@ -357,7 +357,7 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
     tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth=depth)), addon.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
     keys = settled(KeyedTree.used_by(group, addon.manifest.id))
-    settled(keys.interface_socket("height", side="OUTPUT")).name = "Wear"
+    keys.resolved["OUTPUT", "height"].name = "Wear"
     maps = settled(run_steps(bake_maps(bpy.context, receiver, {"height": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group})))
     numpy.testing.assert_allclose(settled(read_pixels(maps["height"]))[..., :3], depth)
 

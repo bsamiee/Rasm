@@ -20,7 +20,7 @@ from rasm.compositing.color.transforms import AXES, space_item
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.expressions.matrices import combine_matrix, transform_point
+from rasm.nodes.expressions.matrices import combine_matrix
 from rasm.nodes.expressions.values import combine_xyz, Expr, math, vector_math
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.settings.curves import Points
@@ -102,7 +102,7 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     def lookup(vertex: Expr, weight: Expr) -> Expr:
         mapped = Expr(
             kind=bpy.types.CompositorNodeMapUV,
-            inputs=(("Image", tile), ("UV", transform_point(vertex, addressing)), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
+            inputs=(("Image", tile), ("UV", addressing @ vertex), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
         )
