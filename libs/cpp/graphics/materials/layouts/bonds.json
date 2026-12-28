@@ -1,4 +1,17 @@
 {
+    "field_section": {
+        "bevel": { "synonyms": ["plinth bevel", "splayed brick", "chamfered brick"], "source": "Plinth stretcher PL.3.1 of BS 4729: 9 mm upright at the foot of a brick 65 mm high, then 45 degrees, as Marshalls and Wienerberger list it", "corners": [{ "place": -0.36154 }, { "place": 0.5, "height": -0.86154 }] },
+        "bullnose": { "source": "BN.1.2 of BS 4729: a radius of 51 mm on a brick 65 mm high, as Ketley lists it", "corners": [{ "place": 0.5, "radius": 0.78462 }, { "place": 0.5, "height": -0.78462 }] },
+        "small_bullnose": { "source": "BN.1.1 of BS 4729: a radius of 25 mm on a brick 65 mm high, as Ketley lists it", "corners": [{ "place": 0.5, "radius": 0.38462 }, { "place": 0.5, "height": -0.38462 }] },
+        "cut_ogee": {
+            "synonyms": ["cyma", "ogee molding"],
+            "source": "Hollow below and round above, set back 20 mm at the foot of a brick 65 mm high. Cut and rubbed bricks have no standard size, so its size is a choice",
+            "corners": [
+                { "place": -0.2, "height": -0.3, "radius": 0.512 },
+                { "place": 0.1, "radius": 0.512 }
+            ]
+        }
+    },
     "material_unit_size": {
         "standard": { "source": "BS 3921, 215 by 102.5 by 65 mm", "size": [0.215, 0.065, 0.1025] },
         "roman": { "size": [0.295, 0.041, 0.0925] },
@@ -30,7 +43,11 @@
         "proud": { "source": "Mitchell 1904, p. 90, and Rivington 1904, p. 36: a quarter brick", "name": "proud", "projection": 0.056 },
         "dentil": { "base": "proud", "name": "dentil" },
         "open_joint": { "synonyms": ["raked rising joint"], "name": "open_joint", "vacancy": "joint" },
-        "cavity": { "name": "cavity", "vacancy": "open" }
+        "cavity": { "name": "cavity", "vacancy": "open" },
+        "bevel": { "synonyms": ["plinth brick", "splay"], "name": "bevel", "section": "bevel" },
+        "bullnose": { "name": "bullnose", "section": "bullnose" },
+        "small_bullnose": { "base": "bullnose", "section": "small_bullnose" },
+        "cut_ogee": { "synonyms": ["ogee brick"], "name": "cut_ogee", "section": "cut_ogee" }
     },
     "material_joint_width": {
         "perpend": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "perpend", "least": 0.5, "most": 1.5 },

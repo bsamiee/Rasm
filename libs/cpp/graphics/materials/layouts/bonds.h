@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/fields/field.h" // IWYU pragma: export
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -63,6 +64,8 @@ typedef struct SUBJECT(form) material_unit_kind {
     float turn PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn about its height, right end inward, one arris left in the face, as a brick set cornerwise in a dogtooth course")
         USUAL(0.0F, 0.7854F);
     material_lot_rows lots MEANING("Lots it comes from, those of the layout where none is stated");
+    field_section section MEANING("Section up its face from half its height below the middle to half above it, over that height, as a plinth bevel, a bullnose or a cut ogee. Heights below 0 lie "
+                                  "behind the face, and the ends and the top of the wall show them cut away");
 } material_unit_kind;
 
 ROWS(material_unit_kind);
@@ -223,7 +226,7 @@ typedef struct material_bond {
 #endif
 } material_bond;
 
-static_assert(sizeof(material_unit_kind) == 32U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 44U && sizeof(material_row_ending) == 24U);
+static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 44U && sizeof(material_row_ending) == 24U);
 static_assert(sizeof(material_division) == 152U && sizeof(material_tile_outline) == 40U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
               && sizeof(material_bond) == 176U);
 
