@@ -97,6 +97,8 @@ auto sample_property_field(const device material_field& field, const device Surf
         return held.edge;
     case material_property_hardness:
         return held.hardness;
+    case material_property_constituent_edge:
+        return held.constituent_edge;
     case material_property_pores:
         return held.pores;
     case material_property_pore_depth:

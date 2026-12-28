@@ -190,6 +190,9 @@ struct Surface_state {
     uint element;
     uint part;
     uint constituent;
+    Dual<2> constituent_edge MEANING("Meters to the border of the grain in view, negative inside, the lowest number where the body has none") = -FLT_MAX;
+    float constituent_breadth MEANING("Meters that grain is wide, infinite where the body has none") = INFINITY;
+    float taken MEANING("Meters events took off here so far") = 0.0F;
     Differential strain{};
     Surface_corner corner{};
     Dual<2> hardness MEANING("Mohs over 10") = material_texel_unformed().hardness;
@@ -224,7 +227,6 @@ struct Surface_state {
 struct Surface_loss {
     Dual<2> depth MEANING("Meters of matter gone below the face the event met");
     Surface_location site MEANING("Place on the finished wall the matter now in view was formed at");
-    Surface_location stock MEANING("Place in its raw block");
 };
 
 template <typename Recipe, auto... Stage>
@@ -323,6 +325,10 @@ template <typename Stage>
         .region = float(around.region),
         .part = named(held.part),
         .coverage = coverage,
+        .constituent_edge = held.constituent_edge.value,
+        .constituent_breadth = near(held.constituent_breadth),
+        .joint_width = held.gap.value,
+        .joint_depth = held.gap_depth,
         .glint_density = held.glint_density,
         .glint_roughness = held.glint_roughness,
         .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
