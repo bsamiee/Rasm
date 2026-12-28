@@ -87,7 +87,7 @@ public import SwiftUI
         (painting.capacity, painting.order) = (pieces.slots, covers ? .middle : .none)
         painting.view = .flat(over: picture)
         let reading: [effect_sprites_role: Pass.Plan.Resource?] = [.count: sorted.map { sorted in .buffer(sorted.counts) }, .sprites: .buffer(sprites)]
-        _ = try graph.encode(Pass.Plan(effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+        _ = try graph.encode(unsafe Pass.Plan(effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
         try graph.encode(ImagePresentation.copy(picture, into: pair.output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))
     }
 

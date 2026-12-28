@@ -45,7 +45,7 @@ public import SwiftUI
 
 extension effect_indirect_light {
     public func plan(of scene: any MTLTexture, reading pictures: [effect_indirect_light_role: any MTLTexture] = [:], into results: [effect_indirect_light_role: any MTLTexture]) -> Pass.Plan {
-        Pass.Plan(
+        unsafe Pass.Plan(
             effect_indirect_light_plan, self, reading: pictures.merging([.scene: scene]) { _, scene in scene }.mapValues { .texture($0) }, writing: results.mapValues { .texture($0) },
             library: .bundle(EffectLibrary.bundle))
     }
