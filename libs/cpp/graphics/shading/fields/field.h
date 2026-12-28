@@ -128,7 +128,7 @@ typedef struct field_made {
     uint32_t reason MEANING("Why they cannot be made, by the enum its package states, 0 where they can");
     uint32_t entry MEANING("Entry of the author's list the reason concerns");
     uint32_t part MEANING("Side, corner or member of that entry");
-    uint32_t reserved;
+    uint32_t count MEANING("Number of rows the shader reads from the block");
 } field_made;
 
 #else

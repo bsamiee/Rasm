@@ -227,7 +227,11 @@ auto kinds() -> std::span<const field_type> {
                     field_tree_write(stroke.waypoints.first, stroke.waypoints.count, stroke.corner, static_cast<field_tree*>(bytes));
                     return length;
                 };
-                return {.bytes = bytes != nullptr && length != 0UZ ? written() : length, .reason = length == 0UZ && stroke.waypoints.count != 0U ? std::uint32_t{field_refusal_capacity} : 0U};
+                return {
+                    .bytes = bytes != nullptr && length != 0UZ ? written() : length,
+                    .reason = length == 0UZ && stroke.waypoints.count != 0U ? std::uint32_t{field_refusal_capacity} : 0U,
+                    .count = stroke.waypoints.count
+                };
             }},
             stroke_members),
         kind_of<field_noise>("field_noise", {.moving = [](const void* record) -> std::uint32_t {
@@ -639,7 +643,7 @@ struct Lowering {
             const auto required = type.made(plan.record.data(), nullptr);
             const std::size_t first = bytes.size();
             const bool there = required.reason == 0U && required.bytes != 0UZ;
-            listed_at(at, stored_at<List>(record, at.offset).count);
+            listed_at(at, required.count);
             bytes.resize(first + (there ? required.bytes : 0UZ));
             const auto made = there ? type.made(plan.record.data(), std::span{bytes}.subspan(first).data()) : required;
             align(bytes);

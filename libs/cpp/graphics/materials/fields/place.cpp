@@ -102,7 +102,7 @@ auto material_setting_made(const void* const setting, void* _Nullable const byte
         const auto& [stood, index] = row;
         std::ranges::copy(std::as_bytes(std::span{&stood, 1UZ}), made.subspan(index * sizeof(material_standing)).begin());
     });
-    return {.bytes = places.size() * sizeof(material_standing)};
+    return {.bytes = places.size() * sizeof(material_standing), .count = held.places.count};
 }
 
 auto material_setting_constant(const void* const setting, const packed_float4* _Nullable, const std::size_t, packed_float4* const value) noexcept -> std::uint32_t {

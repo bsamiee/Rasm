@@ -157,11 +157,11 @@ struct Face_bearings {
 
 template <typename Read>
 [[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
-    constexpr uint most = 16U;
+    const device material_standing* const rows = read.rows(standings);
     const Surface_state held = read.surface(surface);
     const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
-    const auto counted = fold(Steps<most>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const material_standing standing = standings.first[index];
+    const auto counted = fold(Steps<field_rows_limit>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+        const material_standing standing = rows[index];
         const float years = material_place_years(standing.place.since, standing.place.until, span);
         const auto brought = [&]() -> float4 {
             const packed_float3 face = Face_bearings::of(held, standing.place).looking(normal);

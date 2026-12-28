@@ -112,6 +112,7 @@ auto grown(Record_bytes record, const field_type& type, const field_member& memb
         record.links.insert(record.links.end(), authored == 0U ? 1U : 0U, List_link{.block = list.list, .offset = list.offset, .target = target});
         record.lists.resize(std::max(record.lists.size(), target));
         record.lists[target - 1U] = std::move(tree);
+        put(record.at(list).subspan(sizeof(void*)), rows.count);
         record.linked();
         return std::move(record);
     };

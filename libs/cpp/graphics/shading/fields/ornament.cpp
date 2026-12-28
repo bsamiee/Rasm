@@ -369,10 +369,10 @@ struct Made {
 // --- [REFUSALS]
 
 auto refusal(shading_ornament_reason reason, std::size_t entry = 0UZ, std::size_t part = 0UZ) -> field_made {
-    return {.bytes = 0UZ, .reason = std::to_underlying(reason), .entry = static_cast<std::uint32_t>(entry), .part = static_cast<std::uint32_t>(part), .reserved = 0U};
+    return {.bytes = 0UZ, .reason = std::to_underlying(reason), .entry = static_cast<std::uint32_t>(entry), .part = static_cast<std::uint32_t>(part)};
 }
 
-auto made_in(std::size_t bytes) -> field_made { return {.bytes = bytes, .reason = std::to_underlying(shading_ornament_reason_none), .entry = 0U, .part = 0U, .reserved = 0U}; }
+auto made_in(std::size_t bytes, std::uint32_t count) -> field_made { return {.bytes = bytes, .count = count}; }
 
 auto at_entry(field_made held, std::size_t entry) -> field_made {
     held.entry = static_cast<std::uint32_t>(entry);
@@ -1288,7 +1288,7 @@ auto outlined(const Net& net, shading_ornament_cell& cell) -> field_made {
     cell.count = corners.size();
     cell.along = packed(net.lattice.open[0] ? simd_double2{} : net.lattice.along);
     cell.up = packed(net.lattice.open[1] ? simd_double2{} : net.lattice.up);
-    return fits || cell.corners == nullptr ? made_in(corners.size() * sizeof(shading_ornament_cell_corner)) : refusal(shading_ornament_reason_space);
+    return fits || cell.corners == nullptr ? made_in(corners.size() * sizeof(shading_ornament_cell_corner), static_cast<std::uint32_t>(corners.size())) : refusal(shading_ornament_reason_space);
 }
 
 // --- [BUILD]
@@ -1390,7 +1390,7 @@ auto field_ornament_made(const void* const record, void* _Nullable const block) 
         const auto bytes = written(made, held.design, held.strap);
         const auto room = borrowed(static_cast<std::byte*>(block), bytes.size());
         std::ranges::copy(bytes | std::views::take(std::ranges::ssize(room)), room.begin());
-        return made_in(bytes.size());
+        return made_in(bytes.size(), 1U);
     });
 }
 
