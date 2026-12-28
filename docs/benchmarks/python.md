@@ -46,7 +46,7 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 |  [04]   | `written`   | `written_bytes`                                        | Not Windows |
 |  [05]   | `waited`    | `resident_peak_bytes` of a child process               | Not Windows |
 
-- Give a round enough calls to take 20 µs or more. The gate ignores 500 ns of the time one call takes, which is more than a filtered log entry
+- Give a round enough calls to take 20 µs or more. The gate ignores 500 ns of the time one call takes, more than a quarter of a filtered log entry
 - Report a metric a named change moves, as each one more raises the pairs of rounds a run needs
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
 - `traced` counts Python objects and NumPy arrays. It misses other native buffers, which the subject's `test` suite bounds

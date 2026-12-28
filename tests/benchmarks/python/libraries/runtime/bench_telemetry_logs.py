@@ -89,7 +89,7 @@ def log_output() -> Iterator[tuple[logging.StreamHandler[TextIO], io.StringIO]]:
 
 
 def test_logger_disabled(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], isolated_telemetry: list[logging.Handler]) -> None:
-    """`debug` entries a `warning` threshold filters, 4,096 in a round, as one alone takes less than the time a comparison ignores."""
+    """`debug` entries a `warning` threshold filters, 4,096 in a round, as a comparison ignores 500 ns of the time one call takes."""
     handler, stream = log_output
     log = logger("bench.disabled")
     log.setLevel(logging.WARNING)
