@@ -561,16 +561,19 @@ def node_settings(source: NodeSource, node: bpy.types.Node, /) -> Outcome[NodeSo
     common, sides = bpy.types.Node.bl_rna.properties, ("inputs", "outputs") if isinstance(node, VALUED) else ("inputs",)
     own = Descriptor.saved(node, lambda prop: prop.identifier not in common and (picture is None or prop.identifier != "image"))
     sockets = {f"{side}[{index}].default_value": socket for side in sides for index, socket in enumerate(getattr(node, side)) if socket.enabled and not socket.is_linked}
-    values = {
-        path: snapshot_value(value)
+    live = {
+        path: value
         for path, socket in sockets.items()
         for held in Descriptor.resolve(socket, "default_value", bpy.types.Property).to_option().to_list()
         for value in held.restorable(socket).to_list()
+        if not (isinstance(value, bpy.types.VectorFont) and value.library is None and value.override_library is None and value.is_property_readonly("filepath"))
     }
-    colored = frozenset(path for path in values if isinstance(sockets[path], bpy.types.NodeSocketColor))
-    colors = accumulated(converted_value(tuple[float, float, float, float], node, values[path]).map(lambda color, path=path: (path, color)) for path in values if path in colored)
+    blocks = {path: type(value).__name__ for path, value in live.items() if isinstance(value, bpy.types.ID)}
+    colored = tuple(path for path in live if isinstance(sockets[path], bpy.types.NodeSocketColor))
+    values = {path: snapshot_value(value) for path, value in live.items() if path not in colored}
+    colors = accumulated(converted_value(tuple[float, float, float, float], node, live[path]).map(lambda color, path=path: (path, color)) for path in colored)
     return combined(Snapshot.capture(node, own), colors).map(
-        lambda members, held: msgspec.structs.replace(source, settings={**members.values, **{path: value for path, value in values.items() if path not in colored}}, colors=held, picture=picture)
+        lambda members, held: msgspec.structs.replace(source, settings={**members.values, **values}, socket_blocks=blocks, colors=held, picture=picture)
     )
 
 

@@ -240,20 +240,20 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
         return self.packed().map(msgspec.json.encode)
 
     def packed(self) -> Outcome[Self]:
-        """Returns the look with each picture of its layers that the open file packs, generated or has painted on, and each mask and movie clip, for another file to open."""
+        """Packs generated, painted and embedded pictures, masks, clips and fonts for another file to open."""
         held = {(bpy.types.Image.__name__, picture.image) for picture in self.pictures} | {(block.kind, block.block) for block in self.blocks}
         named = dict.fromkeys(found for layer in stack_of(self.content).walked() for found in held_blocks(layer).values() if found not in held)
         images = accumulated(name.resolve(bpy.types.Image) for kind, name in named if kind == bpy.types.Image.__name__)
         pictures = images.bind(lambda found: accumulated(PackedImage.of(image) for image in found if image.source != "VIEWER"))
-        shown = accumulated(name.resolve(kind).bind(PackedBlock.of) for kind in (bpy.types.Mask, bpy.types.MovieClip) for held_kind, name in named if held_kind == kind.__name__)
+        shown = accumulated(name.resolve(kind).bind(PackedBlock.of) for kind in (bpy.types.Mask, bpy.types.MovieClip, bpy.types.VectorFont) for held_kind, name in named if held_kind == kind.__name__)
         return combined(pictures, shown).map(lambda added, blocks: msgspec.structs.replace(self, pictures=(*self.pictures, *added), blocks=(*self.blocks, *blocks)))
 
     def converted(self) -> Outcome[T]:
-        """Returns the finish with its colors in the working space of the open file, and each of its pictures, masks and clips by the name it has there, or its own while it is not there."""
+        """Returns the finish in the working space of the open file, with the local name of each data-block it already has."""
         return self._read(lambda held: held.found())
 
     def opened(self, *, scope: ExitStack | None = None) -> Outcome[T]:
-        """Returns the finish as `converted` does, with every picture, mask and clip in the open file. The scope removes those that were not there."""
+        """Returns the finish as `converted` does, with every packed data-block in the open file. The scope removes those that were not there."""
         return self._read(lambda held: held.placed(scope=scope))
 
     def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
@@ -339,10 +339,12 @@ def stack_of(content: Finish, /) -> LayerStack:
 def held_blocks(layer: StackLayer, /) -> Mapping[str, tuple[str, IdName]]:
     """Returns the data-blocks the node of a layer names by the member that holds each, with their type. An image with a file of its own goes by that."""
     match layer.source:
-        case NodeSource(node=identifier, settings=settings):
-            members = bpy_type(bpy.types.Node, identifier).map(lambda kind: {prop.identifier: prop for prop in kind.bl_rna.properties}).default_value({})
-            named = ((path, members.get(path), value) for path, value in settings.items() if isinstance(value, IdName))
-            return {path: (prop.fixed_type.identifier, value) for path, prop, value in named if isinstance(prop, bpy.types.PointerProperty)}
+        case NodeSource(node=identifier, settings=settings, socket_blocks=sockets):
+            members = bpy_type(bpy.types.Node, identifier).map(
+                lambda kind: {prop.identifier: fixed.identifier for prop in kind.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty) and (fixed := prop.fixed_type) is not None}
+            )
+            kinds = {**members.default_value({}), **sockets}
+            return {path: (kinds[path], value) for path, value in settings.items() if isinstance(value, IdName) and path in kinds}
         case _:
             return {}
 

@@ -1,4 +1,4 @@
-"""Masks and movie clips a layer shows, as blend files another one takes them from."""
+"""Masks, movie clips and fonts a layer uses, as blend files another one takes them from."""
 
 from contextlib import ExitStack
 from functools import cached_property, partial
@@ -52,10 +52,16 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 wrote = bpy_call(block, lambda: bpy.data.libraries.write(str(path), {held}, path_remap="ABSOLUTE", compress=True))
                 return wrote.bind(lambda _: read_bytes(path)).map(lambda data: cls(block=IdName.of(block), kind=type(block).__name__, data=data, content=content.to_optional()))
 
+        def packed(held: bpy.types.ID) -> Outcome[bpy.types.ID]:
+            if isinstance(held, bpy.types.VectorFont) and held.packed_file is None and not held.is_property_readonly("filepath"):
+                return bpy_call(held, held.pack).map(lambda _: held)
+            return Ok(held)
+
         with ExitStack() as scope:
-            local = Ok(block) if block.library is None else remove_on_exit(scope, lambda copy: unwrap(remove_ids((copy,))), copy_id(block))
-            wrote = content_fingerprint(block).bind(lambda content: local.bind(partial(filed, content)))
-        return wrote.bind(lambda packed: cls._marked(packed, block) if packed.content is None else Ok(packed))
+            copy = block.library is not None or isinstance(block, bpy.types.VectorFont)
+            local = remove_on_exit(scope, lambda held: unwrap(remove_ids((held,))), copy_id(block)) if copy else Ok(block)
+            saved = content_fingerprint(block).bind(lambda content: local.bind(packed).bind(partial(filed, content)))
+        return saved.bind(lambda result: cls._marked(result, block) if result.content is None else Ok(result))
 
     @cached_property
     def identity(self) -> ContentHash:
