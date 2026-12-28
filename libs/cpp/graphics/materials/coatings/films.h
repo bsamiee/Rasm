@@ -485,7 +485,7 @@ template <typename Body>
         const float lit = painted.local_visibility * metal::mix(1.0F, seam.light, present.value);
         const Dual<2> filling = gap * attached * uncut.thickness * (seam.opacity * (1.0F - cracks.filling.open));
         const auto opened_up = [&] {
-            const Surface_pieces near = bare.pieces.cracked(crack.nearest, parting);
+            const Surface_pieces near = bare.pieces.cracked({crack.nearest}, parting);
             return split.network.divides() ? near.parted(with<&Surface_piece::depth>(crack.shape, parting)) : near;
         };
         const Surface_pieces pieces = cracks.filling.healed() ? bare.pieces : opened_up();

@@ -146,25 +146,33 @@ struct Surface_surroundings {
     }
 };
 
+struct Surface_wall {
+    Differential distance MEANING("Meters to it across the face, infinite where none is near") = Dual<2>(INFINITY);
+    float lean MEANING("Radians from square to the face, above 0 where its foot lies farther off than its mouth") = 0.0F;
+    float roughness MEANING("Perceptual roughness of it, 0 for a clean break") = 0.0F;
+
+    auto nearer(const Surface_wall other) const -> Surface_wall { return other.distance.value < distance.value ? other : *this; }
+};
+
 struct Surface_piece {
     uint key MEANING("0 where nothing parts it") = 0U;
     float depth MEANING("Meters the walls around it reach below the face") = 0.0F;
     metal::packed_float2 middle MEANING("Steps of the raster to its middle, right and down"){0.0F, 0.0F};
     metal::packed_float3 spread MEANING("Variance of its breadth in square steps, right, down and between the two, 0 where its shape is not known"){0.0F, 0.0F, 0.0F};
-    Differential wall MEANING("Meters to the nearest wall around it") = Dual<2>(INFINITY);
+    Surface_wall wall MEANING("Nearest wall around it"){};
 
     auto shaped() const -> bool { return spread[0] * spread[1] > 0.0F; }
 
     auto parted(const Surface_piece piece, const float reach) const -> Surface_piece {
         const Surface_piece shape = piece.shaped() ? piece : *this;
-        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, piece.wall.value < wall.value ? piece.wall : wall};
+        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(piece.wall)};
     }
 };
 
 struct Surface_pieces {
     Surface_piece through MEANING("Between the cracks and cuts that part the whole body"){};
     Surface_piece within MEANING("Between those that end inside the body"){};
-    Differential crack MEANING("Meters to the middle of the nearest crack that stands open, infinite where none is near") = Dual<2>(INFINITY);
+    Surface_wall crack MEANING("Middle of the nearest crack that stands open"){};
     float crack_depth MEANING("Meters that crack reaches below the face") = 0.0F;
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
@@ -172,7 +180,7 @@ struct Surface_pieces {
     auto met(const float crack) const -> Surface_piece {
         const bool stopped = within.key != 0U && crack > 0.0F && 2.0F * within.depth >= crack;
         const Surface_piece shape = stopped && within.shaped() ? within : through;
-        return stopped ? Surface_piece{through.key ^ within.key, within.depth, shape.middle, shape.spread, within.wall.value < through.wall.value ? within.wall : through.wall} : through;
+        return stopped ? Surface_piece{through.key ^ within.key, within.depth, shape.middle, shape.spread, through.wall.nearer(within.wall)} : through;
     }
 
     auto parted(const Surface_piece piece) const -> Surface_pieces {
@@ -180,16 +188,18 @@ struct Surface_pieces {
         return piece.depth > 0.0F ? with<&Surface_pieces::within>(*this, within.parted(piece, reach)) : with<&Surface_pieces::through>(*this, through.parted(piece, INFINITY));
     }
 
-    auto parted(const uint name, const float wall) const -> Surface_pieces { return parted(Surface_piece{name, wall}); }
+    auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
-    auto cracked(const Dual<2> distance, const float depth) const -> Surface_pieces {
-        return distance.value < crack.value ? with<&Surface_pieces::crack, &Surface_pieces::crack_depth>(*this, distance, depth) : *this;
+    auto cracked(const Surface_wall wall, const float depth) const -> Surface_pieces {
+        return wall.distance.value < crack.distance.value ? with<&Surface_pieces::crack, &Surface_pieces::crack_depth>(*this, wall, depth) : *this;
     }
+
+    auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack); }
 
     auto lowered(const float loss) const -> Surface_pieces {
         const float taken = metal::max(loss, 0.0F);
         const Surface_pieces left = with<&Surface_pieces::within>(*this, loss < within.depth ? with<&Surface_piece::depth>(within, within.depth - taken) : Surface_piece{});
-        return loss < crack_depth ? with<&Surface_pieces::crack_depth>(left, crack_depth - taken) : with<&Surface_pieces::crack>(left, Dual<2>(INFINITY));
+        return loss < crack_depth ? with<&Surface_pieces::crack_depth>(left, crack_depth - taken) : with<&Surface_pieces::crack>(left, Surface_wall{});
     }
 };
 
@@ -345,7 +355,7 @@ inline auto Surface_unit::piece(const Dual<2> edge) const -> Surface_piece {
         const metal::float2x2 sides(reciprocal[0].xy * float3(half_extent).xy, reciprocal[1].xy * float3(half_extent).xy);
         const auto spread = metal::transpose(sides) * sides * (1.0F / 3.0F);
         return Surface_piece{
-            .key = own.element, .middle = metal::packed_float2(-within.point * reciprocal), .spread = metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)), .wall = max(-edge, 0.0F)
+            .key = own.element, .middle = metal::packed_float2(-within.point * reciprocal), .spread = metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)), .wall = {max(-edge, 0.0F)}
         };
     };
     return present(float3(half_extent).xy) ? shaped() : Surface_piece{.key = own.element};
@@ -400,6 +410,8 @@ template <typename Stage>
     const float3 spread(surface.subsurface_radius.rgb);
     const float reach = surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     const Surface_piece piece = held.pieces.finest();
+    const Surface_wall wall = held.pieces.wall();
+    const float2 way = metal::isfinite(wall.distance.value) ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);
     return {
         .surface = surface,
         .height = held.height.value,
@@ -461,6 +473,7 @@ template <typename Stage>
         .recess_extent = held.recess_extent,
         .constituent_cleavage = held.constituent_cleavage.value,
         .leveled = held.leveled.value,
+        .wall = float4(way, wall.lean, wall.roughness),
     };
 }
 

@@ -561,8 +561,8 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     const auto bend = [&](const int axis) { return strayed[axis].curvature * metal::float2x3(stock.dx, stock.dy); };
 
     const float turning = set.bending();
-    const float2 swerve = stopped && turning > 0.0F ? swerved(metal::max(met.wall.value, 0.0F) / turning) : float2(0.0F);
-    const float3 inside = safe_normalize(across * (reciprocal * float2(met.wall.slope)));
+    const float2 swerve = stopped && turning > 0.0F ? swerved(metal::max(met.wall.distance.value, 0.0F) / turning) : float2(0.0F);
+    const float3 inside = safe_normalize(across * (reciprocal * float2(met.wall.distance.slope)));
     const auto remaining = [&] {
         const metal::float2x2 steps((density * (across * stock.dx)).xy, (density * (across * stock.dy)).xy);
         const metal::float2x2 breadths(float2(met.spread[0], met.spread[2]), float2(met.spread[2], met.spread[1]));
@@ -1138,7 +1138,7 @@ template <typename State, typename Step>
             .depth = cracks.wall(),
             .middle = metal::packed_float2((placed(piece.center) - frame.stock.point) * reciprocal),
             .spread = piece.joined ? metal::packed_float3(float3(0.0F)) : metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
-            .wall = piece.wall(frame.stock)
+            .wall = {piece.wall(frame.stock)}
         };
     };
     const auto finer = [&] {
@@ -1298,7 +1298,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found) -> Surface_pieces {
-    const auto opened_up = [&] { return pieces.cracked(found.nearest, set.wall() > 0.0F ? set.wall() : INFINITY); };
+    const auto opened_up = [&] { return pieces.cracked({found.nearest}, set.wall() > 0.0F ? set.wall() : INFINITY); };
     return set.filling.healed() ? pieces : set.network.divides() ? opened_up().parted(found.shape) : opened_up();
 }
 

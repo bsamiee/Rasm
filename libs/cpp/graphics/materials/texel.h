@@ -43,7 +43,7 @@
 typedef enum material_transform : uint32_t {
     material_transform_none MEANING("Stays as it is however the surface is turned, mirrored, moved or raised"),
     material_transform_height MEANING("Takes the meters the surface is raised by"),
-    material_transform_gradient MEANING("First two lanes are a vector in the plane, right and down, which turns with it. A third lane stays"),
+    material_transform_gradient MEANING("First two lanes are a vector in the plane, right and down, which turns with it. Lanes after them stay"),
     material_transform_direction_up MEANING("Unit direction, right, up and outward"),
     material_transform_direction_down MEANING("Unit direction, right, down and outward"),
     material_transform_moment MEANING("Two lanes at twice the angle of a direction, y down, which turn by twice the turn"),
@@ -116,6 +116,7 @@ typedef struct material_texel {
     float coarse_glint_roughness;
     float coarse_glint_share;
     float leveled;
+    packed_float4 wall;
 } material_texel;
 
 typedef struct material_highlight {
@@ -282,6 +283,11 @@ typedef enum material_property : uint32_t {
     material_property_region STORED(region) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in") = 145U,
     material_property_part STORED(part) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Kind of the unit within its pattern") = 146U,
     material_property_piece_depth STORED(piece_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face") = 115U,
+    material_property_wall STORED(wall) TRANSFORM(gradient)
+        PARAMETER(parameter_unit_one,
+            -__FLT_MAX__,
+            __FLT_MAX__,
+            "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness") = 168U,
 
     // --- [FACETS]
 
@@ -301,30 +307,30 @@ typedef enum material_property : uint32_t {
     // --- [DERIVED]
 
     material_property_color CHANNEL(material_property_base, 4U) SOURCES(COLOR_SOURCES)
-        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 168U,
+        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 172U,
     material_property_geometry_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_NORMAL_SOURCES) TRANSFORM(direction_up)
-        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 172U,
+        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 176U,
     material_property_geometry_coat_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_COAT_NORMAL_SOURCES) TRANSFORM(direction_up)
-        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 176U,
+        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 180U,
     material_property_resolved_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 180U,
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 184U,
     material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) SOURCES(COAT_RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 184U,
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 188U,
     material_property_haze_resolved_roughness CHANNEL(material_property_haze_roughness, 1U) SOURCES(HAZE_RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides") = 188U,
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides") = 192U,
     material_property_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides") = 192U,
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides") = 196U,
     material_property_coat_direction CHANNEL(material_property_coat_anisotropy, 2U) SOURCES(COAT_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides") = 196U,
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides") = 200U,
     material_property_haze_direction CHANNEL(material_property_haze_anisotropy, 2U) SOURCES(HAZE_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides") = 200U,
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides") = 204U,
     material_property_joined_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(JOINED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one") = 204U,
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one") = 208U,
     material_property_joined_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(JOINED_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up") = 208U
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up") = 212U
 } material_property;
 
-static_assert(sizeof(material_texel) == 672U && alignof(material_texel) == 16U);
+static_assert(sizeof(material_texel) == 688U && alignof(material_texel) == 16U);
 static_assert(__builtin_offsetof(material_texel, height) == 336U && __builtin_offsetof(material_texel, pores) == 368U);
 static_assert(__builtin_offsetof(material_texel, sky) == 464U && __builtin_offsetof(material_texel, element) == 528U && __builtin_offsetof(material_texel, recess) == 640U);
 
@@ -605,6 +611,7 @@ template <typename Step>
                 metal::sqrt(safe_div(average(glinting(mean.coarse_glint_density, mean.coarse_glint_roughness), glinting(next.coarse_glint_density, next.coarse_glint_roughness)), coarse)),
             .coarse_glint_share = safe_div(average(mean.coarse_glint_share * mean.coarse_glint_density, next.coarse_glint_share * next.coarse_glint_density), coarse),
             .leveled = average(mean.leveled, next.leveled),
+            .wall = front.wall,
         };
     };
     return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(largest, visible), fired + hot};
