@@ -127,10 +127,10 @@ internal import Synchronization
 
     // --- [WRITING]
 
-    @concurrent public func measure(progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> material_measure {
+    @concurrent public func measure(of rowMask: UInt64 = 0, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> material_measure {
         var measure = material_measure()
         try await advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_measure(handle, parts, cancelled, share, &measure, error) }
+            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
         }
         return measure
     }
@@ -157,7 +157,7 @@ internal import Synchronization
     @concurrent public func maps(
         of rowMask: UInt64 = MaterialMaps.allRows, storage: MTLStorageMode = .private, progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) -> MaterialMaps {
-        let measure = try await measure()
+        let measure = try await measure(of: rowMask)
         let extent = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
         switch measure.varying & rowMask {
         case 0: return MaterialMaps(uniform: measure.least, extent: extent)
