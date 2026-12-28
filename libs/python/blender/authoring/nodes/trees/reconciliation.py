@@ -209,7 +209,7 @@ class _Reconciliation:
             self.detached.update(option.of_optional(attached).to_list())
             return group_set(node, tree).map(lambda _: True)
 
-        if attached is not None and (origin is None or (compatible and (origin.of.is_some() or attached != self.groups.get((type(attached), origin))))):
+        if attached is not None and (origin is None or (compatible and (origin.source.is_some() or attached != self.groups.get((type(attached), origin))))):
             return Ok(False)
         if attached is not None and origin is not None and compatible and not group.single:
             return (
