@@ -42,7 +42,7 @@ public sealed partial class RegionTrait {
     [Description("Square meters")] public static readonly RegionTrait Area = new("area", static region => region.area);
     [Description("Meters along the axis")] public static readonly RegionTrait Length = new("length", static region => 2f * region.half_extent.X);
     [Description("Meters across the axis")] public static readonly RegionTrait Width = new("width", static region => 2f * region.half_extent.Y);
-    [Description("Length over width")] public static readonly RegionTrait Proportion = new("proportion", static region => region.half_extent.X / region.half_extent.Y);
+    [Description("Length over width")] public static readonly RegionTrait Proportion = new("proportion", static region => region.half_extent == Vector2.Zero ? 1f : region.half_extent.X / region.half_extent.Y);
 
     [UseDelegateFromConstructor]
     public partial float Of(Region region);

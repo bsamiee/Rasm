@@ -197,6 +197,7 @@ internal sealed class PictureGraph {
             Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
                 Work.Render { Stable: false } or Work.Data { Source: PixelSource.Held { Resource.Version.IsNone: true } } => None,
+                Work.Render or Work.Kernel when item is Picture pass && PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read))).Exists(static read => Held(read).Exists(static held => held.Version.IsNone)) => None,
                 Work.Run { Stated: var run } when Held(run).Exists(static held => held.Version.IsNone) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
                 Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Held(run).Exists(static held => held.Version.IsNone) => None,
                 Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Kernel or Work.Run or Work.Planned or Work.Output or Work.Render =>

@@ -137,6 +137,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             EffectContext start = whole.Context with {
                 Shot = whole.Context.Shot || Start.Shot.Map(shot => shot with { Frame = (_, _) => (whole.Input, whole.Context) }),
                 Solved = Start.Solved,
+                Regions = whole.Context.Regions || Start.Regions,
                 Images = Start.Images,
                 Luts = Start.Luts,
                 Clips = Start.Clips,
