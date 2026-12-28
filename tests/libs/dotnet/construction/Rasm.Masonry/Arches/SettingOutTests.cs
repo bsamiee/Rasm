@@ -65,34 +65,25 @@ public sealed class SettingOutTests {
     }
 
     public static TheoryData<string, double, double, double> Returns
-    => new() {
-        { nameof(ArchType.Horseshoe), 1d, 0.375, 0.625 },
-        { nameof(ArchType.PointedHorseshoe), 0.5 + double.Sqrt(2d / 3d), 0.5, 2d / 3d },
-};
+        => new() {
+            { nameof(ArchType.Horseshoe), 1d, 0.375, 0.625 },
+            { nameof(ArchType.Horseshoe), 50d, 24.9975, 25.0025 },
+            { nameof(ArchType.PointedHorseshoe), double.Sqrt(5d / 12d), 0d, 0.5 },
+            { nameof(ArchType.PointedHorseshoe), 0.5 + double.Sqrt(2d / 3d), 0.5, 2d / 3d },
+        };
 
     [Theory]
     [MemberData(nameof(Returns))]
-    public void TheWidestLineJoinsTheTwoVerticalTangenciesAboveTheFeet(string type, double rise, double height, double halfWidth) {
+    public void TheWidestLineJoinsTheVerticalTangenciesAndTheCircleRunsOnFromItDownToTheFoot(string type, double rise, double height, double halfWidth) {
         ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(rise);
         Seq<Mark> marks = shape.Type.Marking(shape.Profile);
         Mark.Trace widest = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Line is MarkLine.Guide);
         Assert.Equal(0d, Complex.Abs(widest.Through[0] - new Complex(-halfWidth, height)), 1e-9);
         Assert.Equal(0d, Complex.Abs(widest.Through[^1] - new Complex(halfWidth, height)), 1e-9);
         Assert.Equal(height, Assert.Single(marks.OfType<Mark.Measure>()).To.Imaginary, 1e-9);
-    }
-
-    [Fact]
-    public void HorseshoeConstructionMarksStayFiniteAtBothLowAndExtremeRises() {
-        ArchShape lowPointed = ArchShape.First(ArchType.PointedHorseshoe).Risen(double.Sqrt(5d / 12d));
-        Mark.Trace low = Assert.Single(lowPointed.Type.Marking(lowPointed.Profile).OfType<Mark.Trace>());
-        Assert.Equal(MarkLine.Guide, low.Line);
-        Assert.Equal(0d, low.Through[0].Imaginary, 1e-9);
-
-        ArchShape tall = ArchShape.First(ArchType.Horseshoe).Risen(50d);
-        Mark.Trace rest = Assert.Single(tall.Type.Marking(tall.Profile).OfType<Mark.Trace>(), static trace => trace.Line is MarkLine.Extension);
-        Assert.Equal(0d, Complex.Abs(rest.Through[0] - 0.5), 1e-9);
-        Assert.Equal(0d, Complex.Abs(rest.Through[^1] + 0.5), 1e-9);
-        Assert.All(rest.Through, static point => Assert.True(Complex.IsFinite(point)));
+        Mark.Trace[] rest = [.. marks.OfType<Mark.Trace>().Where(static trace => trace.Line is MarkLine.Extension)];
+        Assert.Equal(height > 0d ? 1 : 0, rest.Length);
+        Assert.All(rest, static trace => Expect.Close(new Complex(-0.5, 0d), trace.Through[^1], 1e-9));
     }
 
     [Theory]
