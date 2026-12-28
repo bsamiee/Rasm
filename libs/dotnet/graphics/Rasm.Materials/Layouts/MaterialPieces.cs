@@ -24,16 +24,13 @@ public sealed record LayoutChoice(LayoutPlace Place) {
     [Description("Object that unit was drawn for")]
     public uint Object { get; init; }
 
-    [Description("Middle of the unit in the place it was drawn for, as a listed piece of that wall gives it, which tells the pack it came from. A unit kept in its own place needs none")]
-    public Complex Middle { get; init; }
-
     [Description("Lot it comes from, as a listed piece names it. Omit to leave it to the draw")]
     public Option<LayoutEntry> Lot { get; init; }
 
     internal unsafe material_unit_choice Parameters {
         get {
             LayoutPlace taken = Taken.IfNone(Place);
-            material_unit_choice choice = new() { @object = Object, middle = new((float)Middle.Real, (float)Middle.Imaginary), lot = Lot.Map(static lot => lot.Number).IfNone(0u) };
+            material_unit_choice choice = new() { @object = Object, lot = Lot.Map(static lot => lot.Number).IfNone(0u) };
             (choice.address[0], choice.address[1], choice.address[2]) = (Place.Along, Place.Course, Place.Leaf);
             (choice.drawn[0], choice.drawn[1], choice.drawn[2]) = (taken.Along, taken.Course, taken.Leaf);
             return choice;
