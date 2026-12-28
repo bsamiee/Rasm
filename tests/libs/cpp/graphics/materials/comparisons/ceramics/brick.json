@@ -42,27 +42,7 @@
             }
         ]
     },
-    {
-        "name": "whitewashed-old",
-        "reference": "Old Whitewashed Running Bond Brick_12225_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "chain": "old_brick", "fields": { "size": { "stage": "field_value", "value": [0.231, 0.078, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.019, 0.02, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.191, 0.062, 0.042, 1] } } },
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": {
-                    "undercoat": {
-                        "thickness": 0.00056,
-                        "leveling": 0.46,
-                        "mix": { "matrix": { "body": { "color": [0.637, 0.54, 0.458] }, "mottle": 0.06, "patch": 0.13, "relief": 0.00028, "pitch": 0.018 } },
-                        "loss": { "torn": { "share": 0.19, "hurst": 0.48, "border": 0.011, "seed": 67, "stretch": 2.5, "sizes": { "least": 0.001031, "most": 0.132, "exponent": 1.43, "reach": 0.396, "contrast": 0.62, "bare": 0.16 } }, "clinging": 0.28 },
-                        "tool": { "bead": 0.00011, "load": 0.12 }
-                    }
-                }
-            }
-        ]
-    },
+    {"name": "whitewashed-old", "reference": "Old Whitewashed Running Bond Brick_12225_Poliigon", "width": 2.5, "formed": [{"chain": "old_brick", "fields": {"size": {"stage": "field_value", "value": [0.231, 0.078, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": [0.019, 0.02, 0, 0], "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.35, 0.102, 0.048, 1]}, "years": {"stage": "field_value", "value": 12, "unit": "year"}}}, {"stage": "material_paint", "base": "thin_limewash"}]},
     {
         "name": "peeling-paint",
         "reference": "Peeling Paint Running Bond Brick_12541_Poliigon",
@@ -296,40 +276,7 @@
         "width": 2,
         "formed": [{ "chain": "medieval_wall", "fields": { "size": { "stage": "field_value", "value": [0.22, 0.052, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.0153, 0.0147, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.162, 0.065, 0.04, 1] } } }]
     },
-    {
-        "name": "old-scan",
-        "reference": "Old Bricks_Textures",
-        "width": 2.1,
-        "formed": [
-            { "chain": "old_brick", "fields": { "size": { "stage": "field_value", "value": [0.209, 0.071, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.013, 0.013, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.107, 0.062, 0.052, 1] } } },
-            {
-                "stage": "material_layer",
-                "share": {
-                    "field": "damp",
-                    "knots": [
-                        [0, 0.32],
-                        [1.22, 0.44],
-                        [1.58, 0.82],
-                        [2.1, 0.99]
-                    ]
-                },
-                "leveling": 0.62,
-                "thickness": 0.0004,
-                "with": [
-                    {
-                        "stage": "material_plaster",
-                        "base": "gypsum_skim",
-                        "coats": { "undercoat": { "thickness": 0.0037, "leveling": 0.45, "mix": { "matrix": { "body": { "color": [0.267, 0.208, 0.163] }, "relief": 0.00085, "pitch": 0.012, "mottle": 0.026, "speckle": 0.055 } }, "tool": { "darkening": 0.02, "load": 0.035 } } }
-                    }
-                ]
-            }
-        ],
-        "fields": {
-            "height": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.1, 0] },
-            "decay": { "stage": "material_patches", "share": 0.39, "size": 0.31, "hurst": 0.48, "border": 0.033, "seed": 42 },
-            "damp": { "stage": "field_combination", "operation": "sum", "first": "height", "second": "decay", "share": 0.24 }
-        }
-    },
+    {"name": "old-scan", "reference": "Old Bricks_Textures", "width": 2.1, "formed": [{"chain": "old_brick", "fields": {"size": {"stage": "field_value", "value": [0.209, 0.071, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": [0.013, 0.013, 0, 0], "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.153, 0.073, 0.049, 1]}}}, {"chain": "remnant_render"}]},
     {
         "name": "eroded-brown",
         "reference": "Old Eroded Brick Wall, Brown_12172_Poliigon",

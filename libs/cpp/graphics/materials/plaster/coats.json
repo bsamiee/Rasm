@@ -558,6 +558,7 @@
         }
     },
     "chains": {
+        "remnant_render": {"source": "studies/evidence/masonry/coats.md. A gypsum coat leveled across the beds. The height of the surviving render, its ragged margin and the residue left above it are estimates.", "width": 2, "fields": {"height": {"stage": "field_ramp", "start": [0, 0, 0], "end": [0, 1, 0]}, "decay": {"stage": "field_noise", "wavelength": [0.39, 0.39, 0], "octaves": {"detail": 7, "roughness": 0.67, "lacunarity": 2}, "seed": 42}, "damp": {"stage": "field_combination", "operation": "sum", "first": "height", "second": "decay", "share": 0.27}}, "stages": [{"stage": "material_layer", "share": {"field": "damp", "knots": [[1.38, 0.34], [1.44, 1]]}, "leveling": 0.86, "thickness": 0.002, "with": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"thickness": 0.005, "leveling": 0.92, "mix": {"matrix": {"body": {"color": [0.267, 0.208, 0.163]}, "relief": 0.00085, "pitch": 0.019, "mottle": 0.057, "speckle": 0.055}}, "tool": {"darkening": 0.02, "load": 0.035}}}}]}]},
         "hand_troweled_gypsum": {
             "width": 2,
             "source": "White gypsum laid with a light trowel over an uneven ground. Coverage and rise estimated.",
