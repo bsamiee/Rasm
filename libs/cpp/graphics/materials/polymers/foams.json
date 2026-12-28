@@ -15,33 +15,12 @@
         },
         "cellulose_sponge": {
             "source": "Assumed",
-            "cells": {
-                "clustering": { "reach": [0.04, 0.04, 0.0], "likeness": 0.6 },
-                "share": 0.6,
-                "size": 0.0045,
-                "least": 0.3,
-                "abundance": 1.2,
-                "depth": 1.0,
-                "spread": 0.7,
-                "easing": 0.8,
-                "stretch": 1.3,
-                "turn": 0.7,
-                "ridge": 2e-5,
-                "nesting": 1.0,
-                "halvings": 4,
-                "seed": 2
-            },
+            "cells": { "clustering": { "reach": [0.04, 0.04, 0.0], "likeness": 0.6 }, "share": 0.6, "size": 0.0045, "least": 0.3, "abundance": 1.2, "depth": 1.0, "spread": 0.7, "easing": 0.8, "stretch": 1.3, "turn": 0.7, "ridge": 2e-5, "nesting": 1.0, "halvings": 4, "seed": 2 },
             "turn": 1.3,
             "irregularity": 0.2,
             "glow": 1.6
         },
-        "closed_cell_rubber": {
-            "source": "Assumed",
-            "cells": { "share": 1.5, "size": 0.0006, "least": 0.4, "abundance": 0.8, "depth": 0.45, "spread": 0.5, "easing": 1.0, "stretch": 0.2, "turn": 1.5708, "ridge": 5e-6, "evenness": 0.25, "halvings": 1, "seed": 6 },
-            "irregularity": 0.08,
-            "skin": 0.35,
-            "glow": 0.6
-        },
+        "closed_cell_rubber": { "source": "Assumed", "cells": { "share": 1.5, "size": 0.0006, "least": 0.4, "abundance": 0.8, "depth": 0.45, "spread": 0.5, "easing": 1.0, "stretch": 0.2, "turn": 1.5708, "ridge": 5e-6, "evenness": 0.25, "halvings": 1, "seed": 6 }, "irregularity": 0.08, "skin": 0.35, "glow": 0.6 },
         "closed_cell_metal": {
             "source": "Assumed",
             "cells": { "clustering": { "reach": [0.03, 0.03, 0.0], "likeness": 0.5 }, "share": 1.8, "size": 0.006, "least": 0.5, "abundance": 0.8, "depth": 0.4, "spread": 0.35, "easing": 0.8, "stretch": 0.3, "turn": 1.0, "ridge": 5e-5, "evenness": 0.3, "halvings": 3, "seed": 4 },
