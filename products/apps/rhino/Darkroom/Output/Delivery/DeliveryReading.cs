@@ -216,7 +216,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                    new DeliveryReading(Conversions.Present(active, (written, plan.Files.Count)), failure) {
                        Plan = Some(plan), Revision = active ? current.Revision : current.Revision + 1,
                        Refused = failure.IsSome && current.Plan.Exists(prior => prior.Key == plan.Key) ? current.Refused : [],
-                       Lacking = current.Plan.Exists(prior => prior.Key == plan.Key) ? current.Lacking : [],
+                       Lacking = current.Plan.Exists(prior => prior.Key == plan.Key)
+                           ? current.Lacking.Filter((path, _) => !active || plan.Files.Exists(file => file.Destination == path && file.Receipt.IsSome)) : [],
                    }))
                select unit;
     }
