@@ -189,7 +189,7 @@ public sealed partial record SensorCapture : IEffect<SensorCapture> {
         => from infrared in InfraredPlane.Traverse(context.Required).As()
            from lamp in LampPlane.Traverse(context.Required).As()
            from columns in context.Window.Filter(_ => Sensor.Smear > 0f).Traverse(_ => context.Entire(input)
-               .Map(Picture (whole) => new Picture.Filtered(whole.Input, Exposed(whole.Context) with { Smears = true }))).As()
+               .Map(Picture (whole) => new Picture.Filtered(whole.Input, Exposed(whole.Context) with { Result = SensorResult.Columns }))).As()
            select Some<EffectResult>(new Picture.Filtered(input, Exposed(context) with { Infrared = infrared, Lamp = lamp, Columns = columns }));
 
     private ImageFilter.Captured Exposed(EffectContext context) {

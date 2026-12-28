@@ -72,7 +72,7 @@ internal static class Filtering {
             ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is FilmRole.Heat or FilmRole.Returned or FilmRole.PrintReturned ? Films.Planned(film).Made : source),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
             ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Heats ? Films.Planned(film).Made : source),
-            ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured), source => captured.Smears ? Sensors.Planned(captured, source).Made : source),
+            ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured), source => captured.Result == SensorResult.Picture ? source : Sensors.Planned(captured, source).Made),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>
                 from reference in target.Scope.Image(residual.Reference)
@@ -116,7 +116,7 @@ internal static class Filtering {
             ImageFilter.CoherentLines lines => Pass(target => target.Scope.Record(nameof(Planners.imaging_coherent_lines_plan), _ => new imaging_coherent_lines {
                 ink = lines.Ink, paper = lines.Paper, light = new Light_weights { rgb = lines.Working.Luminance }, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness,
                 coherence = lines.Coherence, fill = lines.Fill, structure = new imaging_structure { deviation = (float)lines.Smoothing, faint = MediaTypes.imaging_structure_faint },
-            }, (imaging_coherent_lines_role.drawing, target.Destination), [(imaging_coherent_lines_role.picture, target.Source)])),
+            }, (imaging_coherent_lines_role.drawing, target.Destination), [(imaging_coherent_lines_role.picture, target.Source), (imaging_coherent_lines_role.form, lines.Form)])),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>
                 IO.lift(Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach))
                 .Bind(_ => target.Dispatch(KernelRecord.Of(new Edge_matte {
@@ -126,7 +126,7 @@ internal static class Filtering {
                     reach = edge.Reach,
                 }).Called(ShaderFunction.ImagingEdgeMatte), [target.Source]))),
             ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
-            ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
+            ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled), source => stippled.Places ? Painting.Dots(stippled, source) : source),
             ImageFilter.Painted painted => Pass(target => Painting.Paint(target, painted)),
             ImageFilter.ReliefMap relief => Pass(target => Reliefs.Measured(target, relief), source => Reliefs.Halved(source, relief.Measure.Halved)),
             ImageFilter.Outlines outlines => Pass(target => Contours.Drawn(target, outlines)),
@@ -159,6 +159,9 @@ internal static class Filtering {
             ImageFilter.Glare glare => Lenses.Planned(glare, whole),
             ImageFilter.Defocused lens => Lenses.Planned(lens, whole),
             ImageFilter.Captured captured => Sensors.Planned(captured, whole),
+            ImageFilter.Smeared smeared => PlannedOperation.Asked(nameof(Planners.imaging_path_blur_plan), _ => Stated(smeared), whole, imaging_blur_role.picture, [
+                imaging_blur_role.scene, .. smeared.Share.Map(static _ => imaging_blur_role.share).ToSeq(), .. smeared.Motion.Map(static _ => imaging_blur_role.motion).ToSeq(),
+            ]),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
@@ -185,7 +188,12 @@ internal static class Filtering {
     }
 
     private static IO<Unit> Smear(Target target, ImageFilter.Smeared smeared)
-        => target.Scope.Record(nameof(Planners.imaging_path_blur_plan), _ => new imaging_path_blur_work {
+        => target.Scope.Record(nameof(Planners.imaging_path_blur_plan), _ => Stated(smeared), (imaging_blur_role.picture, target.Destination), [
+            (imaging_blur_role.scene, target.Source), (imaging_blur_role.share, smeared.Share), (imaging_blur_role.motion, smeared.Motion.Map(static held => held.Vectors)),
+        ]);
+
+    private static imaging_path_blur_work Stated(ImageFilter.Smeared smeared)
+        => new() {
             blur = new imaging_path_blur {
                 travel = smeared.Travel, center = smeared.Center, zoom = smeared.Zoom, spin = smeared.Spin, order = smeared.Order, roundness = smeared.Roundness, shutter = smeared.Shutter.Parameters(),
                 reach = smeared.Reach, softness = smeared.Softness, dispersion = smeared.Dispersion, steadiness = smeared.Steadiness,
@@ -193,9 +201,7 @@ internal static class Filtering {
             },
             motion = smeared.Motion.Map(static held => held.Field).IfNone(default(motion_field)),
             frame = new imaging_blur_frame { pixel = 1f, reads = 256u, primaries = ColorEncoding.Linear(smeared.Working).Stored.primaries },
-        }, (imaging_blur_role.picture, target.Destination), [
-            (imaging_blur_role.scene, target.Source), (imaging_blur_role.share, smeared.Share), (imaging_blur_role.motion, smeared.Motion.Map(static held => held.Vectors)),
-        ]);
+        };
 
     private static imaging_blur_edge Edge(WrapMode border)
         => border.Map(black: imaging_blur_edge.transparent, clamp: imaging_blur_edge.clamp, periodic: imaging_blur_edge.periodic, mirror: imaging_blur_edge.mirror);

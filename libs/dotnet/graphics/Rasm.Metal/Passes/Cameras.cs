@@ -39,7 +39,7 @@ internal static class Lenses {
 
     private static Seq<(imaging_defocus_role Role, Option<Picture> Picture)> Given(ImageFilter.Defocused pass)
         => [
-            (imaging_defocus_role.depth, pass.Depth), (imaging_defocus_role.radius, pass.Radii), (imaging_defocus_role.share, pass.Share), (imaging_defocus_role.behind, pass.Behind),
+            (imaging_defocus_role.depth, pass.Depth), (imaging_defocus_role.radius, pass.Radii), (imaging_defocus_role.share, pass.Share), (imaging_defocus_role.behind, pass.Behind), (imaging_defocus_role.aperture, pass.Opening),
             .. pass.Far.AsIterable().Map(static row => (Spread(row.Key), Some(row.Value))),
         ];
 
@@ -82,7 +82,7 @@ internal static class Lenses {
 
     internal static IO<Unit> Spread(CommandScope scope, ProceduralField.Spread spread, MPSImage destination)
         => spread.Function switch {
-            PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => star.Star.Parameters(spread.Frame, star.Working), (imaging_diffraction_role.picture, destination)),
+            PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => star.Star.Parameters(spread.Frame, star.Working), (imaging_diffraction_role.picture, destination), [(imaging_diffraction_role.aperture, star.Opening)]),
             PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                 defocus = new imaging_defocus {
                     lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
@@ -126,7 +126,8 @@ internal static class Sensors {
             imaging_sensor_role.scene, .. pass.Columns.Map(static _ => imaging_sensor_role.columns).ToSeq(),
         ]);
 
-    private static imaging_sensor_role Wanted(ImageFilter.Captured pass) => pass.Smears ? imaging_sensor_role.columns : imaging_sensor_role.picture;
+    private static imaging_sensor_role Wanted(ImageFilter.Captured pass) => pass.Result.Map(
+        picture: imaging_sensor_role.picture, raw: imaging_sensor_role.raw, developed: imaging_sensor_role.developed, columns: imaging_sensor_role.columns);
 
     private static imaging_sensor_capture Stated(ImageFilter.Captured pass)
         => pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(), origin: pass.Window.Corner, whole: pass.Window.Size);
