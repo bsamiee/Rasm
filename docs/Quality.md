@@ -115,7 +115,7 @@ New rules go to the first owner of their language able to express them. Brackete
 |  [04]   | Rust       | `[workspace.lints.rust]`       | `[workspace.lints.clippy]`     | Dylint library             | `.rustfmt.toml`       |
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]`     | `[tool.ruff.lint]`             | Refurb plugin              | `[tool.ruff]`         |
 |  [06]   | Swift      | `swiftSettings`                | `.config/swiftlint.yml`        | `ast-grep`                 | `.swift-format`       |
-|  [07]   | C++        | `.config/cmake/package.cmake`  | `.clang-tidy`                  | `CustomChecks`, `ast-grep` | `.clang-format`       |
+|  [07]   | C++        | `CMakeLists.txt`               | `.clang-tidy`                  | `CustomChecks`, `ast-grep` | `.clang-format`       |
 |  [08]   | Java       | `java` step of `hk`            | `.config/pmd.xml`              | PMD `XPathRule`            | `google-java-format`  |
 |  [09]   | Shell      | None                           | `shellcheck`                   | `ast-grep`                 | `shfmt`               |
 |  [10]   | Metal      | `.config/metal.cfg`            | Metal static analyzer          | `ast-grep`                 | `.clang-format`       |
@@ -186,7 +186,7 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 
 ### [04.7]-[CPP]
 
-Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
+Owners in order: compiler warnings of root `CMakeLists.txt`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - `AttributeMacros` in `.clang-format` lists each macro annotating the declaration after it (`MEANING`), as a blank line otherwise parts the two
