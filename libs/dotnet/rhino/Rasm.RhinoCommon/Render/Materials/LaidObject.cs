@@ -149,6 +149,21 @@ internal sealed record LaidObject {
         Rectangle Finer(Rectangle area) => new(finer * area.X, finer * area.Y, finer * area.Width, finer * area.Height);
     }
 
+    [Description("A bake of the whole object without what a person left on it, no larger than the side unless it was measured finer. It lasts as long as the scope that asks")]
+    internal IO<MaterialRaster> Raster(int side)
+        => from extent in IO.lift(Extent(side))
+           let measured = Measured.Surface.Coverage.Extent
+           let finer = extent.Width / measured.Width
+           let whole = new Rectangle(0, 0, measured.Width, measured.Height)
+           from forming in IO.lift(static () => DesignMaterial.Forming)
+           from library in forming.Library(Finish.Design)
+           from program in use(library.Compile(Finish.Design))
+           from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
+           from atlas in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
+           from known in IO.lift(Given)
+           from raster in Raster(program, atlas, finer, new Part(whole, whole, [], []), known, Texel(extent))
+           select raster;
+
     [Description("A bake of one part, which lasts as long as the scope that asks")]
     private IO<MaterialRaster> Raster(MaterialProgram program, MeshAtlas atlas, int finer, Part part, Seq<MeasuredPlane> known, UnitsNet.Length pitch)
         => from extent in IO.lift(PixelExtent.Validated(finer * part.Area.Width, finer * part.Area.Height))

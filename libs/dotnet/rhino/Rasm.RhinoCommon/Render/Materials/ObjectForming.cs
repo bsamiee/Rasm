@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
@@ -209,6 +210,19 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                };
            }).As()
            select unit;
+
+    [Description("""
+        Searches where the controls of a design act on an object formed for itself, as it lies there among what surrounds it, with the mesh whose texture coordinates place each answer.
+        What a person painted or drew on the object has no part in it. Both last as long as the scope that asks
+        """)]
+    public IO<(InfluenceProbe Probe, Mesh Mesh)> Influence(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side)
+        => from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))
+           from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach)
+           from raster in laid.Raster(side).OffMainThread
+           from probe in use(() => new InfluenceProbe(raster))
+           from mesh in Scopes.Acquired(Calls.Copied(measured[0].Mesh, static copy => ignore(SurfaceMeasurement.DropUnplaced(copy))))
+           from placed in Calls.Accepted(() => mesh.Transform(measured[0].Placement))
+           select (probe, mesh);
 
     // --- [FILES]
 

@@ -132,6 +132,20 @@ public closed record VectorDrawing {
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
 
+    [Description("What its file calls the shape, or the nearest group around it that has a name, as a layer")]
+    public Option<string> Name { get; init; }
+
+    [Description("The path of each shape as it lies in the whole, in meters with y down, in the order they are drawn")]
+    public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit).Strict();
+
+    private Seq<(VectorPath Path, Shape Shape)> Lying(Matrix3x2 around, UnitsNet.Length unit) {
+        (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
+        return this switch {
+            Shape shape => [(shape.Path.Transformed(placement * around), shape)],
+            Group group => group.Drawings.Bind(inner => inner.Lying(placement * around, one)),
+        };
+    }
+
     [Description("Its shapes in the order they are drawn, which numbers them from 1")]
     public Seq<Shape> Shapes() => this switch { Shape shape => Seq(shape), Group group => group.Drawings.Bind(static inner => inner.Shapes()) };
 

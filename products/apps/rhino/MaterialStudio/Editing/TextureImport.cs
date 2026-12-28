@@ -53,6 +53,8 @@ internal sealed record PictureSheet(FilePath File) {
 
     internal static bool IsOffered => DesignMaterial.Forming.ToOption().Bind(static forming => forming.Renderer).IsSome;
 
+    internal static Error Refusal { get; } = Error.New("A printed sheet needs a Mac with Metal.");
+
     internal static IO<Unit> Ask(StudioState state, FilePath file)
         => Read(file).Bind(found => found.Match(
             Some: sheet => StudioPanel.Interface.Ask(state.Document, new Question<PictureSheet>("Print on paper", sheet, Rows) { Accept = "Make Material" }, chosen => chosen.Create(state)),
@@ -138,6 +140,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             },
             PictureSheet.Rows with { Shown = static held => held.Prints });
         return new("Texture maps", initial, print.Under<TextureImport>(static plan => plan.Sheet, static (plan, next) => plan with { Sheet = next }), new Group<TextureImport>([
+            Row.Show<TextureImport>(nameof(PictureSheet.Refusal), static _ => new View.Text(PictureSheet.Refusal.Message) { Role = TypeRole.Note }) with { Shown = _ => files.Count is 1 && !add && !PictureSheet.IsOffered },
             Row.Show<TextureImport>("Channels", static plan => new View.Text(plan.Slots.Count switch {
                 0 => "Choose a channel for each image to use.",
                 1 => "One map selected. Choosing its channel again moves it to the new image.",
