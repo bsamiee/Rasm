@@ -10,7 +10,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/blades.h"
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
@@ -185,7 +184,7 @@ inline auto material_piece::section(const Heaped piece, const Dual<2> along, con
     };
     const Outline_sample found = width > 0.0F ? bladed() : barred();
     const Dual<2> beside = min(max(1.0F + safe_div(found.edge, found.radius), 0.0F), steepest);
-    const Dual<2> crown = (1.0F - rounded(beside, fullness)) * found.load * (thickness * piece.size);
+    const Dual<2> crown = powr(max(1.0F - powr(beside, fullness), 0.0F), 1.0F / fullness) * found.load * (thickness * piece.size);
     const float2 lean = metal::tan(tilt * (2.0F * draw.yz - 1.0F));
     return {found.edge, crown + (along - 0.5F * extent) * lean.x + across * lean.y};
 }

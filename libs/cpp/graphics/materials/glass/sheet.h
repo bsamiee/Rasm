@@ -13,7 +13,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

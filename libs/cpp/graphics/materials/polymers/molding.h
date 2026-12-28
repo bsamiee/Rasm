@@ -9,11 +9,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

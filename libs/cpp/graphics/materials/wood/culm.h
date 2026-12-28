@@ -8,11 +8,11 @@
 #include "log.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

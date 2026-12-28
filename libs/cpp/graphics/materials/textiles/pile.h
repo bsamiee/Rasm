@@ -64,7 +64,6 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_pile {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"

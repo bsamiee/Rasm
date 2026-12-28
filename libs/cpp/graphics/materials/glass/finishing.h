@@ -15,7 +15,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
