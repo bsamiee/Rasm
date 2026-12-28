@@ -75,10 +75,6 @@ public sealed class SpatialIndex<T> where T : notnull {
 public readonly record struct KeyedEntry<T>(Key Key, T Item, int Order) where T : notnull;
 
 public sealed class KeyedIndex<T> where T : notnull {
-    private static class Cache<TOwner, TPolicy> where TOwner : class where TPolicy : notnull {
-        internal static readonly DerivedCache<TOwner, TPolicy, KeyedIndex<T>> s_indexes = new(capacity: 4);
-    }
-
     private readonly SpatialIndex<KeyedEntry<T>> _spatial;
     private readonly Seq<KeyedEntry<T>> _unbounded;
     private readonly FrozenDictionary<Key, Seq<int>> _orders;
@@ -95,9 +91,6 @@ public sealed class KeyedIndex<T> where T : notnull {
             .ToFrozenDictionary(static group => group.Key, static group => toSeq(group.Select(static entry => entry.Order)).Strict());
     }
 
-    public static KeyedIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<KeyedIndex<T>> build) where TOwner : class where TPolicy : notnull
-        => Cache<TOwner, TPolicy>.s_indexes.GetOrAdd(owner, policy, (_, _) => build());
-
     public Seq<int> OrdersOf(Key key) => _orders.TryGetValue(key, out Seq<int> orders) ? orders : [];
 
     public Seq<KeyedEntry<T>> Query(Option<SKRect> region, HashSet<Key> kept)
@@ -113,7 +106,15 @@ public sealed class KeyedIndex<T> where T : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SpatialIndex {
+    private static class Cache<TOwner, TPolicy, T> where TOwner : class where TPolicy : notnull where T : notnull {
+        internal static readonly DerivedCache<TOwner, TPolicy, KeyedIndex<T>> s_indexes = new(capacity: 4);
+    }
+
     internal const int TreeThreshold = 24;
+
+    public static KeyedIndex<T> Cached<TOwner, TPolicy, T>(TOwner owner, TPolicy policy, Func<KeyedIndex<T>> build)
+        where TOwner : class where TPolicy : notnull where T : notnull
+        => Cache<TOwner, TPolicy, T>.s_indexes.GetOrAdd(owner, policy, (_, _) => build());
 
     public static SpatialIndex<T> Of<T>(Seq<(SKRect Bounds, T Item)> items) where T : notnull => new(items);
 }

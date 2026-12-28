@@ -198,7 +198,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     // --- [CUES]
 
-    internal KeyedIndex<(T Item, Cue Cue)> Indexed(Lane<T> lane) => KeyedIndex<(T Item, Cue Cue)>.Cached(lane, (Identity, Timed), () => Indexed(lane.Items));
+    internal KeyedIndex<(T Item, Cue Cue)> Indexed(Lane<T> lane) => SpatialIndex.Cached(lane, (Identity, Timed), () => Indexed(lane.Items));
 
     internal KeyedIndex<(T Item, Cue Cue)> Indexed(Seq<T> items)
         => new(items.Map(item => (Item: item, Cue: Timed.Get(item))), held => Identity(held.Item), static held => held.Cue.Bounds);

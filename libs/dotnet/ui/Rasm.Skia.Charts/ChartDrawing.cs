@@ -185,7 +185,7 @@ internal sealed class ChartDrawing {
 
     private Seq<Observation> Seen(Layer layer, Seq<Observation> observations) {
         Option<PhysicalAxis> along = layer.Plane is PlotPlane.Track track ? Some(track.Along) : None;
-        return layer.Series.Placement.IsSome ? observations : KeyedIndex<Observation>.Cached(layer.Series, along, () => new KeyedIndex<Observation>(observations, static held => held.Key,
+        return layer.Series.Placement.IsSome ? observations : SpatialIndex.Cached(layer.Series, along, () => new KeyedIndex<Observation>(observations, static held => held.Key,
                 held => held.Box.Map(box => along.Map(axis => axis.Map(horizontal: new SKRect(box.Left, 0f, box.Right, 0f), vertical: new SKRect(box.Top, 0f, box.Bottom, 0f))).IfNone(box))))
             .Query(Window(), _chosen).Map(static entry => entry.Item);
 
