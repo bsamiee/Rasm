@@ -22,7 +22,7 @@ let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
 }
 let layoutSettings: [CXXSetting] =
-    cxxSettings + [.unsafeFlags([nativeInclude, "-fno-cxx-modules"] + (libcxx ?? [])), .disableWarning("nullability-extension"), .disableWarning("unused-command-line-argument")]
+    cxxSettings + [.unsafeFlags([nativeInclude, "-fno-cxx-modules", "-fobjc-arc"] + (libcxx ?? [])), .disableWarning("nullability-extension"), .disableWarning("unused-command-line-argument")]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 let languageSwiftSettings: [SwiftSetting] = [
@@ -166,7 +166,8 @@ func layouts() throws -> [Target] {
         default:
             let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
             let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
-            let excluded = members.filter { $0.contains(/\.(?:cmake|in|jq|json|metal|mm|sh|txt)$/) }
+            let linksFrameworks = declarations.contains(/\blink\s+framework\b/)
+            let excluded = members.filter { $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
             let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
             return .target(
                 name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
