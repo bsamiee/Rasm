@@ -408,7 +408,7 @@ static inline auto repeat_of(const material_units& laid) -> float2 {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_units, &material_units::bond, &material_units::zones, &material_units::crown);
+MATERIAL_STAGE(material_units, &material_units::bond, &material_units::zones, &material_units::crown, &material_units::works);
 MATERIAL_SPACINGS(material_units);
 MATERIAL_STAGE(material_pointing);
 MATERIAL_STAGE(material_joint_filler);
