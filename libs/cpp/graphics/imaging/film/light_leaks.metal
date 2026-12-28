@@ -1,6 +1,6 @@
-#include "graphics/imaging/film/light_leaks.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "light_leaks.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

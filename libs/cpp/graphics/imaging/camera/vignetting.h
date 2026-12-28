@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "lens.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

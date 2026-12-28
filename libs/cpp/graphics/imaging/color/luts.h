@@ -4,10 +4,10 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/steps.h"
-#include "graphics/imaging/color/transfers.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
+#include "steps.h"
+#include "transfers.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

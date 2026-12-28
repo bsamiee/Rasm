@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/camera/defocus.h"
+#include "defocus.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 

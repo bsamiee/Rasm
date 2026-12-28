@@ -3,7 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/relief/domain.h"
+#include "domain.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

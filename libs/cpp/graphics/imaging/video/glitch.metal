@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/video/glitch.h"
+#include "glitch.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

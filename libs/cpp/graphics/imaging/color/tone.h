@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/imaging/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "transfers.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/luts.h"
+#include "luts.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

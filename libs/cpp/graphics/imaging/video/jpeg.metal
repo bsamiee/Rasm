@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/video/jpeg.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "jpeg.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

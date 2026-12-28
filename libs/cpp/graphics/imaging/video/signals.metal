@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/video/signals.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
+#include "signals.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

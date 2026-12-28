@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/film/emulsions.h"
+#include "emulsions.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/parameter.h"
@@ -215,11 +215,11 @@ PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = fi
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/imaging/film/stocks.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/sampling.h"
+#include "stocks.h"
 
 struct Film_wear {
     float depth;

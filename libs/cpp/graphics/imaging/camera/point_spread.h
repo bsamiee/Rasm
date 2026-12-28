@@ -1,10 +1,10 @@
 #pragma once
 
-#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/spectra.h"
+#include "lens.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/hash.h"

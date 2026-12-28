@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
+#include "lens.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-#include "graphics/effects/environment/clouds.h"
+#include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"

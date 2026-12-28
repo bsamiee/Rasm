@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/warping/displacements.h"
+#include "displacements.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"

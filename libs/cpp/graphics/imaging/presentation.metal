@@ -1,4 +1,3 @@
-#include "graphics/imaging/presentation.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
@@ -6,6 +5,7 @@
 #include "graphics/shading/projections.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
+#include "presentation.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

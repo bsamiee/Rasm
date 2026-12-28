@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/video/displays.h"
+#include "displays.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

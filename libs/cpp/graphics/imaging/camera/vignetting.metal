@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/camera/vignetting.h"
+#include "vignetting.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

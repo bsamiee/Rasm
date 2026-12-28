@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "spot_colors.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

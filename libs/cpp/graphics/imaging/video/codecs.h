@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/video/jpeg.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "jpeg.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/hash.h"

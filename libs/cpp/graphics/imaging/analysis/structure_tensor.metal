@@ -1,7 +1,7 @@
-#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "structure_tensor.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

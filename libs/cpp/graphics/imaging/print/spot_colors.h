@@ -1,10 +1,10 @@
 #pragma once
 
-#include "graphics/imaging/print/inks.h"
-#include "graphics/imaging/print/screens.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/spectra.h"
+#include "inks.h"
+#include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/steps.h"
 #include "graphics/shading/dual.h"

@@ -6,8 +6,8 @@
 #include "graphics/shading/scatter.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/video/jpeg.h"
 #include "graphics/shading/color.h"
+#include "jpeg.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -1,14 +1,14 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/painting/kuwahara.h"
-#include "graphics/imaging/painting/region_mask.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
+#include "kuwahara.h"
+#include "region_mask.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
