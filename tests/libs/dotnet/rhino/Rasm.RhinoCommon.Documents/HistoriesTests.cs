@@ -10,8 +10,7 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.History;
-
+namespace Rasm.RhinoCommon.Documents.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HistoriesTests {
