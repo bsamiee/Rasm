@@ -57,8 +57,6 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         )
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
-        if dispatcher.temporal.is_some() and any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes):
-            return Error(Fault.of(Reason.OUTSIDE, capture, member="dispatch a new temporal queue from the source blend file"))
         return reserved(plan, dispatcher.routing.pathed, source=Some(source)).bind(
             lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
         )
@@ -99,7 +97,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             seq.iter(assign_use)(solo_uses(active) if scope.layer is not None else ())
             with bpy.context.temp_override(view_layer=active):
                 return dispatcher.framed.grown(scene).bind(
-                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, source, staging, part, scope, path, framing[1]))
+                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, staging, part, scope, path, framing[1]))
                 )
 
         with bpy.context.temp_override(scene=scene):
@@ -123,9 +121,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
     return called(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
 
-def write_job(
-    dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, source: Path, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /
-) -> Outcome[Job]:
+def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /) -> Outcome[Job]:
     version = scope.version
     numbers = {**path.fields.numbers, NumberKey.VERSION: version} if version is not None else path.fields.numbers
     selected = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers=numbers)).copied
@@ -160,7 +156,6 @@ def write_job(
                 prerequisites=scope.prerequisites,
                 raw_frames=scope.raw_frames,
                 raw_source=scope.raw_source,
-                snapshot_root=str(source.parent) if source.parent != placed.base else None,
                 extension_render=extension_render,
             )
 

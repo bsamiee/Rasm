@@ -91,7 +91,6 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
-    snapshot_root: str | None = None
     extension_render: bool = False
 
     @property
@@ -147,6 +146,13 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
     def stem(self) -> str:
         """Hex key naming queue files and folders."""
         return self.key.hex()
+
+    @property
+    def raw_paths(self) -> tuple[Path, ...]:
+        """Raw frame folders beside this queue's own snapshots, leaving out a job file saved anywhere else."""
+        return tuple(
+            job.raw_path for part, job in enumerate(self.jobs) for file in (Path(job.file),) if job.raw_frames and file.match(f"snapshots/*/{part}_*.blend") and saved_key(file.parent.name).is_some()
+        )
 
     @property
     def steps(self) -> tuple[tuple[int, int], ...]:

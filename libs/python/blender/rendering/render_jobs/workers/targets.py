@@ -13,7 +13,7 @@ from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import Job, RENDER_QUEUE_DECODER, RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands, Program
-from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_jobs.workers.supervision import Machine
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ class JobFile(Case, frozen=True, kw_only=True):
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file into folder when set, then runs command over the file when set, its output relayed into the run log, returning the queue file path."""
         stem = queue.stem
-        path = Path(self.folder or host.files.folder, f"{stem}{RunFile.QUEUE}").absolute()
+        path = Path(self.folder or host.files.folder, f"{stem}.json").absolute()
         return (
             RecordFile(path=path, decoder=RENDER_QUEUE_DECODER)
             .written(queue)
@@ -101,7 +101,7 @@ class JobFile(Case, frozen=True, kw_only=True):
         )
 
 
-type Target = LocalMachine | Renderon | JobFile
+type Target = Machine | Renderon | JobFile
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -59,7 +59,7 @@ from rasm.render_sessions.queues.preferences import Queued, QueuePreferences
 from rasm.render_sessions.queues.progress import Observed, QUEUES
 from rasm.render_sessions.queues.records import PrepareArguments, Sent
 from rasm.render_sessions.queues.supervision import supervised
-from rasm.render_sessions.queues.worker import commanded
+from rasm.render_sessions.queues.worker import commanded, worked
 from rasm.render_sessions.setups.sets import RenderSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -133,12 +133,13 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         )
 
     @staticmethod
-    def cli(dispatcher: Dispatcher) -> tuple[CliCommand[PrepareArguments], CliCommand[Run | Program], CliCommand[Run | RenderFrames]]:
-        """Returns `prepare`, `supervise`, and `render` command rows."""
+    def cli(dispatcher: Dispatcher) -> tuple[CliCommand[PrepareArguments], CliCommand[Run | Program], CliCommand[tuple[str, ...]], CliCommand[RenderFrames]]:
+        """Returns `prepare`, `supervise`, `work`, and `render` command rows."""
         return (
             CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=partial(prepared, dispatcher)),
             CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder[Run | Program](Run | Program), run=partial(supervised, dispatcher)),
-            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder[Run | RenderFrames](Run | RenderFrames), run=partial(commanded, dispatcher)),
+            CliCommand.native(RunCommand.WORK, partial(worked, dispatcher)),
+            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=partial(commanded, dispatcher)),
         )
 
     # --- [SECTIONS]
@@ -147,9 +148,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Progress bar keywords per run from the extension's cached observation alone, its text and fraction of items done."""
         now = datetime.datetime.now(datetime.UTC)
 
-        def local(sent: Sent, progress: Progress, beat: datetime.datetime, stale: datetime.timedelta, *, active: bool) -> tuple[str, float]:
-            phase = progress.phase(beat, now, stale, owned=active)
-            remaining = next((job.title for part, job in enumerate(sent.queue.jobs) if progress.unfinished(job, part)), None)
+        def local(sent: Sent, progress: Progress, *, alive: bool) -> tuple[str, float]:
+            phase = progress.phase(alive=alive)
+            remaining = next((sent.queue.jobs[part].title for part, _ in progress.remaining(sent.queue)), None)
             finish = progress.forecast(sent.queue, now).bind(lambda forecast: forecast.finish).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list()
             return " · ".join((*option.of_optional(remaining).to_list(), label(phase.name.lower()), *finish)), float(progress.done(sent.queue))
 
@@ -161,9 +162,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         def work(held: Observed, stale: datetime.timedelta) -> tuple[str, float]:
             match held.sent, held.refused:
                 case Some(sent), _:
-                    return held.progress.map(lambda pair: local(sent, pair[0], pair[1], stale, active=held.active or (isinstance(sent.target, JobFile) and now - pair[1] < stale))).default_with(
-                        partial(issued, sent)
-                    )
+                    return held.progress.map(lambda pair: local(sent, pair[0], alive=held.alive(stale, now))).default_with(partial(issued, sent))
                 case _, (message, *_):
                     return message, 0.0
                 case _:
@@ -279,7 +278,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
                 .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).written(plan))
                 .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
                 .bind(lambda _: assigned(queued, {("plan",): stem}))
-                .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, Some(str(capture))), detached=True))
+                .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))
             )
             return retained(child, rollback).map(partial(state.started, arguments)).map(reported)
 

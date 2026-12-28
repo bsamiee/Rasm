@@ -5,14 +5,14 @@ from pathlib import Path
 
 import bpy
 from expression import Error, Ok
+from rasm.blend_files.storage.packing import Pack, packing
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty
 from rasm.addons.commands.results import Done
-from rasm.blend_files.storage.packing import Pack, packing
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.paths import rooted
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
@@ -21,7 +21,6 @@ from rasm.render_jobs.queues.progress import Ending, Liveness, Progress
 from rasm.render_jobs.workers.supervision import Run
 from rasm.render_outputs.paths.templates import OutputPath
 from rasm.render_sessions.queues.dispatcher import Dispatcher
-from rasm.render_sessions.queues.preferences import QueuePreferences
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -29,10 +28,10 @@ from rasm.render_sessions.queues.preferences import QueuePreferences
 def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Renders the remaining frames of a stopped, failed, or canceled queue."""
 
-    def resent(held: tuple[Run, RenderQueue, Progress, datetime.datetime, bool], preferences: QueuePreferences) -> Outcome[Done]:
-        run, queue, progress, beat, active = held
+    def resent(held: tuple[Run, RenderQueue, Progress, datetime.datetime, bool]) -> Outcome[Done]:
+        run, queue, progress, _, active = held
         host = dispatcher.state.host
-        phase = progress.phase(beat, datetime.datetime.now(datetime.UTC), preferences.stale, owned=active)
+        phase = progress.phase(alive=active)
         resumable = Liveness.STOPPED, Ending.FAILED, Ending.CANCELLED
         return (
             run.started(queue, host).map(lambda log: Done(notes=(("INFO", log),)))
@@ -40,7 +39,7 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             else Error(Fault.of(Reason.OUTSIDE, run.progress(queue, host).path, phase.name, member=", ".join(value.name for value in resumable)))
         )
 
-    return combined(dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(resent).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return dispatcher.local_run(call.context).bind(resent).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:

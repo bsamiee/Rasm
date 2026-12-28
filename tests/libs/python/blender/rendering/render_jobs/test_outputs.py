@@ -201,6 +201,15 @@ def test_next_version_scans_matching_files_and_strips_stem_suffixes(tmp_path: Pa
     assert name.next_version(tmp_path, target, stem_suffixes=("_L", "_R")) == 8
 
 
+def test_next_version_reads_extensionless_names_ending_in_a_dotted_version(tmp_path: Path) -> None:
+    """A trailing version number is part of the name, never its extension."""
+    name = settled(OutputName.of("{scene}.v{version:3}"))
+    selection = Fields(texts={TextKey.SCENE: "shot"})
+    for version, suffix in ((7, None), (5, ".exr")):
+        settled(name.path(tmp_path, Fields(texts=selection.texts, numbers={NumberKey.VERSION: version}), suffix=suffix)).touch()
+    assert name.next_version(tmp_path, selection) == 8
+
+
 @pytest.mark.parametrize(
     "text, offset, expected",
     [

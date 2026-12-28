@@ -10,7 +10,7 @@ import msgspec
 import pytest
 
 from rasm.render_jobs.queues.inventory import Frames, Job, MarkedCamera, Marker, RenderQueue
-from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_jobs.workers.supervision import Machine
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -48,23 +48,29 @@ def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(m
         RenderQueue(jobs=(make_job(raw_frames=()), make_job(prerequisites=(0,), raw_source=0)), blender="5.0", extension="0.1")
 
 
-def test_render_queue_key_changes_with_temporal_fields(make_job: partial[Job]) -> None:
-    """Adding raw frames changes the queue key, whose hexadecimal form is the filename stem."""
-    plain = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
-    with_raw = RenderQueue(jobs=(make_job(raw_frames=(1, 2, 3)),), blender="5.0", extension="0.1")
-    assert plain.key != with_raw.key
-    assert plain.stem == plain.key.hex()
+@pytest.mark.parametrize("change", [{"raw_frames": (1, 2, 3)}, {"tile": 512}, {"whole_output": True}, {"layer": "Hero"}])
+def test_a_job_that_renders_otherwise_gives_its_queue_another_key(make_job: partial[Job], change: dict[str, object]) -> None:
+    """Resuming reads progress by key, so frames of one job never count for a job that renders them differently."""
+    plain, changed = (RenderQueue(jobs=(make_job(**fields),), blender="5.0", extension="0.1") for fields in ({}, change))
+    assert plain.key != changed.key
+    assert plain.key == msgspec.convert(msgspec.to_builtins(plain), RenderQueue).key
 
 
-def test_local_machine_schedule_distinguishes_sampled_and_sequential_order(make_job: partial[Job]) -> None:
+def test_schedule_distinguishes_sampled_and_sequential_order(make_job: partial[Job]) -> None:
     """`sampled=True` interleaves two lead frames per ready job before tail frames; `sampled=False` runs job by job."""
     queue = RenderQueue(
         jobs=(make_job(frames=Frames(start=1, end=4, step=1)), make_job(frames=Frames(start=10, end=13, step=1)), make_job(frames=Frames(start=20, end=21, step=1), prerequisites=(0,))),
         blender="5.0",
         extension="0.1",
     )
-    assert tuple(LocalMachine(sampled=False).schedule(queue)) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
-    assert tuple(LocalMachine().schedule(queue)) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
+    assert tuple(Machine(sampled=False).schedule(queue)) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
+    assert tuple(Machine().schedule(queue)) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
+
+
+def test_sampled_schedule_keeps_a_movie_whole(make_job: partial[Job]) -> None:
+    """One lead frame per job goes first, and a movie renders in one piece among them."""
+    queue = RenderQueue(jobs=(make_job(), make_job(), make_job(whole_output=True), make_job(prerequisites=(0,))), blender="test", extension="test")
+    assert tuple(Machine(sample_frames=1).schedule(queue)) == ((0, 1), (1, 1), (2, 1), (2, 2), (2, 3), (0, 2), (0, 3), (3, 1), (1, 2), (1, 3), (3, 2), (3, 3))
 
 
 @given(data=strategies.data(), specs=strategies.lists(strategies.tuples(strategies.integers(1, 8), strategies.booleans()), min_size=2, max_size=6), samples=strategies.integers(0, 8))
@@ -77,7 +83,7 @@ def test_schedule_preserves_dependencies_frame_order_and_whole_outputs(make_job:
         for index, (length, whole) in enumerate(specs)
     )
     queue = RenderQueue(jobs=jobs, blender="5.4", extension="test")
-    schedule = tuple(LocalMachine(sample_frames=samples).schedule(queue))
+    schedule = tuple(Machine(sample_frames=samples).schedule(queue))
     positions = {step: index for index, step in enumerate(schedule)}
     expected = tuple((part, 3 * frame - 2) for part, (count, _) in enumerate(specs) for frame in range(count))
     assert tuple(sorted(schedule)) == expected

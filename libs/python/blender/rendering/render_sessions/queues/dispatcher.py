@@ -21,7 +21,7 @@ from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.notices import Listener, Notice, published
 from rasm.render_jobs.queues.progress import observed, Progress
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.render_outputs.framing.overscan import Framed
 from rasm.render_sessions.execution.render import Renderer
@@ -75,7 +75,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
         def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
             match sent.target, sent.issued:
-                case LocalMachine(), _:
+                case Machine(), _:
                     target, owned = host, True
                 case JobFile(), (file,):
                     target, owned = host.beside(file), False

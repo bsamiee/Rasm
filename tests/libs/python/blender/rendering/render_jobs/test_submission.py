@@ -9,29 +9,24 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-from uuid import uuid4
 
-from expression import Ok
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
-from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.queues.control import ControlAddress
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RENDER_QUEUE_DECODER, RenderQueue
-from rasm.render_jobs.workers import supervision
 from rasm.render_jobs.workers.commands import HostCommands, Program
-from rasm.render_jobs.workers.processes import traced_environment
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.processes import spawned
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _captured_submission(render_worker: Callable[[str], HostCommands], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
+def _captured_submission(render_worker: Callable[[str], HostCommands], target: Machine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5.0)
         port = listener.getsockname()[1]
@@ -77,13 +72,13 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
 
 
 @pytest.mark.enable_socket
-def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
+def test_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
     """A local submission persists its queue and sends a Run to its detached supervisor."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
-    target = LocalMachine(retries=2, sampled=False)
+    target = Machine(retries=2, sampled=False)
     host, written, payload = _captured_submission(render_worker, target, queue)
     assert written == str(host.files.path(queue.stem, RunFile.LOG))
-    path = host.files.path(queue.stem, RunFile.QUEUE)
+    path = host.files.inventory(queue.stem).path
     assert RENDER_QUEUE_DECODER.decode(path.read_bytes()) == queue
     assert msgspec.json.Decoder(Run).decode(base64.b64decode(payload)) == Run(queue=str(path), target=target)
 
@@ -121,27 +116,14 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
 
 
 def test_worker_inherits_the_active_span_and_caller_environment() -> None:
-    """A worker launched inside a trace gets its parent and local process settings."""
+    """A program started inside a trace reads its parent and the caller's variables, the live trace outranking a stale one."""
     tracer = TracerProvider(shutdown_on_exit=False).get_tracer("render")
+    program = (sys.executable, "-c", "import os; print(os.environ['TRACEPARENT'], os.environ['OCIO'])")
     with tracer.start_as_current_span("submit") as span:
         context = span.get_span_context()
-        env = traced_environment({"TRACEPARENT": "stale", "OCIO": "studio.ocio"})
-    assert env["TRACEPARENT"] == f"00-{context.trace_id:032x}-{context.span_id:016x}-{context.trace_flags:02x}"
-    assert env["OCIO"] == "studio.ocio"
-
-
-@pytest.mark.enable_socket
-def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], host: HostCommands) -> None:
-    """`supervision.worked` refuses runs without a control address or targeting a closed port."""
-    queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
-    run_without_control = Run(queue=str(host.files.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
-    assert len(refused(supervision.worked(run_without_control, queue, host, lambda _: Ok(None)), Reason.UNMET)) == 1
-
-    with socket.socket() as unused:
-        unused.bind(("127.0.0.1", 0))
-        closed_port = unused.getsockname()[1]
-    dead_run = msgspec.structs.replace(run_without_control, control=ControlAddress(port=closed_port, attempt=uuid4()))
-    assert len(refused(supervision.worked(dead_run, queue, host, lambda _: Ok(None)), JobReason.UNREACHABLE)) == 1
+        child = settled(spawned(program, environment={"TRACEPARENT": "stale", "OCIO": "studio.ocio"}))
+    printed, _ = child.communicate(timeout=10)
+    assert printed.decode().split() == [f"00-{context.trace_id:032x}-{context.span_id:016x}-{context.trace_flags:02x}", "studio.ocio"]
 
 
 def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: HostCommands, tmp_path: Path) -> None:

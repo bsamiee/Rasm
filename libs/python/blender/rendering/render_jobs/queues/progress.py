@@ -15,13 +15,13 @@ from typing import Final, Self
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import ContentHash
+from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import ControlAddress, Request
-from rasm.render_jobs.queues.inventory import Job, RenderQueue
+from rasm.render_jobs.queues.inventory import Frames, RenderQueue
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,27 +63,20 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     control: ControlAddress | None = None
     marks: tuple[FrameTime, ...] = ()
     ending: Ending | None = None
-    pending: tuple[tuple[int, int], ...] = ()
 
     @classmethod
-    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, control: ControlAddress | None = None, *, queue: RenderQueue | None = None) -> Self:
-        """Resumes the same unfinished queue, discarding incomplete whole-output receipts when its inventory is supplied."""
-        match found:
-            case Some((held, _)) if held.queue == key and held.ending is not Ending.SUCCEEDED:
-                progress = held.recovered(queue) if queue is not None else held
+    def resumed(cls, held: Option[Self], key: ContentHash, control: ControlAddress | None = None) -> Self:
+        """Continues an unfinished run of the same queue, or starts a new one."""
+        match held:
+            case Some(progress) if progress.queue == key and progress.ending is not Ending.SUCCEEDED:
                 return msgspec.structs.replace(progress, control=control, ending=None)
             case _:
                 return cls(queue=key, control=control)
 
-    def recovered(self, queue: RenderQueue, /, *, part: int | None = None) -> Self:
-        """Discards partial receipts for whole outputs across the queue or in one job."""
-        jobs = enumerate(queue.jobs) if part is None else ((part, queue.jobs[part]),)
-        whole = {index: job.frames.numbers for index, job in jobs if job.whole_output}
-        if not whole:
-            return self
-        completed = {(mark.job, mark.frame) for mark in self.marks if (frames := whole.get(mark.job)) is not None and mark.frame in frames}
-        incomplete = {index for index, count in Counter(index for index, _ in completed).items() if count < len(whole[index])}
-        return msgspec.structs.replace(self, marks=tuple(mark for mark in self.marks if mark.job not in incomplete)) if incomplete else self
+    def delivered(self, part: int, frames: Frames, elapsed: datetime.timedelta, /) -> Self:
+        """Marks frames of one job as rendered, each at an even share of the time they took."""
+        numbers = frames.numbers
+        return msgspec.structs.replace(self, marks=(*self.marks, *(FrameTime(job=part, frame=frame, elapsed=elapsed / len(numbers)) for frame in numbers)))
 
     @property
     def elapsed(self) -> datetime.timedelta:
@@ -99,16 +92,6 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         """Returns renders no mark covers."""
         return tuple(filterfalse(self.marked.__contains__, queue))
 
-    def awaiting(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
-        """Returns the assigned frames a worker still owes, excluding stale frames from resumed progress."""
-        marked = self.marked
-        return tuple(step for step in self.pending if step in queue and step not in marked)
-
-    def unfinished(self, job: Job, part: int) -> bool:
-        """Reports whether any frame of the given job still needs a receipt."""
-        numbers = job.frames.numbers
-        return len({mark.frame for mark in self.marks if mark.job == part and mark.frame in numbers}) < len(numbers)
-
     def requested(self, request: Request) -> Outcome[None]:
         """Sends a live command to the attempt holding this progress."""
         return self.control.send(request) if self.control is not None else Error(Fault.of(JobReason.UNREACHABLE, request, member="live queue supervisor"))
@@ -117,9 +100,9 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         """Returns share of queue renders marks cover."""
         return Fraction(self._finished(queue).total(), queue.frame_count)
 
-    def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /, *, owned: bool) -> Liveness | Ending:
-        """Returns the ending, live ownership, or recent heartbeat of a legacy run."""
-        return option.of_optional(self.ending).default_with(lambda: Liveness.ACTIVE if owned or (self.control is None and now - beat < stale) else Liveness.STOPPED)
+    def phase(self, *, alive: bool) -> Liveness | Ending:
+        """Returns how the run ended, or whether the supervisor of an unfinished one is alive."""
+        return option.of_optional(self.ending).default_value(Liveness.ACTIVE if alive else Liveness.STOPPED)
 
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
         """Forecasts renders left at each job's measured seconds per weight, the mean rate for unmeasured jobs, `NOTHING` before any mark or past the longest duration."""

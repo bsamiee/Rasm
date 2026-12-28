@@ -23,7 +23,7 @@ from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.render_sessions.queues.dispatch import QueueRun
 from rasm.render_sessions.queues.plans import RenderScope
@@ -62,7 +62,7 @@ def build_stage(
 
 
 @pytest.fixture
-def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp) -> Iterator[Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]]]:
+def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp) -> Iterator[Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     queue_kind = installed.symbol(QueueRun)
     row = next(row for row in installed("render.workflow").rows if isinstance(row, queue_kind))
@@ -85,7 +85,7 @@ def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: P
             setattr(options, key, value)
         cleanup.callback(state.close)
 
-        def prepared(source: Path, scope: RenderScope, machine: LocalMachine, /) -> tuple[RenderQueue, Run, HostCommands]:
+        def prepared(source: Path, scope: RenderScope, machine: Machine, /) -> tuple[RenderQueue, Run, HostCommands]:
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
