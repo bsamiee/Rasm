@@ -368,7 +368,7 @@ auto nearest_borders(const Atlas& atlas, const mesh_window& window, std::uint32_
             const float share = share_along<2>(start, end, center);
             const Beside found{.distance = (start + share * (end - start) - center).norm(), .border = border, .share = share};
             auto& held = nearest[index_in(window, column, row)];
-            held = std::ranges::min(held, found, {}, [](const Beside& border) static { return std::pair{border.distance, border.border}; });
+            held = std::ranges::min(held, found, {}, [](const Beside& other) static { return std::pair{other.distance, other.border}; });
         });
     };
     std::ranges::for_each(atlas.cells(around), [&](std::size_t cell) { std::ranges::for_each(atlas.borders.of(cell), claim); });
