@@ -55,38 +55,14 @@
     },
     "material_marbling_comb": {
         "breath": { "source": "Estimated", "pull": 0.0022, "reach": 0.018 },
-        "rake": { "source": "Bands of RP-D-00-49 run the whole 239 mm of the sheet and lean about 1 in 7, which this pull and reach give between teeth 30 mm apart, drawn there and back", "gaps": [{ "width": 0.06 }], "pull": 0.15, "reach": 0.012 },
+        "rake": { "source": "Bands of RP-D-00-49 run the whole 239 mm of the sheet and lean about 1 in 7, which this pull and reach give between teeth 30 mm apart, drawn there and back", "gaps": [0.06], "pull": 0.15, "reach": 0.012 },
         "rake_back": { "base": "rake", "place": 0.03, "direction": 3.14159 },
-        "fine_comb": { "source": "RP-D-00-49 at 0.1035 mm a pixel. Drag fitted on two bands to 0.03 mm", "gaps": [{ "width": 0.0058 }], "stray": 0.0004, "pull": 0.0044, "reach": 0.00062, "trail": 0.00015, "direction": 1.5708 },
-        "uneven_comb": {
-            "source": "Rijksmuseum RP-D-00-33 (CC0) at 0.1035 mm a pixel. Drag fitted on two of its wide arches to 0.1 and 0.24 mm",
-            "gaps": [{ "width": 0.0155 }, { "width": 0.007 }, { "width": 0.007 }, { "width": 0.0073 }],
-            "stray": 0.0003,
-            "pull": 0.013,
-            "reach": 0.0026,
-            "trail": 0.00015,
-            "direction": 1.5708
-        },
-        "close_comb": { "base": "fine_comb", "source": "Half the teeth of the fine comb, estimated", "gaps": [{ "width": 0.003 }], "stray": 0.0001, "pull": 0.005, "reach": 0.0006, "trail": 0.0 },
-        "bouquet": { "source": "Two rows of teeth half a gap apart, the second half a sway behind. Estimated", "gaps": [{ "width": 0.036 }], "pull": 0.012, "reach": 0.0035, "direction": 1.5708, "wave": 0.009, "wavelength": 0.036 },
+        "fine_comb": { "source": "RP-D-00-49 at 0.1035 mm a pixel. Drag fitted on two bands to 0.03 mm", "gaps": [0.0058], "stray": 0.0004, "pull": 0.0044, "reach": 0.00062, "trail": 0.00015, "direction": 1.5708 },
+        "uneven_comb": { "source": "Rijksmuseum RP-D-00-33 (CC0) at 0.1035 mm a pixel. Drag fitted on two of its wide arches to 0.1 and 0.24 mm", "gaps": [0.0155, 0.007, 0.007, 0.0073], "stray": 0.0003, "pull": 0.013, "reach": 0.0026, "trail": 0.00015, "direction": 1.5708 },
+        "close_comb": { "base": "fine_comb", "source": "Half the teeth of the fine comb, estimated", "gaps": [0.003], "stray": 0.0001, "pull": 0.005, "reach": 0.0006, "trail": 0.0 },
+        "bouquet": { "source": "Two rows of teeth half a gap apart, the second half a sway behind. Estimated", "gaps": [0.036], "pull": 0.012, "reach": 0.0035, "direction": 1.5708, "wave": 0.009, "wavelength": 0.036 },
         "bouquet_second_row": { "base": "bouquet", "place": 0.018, "wave": -0.009 },
-        "petals": {
-            "source": "A stylus drawn inward four times through each flower. Estimated",
-            "path": {
-                "waypoints": [
-                    { "name": "above", "position": [0.0, -0.021, 0.0], "from": 4294967295 },
-                    { "name": "above_heart", "position": [0.0, -0.004, 0.0], "from": 0 },
-                    { "name": "below", "position": [0.0, 0.021, 0.0], "from": 4294967295 },
-                    { "name": "below_heart", "position": [0.0, 0.004, 0.0], "from": 2 },
-                    { "name": "left", "position": [-0.021, 0.0, 0.0], "from": 4294967295 },
-                    { "name": "left_heart", "position": [-0.004, 0.0, 0.0], "from": 4 },
-                    { "name": "right", "position": [0.021, 0.0, 0.0], "from": 4294967295 },
-                    { "name": "right_heart", "position": [0.004, 0.0, 0.0], "from": 6 }
-                ],
-                "period": [0.05, 0.05]
-            },
-            "reach": 0.003
-        }
+        "petals": { "source": "A stylus drawn inward four times through each flower. Estimated", "path": { "waypoints": "M0-.021L0-.004M0 .021L0 .004M-.021 0L-.004 0M.021 0L.004 0", "period": [0.05, 0.05] }, "reach": 0.003 }
     },
     "material_marbling": {
         "stone": {

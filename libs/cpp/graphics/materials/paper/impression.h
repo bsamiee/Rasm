@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/print/inks.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,7 +78,6 @@ static inline auto metallized(const metal_surface_properties printed, const Ink_
 }
 
 inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float yielding = 0.25F;
     const Ink_layer film = filmed(ink_layer(ink, thickness), 1.0F, load);
     const float3 turned = metal::saturate(film.reflected.color());
     const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
@@ -86,15 +86,11 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     const shading::Sheet stained = shading::layer_light(
         shading::layer_of(bare, held.surface.metamerism) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
     const float laid = thickness * load * (1.0F - soaked);
-    const float kept = behind == 0U ? 1.0F - metal::saturate(safe_div(held.surroundings.worn.value, laid)) : 1.0F;
+    const float kept = behind == 0U ? 1.0F - held.surroundings.bared(laid) : 1.0F;
     const float standing = (1.0F - soaked) * kept;
     const shading::Sheet left{turned * standing, metal::powr(passed, float3(standing))};
     const shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
-    const auto reached = [&] {
-        const float soft = metal::sqrt(yielding * yielding * reach * reach + held.height.variance);
-        return normal_survival((held.height.without_unresolved_variance() + reach) * (-1.0F / soft));
-    };
-    const Dual<2> met = (reach > 0.0F && behind == 0U ? reached() : Dual<2>(1.0F)) * cover;
+    const Dual<2> met = (behind == 0U ? reached(held.height, reach) : Dual<2>(1.0F)) * cover;
     const float seen = met.value * kept * float(behind == 0U && thickness * load > 0.0F);
     const Band_spectrum paper = Band_spectrum::reflecting(bare.reflected, held.surface.metamerism);
     const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::metamerism, &metal_surface_properties::fluorescence>(
