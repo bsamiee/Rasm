@@ -389,7 +389,7 @@ struct Stone_joint {
         const int2 home = grid.tile.wrapped(place);
         const float4 draw = unit_draws(home, seed);
         const float4 spread = unit_draws(home, branch(seed, 1U));
-        const float2 loose = float2(bond.tiling.scatter) * float2(1.0F, 1.0F - bond.tiling.coursing);
+        const float2 loose(bond.tiling.scatter);
         const float2 middle = (float2(place) + loose * (draw.xy - 0.5F)) * grid.pitch;
         const float2 room = loose * grid.pitch * 0.5F;
         const float2 width = room * (1.0F + spread.xy);
@@ -435,6 +435,92 @@ struct Fitted_stone {
             return next;
         };
         return pinning ? packed() : fold(Steps<4U>(), Fitted_stone{}, fitted);
+    }
+};
+
+struct Stone_bed {
+    float2 left;
+    float2 right;
+    float2 meeting MEANING("Where the bed leaves the two head joints of the neighboring course");
+
+    static auto laid(const Unit_module& grid, const material_tiling& tiling, const int2 cell, const uint seed, const bool upper) -> Stone_bed {
+        const auto mark = [&](const int2 site) { return unit_draws(grid.tile.wrapped(site), seed); };
+        const auto end = [&](const int2 site) {
+            const float4 above = mark(site);
+            const float4 below = mark(site - int2(0, 1));
+            const float2 level = float2(mark(site - int2(1, 0)).y, mark(site + int2(1, 0)).y);
+            const float rise = metal::mix(above.y, 0.25F * (level.x + level.y + 2.0F * above.y), tiling.coursing);
+            const float2 heads = metal::mix(float2(above.x, below.x), float2(above.z, below.w), (1.0F - tiling.coursing) * 0.5F);
+            return float3((float(site.x) + (2.0F * heads - 1.0F) * tiling.scatter.x) * grid.pitch.x,
+                          (float(site.y) + (2.0F * rise - 1.0F) * tiling.scatter.y * (1.0F - tiling.coursing)) * grid.pitch.y);
+        };
+        const float3 a = end(cell);
+        const float3 b = end(cell + int2(1, 0));
+        return {float2(upper ? a.y : a.x, a.z), float2(upper ? b.y : b.x, b.z), float2(metal::max(a.x, a.y), metal::min(b.x, b.y))};
+    }
+
+    auto at(const float x) const -> float2 {
+        return float2(x, metal::mix(left.y, right.y, metal::saturate(safe_div(x - meeting.x, meeting.y - meeting.x))));
+    }
+};
+
+struct Stone_stack {
+    Stone_bed foot;
+    Stone_bed head;
+    float4 draw;
+    uint courses;
+
+    [[gnu::noinline]] static auto laid(const Unit_module& grid, const material_bond& bond, const int2 cell, const uint seed, const float2 gap) -> Stone_stack {
+        const Stone_bed low = Stone_bed::laid(grid, bond.tiling, cell, seed, false);
+        const Stone_bed high = Stone_bed::laid(grid, bond.tiling, cell + int2(0, 1), seed, true);
+        const float height = metal::min(high.left.y - low.left.y, high.right.y - low.right.y);
+        const float4 choices = unit_draws(grid.tile.wrapped(cell), branch(seed, 2U));
+        const int row = wrapped_index(cell.y, grid.tile.rows());
+        const float band = unit_draws(int2(0, row), branch(seed, 3U)).x;
+        const float split = metal::mix(choices.x, band, bond.tiling.stray);
+        const bool laid_in = split < bond.pinnings && height > 4.0F * gap.y;
+        const bool thirds = choices.y < bond.pinnings && height > 6.0F * gap.y;
+        return {low, high, choices, laid_in ? (thirds ? 3U : 2U) : 1U};
+    }
+
+    [[gnu::noinline]] auto cut(const uint index, const float2 gap) const -> Fitted_stone {
+        const uint course = index / 2U;
+        const auto bed = [&](const uint level) -> Stone_bed {
+            const float t = (float(level) + 0.5F * (draw[level] - 0.5F)) / float(courses);
+            const float2 left = metal::mix(foot.left, head.left, t);
+            const float2 right = metal::mix(foot.right, head.right, t);
+            return level == 0U ? foot : level == courses ? head : Stone_bed{left, right, float2(left.x, right.x)};
+        };
+        const Stone_bed low = bed(course);
+        const Stone_bed high = bed(course + 1U);
+        const float length = metal::min(low.right.x - low.left.x, high.right.x - high.left.x);
+        const float height = metal::max(high.left.y - low.left.y, high.right.y - low.right.y);
+        const bool paired = courses > 1U && length > metal::max(2.0F * height, 4.0F * gap.x);
+        const bool second = index % 2U != 0U;
+        const auto block = [&] {
+            const float joint = 0.25F + 0.5F * draw[course + 1U];
+            const auto span = [&](const Stone_bed& line) {
+                const float seam = metal::mix(line.left.x, line.right.x, joint);
+                return float2(second ? seam : line.left.x, paired && !second ? seam : line.right.x);
+            };
+            const float2 bottom = span(low);
+            const float2 top = span(high);
+            const auto added = [&](const uint step, const Fitted_stone& held) {
+                const bool above = step >= 4U;
+                const Stone_bed& line = above ? high : low;
+                const float2 ends = above ? top : bottom;
+                const uint part = above ? 7U - step : step;
+                const float4 knots(ends.x, line.meeting, ends.y);
+                const float x = knots[part];
+                const bool between = ends.x < x && x < ends.y && line.left.y != line.right.y;
+                Fitted_stone next = held;
+                next.points[held.sides] = line.at(x);
+                next.sides += uint(part == 0U || part == 3U || between);
+                return next;
+            };
+            return fold(Steps<8U>(), Fitted_stone{}, added);
+        };
+        return !paired && second ? Fitted_stone{} : block();
     }
 };
 
@@ -865,22 +951,27 @@ public:
         const float2 span = 0.5F * grid.pitch + reach;
         const int2 first = int2(metal::floor((at.point.xy - span) / grid.pitch));
         const uint2 across = uint2(int2(metal::floor((at.point.xy + span) / grid.pitch)) - first + 1);
-        const uint kinds = units.bond.pinnings > 0.0F ? 2U : 1U;
-        return fold(Steps<field_rows_limit>(across.x * across.y * kinds), initial, [&](const uint index, const State& held) __attribute__((always_inline)) {
-            const uint number = index / kinds;
+        const bool bedded = units.bond.tiling.coursing > 0.0F;
+        const uint field = units.seed ^ object;
+        const auto laid = [&](const uint number, const State& previous) __attribute__((always_inline)) {
             const int2 cell = first + int2(int(number % across.x), int(number / across.x));
-            const uint piece = index % kinds;
-            const Fitted_stone stone = Fitted_stone::cut(grid, units.bond, cell, units.seed ^ object, units.joint, piece != 0U);
-            const auto laid = [&]() __attribute__((always_inline)) {
-                const uint entry = metal::min(piece + 1U, units.bond.kinds.count);
-                const material_unit_kind kind = row_at(units.bond.kinds, entry);
-                const Unit_place unit{.address = int3(grid.tile.wrapped(cell), int(piece)), .key = 0U, .kind = entry, .projection = kind.projection};
-                const Unit_frame frame = stone.frame(units.joint, kind.name);
-                const float2 outside = metal::abs(frame.middle - at.point.xy) - frame.half_extent;
-                return metal::all(outside <= reach + 0.5F * frame.joint) ? visit(held, unit, frame, stone, kind.vacancy) : held;
+            const Stone_stack stack = bedded ? Stone_stack::laid(grid, units.bond, cell, field, units.joint) : Stone_stack{};
+            const uint pieces = bedded ? (stack.courses == 1U ? 1U : stack.courses * 2U) : units.bond.pinnings > 0.0F ? 2U : 1U;
+            const auto fitted = [&](const uint piece, const State& held) __attribute__((always_inline)) {
+                const Fitted_stone stone = bedded ? stack.cut(piece, units.joint) : Fitted_stone::cut(grid, units.bond, cell, field, units.joint, piece != 0U);
+                const auto placed = [&]() __attribute__((always_inline)) {
+                    const uint entry = metal::min(1U + uint(bedded ? stack.courses > 1U : piece != 0U), units.bond.kinds.count);
+                    const material_unit_kind kind = row_at(units.bond.kinds, entry);
+                    const Unit_place unit{.address = int3(grid.tile.wrapped(cell), int(piece)), .key = 0U, .kind = entry, .projection = kind.projection};
+                    const Unit_frame frame = stone.frame(units.joint, kind.name);
+                    const float2 outside = metal::abs(frame.middle - at.point.xy) - frame.half_extent;
+                    return metal::all(outside <= reach + 0.5F * frame.joint) ? visit(held, unit, frame, stone, kind.vacancy) : held;
+                };
+                return stone.sides > 0U ? placed() : held;
             };
-            return stone.sides > 0U ? laid() : held;
-        });
+            return fold(Steps<6U>(pieces), previous, fitted);
+        };
+        return fold(Steps<field_rows_limit>(across.x * across.y), initial, laid);
     }
 
     struct Outline_copy {

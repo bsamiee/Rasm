@@ -211,8 +211,8 @@ typedef struct SUBJECT(pattern) material_tiling {
     packed_float4 along PARAMETER(parameter_unit_one, -64.0F, 64.0F, "First step after which they repeat, in the terms of the corners");
     packed_float4 up PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Second step after which they repeat");
     packed_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Largest departure of shared corners in lengths and heights. Without outlines the stones are fitted to one another over this range");
-    float stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Largest shift drawn for each row of repeats along the first step, either way, in lengths of a unit");
-    float coursing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the vertical scatter suppressed when fitting stones, from free rubble at 0 to level beds at 1");
+    float stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Row shift in unit lengths for drawn outlines. In fitted courses the share of the choice to split that runs along a bed");
+    float coursing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 fits irregular polygons. Above 0 fit stones between wandering beds, the fraction of their rise suppressed, up to level at 1");
     shading_symmetry symmetry MEANING("Turns and reflections that lay the outlines again within the repeat");
 } material_tiling;
 
@@ -230,7 +230,7 @@ typedef struct material_bond {
     material_division_rows divisions MEANING("The first divides the whole wall, and units name the ones inside them");
     material_tiling tiling MEANING("Units whose outlines interlock, as hexagons, scales or fitted stones, each whole or divided in its own frame");
     uint32_t diaper ENTRY("drawings", "Drawing laid over the bond, which picks the kind of each unit whose middle it covers, as burnt headers in lozenges");
-    float pinnings PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of junctions wide enough for a small stone that receive one. Fitted stones take the first kind, pinnings the second where given");
+    float pinnings PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of wide junctions packed with a stone, or of places split into stacks in a course. Small stones take the second kind where given");
 #ifdef __METAL_VERSION__
     auto module(const float3 size, const float2 joint, const Pattern_period period) const -> struct Bond_module;
 
