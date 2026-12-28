@@ -229,7 +229,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Transitions` `PictureTransition.encode`, preset `defocus`: `pyramid` builds the full mip chain in place of the levels of the footprint (`gpu_ns`)
 - `Transitions` `PictureTransition.encode`, preset `motionMorph`: `effect_transition_morph` iterates its consistency check (`gpu_ns`)
 - `Transitions` `PictureTransition.encode`, preset `depth`: `sighted` visits 64 depths at every setting (`gpu_ns`)
-- `Transitions` `ShardTransition.encode`: `effect_shatter_tiles` lists every shard in every tile (`gpu_ns`)
+- `Transitions` `PictureTransition.encode`, preset `breakingPane`: `effect_shatter_tiles` lists every part in every tile (`gpu_ns`)
 - `Vector` `VectorDrawing.init`: `VectorRows` copies an outline again for each shape that names it (`alloc_bytes`)
 - `Vector` `Pass.vector`: `VectorScene.prepared` runs its counting passes again for a scene it holds, or a changed scene counts more than twice (`gpu_ns`)
 - `Vector` `GlyphAtlas.buildAndRender`: `vector_multichannel_distance` visits every arc of an outline in place of the branches near its texel (`gpu_ns`)

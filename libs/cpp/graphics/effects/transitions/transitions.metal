@@ -111,11 +111,12 @@ template <typename Geometry>
     const device effect_transition_shard_geometry* const geometry [[buffer(3)]],
     const device effect_transition_scene& scene [[buffer(4)]],
     const device effect_transition_shatter& settings [[buffer(5)]],
+    constant effect_transition_shard_grid& grid [[buffer(6)]],
     threadgroup effect_transition_shard_layer* const layers [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     const uint2 pixel = grid_group(group, uint2(Shard_tile_masks::bits, 1U));
-    const Shatter_transition pane{scene, settings, shards, poses, tiles, geometry, layers, lane};
+    const Shatter_transition pane{scene, settings, grid, shards, poses, tiles, geometry, layers, lane};
     const float4 color = textures.sampled(pixel, scene, pane, textures.pictures(scene, software()));
     metal::simd_is_first() ? textures.output.write(color, pixel) : void();
 }

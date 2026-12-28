@@ -59,7 +59,7 @@ struct Sheet_view {
     float3 normal = float3(0.0F, 0.0F, 1.0F);
     metal::float2x3 ways MEANING("Where the picture's right and down run on the sheet") = metal::float2x3(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
     float3 toward = float3(0.0F, 0.0F, 1.0F);
-    float4 coat MEANING("What lies over its print, premultiplied") = float4(0.0F);
+    float4 coat MEANING("What lies over its print wherever it has one, premultiplied") = float4(0.0F);
     bool reverse = false;
     float opacity = 1.0F;
     float clear MEANING("Share of the light from behind that its own clear parts let through") = 1.0F;
@@ -275,7 +275,8 @@ struct Front_passage {
     auto layer(const float2 uv, const metal::float2x2 steps, const Sheet_view seen) const -> Sheet_layer {
         const effect_transition_front& front = scene.fronts[last];
         const float open = opening.changed;
-        const float4 print = seen.coat + (1.0F - seen.coat.a) * first(uv, steps, seen.reverse);
+        const float4 bare = first(uv, steps, seen.reverse);
+        const float4 print = bare.a * seen.coat + (1.0F - seen.coat.a) * bare;
         const float4 body = dimmed(lit(scene, print, normal(seen), seen.toward, seen.sun, seen.sky), seen.shade);
         const float4 opened = open * float4(opening.stained(front, opening.light) * (1.0F - rim_shade()), 1.0F - opening.light * front.emission.a);
         return {

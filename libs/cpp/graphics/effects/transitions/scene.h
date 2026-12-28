@@ -3,6 +3,7 @@
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/exposure.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -48,6 +49,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_first_depth MEANING("Depth of the first picture from 0 at its nearest point to 1, in red, for the parallax"),
     effect_transition_role_second_depth,
     effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
+    effect_transition_role_shards MEANING("Convex parts of the shards a pane breaks into, as effect_transition_shard, for the dust at a crack or a mesh of each"),
+    effect_transition_role_poses MEANING("Where each part stands and how it moves after the last strike, as effect_transition_shard_pose"),
     effect_transition_role_picture MEANING("The finished picture"),
     effect_transition_role_arrival
     MEANING("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
@@ -301,10 +304,10 @@ typedef struct SUBJECT(motion) effect_transition_morph {
 } effect_transition_morph;
 
 typedef struct SUBJECT(motion) effect_transition_shatter {
-    simd_float2 impact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point struck, in shares of the frame");
+    field_star_crack cracks
+        MEANING("How the pane cracks about the place it is struck, from the middle of the frame. Every crack runs to the edge. With no number of them stated, the energy decides it");
     float energy PARAMETER(parameter_unit_joule, 0.0F, 1000.0F, "Energy of the blow that goes into cracks. More of it makes more and smaller pieces") USUAL(0.2F, 5.0F);
     float toughness PARAMETER(parameter_unit_joule_per_square_meter, 0.1F, 10000.0F, "Energy a square meter of crack takes. 8 for glass, 100 for acrylic") USUAL(4.0F, 200.0F);
-    float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the angles and lengths of cracks");
     float rupture PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the transition the cracks take to reach the farthest corner");
     float hold PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Longest share of the transition a cracked piece still clings");
     float settle PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Angle by which clinging pieces lean once cracked");
@@ -315,12 +318,8 @@ typedef struct SUBJECT(motion) effect_transition_shatter {
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, 100.0F, "Speed of the pieces at the point struck");
     float push PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the speed toward the viewer, the rest leaving along the pane");
     float bounce PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Speed pieces keep after they strike each other");
-    uint32_t steps PARAMETER(parameter_unit_one,
-        1U,
-        effect_transition_limit_steps,
-        "Steps the whole flight is solved in, which times the square of the shards stays within the limit of meetings. 1 is exact while nothing bounces");
-    uint32_t shards PARAMETER(parameter_unit_one, 1U, effect_transition_limit_shards, "Shards held in the buffers. Cracks spread until they need more, from 24 up");
-    uint32_t reserved;
+    uint32_t steps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_steps, "Moments of the flight at which pieces can strike each other, where they bounce");
+    COSTS(4U, 64U)
 } effect_transition_shatter;
 
 // --- [TRANSITION]
@@ -361,8 +360,8 @@ static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition
 static_assert(sizeof(effect_transition_genie) == 36U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
-static_assert(sizeof(effect_transition_shatter) == 72U && alignof(effect_transition_shatter) == 8U);
-static_assert(sizeof(effect_transition) == 992U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
+static_assert(sizeof(effect_transition_shatter) == 120U && alignof(effect_transition_shatter) == 4U);
+static_assert(sizeof(effect_transition) == 1040U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
 
 #undef COSTS
 
@@ -397,7 +396,10 @@ static inline simd_float2 effect_transition_counted(const simd_float2 count, con
         .stock = {.back = {0.25F, 0.28F, 0.28F, 1.0F}, .edge = {0.72F, 0.86F, 0.82F, 0.5F}, .thickness = 0.006F, .roughness = 0.12F, .ior = 1.5F, .clarity = clearness, .bevel = 0.004F}, \
         .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.6F} \
     }
-#define GLASS_WEB .toughness = 8.0F, .irregularity = 0.9F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .depth = 0.12F
+#define GLASS_STAR \
+    .unevenness = 0.8F, .straying = 0.5F, .forks = 1U, .forking = 0.16F, .fork_angle = 0.55F, .first = 0.02F, .growth = 1.6F, .concentric = 0.9F, .reach = 1.2F, .chord = 1.0F, .arc = 1.6F, \
+    .drift = 0.4F, .stepping = 0.02F
+#define GLASS_FALL .toughness = 8.0F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .depth = 0.12F
 
 // --- [WIPES]
 
@@ -659,23 +661,24 @@ PRESET effect_transition effect_transition_motion_morph = {
 PRESET effect_transition effect_transition_breaking_pane = {
     GLASS_PANE(0.0F),
     .geometry = effect_transition_geometry_shatter,
-    .shatter = {.impact = {0.42F, 0.45F}, .energy = 1.6F, GLASS_WEB, .speed = 2.6F, .push = 0.55F, .steps = 1U, .shards = effect_transition_limit_shards}
+    .shatter = {.cracks = {.center = {-0.14F, -0.05F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 2.6F, .push = 0.55F, .steps = 1U}
 };
 PRESET effect_transition effect_transition_breaking_window = {
     GLASS_PANE(0.75F),
     .geometry = effect_transition_geometry_shatter,
-    .shatter = {.impact = {0.65F, 0.35F}, .energy = 1.0F, GLASS_WEB, .speed = 2.6F, .push = 0.55F, .steps = 1U, .shards = effect_transition_limit_shards}
+    .shatter = {.cracks = {.center = {0.27F, -0.15F}, GLASS_STAR}, .energy = 1.0F, GLASS_FALL, .speed = 2.6F, .push = 0.55F, .steps = 1U}
 };
 PRESET effect_transition effect_transition_blast = {
     GLASS_PANE(0.0F),
     .geometry = effect_transition_geometry_shatter,
-    .shatter = {.impact = {0.5F, 0.8F}, .energy = 1.6F, GLASS_WEB, .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U, .shards = effect_transition_limit_shards}
+    .shatter = {.cracks = {.center = {0.0F, 0.3F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U}
 };
 
 #undef CENTERED
 #undef CROSSING
+#undef GLASS_FALL
 #undef GLASS_PANE
-#undef GLASS_WEB
+#undef GLASS_STAR
 #undef KEY_LAMP
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

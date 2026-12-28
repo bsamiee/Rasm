@@ -43,12 +43,8 @@ typedef struct SUBJECT(pattern) field_star_crack {
     auto separates(const uint key, const float2 first_place, const float2 second_place) const -> bool;
     auto kinked(const uint crack, const Dual<2> octave) const -> Dual<2>;
 
-    auto shards(const float extent) const -> uint;
-    auto address(const uint index) const -> struct Shard_address;
     auto shard(const uint key, const struct Shard_address address, const float2 half_extent = INFINITY) const -> struct Shard;
-
-    template <uint Cuts = 4U, uint Arcs = 4U, typename State, typename Step>
-    auto outlined(const uint key, const struct Shard_address address, const float extent, const State start, const Step step) const -> State;
+    auto piece(const uint key, const uint index) const -> struct Shard_piece;
 
 private:
     auto octaves(const Dual<2> distance) const -> Dual<2>;
@@ -67,7 +63,25 @@ public:
 #endif
 } field_star_crack;
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+MEANING("Pieces the shards fall into out to a distance from the blow, counting those that never came") static inline uint32_t field_star_crack_pieces(
+    const field_star_crack* _Nonnull star, const float extent) {
+    const uint32_t radials = star->radials > 0U ? star->radials : 1U;
+    const float widest = 3.1415927F * __builtin_fminf((1.0F + star->unevenness) / (float)radials, 0.45F);
+    const float bands = __builtin_logf(__builtin_fmaxf(extent / (__builtin_cosf(widest) * star->first), 1.0F)) / __builtin_logf(star->growth);
+    const uint32_t paths = star->forking > 0.0F ? (uint32_t)(__builtin_powf(3.0F, (float)star->forks) + 0.5F) : 1U;
+    return 3U * radials * paths * ((uint32_t)bands + 1U);
+}
+
+#pragma clang diagnostic pop
+
+#else
 
 // --- [CRACKS]
 
@@ -127,6 +141,14 @@ struct Shard {
     float2 span MEANING("Meters from the blow to its near and far side");
     float2 middle;
     metal::float2x2 sides MEANING("Its length away from the blow, then its breadth");
+    bool stands;
+};
+
+struct Shard_piece {
+    metal::array<float2, 4> corners MEANING("Meters from the blow, out along its low side and back along its high one");
+    float3 near MEANING("Concentric crack on its near side, as the unit way across it out of the piece and how far along that way it lies. Zeros for none");
+    float3 far;
+    Shard_address shard;
     bool stands;
 };
 
@@ -335,19 +357,6 @@ inline auto field_star_crack::separates(const uint key, const float2 first_place
 
 // --- [PIECES]
 
-inline auto field_star_crack::shards(const float extent) const -> uint {
-    const auto paths = fold(Steps<field_star_crack_forks>(forking > 0.0F ? forks : 0U), 1U, [](const uint, const uint held) { return 3U * held; });
-    return radials * paths * uint(metal::ceil(octaves(extent).value) + 2.0F);
-}
-
-inline auto field_star_crack::address(const uint index) const -> Shard_address {
-    const uint around = metal::max(radials, 1U);
-    return fold(Steps<field_star_crack_forks>(forking > 0.0F ? forks : 0U), Shard_address{int(index % around), 0U, int(index / around)}, [](const uint fork, const Shard_address held) {
-        const uint left = uint(held.band);
-        return Shard_address{held.index, held.path | (left % 3U) << (2U * fork), int(left / 3U)};
-    });
-}
-
 [[gnu::always_inline]] inline auto field_star_crack::addressed(const uint key, const Shard_address address, const float distance) const -> Crack_sector {
     const Dual<2> octave = octaves(distance);
     const Radial_crack low = radial(key, address.index, octave);
@@ -382,25 +391,47 @@ inline auto field_star_crack::shard(const uint key, const Shard_address address,
     };
 }
 
-MEANING("Corners of a shard in order: out along its low side, round its far one, back along its high side and round its near one") template <uint Cuts, uint Arcs, typename State, typename Step>
-inline auto field_star_crack::outlined(const uint key, const Shard_address address, const float extent, const State start, const Step step) const -> State {
-    constexpr uint half_way = Cuts + Arcs;
-    const Shard held = shard(key, address);
-    const float far = metal::min(held.span.y, extent);
-    const auto corner = [&](const uint index) {
-        const uint leg = index % half_way;
-        const float2 walked = leg < Cuts ? float2(0.0F, float(leg) / float(Cuts)) : float2(float(leg - Cuts) / float(Arcs), 1.0F);
-        const float2 place = index < half_way ? walked : 1.0F - walked;
-        const auto turned = [&](const float distance) {
-            const Crack_sector sector = addressed(key, address, distance);
-            return float2(metal::mix(sector.low.turn.value, sector.high.turn.value, place.x), sector.middle);
-        };
-        const float level = metal::mix(held.span.x, far, place.y);
-        const float2 straight = turned(level);
-        const float distance = level / facing(straight.x - straight.y).value;
-        return float2(center) + distance * bearing(math_tau * turned(distance).x);
+// --- [PIECES]
+
+MEANING("Convex pieces the shards of a pane fall into where every crack runs to the edge, numbered as field_star_crack_pieces counts them. Neighbors share the corners of the crack between them, so "
+        "they close without a gap") inline auto
+field_star_crack::piece(const uint key, const uint index) const -> Shard_piece {
+    const uint around = metal::max(radials, 1U);
+    const uint stretch = index % 3U;
+    const Shard_address opened{int(index / 3U % around), 0U, int(index / 3U / around)};
+    const Shard_address cell = fold(Steps<field_star_crack_forks>(forking > 0.0F ? forks : 0U), opened, [](const uint fork, const Shard_address held) {
+        const uint left = uint(held.band);
+        return Shard_address{held.index, held.path | (left % 3U) << (2U * fork), int(left / 3U)};
+    });
+    const float2 ends(cell.band > 0 ? first * metal::powr(growth, float(cell.band)) : 0.0F, first * metal::powr(growth, float(cell.band + 1)));
+    const Crack_sector start = addressed(key, cell, ends.x);
+    const Crack_sector end = addressed(key, cell, ends.y);
+    const auto corner = [&](const Radial_crack crack, const float distance) { return distance * bearing(math_tau * crack.turn.value); };
+
+    const auto pushed_out = [&](const Radial_crack crack) { return 1.0F / facing(crack.turn.value - end.middle).value; };
+    const float level = float(cell.band) + offset(end) - metal::log(0.5F * (pushed_out(end.low) + pushed_out(end.high))) / metal::log(growth);
+    const int lower = int(metal::floor(level + 0.5F));
+    const Concentric_crack rings[2]{crossing(end, lower), crossing(end, lower + 1)};
+    const auto passed = [&](const uint ring) { return rings[ring].order <= level || rings[ring].radius <= end.apex; };
+    const auto cuts = [&](const uint ring) { return rings[ring].stands && lower + int(ring) > 0 && !passed(ring) && rings[ring].order <= level + 1.0F; };
+    const auto across = [&](const uint ring) {
+        const float radius = rings[ring].radius;
+        const Crack_sector sides = addressed(key, cell, radius);
+        const float2 low = corner(sides.low, radius * pushed_out(sides.low));
+        const float2 chord = safe_normalize(corner(sides.high, radius * pushed_out(sides.high)) - low);
+        const float2 inward(-chord.y, chord.x);
+        return float3(inward, metal::dot(inward, low));
     };
-    return held.stands && far > held.span.x ? fold(Steps<2U * half_way>(), start, [&](const uint index, const State state) { return step(state, index, corner(index)); }) : start;
+    const int beneath = standing(end, lower - int(!passed(0U)) + int(passed(1U)), -1);
+    const int bed = stretch == 0U ? metal::max(beneath, 0) : lower + int(stretch) - 1;
+    const uint next = stretch == 0U && cuts(0U) ? 0U : 1U;
+    return {
+        .corners = {{corner(start.low, ends.x), corner(end.low, ends.y), corner(end.high, ends.y), corner(start.high, ends.x)}},
+        .near = stretch > 0U ? across(stretch - 1U) : float3(0.0F),
+        .far = stretch < 2U && cuts(next) ? -across(next) : float3(0.0F),
+        .shard = {cell.index, cell.path, bed},
+        .stands = ends.y > end.apex && (stretch == 0U || cuts(stretch - 1U))
+    };
 }
 
 #endif
