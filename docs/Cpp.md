@@ -372,7 +372,7 @@ Tasks configure what they need, with no step before them:
 - On an unchanged Ninja tree, Ninja updates `build.ninja` before the executor selects targets. The tree keeps earlier `-D` arguments
 
 Executables are classified by the words their targets and the targets they link state:
-- Hosted executables name a `.metal` source, Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package
+- Hosted executables link Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package. A `.metal` file they read marks no host
 - Benchmark executables name `benchmark::benchmark` or `benchmark::benchmark_main`
 - Suites hold hosted or portable executables alone, as one hosted executable moves its whole suite to `test-host`
 - `project()` decides nothing here, so a package can name Metal in its description and keep portable suites
