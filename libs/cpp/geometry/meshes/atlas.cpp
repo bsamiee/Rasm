@@ -181,9 +181,9 @@ auto celled(const Atlas& atlas, std::span<const std::uint32_t> items, const Prog
         const Eigen::Vector2f low = corners.rowwise().minCoeff();
         const Eigen::Vector2f high = corners.rowwise().maxCoeff();
         std::ranges::for_each(std::views::iota(place(low.y(), atlas.rows()), place(high.y(), atlas.rows()) + 1U), [&](std::uint32_t row) {
-            const auto cells = std::views::iota(place(low.x(), atlas.columns()), place(high.x(), atlas.columns()) + 1U)
-                               | std::views::transform([&](std::uint32_t column) { return std::size_t{row} * atlas.columns() + column; })
-                               | std::views::filter([&](std::size_t cell) { return std::invoke(meets, corners, atlas.cell(cell)); });
+            auto cells = std::views::iota(place(low.x(), atlas.columns()), place(high.x(), atlas.columns()) + 1U)
+                         | std::views::transform([&](std::uint32_t column) { return std::size_t{row} * atlas.columns() + column; })
+                         | std::views::filter([&](std::size_t cell) { return std::invoke(meets, corners, atlas.cell(cell)); });
             std::ranges::for_each(cells, std::ref(visit));
         });
     };
