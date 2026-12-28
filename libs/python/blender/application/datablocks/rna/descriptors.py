@@ -123,8 +123,6 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         held, kind = rna_definition(root), root if is_definition(root) else type(root)
         live = None if is_definition(root) or is_collection(root) else root
         unavailable = {prop.identifier for prop in disabled(live)} if live is not None and not inactive else set()
-        if isinstance(live, bpy.types.ColorManagedViewSettings) and live.white_balance_temperature == 0.0:
-            unavailable.add("white_balance_temperature")
 
         def declared(prop: bpy.types.Property) -> bool:
             match getattr(kind, prop.identifier, None):
@@ -244,10 +242,14 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return scalar_value(getattr(owner, name))
 
     def restorable(self, owner: RnaOwner) -> Option[Value | BpyStruct]:
-        """Returns the live value where writing it back would hold, Nothing for an enum on no item or an empty pointer Blender never leaves empty."""
+        """Returns the live value where writing it back would hold, Nothing for an enum on no item, an empty pointer Blender never leaves empty, or a number outside the range it takes, as settings nobody turned on yet can hold 0."""
         match self.prop, self.live(owner):
             case (bpy.types.EnumProperty(is_enum_flag=False), "") | (bpy.types.PointerProperty(is_never_none=True), None):
                 return NOTHING
+            case bpy.types.IntProperty() | bpy.types.FloatProperty() as number, value:
+                low, high = float_bounds(owner, number) if isinstance(number, bpy.types.FloatProperty) else (number.hard_min, number.hard_max)
+                held = numpy.asarray(value)
+                return NOTHING if numpy.any((held < low) | (held > high)) else Some(value)
             case _, value:
                 return Some(value)
 
