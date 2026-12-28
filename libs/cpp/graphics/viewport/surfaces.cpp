@@ -113,7 +113,8 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
                 {.resources = beside(surface_of(plan, request),
                      {plan.supplied(viewport_tone_role_table, scheduling::any_size(picture(request))),
                          plan.supplied(viewport_tone_role_color, picture(request)),
-                         plan.supplied(viewport_tone_role_measure, picture(request))}),
+                         plan.supplied(viewport_tone_role_measure, picture(request)),
+                         plan.supplied(viewport_tone_role_tint, picture(request))}),
                     .records = {Record{table}, colors.empty() ? Record{std::array{1.0F, 1.0F, 1.0F, 1.0F}} : Record{colors}}});
             return plan;
         });

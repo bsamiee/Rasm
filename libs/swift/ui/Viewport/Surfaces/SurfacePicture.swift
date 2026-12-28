@@ -57,6 +57,7 @@ extension viewport_relief: Equatable { public static func == (lhs: Self, rhs: Se
     public var points: Points
     public var normals: (any MTLTexture)? = nil
     public var identities: (any MTLTexture)? = nil
+    public var tint: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
     public var light: (any MTLTexture)? = nil
     public var camera: Camera
@@ -134,7 +135,10 @@ extension SurfacePicture {
         var table = tones.record
         (table.camera, table.light) = (try camera.view(of: picture), try direction(SIMD3(Double(towards.x), Double(towards.y), Double(towards.z))))
         table.colors = UInt32(clamping: colors.count)
-        let inputs = reading([SurfaceRole(viewport_tone_role.table): tones.table, SurfaceRole(viewport_tone_role.color): color, SurfaceRole(viewport_tone_role.measure): measured?.values])
+        let inputs = reading([
+            SurfaceRole(viewport_tone_role.table): tones.table, SurfaceRole(viewport_tone_role.color): color, SurfaceRole(viewport_tone_role.measure): measured?.values,
+            SurfaceRole(viewport_tone_role.tint): tint
+        ])
         let plan = Pass.Plan(reading: inputs, writing: [SurfaceRole(viewport_tone_role.picture): .texture(picture)], library: Self.library) { [table, colors] request, storage, size, refusal in
             unsafe colors.withUnsafeBufferPointer { colors in
                 unsafe withUnsafePointer(to: viewport_toning(table: table, colors: colors.baseAddress)) { toning in unsafe viewport_tone_plan(toning, request, storage, size, refusal) }

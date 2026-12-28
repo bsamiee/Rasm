@@ -49,6 +49,8 @@ public enum SectionFill: Equatable, Sendable {
         self.init(IdentifiedArray(objects, uniquingIDsWith: { _, later in later }), materials: IdentifiedArray(materials, uniquingIDsWith: { _, later in later }))
     }
 
+    var isColored: Bool { objects.contains { object in object.mesh.hasColors } }
+
     public var bounds: BoundingBox { objects.lazy.filter { object in !object.isHidden }.reduce(.empty) { held, object in held.union(object.bounds) } }
 
     var device: (any MTLDevice)? { objects.first?.mesh.storage.device }

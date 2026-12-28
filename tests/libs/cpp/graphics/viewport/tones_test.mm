@@ -93,6 +93,26 @@ TEST_CASE("Without a table a surface shows the color of its material, dimmed as 
     });
 }
 
+TEST_CASE("The color of a scan multiplies that of the material, and the color of the object lies over both", "[gpu]") {
+    with_image(4, 4, [](const Image& image) static {
+        const Scene scene{.image = image};
+        const viewport_tone_table settings{
+            .camera = {},
+            .across = {.tone = viewport_tone_facing, .range = {-1, -1}},
+            .down = {.tone = viewport_tone_facing, .range = {-1, -1}},
+            .light = {.x = 0, .y = 0, .z = 1},
+            .material = 1,
+            .shininess = 1
+        };
+        const auto tint = scene.even(viewport_tone_role_tint, {0.5F, 1, 0.25F, 1});
+        const auto object = scene.even(viewport_tone_role_color, {0.5F, 0, 0, 0.5F});
+        const auto facing = scene.even(viewport_surface_role_normals, {0, 0, 1, 0});
+        const std::vector<packed_float4> colors{{0.2F, 0.4F, 0.8F, 1}};
+        CHECK_THAT(toned(scene, settings, {scene.flat(), facing, tint}, colors), Catch::Matchers::RangeEquals(std::array{0.1F, 0.4F, 0.2F, 1.0F}, test::Tolerance{.absolute = 1e-4}));
+        CHECK_THAT(toned(scene, settings, {scene.flat(), facing, tint, object}, colors), Catch::Matchers::RangeEquals(std::array{0.55F, 0.2F, 0.1F, 1.0F}, test::Tolerance{.absolute = 1e-4}));
+    });
+}
+
 TEST_CASE("Relief brightens a ridge, darkens a crease and leaves a slope alone, from positions or from depth", "[gpu]") {
     const auto [fold, slope] = GENERATE(table<float, float>({{-1, 0}, {1, 0}, {0, 0.8F}}));
     const auto stored = GENERATE(false, true);

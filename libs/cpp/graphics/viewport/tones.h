@@ -11,6 +11,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_tone_role : ui
     viewport_tone_role_table MEANING("Colors the two axes pick from. Left out, the first axis runs from black to white") = viewport_surface_roles,
     viewport_tone_role_color MEANING("Color of the object, which lies over that of its material"),
     viewport_tone_role_measure MEANING("Number an axis reads, in red"),
+    viewport_tone_role_tint MEANING("Color that multiplies that of the material, under the color of the object, as the corners of a scanned mesh carry"),
     viewport_tone_role_picture
 } viewport_tone_role;
 
