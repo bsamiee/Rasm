@@ -25,6 +25,12 @@ struct Listed_unit {
     float4 splay MEANING("Outward shift of left, right, foot and head in the axes of the unit") = 0.0F;
 };
 
+static inline auto following_corner(const uint index, const uint count, const uint own = 0U) -> uint {
+    const bool trimming = index >= own;
+    const uint end = trimming ? count : own;
+    return index + 1U < end ? index + 1U : trimming ? own : 0U;
+}
+
 MEANING("Line the units around a zone are cut to, clockwise as an opening is: the back of its rings, then the jambs or the soffit") struct Zone_line {
     Zone_rings rings;
     float gap MEANING("Half the joint the units keep from it");
@@ -47,7 +53,7 @@ MEANING("Line the units around a zone are cut to, clockwise as an opening is: th
             const float before = fold(Steps<field_rows_limit>(side), 0.0F, [&](const uint passed, const float held) { return held + run(passed); });
             const float slant = metal::length(zone.bedded(zone.along_side(side, share)).outward);
             const Curve_station at = zone.along_side(side, share + past * slant / length);
-            const float2 outward = zone.along_side((side + 1U) % sides, 0.0F).outward;
+            const float2 outward = zone.along_side(following_corner(side, sides), 0.0F).outward;
             const float kink = metal::precise::atan2(wedge(at.outward, outward), metal::dot(at.outward, outward));
             const bool ends = open && side + 1U == sides;
             const float bulge = next % 2U == 0U ? zone.corner(side).z : ends ? 0.0F : metal::tan(0.25F * kink);
@@ -70,8 +76,6 @@ static inline auto side_steps(const material_set_corner from, const material_set
     const float length = curve_side_length(float2(to.place) - float2(from.place), from.bulge);
     return uint(metal::clamp(metal::ceil(length / step), 1.0F, float(field_rows_limit)));
 }
-
-static inline auto following_corner(const uint index, const uint own, const uint count) -> uint { return index + 1U == own ? 0U : index + 1U == count ? own : index + 1U; }
 
 struct Unit_rows {
     device metal::atomic_uint* totals;
@@ -112,7 +116,7 @@ struct Unit_rows {
                 const float wander = by.wander > 0.0F && layout.tolerance.reach > 0.0F && unit.address.z != material_leaf_line ? layout.tolerance.reach : INFINITY;
                 const float course = layout.tolerance.drift * layout.tolerance.span > 0.0F ? layout.tolerance.span : INFINITY;
                 const float step = metal::max(finest_relief, 0.125F * metal::min(wander, course));
-                const auto measured = [&](const uint index, const uint held) { return held + side_steps(corners[first + index], corners[first + following_corner(index, seat.own, count)], step); };
+                const auto measured = [&](const uint index, const uint held) { return held + side_steps(corners[first + index], corners[first + following_corner(index, count, seat.own)], step); };
                 const uint points = metal::isfinite(step) ? fold(Steps<field_rows_limit>(count), 0U, measured) : count;
                 const uint start = metal::atomic_fetch_add_explicit(&totals[2], points, metal::memory_order_relaxed);
                 seats[at] = with<&material_unit_seat::first, &material_unit_seat::step>(seat, start, step);
@@ -277,12 +281,13 @@ template <typename Corner, typename Inset>
 [[gnu::always_inline]] static inline auto inset_corners(const Corner corner, const uint count, const Inset amount) {
     return [=](const uint index) {
         const auto inset = [&](const uint at) {
-            const float3 before = corner(at + count - 1U);
+            const uint previous = (at == 0U ? count : at) - 1U;
+            const float3 before = corner(previous);
             const float3 own = corner(at);
-            const float3 after = corner(at + 1U);
+            const float3 after = corner(following_corner(at, count));
             const auto nearer = [&](const uint, const float2 point) {
-                const Outline_side in = outline_side(before, own.xy, point, (at + count - 1U) % count);
-                const Outline_side out = outline_side(own, after.xy, point, at % count);
+                const Outline_side in = outline_side(before, own.xy, point, previous);
+                const Outline_side out = outline_side(own, after.xy, point, at);
                 const auto left = [&](const Outline_side side) { return side.level + amount(side, point); };
                 const float area = wedge(in.normal, out.normal);
                 const float2 step = (left(in) * float2(out.normal.y, -out.normal.x) - left(out) * float2(in.normal.y, -in.normal.x)) * safe_div(1.0F, area);
@@ -293,8 +298,9 @@ template <typename Corner, typename Inset>
         const float2 from = inset(index);
         const float bulge = corner(index).z;
         const auto bent = [&] {
-            const float radius = 1.0F / metal::abs(outline_side(corner(index), corner(index + 1U).xy, from, 0U).bend);
-            return metal::copysign(metal::tan(0.5F * metal::asin(metal::min(0.5F * metal::distance(inset(index + 1U), from) / radius, 1.0F))), bulge);
+            const uint next = following_corner(index, count);
+            const float radius = 1.0F / metal::abs(outline_side(corner(index), corner(next).xy, from, 0U).bend);
+            return metal::copysign(metal::tan(0.5F * metal::asin(metal::min(0.5F * metal::distance(inset(next), from) / radius, 1.0F))), bulge);
         };
         return float3(from, bulge != 0.0F ? bent() : 0.0F);
     };
@@ -324,7 +330,7 @@ static inline auto outlines_listed(const material_units& laid,
         const uint count = unit.outline.count();
         const auto edge = inset_corners(
             [&](const uint index) {
-                const float3 own = unit.corner(index % count);
+                const float3 own = unit.corner(index);
                 return float3(layout.departed(own.xy), own.z);
             },
             count,
@@ -356,7 +362,7 @@ static inline auto outlines_listed(const material_units& laid,
                 const auto ring = layout.ring(unit, level);
                 each(Steps<2048U>(uint(ring.count)), [&](const uint index) {
                     const Unit_wedge wedge = ring.sett(int(index));
-                    const auto finished = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, laid.joint);
+                    const auto finished = inset_corners([&](const uint next) { return wedge.corners[next]; }, wedge.count, laid.joint);
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * layout.parted(wedge.axis, laid.joint), finest_relief);
                     const bool near = metal::all(metal::abs(wedge.middle - framed.middle) <= unit.half_box + wedge.half_box);
                     const auto trimmed = [&](const uint next) { return next < wedge.count ? finished(next) : edge(next - wedge.count); };
@@ -405,7 +411,7 @@ static inline auto zones_listed(const material_units& laid,
             const auto listed = [&](const uint voussoir, const uint brick) {
                 const Unit_wedge wedge = own.rings.brick(ring, voussoir, voussoirs, brick, metal::float2x2(1.0F));
                 const Unit_place place = laid.voussoir(nearest, index, own.rings, ring, voussoir, voussoirs, brick);
-                const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
+                const auto corner = inset_corners([&](const uint next) { return wedge.corners[next]; }, wedge.count, joint);
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * Unit_layout<Unit_distortion>::parted(wedge.axis, joint), finest_relief);
                 frame.holds(wedge.middle) ? rows.outlined(search,
                                                 {joint, laid.start(wall), float2(1.0F, 0.0F), float2(0.0F, 1.0F), grid.tile.period, 2.0F * half_extent, wedge.axis, wedge.count, 0U, 0.0F},
@@ -432,6 +438,7 @@ static inline auto zones_listed(const material_units& laid,
         const auto lined = [&](const uint copy) {
             const int2 way = int2(int(copy % 3U), int(copy / 3U)) - 1;
             const material_zone first = placed(index, middle + float2(way) * period_of).first;
+            const uint sides = first.sides();
             const uint2 copies = first.copies();
             const auto written = [&](const uint number) {
                 const Placed_zone standing{first, uint2(number % copies.x, number / copies.x)};
@@ -451,13 +458,13 @@ static inline auto zones_listed(const material_units& laid,
                 };
                 const Zone_line back{there.rings, 0.5F * laid.gaps().x};
                 const auto soffit = [&](const uint next) {
-                    const uint side = around.sides() - 1U - next % around.sides();
+                    const uint side = sides - 1U - next;
                     return float3(around.along_side(side, 1.0F).place, -around.corner(side).z);
                 };
                 line(false, back.count(), [&](const uint next) { return back.corner(next); });
-                around.closed != 0U && around.jamb <= 0.0F ? line(true, around.sides(), inset_corners(soffit, around.sides(), laid.gaps().xx)) : void();
+                around.closed != 0U && around.jamb <= 0.0F ? line(true, sides, inset_corners(soffit, sides, laid.gaps().xx)) : void();
             };
-            each(Steps<material_zone_copies>(metal::any(way != 0 && period_of <= 0.0F) ? 0U : copies.x * copies.y), written);
+            each(Steps<material_zone_copies>(sides == 0U || metal::any(way != 0 && period_of <= 0.0F) ? 0U : copies.x * copies.y), written);
         };
         each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U
                        : metal::any(period_of > 0.0F)           ? 9U
@@ -611,12 +618,12 @@ MATERIAL_LOSS(material_lost_units);
         return corner(side.index).sawn != 0U ? metal::dot(side.normal, pose.shift) : winding * (amount + (by.wander > 0.0F ? drawn(point) : 0.0F));
     };
     const auto stated_at = [&](const uint index) {
-        const material_set_corner found = corner(index % seat.own);
+        const material_set_corner found = corner(index);
         return float3(local * (float2(found.place) - middle), found.bulge);
     };
     const auto inset = inset_corners(stated_at, seat.own, setback);
     const auto side = [&](const uint index, const uint written) {
-        const uint next = following_corner(index, seat.own, unit.corner_count);
+        const uint next = following_corner(index, unit.corner_count, seat.own);
         const material_set_corner from = corner(index);
         const material_set_corner to = corner(next);
         const bool fixed = line || index >= seat.own;
