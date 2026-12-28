@@ -1,10 +1,11 @@
 #import <MetalFX/MTLFXSpatialScaler.h>
 #import <MetalFX/MTLFXTemporalScaler.h>
 
+#include "data/outcomes/borrowed.hpp"
 #include "denoiser.h"
 #include "status.hpp"
 
-using graphics::scheduling::target_of;
+using data::outcomes::borrowed;
 
 namespace {
 
@@ -18,9 +19,9 @@ auto create_descriptor() -> std::expected<void*, graphics::denoising::Failure> {
 }
 
 extern "C" metal_status metal_fx_spatial_descriptor_create(void* _Nullable* _Nullable descriptor, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::report_handle(target_of(descriptor), target_of(error), create_descriptor<MTLFXSpatialScalerDescriptor>);
+    return graphics::denoising::report_handle(borrowed(descriptor), borrowed(error), create_descriptor<MTLFXSpatialScalerDescriptor>);
 }
 
 extern "C" metal_status metal_fx_temporal_descriptor_create(void* _Nullable* _Nullable descriptor, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::report_handle(target_of(descriptor), target_of(error), create_descriptor<MTLFXTemporalScalerDescriptor>);
+    return graphics::denoising::report_handle(borrowed(descriptor), borrowed(error), create_descriptor<MTLFXTemporalScalerDescriptor>);
 }

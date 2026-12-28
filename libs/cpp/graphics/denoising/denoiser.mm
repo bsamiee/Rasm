@@ -34,21 +34,23 @@
 #include <unordered_map>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/denoising/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
 #include "status.hpp"
 
 namespace {
 
+using data::outcomes::borrowed;
+using data::outcomes::each;
 using graphics::denoising::Cause;
 using graphics::denoising::Failure;
 using graphics::denoising::report_status;
 using graphics::scheduling::aligned;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::required;
-using graphics::scheduling::target_of;
 using graphics::scheduling::valid;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -512,7 +514,7 @@ extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept
 
 extern "C" metal_status metal_denoiser_create(
     uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::report_handle(target_of(denoiser), target_of(error), [&] -> std::expected<metal_denoiser*, Failure> {
+    return graphics::denoising::report_handle(borrowed(denoiser), borrowed(error), [&] -> std::expected<metal_denoiser*, Failure> {
         return command_queue == nullptr                         ? invalid("missing Metal command queue")
                : interface_digest != denoising_interface_digest ? invalid("denoiser interface mismatch")
                                                                 : open_device((__bridge id<MTLCommandQueue>)command_queue).transform([](auto owner) static { return owner.release(); });
@@ -520,7 +522,7 @@ extern "C" metal_status metal_denoiser_create(
 }
 
 extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexcept {
-    std::ranges::for_each(target_of(denoiser), [](metal_denoiser& owner) static {
+    std::ranges::for_each(borrowed(denoiser), [](metal_denoiser& owner) static {
         const bool outstanding = dispatch_get_specific(&owner) != nullptr || (owner.active && dispatch_group_wait(owner.active->completion_group, owner.active->deadline) != 0);
         outstanding ? dispatch_async_f(owner.completion, &owner, release_denoiser) : release_denoiser(&owner);
     });
@@ -536,7 +538,7 @@ extern "C" void metal_denoiser_retire(metal_denoiser* _Nullable denoiser, void* 
 }
 
 extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return report_status(target_of(error), [&] -> std::expected<void, Failure> {
+    return report_status(borrowed(error), [&] -> std::expected<void, Failure> {
         const auto submit = [&] {
             return decode_request(*request, denoiser->context.queue.device).and_then([denoiser](Request&& job) { return denoiser->with_exclusive_access<&metal_denoiser::execute>(std::move(job)); });
         };
@@ -546,7 +548,7 @@ extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoise
 }
 
 extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return report_status(target_of(error), [denoiser] { return denoiser != nullptr ? denoiser->with_exclusive_access<&metal_denoiser::sync>() : invalid("missing denoiser"); });
+    return report_status(borrowed(error), [denoiser] { return denoiser != nullptr ? denoiser->with_exclusive_access<&metal_denoiser::sync>() : invalid("missing denoiser"); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

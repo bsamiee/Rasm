@@ -29,11 +29,17 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "status.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
+
+using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,11 +68,6 @@ struct Failure {
 struct Rule {
     bool holds;
     std::string_view reason;
-};
-
-template <typename... Arms>
-struct Overloaded : Arms... {
-    using Arms::operator()...;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -106,28 +107,6 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
     return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
-}
-
-// --- [TRAVERSAL]
-
-template <std::ranges::input_range Items, typename Step>
-auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
-    auto&& source = std::forward<Items>(items);
-    auto item = std::ranges::begin(source);
-    const auto last = std::ranges::end(source);
-    std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> held{};
-    while (held && item != last) {
-        held = std::invoke(step, *item).transform([&item] { std::ranges::advance(item, 1); });
-    }
-    return held;
-}
-
-template <std::copyable State, std::invocable<const State&> Step>
-auto settled(State state, Step step) -> State {
-    while (const std::optional<State> next = std::invoke(step, state)) {
-        state = *next;
-    }
-    return state;
 }
 
 // --- [EXCEPTION_BOUNDARIES]
@@ -241,7 +220,7 @@ inline auto error_of(const Failure& refusal) -> NSError* {
 template <std::invocable Operation>
 auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept -> scheduling_status {
     const auto outcome = contain(std::move(operation));
-    std::ranges::for_each(target_of(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
+    std::ranges::for_each(data::outcomes::borrowed(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
     return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
 }
 

@@ -10,12 +10,15 @@
 #include <mutex>
 #include <optional>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/denoised_scaling.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::available;
 using graphics::materials::Baked_maps;
@@ -31,7 +34,6 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Command;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -41,7 +43,6 @@ using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
@@ -519,7 +520,7 @@ auto make_scene(const Library& library, const material_body& body) -> std::expec
     };
     return count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count
                ? failure(Cause::invalid, "a body needs addressable surfaces or strands")
-               : each(maps, [&](const material_maps& source) { return compatible(library, target_of(source.program)); }).and_then(assemble).and_then(built);
+               : each(maps, [&](const material_maps& source) { return compatible(library, data::outcomes::borrowed(source.program)); }).and_then(assemble).and_then(built);
 }
 
 auto trace_scene(const material_scene& scene,
@@ -784,12 +785,12 @@ auto render_sheet(std::span<const material_sheet_layer> layers, const material_s
 
 auto material_studio_create(
     material_library* library, const material_lighting* _Nullable lighting, material_studio* _Nullable* _Nonnull studio, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return handed(target_of(error), target_of(studio), [&] { return make_studio(*library->state, lighting != nullptr ? *lighting : material_lighting_photographic); });
+    return handed(data::outcomes::borrowed(error), data::outcomes::borrowed(studio), [&] { return make_studio(*library->state, lighting != nullptr ? *lighting : material_lighting_photographic); });
 }
 
 auto material_studio_environment_read(const material_studio* studio, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered) noexcept -> metal_environment {
-    std::ranges::for_each(target_of(radiance), [&](void* _Nullable& into) { into = (__bridge void*)studio->radiance; });
-    std::ranges::for_each(target_of(filtered), [&](void* _Nullable& into) { into = (__bridge void*)studio->filtered; });
+    std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)studio->radiance; });
+    std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)studio->filtered; });
     return studio->environment;
 }
 
@@ -799,7 +800,7 @@ auto material_studio_destroy(material_studio* _Nullable studio) noexcept -> void
 
 auto material_scene_create(material_library* library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return handed(target_of(error), target_of(scene), [&] { return make_scene(*library->state, *body); });
+    return handed(data::outcomes::borrowed(error), data::outcomes::borrowed(scene), [&] { return make_scene(*library->state, *body); });
 }
 
 auto material_camera_aim(packed_float3 eye, packed_float3 target, float perspective, float reach, float aspect) noexcept -> material_camera {
@@ -821,7 +822,7 @@ auto material_camera_aim(packed_float3 eye, packed_float3 target, float perspect
 auto material_scene_light(
     material_scene* scene, const material_studio* studio, const material_shot* shot, const material_picture* picture, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
         return compatible(*scene->library, *studio).and_then([&] {
             const auto targets = targets_of(*picture);
             const auto size = MTLSizeMake(targets[0].width, targets[0].height, 1U);
@@ -839,7 +840,7 @@ auto material_scene_show_supports(void* device) noexcept -> bool {
 auto material_scene_show(
     material_scene* scene, const material_studio* studio, const material_shot* shot, void* output, float scale, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
         const auto& library = *scene->library;
         return compatible(library, *studio).and_then([&] -> std::expected<void, Failure> {
             const auto destination = (__bridge id<MTLTexture>)output;
@@ -861,8 +862,8 @@ auto material_maps_show(material_library* library,
     void* output,
     scheduling_pace pace,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] {
-        return compatible(*library->state, *studio).and_then([&] { return compatible(*library->state, target_of(maps->program)); }).and_then([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
+        return compatible(*library->state, *studio).and_then([&] { return compatible(*library->state, data::outcomes::borrowed(maps->program)); }).and_then([&] {
             return render_maps(*studio, *maps, *shot, (__bridge id<MTLTexture>)output, pace);
         });
     }));
@@ -880,7 +881,7 @@ auto material_sheet_preview(const material_sheet_layer* layers,
     const material_studio* _Nullable studio,
     void* picture,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto stacked = viewed(layers, layer_count);
         const auto& wanted = sheet != nullptr ? *sheet : material_sheet_quick;
         const auto draw = [&](const material_studio& lights) { return render_sheet(stacked, wanted, lights, (__bridge id<MTLTexture>)picture); };
@@ -891,7 +892,7 @@ auto material_sheet_preview(const material_sheet_layer* layers,
                 lighting.size = wanted.size;
                 return make_studio(library, lighting).and_then(draw);
             };
-            return each(stacked.subspan(1U), [&](const material_sheet_layer& layer) { return compatible(library, target_of(layer.program)); }).and_then([&] {
+            return each(stacked.subspan(1U), [&](const material_sheet_layer& layer) { return compatible(library, data::outcomes::borrowed(layer.program)); }).and_then([&] {
                 return studio != nullptr ? compatible(library, *studio).and_then([&] { return draw(*studio); }) : lit();
             });
         };

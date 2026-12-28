@@ -3,15 +3,17 @@
 #include <cmath>
 #include <limits>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "library.hpp"
 
+using data::outcomes::borrowed;
+using data::outcomes::each;
 using graphics::materials::Library;
 using graphics::materials::Record_definition;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::Failure;
-using graphics::scheduling::target_of;
 using graphics::scheduling::viewed;
 
 namespace {
@@ -1096,7 +1098,7 @@ material_design::material_design(const Library& held, std::vector<Design_stage> 
 
 auto material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto held = viewed(text, size);
         return parsed({held.data(), held.size()}).and_then([&](id value) { return decode_design(*library->state, value); }).transform(kept(design));
     }));
@@ -1108,7 +1110,7 @@ auto material_design_create(const material_library* library,
     size_t count,
     material_design* _Nullable* _Nonnull design,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto stated = viewed(images, count);
         return stated.size() == count ? design_from_graph(*library->state, *graph, stated).transform(kept(design)) : refused({}, "names images without their paths");
     }));
@@ -1117,7 +1119,7 @@ auto material_design_create(const material_library* library,
 auto material_design_edit(
     const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto* const stated = value;
         return parsed(stated != nullptr ? stated : "null").and_then([&](id held) { return edit_design(*design, place, held); }).transform(kept(changed));
     }));
@@ -1144,7 +1146,7 @@ auto material_design_compile(const material_design* design,
     void* _Nullable backing,
     material_program* _Nullable* _Nonnull program,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto textures_by_image = viewed(textures, texture_count);
         const auto absent = std::ranges::find(textures_by_image, nullptr);
         const auto missing = [&] {

@@ -7,12 +7,15 @@
 #include <cmath>
 #include <cstddef>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 #include "preview.h"
 #include "weathering/exposure.h"
 
+using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::baked;
 using graphics::materials::borrowed;
@@ -24,11 +27,9 @@ using graphics::materials::stage_kernel;
 using graphics::materials::weathering_stage;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::required;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::viewed;
 
@@ -113,7 +114,7 @@ auto material_library_open(uint64_t interface_digest,
     const char* _Nullable archives,
     material_library* _Nullable* _Nonnull library,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
         const auto opened = [&](std::unique_ptr<graphics::scheduling::Machine> machine) {
             return required([gpu newMTL4CommandQueue], nil, "the device opened no command queue").and_then([&](id<MTL4CommandQueue> queue) {
@@ -156,7 +157,7 @@ auto material_library_destroy(material_library* _Nullable library) noexcept -> v
 
 auto material_program_create(material_library* library, const material_graph* graph, material_program* _Nullable* _Nonnull program, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto nodes = viewed(graph->nodes, graph->count);
         const auto prepare = [&] {
             return graphics::materials::compile_program(
@@ -172,17 +173,17 @@ auto material_program_create(material_library* library, const material_graph* gr
 auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
 
 auto material_program_bake(material_program* program, const material_bake* bake, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] { return baked(*program, *bake); }));
+    return answered(data::outcomes::borrowed(error), contain([&] { return baked(*program, *bake); }));
 }
 
 auto material_program_encode(material_program* program, void* command_buffer, const material_bake* bake, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] { return encoded(*program, *bake, (__bridge id<MTLCommandBuffer>)command_buffer); }));
+    return answered(data::outcomes::borrowed(error), contain([&] { return encoded(*program, *bake, (__bridge id<MTLCommandBuffer>)command_buffer); }));
 }
 
 auto material_program_sample(
     material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         constexpr auto largest_batch = 1UZ << 16U;
         const auto capacity = std::clamp(count, 1UZ, largest_batch);
         const auto width = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(capacity))));

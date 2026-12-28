@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "contours.h"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "drawings.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -24,12 +26,13 @@
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
+using data::outcomes::each;
 using graphics::scheduling::Access;
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -40,7 +43,6 @@ using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Storing;
-using graphics::scheduling::target_of;
 using graphics::scheduling::viewed;
 
 namespace {
@@ -863,7 +865,7 @@ auto join_contours(std::span<const vector_contour_piece> pieces, std::span<const
     };
     const auto follow = [&](std::size_t head) {
         const auto before = made->curves.size();
-        const auto end = graphics::scheduling::settled(head, [&](std::size_t at) { return at == vector_none || taken[at] ? std::nullopt : std::optional{take(at)}; });
+        const auto end = data::outcomes::iterate(head, [&](std::size_t at) { return at == vector_none || taken[at] ? std::nullopt : std::optional{take(at)}; });
         made->subpaths.push_back({.curve_count = static_cast<std::uint32_t>(made->curves.size() - before), .closed = end == head ? 1U : 0U});
         made->levels.push_back(pieces[head].level);
     };
@@ -931,7 +933,7 @@ auto vector_library_open(uint64_t interface_digest,
     scheduling_pace pace,
     vector_library* _Nullable* _Nonnull library,
     const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
         const auto opened = [&](std::unique_ptr<graphics::scheduling::Machine> machine) {
             const auto* const path = shaders->path;
@@ -958,15 +960,15 @@ auto vector_library_destroy(vector_library* _Nullable library) noexcept -> void 
 
 auto vector_picture_create(vector_library* library, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(target_of(error), contain([&] { return assembled(library->state, *drawing).transform([&](std::unique_ptr<vector_picture> made) { *picture = made.release(); }); }));
+    return answered(borrowed(error), contain([&] { return assembled(library->state, *drawing).transform([&](std::unique_ptr<vector_picture> made) { *picture = made.release(); }); }));
 }
 
 auto vector_picture_paint(vector_picture* picture, const vector_palette* palette, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] { return painted(*picture, *palette); }));
+    return answered(borrowed(error), contain([&] { return painted(*picture, *palette); }));
 }
 
 auto vector_picture_draw(vector_picture* picture, const vector_viewport* viewport, void* target, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] {
+    return answered(borrowed(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
         return writable(*picture, texture, MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)
             .and_then([&] { return prepare_picture(*picture, *viewport, nil); })
@@ -976,11 +978,11 @@ auto vector_picture_draw(vector_picture* picture, const vector_viewport* viewpor
 }
 
 auto vector_picture_prepare(vector_picture* picture, const vector_viewport* viewport, void* _Nullable command_buffer, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] { return prepare_picture(*picture, *viewport, (__bridge id<MTLCommandBuffer>)command_buffer); }));
+    return answered(borrowed(error), contain([&] { return prepare_picture(*picture, *viewport, (__bridge id<MTLCommandBuffer>)command_buffer); }));
 }
 
 auto vector_picture_resolve(vector_picture* picture, const vector_attachments* attachments, const vector_encoder* encoder, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] {
+    return answered(borrowed(error), contain([&] {
         const auto resolve = [&](auto pass, const Prepared_picture& prepared, const auto& record) {
             return render_pipeline<decltype(pass)>(*picture->library, *attachments).and_then([&](id<MTLRenderPipelineState> state) {
                 return record(nil, [&] { return encode_render_resolve(*picture, prepared, state, pass); });
@@ -993,7 +995,7 @@ auto vector_picture_resolve(vector_picture* picture, const vector_attachments* a
 }
 
 auto vector_picture_write(vector_picture* picture, void* target, const vector_encoder* encoder, const vector_error* _Nullable* _Nullable error) noexcept -> vector_status {
-    return answered(target_of(error), contain([&] {
+    return answered(borrowed(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
         const auto write = [&](auto pass, const Prepared_picture& prepared, const auto& record) {
             return allocate_intermediate_colors(prepared).and_then(
@@ -1015,7 +1017,7 @@ auto vector_picture_destroy(vector_picture* _Nullable picture) noexcept -> void 
 
 auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(target_of(error), contain([&] {
+    return answered(borrowed(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
         const auto measured = [&](const Prepared_picture* held) {
             const vector_distance_request request{.shape = layer, .reach = reach};
@@ -1088,7 +1090,7 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
 
 auto vector_contours_trace(vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error) noexcept
     -> vector_status {
-    return answered(target_of(error), contain([&] { return trace_contours(*library->state, *field).transform([&](std::unique_ptr<vector_contours> made) { *contours = made.release(); }); }));
+    return answered(borrowed(error), contain([&] { return trace_contours(*library->state, *field).transform([&](std::unique_ptr<vector_contours> made) { *contours = made.release(); }); }));
 }
 
 auto vector_contours_read(const vector_contours* contours) noexcept -> vector_lines {
