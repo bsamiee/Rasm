@@ -48,9 +48,6 @@ typedef struct ROLE(finish, 0.2F) material_marks {
 
     template <typename Rich>
     auto landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression;
-
-private:
-    static auto deepest(const Dual<2> first, const Dual<2> second, const float ridge) -> Dual<2>;
 #endif
 } material_marks;
 
@@ -93,23 +90,8 @@ struct Mark_section {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_marks::deepest(const Dual<2> first, const Dual<2> second, const float ridge) -> Dual<2> {
-    const bool deeper = second.value > first.value;
-    const Dual<2> high = select(first, second, deeper);
-    const Dual<2> low = select(second, first, deeper);
-    const auto rounded = [&]() -> Dual<2> {
-        const float2 scaled = metal::exp(float2(low.value - high.value, -high.value) / ridge);
-        const float total = 1.0F + (scaled.x - scaled.y);
-        const float2 weights = float2(1.0F, scaled.x) / total;
-        const float2 slope = weights.x * high.slope + weights.y * low.slope;
-        const auto bend = [&](const Dual<2> mark) { return mark.curvature + Dual<2>::outer(mark.slope, (mark.slope - slope) / ridge); };
-        return {high.value + ridge * metal::log(total), slope, weights.x * bend(high) + weights.y * bend(low), high.variance, high.slope_covariance};
-    };
-    return ridge > 0.0F && low.value > 0.0F ? rounded() : high;
-}
-
 template <typename Rich>
-inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression {
+[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression {
     constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
     constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
     constexpr float window = 0.6F;
@@ -141,7 +123,7 @@ inline auto material_marks::landed(const Surface_location at, const float lay, c
         const Dual<2> lengthwise = plane_axis(at, heading);
         const Dual<2> crosswise = plane_axis(at, float2(-heading.y, heading.x));
 
-        const auto one = [&](const Impression before, const Boolean_element<2> mark) -> Impression {
+        const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
             const float3 middle(at.point.xy - mark.local.value() * mark.radius, at.point.z);
             const auto lying = [&] {
                 const float drawn = gathered_draw(mark.draw.w, middle.xy, float3(clustering.reach).xy, clustering.likeness, float2(0.0F), leans);
@@ -152,7 +134,7 @@ inline auto material_marks::landed(const Surface_location at, const float lay, c
             const auto sunk = [&] {
                 const float deep = steep * mark.radius * (1.0F - spread * mark.draw.y);
                 const Dual<2> level = inside + (inside.curvature[0][0] + inside.curvature[1][1]) / 24.0F;
-                return Impression{deepest(before.rise, pixel.averaged(Mark_section{easing}, level) * deep, ridge), max(before.pressed, coverage(-inside))};
+                return before.joined({pixel.averaged(Mark_section{easing}, level) * deep, coverage(-inside)}, ridge);
             };
             const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(Surface_location{middle, float3(0.0F), float3(0.0F)}).value / richest; };
             return inside.value > -window * metal::length(inside.slope) && mark.draw.z < accepted() ? sunk() : before;
@@ -176,7 +158,7 @@ inline auto material_marks::landed(const Surface_location at, const float lay, c
                 const Dual<2> further = followed(mean, metal::dot(shares, deeper.rate)) * deep + held.rise.without_unresolved_variance().mapped(0.0F, -shown);
                 return {{held.rise + further, held.pressed + (1.0F - held.pressed) * followed(1.0F - any.none, any.rate)}, shown, metal::max(second - mean * mean, 0.0F) * deep * deep};
             };
-            const Impression near{deepest(floor, drawn.rise, ridge), before.pressed + (1.0F - before.pressed) * drawn.pressed};
+            const Impression near{exponential_maximum(floor, drawn.rise, ridge, 0.0F), before.pressed + (1.0F - before.pressed) * drawn.pressed};
             const Impression resolved = kept < 1.0F ? buried(near, landing * (1.0F - kept)).all : near;
             const float lost = 1.0F - kept * level.seen * level.seen;
             const auto faded = [&]() -> Impression {
@@ -197,14 +179,14 @@ inline auto material_marks::landed(const Surface_location at, const float lay, c
     return active() ? pressed() : Impression{};
 }
 
-inline auto material_marks::landed(const Surface_location at, const float lay) const -> Impression {
+[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay) const -> Impression {
     return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F);
 }
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state { return held.raised(landed(held.site).rise); }
 
-static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
-    return fold(Steps<field_rows_limit>(causes.count), Impression{}, [&](const uint index, const Impression before) {
+[[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
+    return fold(Steps<field_rows_limit>(causes.count), Impression{}, [&](const uint index, const thread Impression& before) {
         const material_marks cause = causes.first[index];
         return before.joined(cause.landed(at, lay), cause.ridge);
     });
