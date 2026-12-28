@@ -25,6 +25,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "members.hpp"
 #include "noise.h"
 #include "ornament.h"
 #include "pictures.h"
@@ -140,133 +141,52 @@ auto routed(const std::array<float, 4>& levels, field_lane lane) -> std::array<f
 
 // --- [KINDS]
 
-constexpr auto member(field_member_kind kind, std::size_t offset, std::size_t size = 0UZ) -> field_member {
-    return {.kind = kind, .offset = static_cast<std::uint32_t>(offset), .size = static_cast<std::uint32_t>(size)};
+template <typename Record>
+auto kind_of(const auto& name, field_type held = {}, std::span<const field_member> members = field_members<Record>()) -> field_type {
+    held.name = std::data(name);
+    held.size = sizeof(Record);
+    held.members = members.data();
+    held.member_count = members.size();
+    return held;
 }
 
-constexpr std::array time_members{member(field_member_kind_field, offsetof(field_time, clock))};
-constexpr std::array ramp_members{
-    member(field_member_kind_field, offsetof(field_ramp, along)),
-    member(field_member_kind_basis, offsetof(field_ramp, basis)),
-    member(field_member_kind_laid, offsetof(field_ramp, end), sizeof(field_ramp::end))
-};
-constexpr std::array combination_members{
-    member(field_member_kind_field, offsetof(field_combination, first)),
-    member(field_member_kind_field, offsetof(field_combination, second)),
-    member(field_member_kind_field, offsetof(field_combination, mask))
-};
-constexpr std::array picture_members{
-    member(field_member_kind_picture, offsetof(field_picture, picture)),
-    member(field_member_kind_basis, offsetof(field_picture, place.basis)),
-    member(field_member_kind_laid, offsetof(field_picture, place.turn), sizeof(field_placement::turn)),
-    member(field_member_kind_laid, offsetof(field_picture, extent), sizeof(field_picture::extent))
-};
-constexpr std::array touches_members{
-    member(field_member_kind_field, offsetof(field_touches, clock)),
-    member(field_member_kind_rows, offsetof(field_touches, touches), sizeof(field_touch)),
-    member(field_member_kind_basis, offsetof(field_touches, basis)),
-    member(field_member_kind_laid, offsetof(field_touches, wavelength), sizeof(field_touches::wavelength))
-};
-constexpr std::array pressing_members{
-    member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner)),
-    member(field_member_kind_field, offsetof(field_pressing, path)),
-    member(field_member_kind_laid, offsetof(field_pressing, pitch), sizeof(field_pressing::pitch)),
-    member(field_member_kind_laid, offsetof(field_pressing, turn), sizeof(field_pressing::turn)),
-    member(field_member_kind_laid, offsetof(field_pressing, skew), sizeof(field_pressing::skew))
-};
-constexpr std::array shape_members{
-    member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)),
-    member(field_member_kind_picture, offsetof(field_shape, picture)),
-    member(field_member_kind_basis, offsetof(field_shape, place.basis)),
-    member(field_member_kind_laid, offsetof(field_shape, place.turn), sizeof(field_placement::turn))
-};
-constexpr std::array noise_members{
-    member(field_member_kind_field, offsetof(field_noise, clock)),
-    member(field_member_kind_basis, offsetof(field_noise, place.basis)),
-    member(field_member_kind_laid, offsetof(field_noise, place.turn), sizeof(field_placement::turn)),
-    member(field_member_kind_laid, offsetof(field_noise, wavelength), sizeof(field_noise::wavelength)),
-    member(field_member_kind_laid, offsetof(field_noise, octaves.lacunarity), sizeof(metal_octaves_parameters::lacunarity)),
-    member(field_member_kind_laid, offsetof(field_noise, octaves.turn), sizeof(metal_octaves_parameters::turn)),
-    member(field_member_kind_laid, offsetof(field_noise, wave.detail_scale), sizeof(metal_wave_noise_parameters::detail_scale))
-};
-constexpr std::array scatter_members{
-    member(field_member_kind_field, offsetof(field_scatter, clock)),
-    member(field_member_kind_basis, offsetof(field_scatter, place.basis)),
-    member(field_member_kind_laid, offsetof(field_scatter, place.turn), sizeof(field_placement::turn)),
-    member(field_member_kind_laid, offsetof(field_scatter, elements.spacing), sizeof(metal_scatter_parameters::spacing))
-};
-constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
-constexpr std::array ornament_members{
-    member(field_member_kind_authored, offsetof(field_ornament, design.corners), sizeof(shading_ornament_corner)),
-    member(field_member_kind_authored, offsetof(field_ornament, design.tiles), sizeof(shading_ornament_tile)),
-    member(field_member_kind_authored, offsetof(field_ornament, design.joins), sizeof(shading_ornament_join)),
-    member(field_member_kind_authored, offsetof(field_ornament, design.arcs), sizeof(shading_ornament_arc)),
-    member(field_member_kind_authored, offsetof(field_ornament, design.choices), sizeof(shading_ornament_choice)),
-    member(field_member_kind_made, offsetof(field_ornament, made), sizeof(shading_ornament_rows)),
-    member(field_member_kind_basis, offsetof(field_ornament, place.basis)),
-    member(field_member_kind_laid, offsetof(field_ornament, place.turn), sizeof(field_placement::turn)),
-    member(field_member_kind_laid, offsetof(field_ornament, size), sizeof(field_ornament::size))
-};
+constexpr std::array stroke_members{field_member{.kind = field_member_kind_made, .offset = offsetof(field_stroke, waypoints), .size = sizeof(field_waypoint)}};
 
 auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.y > 0.0F ? std::hypot(extent.x, extent.y) : std::numeric_limits<float>::infinity(); }
 
-constexpr std::array kinds{
-    field_type{
-        .name = "field_value",
-        .size = sizeof(field_value),
-        .constant = [](const void* record, const packed_float4*, packed_float4* value) -> std::uint32_t {
+auto kinds() -> std::span<const field_type> {
+    static const std::array listed{
+        kind_of<field_value>("field_value", {.constant = [](const void* record, const packed_float4*, packed_float4* value) -> std::uint32_t {
             *value = loaded<field_value>(record).value;
             return 1U;
-        }
-    },
-    field_type{
-        .name = "field_time",
-        .size = sizeof(field_time),
-        .derived = 1U,
-        .members = time_members.data(),
-        .member_count = time_members.size(),
-        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
-            const auto moved = field_time_moved(loaded<field_time>(record), inputs[0].x, inputs[0].z);
-            *value = moved;
-            return moved.z == 0.0F ? 1U : 0U;
-        },
-        .moving = [](const void* record) -> std::uint32_t { return loaded<field_time>(record).pace != 0.0F ? 1U : 0U; }
-    },
-    field_type{
-        .name = "field_ramp",
-        .size = sizeof(field_ramp),
-        .members = ramp_members.data(),
-        .member_count = ramp_members.size(),
-        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+        }}),
+        kind_of<field_time>("field_time",
+            {.derived = 1U,
+                .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+                    const auto moved = field_time_moved(loaded<field_time>(record), inputs[0].x, inputs[0].z);
+                    *value = moved;
+                    return moved.z == 0.0F ? 1U : 0U;
+                },
+                .moving = [](const void* record) -> std::uint32_t { return loaded<field_time>(record).pace != 0.0F ? 1U : 0U; }}),
+        kind_of<field_ramp>("field_ramp", {.constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
             const auto held = loaded<field_ramp>(record);
             *value = field_ramp_measured(held, inputs[0].x);
             return held.along != 0U ? 1U : 0U;
-        }
-    },
-    field_type{
-        .name = "field_combination",
-        .size = sizeof(field_combination),
-        .derived = 1U,
-        .members = combination_members.data(),
-        .member_count = combination_members.size(),
-        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
-            const auto held = loaded<field_combination>(record);
-            const auto first = routed(lanes_of(inputs[0]), held.first_lane);
-            const auto second = held.second != 0U ? routed(lanes_of(inputs[1]), held.second_lane) : lanes_of(held.other);
-            const auto mask = held.mask != 0U ? routed(lanes_of(inputs[2]), held.mask_lane) : std::array{1.0F, 1.0F, 1.0F, 1.0F};
-            const auto lane = [&](std::size_t index) {
-                return std::lerp(first[index], field_combination_joined(held.operation, first[index], second[index], held.softness), held.share * mask[index]);
-            };
-            *value = {lane(0U), lane(1U), lane(2U), lane(3U)};
-            return 1U;
-        }
-    },
-    field_type{
-        .name = "field_picture",
-        .size = sizeof(field_picture),
-        .members = picture_members.data(),
-        .member_count = picture_members.size(),
-        .reach = [](const void* record, packed_float2 extent) -> float {
+        }}),
+        kind_of<field_combination>("field_combination",
+            {.derived = 1U,
+                .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+                    const auto held = loaded<field_combination>(record);
+                    const auto first = routed(lanes_of(inputs[0]), held.first_lane);
+                    const auto second = held.second != 0U ? routed(lanes_of(inputs[1]), held.second_lane) : lanes_of(held.other);
+                    const auto mask = held.mask != 0U ? routed(lanes_of(inputs[2]), held.mask_lane) : std::array{1.0F, 1.0F, 1.0F, 1.0F};
+                    const auto lane = [&](std::size_t index) {
+                        return std::lerp(first[index], field_combination_joined(held.operation, first[index], second[index], held.softness), held.share * mask[index]);
+                    };
+                    *value = {lane(0U), lane(1U), lane(2U), lane(3U)};
+                    return 1U;
+                }}),
+        kind_of<field_picture>("field_picture", {.reach = [](const void* record, packed_float2 extent) -> float {
             const auto held = loaded<field_picture>(record);
             const bool level =
                 held.picture.form != field_picture_form_volume && held.place.turn.x == 0.0F && held.place.turn.y == 0.0F && held.place.turn.z == 0.0F && held.sampling != field_sampling_fixed;
@@ -275,76 +195,48 @@ constexpr std::array kinds{
             const float anywhere = farthest(extent);
             const float moved = still ? 0.0F : std::isfinite(anywhere) ? std::hypot(held.place.origin.x * extent.x, held.place.origin.y * extent.y) : anywhere;
             return level && whole ? std::min(moved, anywhere) : anywhere;
-        }
-    },
-    field_type{
-        .name = "field_touches",
-        .size = sizeof(field_touches),
-        .members = touches_members.data(),
-        .member_count = touches_members.size(),
-        .moving = [](const void* record) -> std::uint32_t { return loaded<field_touches>(record).touches.count != 0U ? 1U : 0U; }
-    },
-    field_type{.name = "field_pressing", .size = sizeof(field_pressing), .members = pressing_members.data(), .member_count = pressing_members.size()},
-    field_type{
-        .name = "field_shape",
-        .size = sizeof(field_shape),
-        .members = shape_members.data(),
-        .member_count = shape_members.size(),
-        .pictured = [](const void* record) -> std::uint32_t {
+        }}),
+        kind_of<field_touches>("field_touches", {.moving = [](const void* record) -> std::uint32_t { return loaded<field_touches>(record).touches.count != 0U ? 1U : 0U; }}),
+        kind_of<field_pressing>("field_pressing"),
+        kind_of<field_shape>("field_shape", {.pictured = [](const void* record) -> std::uint32_t {
             const auto figures = loaded<field_shape>(record).figures;
             const auto reads = [](const field_figure& figure) static { return figure.shape.operation == metal_distance_field_code_picture; };
             return std::ranges::any_of(borrowed(figures.first, figures.count), reads) ? 1U : 0U;
-        }
-    },
-    field_type{
-        .name = "field_stroke",
-        .size = sizeof(field_stroke),
-        .members = stroke_members.data(),
-        .member_count = stroke_members.size(),
-        .made = [](const void* record, void* _Nullable bytes) -> field_made {
-            const auto stroke = loaded<field_stroke>(record);
-            const std::size_t length = field_tree_size(stroke.waypoints.first, stroke.waypoints.count);
-            const auto written = [&] {
-                field_tree_write(stroke.waypoints.first, stroke.waypoints.count, stroke.corner, static_cast<field_tree*>(bytes));
-                return length;
-            };
-            return {
-                .bytes = bytes != nullptr && length != 0UZ ? written() : length,
-                .reason = length == 0UZ && stroke.waypoints.count != 0U ? std::uint32_t{field_refusal_capacity} : 0U,
-                .entry = 0U,
-                .part = 0U,
-                .reserved = 0U
-            };
-        }
-    },
-    field_type{
-        .name = "field_noise",
-        .size = sizeof(field_noise),
-        .members = noise_members.data(),
-        .member_count = noise_members.size(),
-        .moving = [](const void* record) -> std::uint32_t {
+        }}),
+        kind_of<field_stroke>("field_stroke",
+            {.made = [](const void* record, void* _Nullable bytes) -> field_made {
+                const auto stroke = loaded<field_stroke>(record);
+                const std::size_t length = field_tree_size(stroke.waypoints.first, stroke.waypoints.count);
+                const auto written = [&] {
+                    field_tree_write(stroke.waypoints.first, stroke.waypoints.count, stroke.corner, static_cast<field_tree*>(bytes));
+                    return length;
+                };
+                return {
+                    .bytes = bytes != nullptr && length != 0UZ ? written() : length,
+                    .reason = length == 0UZ && stroke.waypoints.count != 0U ? std::uint32_t{field_refusal_capacity} : 0U,
+                    .entry = 0U,
+                    .part = 0U,
+                    .reserved = 0U
+                };
+            }},
+            stroke_members),
+        kind_of<field_noise>("field_noise", {.moving = [](const void* record) -> std::uint32_t {
             const auto noise = loaded<field_noise>(record);
             return noise.evolution != 0.0F || noise.drift.x != 0.0F || noise.drift.y != 0.0F || noise.drift.z != 0.0F ? 1U : 0U;
-        }
-    },
-    field_type{
-        .name = "field_scatter",
-        .size = sizeof(field_scatter),
-        .members = scatter_members.data(),
-        .member_count = scatter_members.size(),
-        .moving = [](const void* record) -> std::uint32_t {
+        }}),
+        kind_of<field_scatter>("field_scatter", {.moving = [](const void* record) -> std::uint32_t {
             const auto scatter = loaded<field_scatter>(record);
             const auto& elements = scatter.elements;
             const auto& rate = elements.attitude.rate;
             const bool tumbling = rate.x != 0.0F || rate.y != 0.0F || rate.z != 0.0F;
             const bool wandering = elements.wander != 0.0F && elements.wander_rate != 0.0F;
             return tumbling || wandering || elements.lifetime > 0.0F || scatter.drift.x != 0.0F || scatter.drift.y != 0.0F ? 1U : 0U;
-        }
-    },
-    field_type{.name = "field_ornament", .size = sizeof(field_ornament), .members = ornament_members.data(), .member_count = ornament_members.size(), .made = field_ornament_made}
-};
-
-static_assert(kinds.size() + 1U == field_kind_added);
+        }}),
+        kind_of<field_ornament>("field_ornament", {.made = field_ornament_made})
+    };
+    static_assert(std::tuple_size_v<decltype(listed)> + 1U == field_kind_added);
+    return listed;
+}
 
 // --- [ANSWERS]
 
@@ -399,6 +291,8 @@ auto store(std::span<std::byte> record, const field_control& control, const std:
             return static_cast<std::uint16_t>(counted(value));
         case parameter_scalar_uint8:
             return static_cast<std::uint8_t>(counted(value));
+        case parameter_scalar_float16:
+            return std::bit_cast<std::uint16_t>(static_cast<_Float16>(value));
         }
         __builtin_verbose_trap("fields", "a control holds a number no case names");
     };
@@ -412,11 +306,11 @@ auto store(std::span<std::byte> record, const field_control& control, const std:
 // --- [PLANNING]
 
 auto known(const field_graph& graph, std::uint32_t type) -> bool {
-    return type - 1U < kinds.size() || (type >= field_kind_added && type - field_kind_added < borrowed(graph.added, graph.added_count).size());
+    return type - 1U < kinds().size() || (type >= field_kind_added && type - field_kind_added < borrowed(graph.added, graph.added_count).size());
 }
 
 auto type_of(const field_graph& graph [[clang::lifetimebound]], std::uint32_t type) -> const field_type& {
-    return type < field_kind_added ? kinds[type - 1U] : borrowed(graph.added, graph.added_count)[type - field_kind_added];
+    return type < field_kind_added ? kinds()[type - 1U] : borrowed(graph.added, graph.added_count)[type - field_kind_added];
 }
 
 auto members_of(const field_type& type [[clang::lifetimebound]], field_member_kind kind) {
@@ -926,7 +820,7 @@ auto contained(Refuse refuse, Work work) noexcept -> std::invoke_result_t<Work> 
 
 // --- [EXPORTED]
 
-auto field_kind_type(const field_kind kind) noexcept -> const field_type* { return &kinds[std::to_underlying(kind) - 1U]; }
+auto field_kind_type(const field_kind kind) noexcept -> const field_type* { return &kinds()[std::to_underlying(kind) - 1U]; }
 
 auto field_graph_lower(const field_graph* const graph, const field_storage* _Nullable const storage) noexcept -> field_lowered {
     return contained([] { return refusal({.cause = field_refusal_memory, .field = 0UZ}); },

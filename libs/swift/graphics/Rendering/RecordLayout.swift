@@ -29,6 +29,7 @@ public struct RecordLayout: Equatable, Sendable {
 
         var scalar: parameter_scalar {
             switch (isReal, length) {
+            case (true, 2): parameter_scalar_float16
             case (true, _): parameter_scalar_float32
             case (false, 1): parameter_scalar_uint8
             case (false, 2): parameter_scalar_uint16

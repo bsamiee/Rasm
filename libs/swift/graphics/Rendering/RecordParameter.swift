@@ -57,9 +57,8 @@ extension RecordParameter: Decodable {
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
         let scalar = try row.decodeIfPresent(String.self, forKey: .scalar)
-        let isSingle = scalar == "float32"
         (code, isWhole, isSeed) = try (row.decodeIfPresent(String.self, forKey: .code) ?? "1", scalar?.contains("int") == true, row.contains(.seed))
-        func number(_ key: Key) throws(any Error) -> Double? { try row.decodeIfPresent(Double.self, forKey: key).map { number in isSingle ? Double(Float(number).description) ?? number : number } }
+        func number(_ key: Key) throws(any Error) -> Double? { try row.decodeIfPresent(Double.self, forKey: key) }
         (name, title, kind) = try (row.decode(String.self, forKey: .path), row.decode(String.self, forKey: .title), row.decode(Kind.self, forKey: .kind))
         (meaning, subject) = try (row.decodeIfPresent(String.self, forKey: .meaning) ?? "", row.decodeIfPresent(String.self, forKey: .subject))
         unit = try parameter_unit(rawValue: row.decodeIfPresent(UInt32.self, forKey: .unit) ?? parameter_unit_one.rawValue)

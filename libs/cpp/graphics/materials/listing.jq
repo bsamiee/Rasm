@@ -4,13 +4,13 @@ include "declarations";
 
 def claimed: ["chains", "deliveries", "file_names", "models", "packed_letters", "profiles", "weights"];
 
-def role($name; $enumerations): .role // (if any($enumerations.field_kind.cases[]?; .notes.record[0] == $name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
+def exported: {functions: ["material_"], records: ["texture_memory"]};
 
-def joined: .name as $name | .enumerations as $enumerations | .notes | role($name; $enumerations)[0].symbol? == "material_role_field";
+def joined: .notes.role[0].symbol? == "material_role_field";
 
-def stated($book; $name): .notes as $notes | ($notes | role($name; $book.enumerations)) as $stated | if $stated == null then {} else ($stated[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
+def stated($book; $name): .notes as $notes | ($notes.role // (if any($book.kinds[]; has($name)) then [{symbol: "material_role_field"}, {value: 1}] else null end)) as $stated | if $stated == null then {} else ($stated[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
     role: $role,
-    surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name] | owned($book.own) | not) then 0 else 1 end),
+    surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name].path | owned($book.own) | not) then 0 else 1 end),
     width: $stated[1].value,
     lanes: ($notes.lanes | if . == null then null else length end),
     lane_names: $notes.lanes,
@@ -18,12 +18,12 @@ def stated($book; $name): .notes as $notes | ($notes | role($name; $book.enumera
         | if $member == null or $member.count != null then refused($name; "leaves out \($part), no single member of it") else {path: $part, offset: ("offsetof(\($name), \($part))" | measure), size: ("sizeof(\($member.type))" | measure)} end) end)
 } end end;
 
-def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))"};
+def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))", scalar: "float32"};
 
 def channels($book): [$book.enumerations.material_property.cases[]? | .notes as $notes | (if $notes.exchanged != null then [.name] else $notes.exchange // [] | map(strings | select(. != "")) end) as $inputs | $notes.channel as $channel | {
     name, title: ($notes.title[0] // (.name | titled)), property: .value, derived: {measured: "TRUTH(\(.symbol) * sizeof(float) >= sizeof(material_texel))"}, lanes: $channel[1].value,
     color: ($notes.colored != null), transform: ($notes.transform[0].symbol // "none" | ltrimstr("material_transform_")), sources: [$notes.sources // [] | .[] | .symbol | ltrimstr("material_property_")], inputs: $inputs, exchange: ($inputs[0] // .name), meaning: ($notes | meaning)
-} + ($notes | limits($book.codes; "float32") | {unit, code, least: (.least | measured("float32")), most: (.most | measured("float32"))} | present)
+} + ($notes | limits($book.codes; "float32") | {unit, code, least, most} | present)
   + {unformed: [range($channel[1].value) | lane("float"; "unformed"; $channel[0].value + .)]}];
 
 def colors($book): [$book.constants | to_entries[] | .key as $type | (if $book.scalars[$type] == null then $book.records[$type].fields[0]? // {} | {type, place: ".\(.name)"} else {type: $type, place: ""} end) as $first
@@ -53,7 +53,8 @@ def chains($book): ([$book.claims.chains[]?.value] | add) as $laid
         | ([$roles[] | select(.role == "substance")]) as $formed
         | {title: ($name | titled), family: ($path | family($book)), role: (if $formed == [] then $roles[-1].role else "substance" end), width: ($formed + $roles | map(.width) | max)} + (if type == "array" then {stages: .} else . end) | present
     )) catch {refused: located($book; "chains.\($name)")}]
-    | accepted($book.own; .[].refused | values) | map(select(.refused == null)) | from_entries;
+    | {chains: (map(select(.refused == null)) | from_entries), faults: map(.refused | values)};
 
-def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book), weights: weights($book), models: ($book.claims.models[0].value // {})} + pictures($book) end)
-    + {chains: chains($book)} + interface($book; ["material_"]; ["texture_memory"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);
+def extended($book): [[chains($book)], (select($book.enumerations.material_property != null) | [{state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book)}],
+        attempted($book; null; {deliveries: deliveries($book), weights: weights($book), models: ($book.claims.models[0].value // {})}), attempted($book; null; pictures($book)))]
+    | ([.[] | arrays[]] | add) + {faults: [.[] | arrays[].faults, objects.refused | values | arrays[], objects]};

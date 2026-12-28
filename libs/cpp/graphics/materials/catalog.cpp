@@ -55,11 +55,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     const auto scalar = case_of<parameter_scalar>(member(row, "scalar") ? text_in(row, "scalar") : std::string_view{"float32"});
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
     const auto build = [&] {
-        const bool real = *scalar == parameter_scalar_float32;
-        const auto bound = [&](std::string_view key, double absent) {
-            const auto held = number_in(row, key, absent);
-            return real ? double{static_cast<float>(held)} : held;
-        };
+        const auto bound = [&](std::string_view key, double absent) { return stored(*scalar, number_in(row, key, absent)); };
         const auto least = bound("least", -endless);
         const auto most = bound("most", endless);
         const auto cases = rows_in(row, "cases") | std::views::transform([&](const glz::generic& choice) {

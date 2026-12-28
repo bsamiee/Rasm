@@ -34,7 +34,7 @@
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
         Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes">
         <Exec Command="grep -HoE '\} \w+;$' @(RecordHeader->'&quot;%(FullPath)&quot;', ' ') &gt; homes" WorkingDirectory="$(_RecordOutputDir)" />
-        <Exec Command="bash &quot;$(_ShadingRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ':')&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec Command="bash &quot;$(_ShadingRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ';')&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
     </Target>
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"

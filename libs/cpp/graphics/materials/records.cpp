@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <format>
 #include <limits>
 #include <ranges>
@@ -166,11 +167,15 @@ auto is_blank(const Record& record) -> bool {
 }
 
 auto fits(const material_parameter& parameter, double value) -> bool {
-    return with_scalar(parameter.scalar, [&]<typename Number> {
-        const bool held = value >= static_cast<double>(std::numeric_limits<Number>::lowest()) && value <= static_cast<double>(std::numeric_limits<Number>::max());
-        const bool whole = std::floating_point<Number> || std::is_eq(std::trunc(value) <=> value);
-        return held && whole && value >= parameter.least && value <= parameter.most;
-    });
+    const bool held = with_scalar(parameter.scalar,
+        Overloaded{
+            [&]<typename Number> { return std::isfinite(static_cast<double>(static_cast<Number>(value))); },
+            [&]<std::integral Number> {
+                return value >= static_cast<double>(std::numeric_limits<Number>::lowest()) && value <= static_cast<double>(std::numeric_limits<Number>::max())
+                       && std::is_eq(std::trunc(value) <=> value);
+            }
+        });
+    return held && value >= parameter.least && value <= parameter.most;
 }
 
 auto is_combined(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_combined) != 0U; }
@@ -511,11 +516,11 @@ auto split(Control& held) -> void {
 
 auto number(const glz::generic& value, const std::string& place, parameter_scalar scalar) -> std::expected<double, Refusal> {
     const auto* const held = value.get_if<double>();
-    const auto kept = [&] { return scalar == parameter_scalar_float32 ? double{static_cast<float>(*held)} : *held; };
-    return held == nullptr ? refused(material_refusal_unfit, place, std::format("is {}, no number", shown(value)))
-           : !std::isfinite(kept())
-               ? refused(material_refusal_outside, place, std::format("is {}, more than a float holds", shown(value)), {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::max()})
-               : std::expected<double, Refusal>{kept()};
+    const auto kept = [&] { return stored(scalar, *held); };
+    const double widest = scalar == parameter_scalar_float16 ? 65504.0 : double{std::numeric_limits<float>::max()};
+    return held == nullptr          ? refused(material_refusal_unfit, place, std::format("is {}, no number", shown(value)))
+           : !std::isfinite(kept()) ? refused(material_refusal_outside, place, std::format("is {}, more than its {} bits hold", shown(value), 8U * parameter_scalar_size(scalar)), {-widest, widest})
+                                    : std::expected<double, Refusal>{kept()};
 }
 
 auto lane_of(const material_parameter& parameter, const glz::generic& value, const std::string& place) -> std::expected<double, Refusal> {

@@ -61,7 +61,7 @@ typedef struct field_type {
 // --- [GRAPHS]
 
 typedef struct field_node {
-    uint32_t type MEANING("A field_kind, or field_kind_added and up for the types a library adds");
+    uint32_t type RECORD(field_kind) MEANING("A field_kind, or field_kind_added and up for the types a library adds");
     uint32_t control_count;
     const void* record;
     const field_control* _Nullable controls MEANING("Controls of this record that follow fields before it");

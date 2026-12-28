@@ -63,7 +63,7 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
                 return std::ranges::fold_left(std::views::indices(words), sum, [&](Digest total, std::size_t index) {
                     return add(total, with_scalar(parameter.scalar, [&]<typename Number> {
                         const auto value = static_cast<double>(got<Number>(own.subspan(index * sizeof(Number))));
-                        return std::floating_point<Number> ? rounded(value) : value;
+                        return std::integral<Number> ? value : rounded(value);
                     }));
                 });
             };

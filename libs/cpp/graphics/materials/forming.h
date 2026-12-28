@@ -36,7 +36,7 @@ ROWS(material_followed);
 
 typedef struct material_following {
     field_control_rows controls MEANING("Controls of the stage, each naming the entry of followed it answers, counted from 1");
-    material_followed_rows followed MEANING("One entry for each field, lane and reach the controls answer");
+    material_fields followed MEANING("One entry for each field, lane and reach the controls answer");
 } material_following;
 
 typedef struct material_held_surface {
@@ -93,7 +93,7 @@ struct Stage_controls {
             const uint entry = control.field - 1U;
             const Field_sample sample = sampled(entry);
             const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
-            const bool moves = entry == moved && control.scalar == parameter_scalar_float32;
+            const bool moves = entry == moved && (control.scalar == parameter_scalar_float32 || control.scalar == parameter_scalar_float16);
             control.store(control(sample, knots, moves ? step : 0.0F), bytes);
         });
         return own;

@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/copying.h"
-#include "graphics/imaging/print/presets.h"
 #include "graphics/imaging/print/proof.h"
 #include "metal/operation.hpp"
 
