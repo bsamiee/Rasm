@@ -146,11 +146,11 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
 
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [
-        new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {
+        new Command<OutputEdit>.Choose<OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {
             Name = "Add", Face = Worded,
         },
-        new Offer<OutputEdit, int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
-        new Offer<OutputEdit, NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
+        new Command<OutputEdit>.Choose<int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
+        new Command<OutputEdit>.Choose<NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
             Capture = edit.Capture with {
                 Naming = edit.Capture.Naming.Exists(held => held == field) switch {
                     true => edit.Capture.Naming.Filter(held => held != field),
@@ -158,9 +158,9 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
                 },
             },
         }) { Name = "Name" },
-        new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered,
+        new Command<OutputEdit>.Choose<OutputTarget>(static _ => OutputTarget.Offered,
             static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format", Face = Worded },
-        new Update<OutputEdit>(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
+        new Command<OutputEdit>.Change(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
         Row.Run<OutputEdit>("Deliver", edit =>
             from workspaces in Workspace.Of(doc).Read
             from workspace in IO.lift(workspaces.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace))))

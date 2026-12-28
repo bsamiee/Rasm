@@ -155,8 +155,8 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     public static TheoryData<Command<int>, int[]> RefusedCommands
         => new() {
-            { new Update<int>(static target => target is 0 ? target : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
-            { new Operation<int>(static target => target is 0 ? Fin.Succ(unitIO) : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
+            { new Command<int>.Change(static target => target is 0 ? target : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
+            { new Command<int>.Run(static target => target is 0 ? Fin.Succ(unitIO) : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
         };
 
     [Theory]
@@ -173,7 +173,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void AnOperationPreparesOneActionPerTargetAndRunsThemOnlyOnPress() {
         Atom<Seq<int>> ran = Atom(Seq<int>());
         Atom<Seq<int>> prepared = Atom(Seq<int>());
-        Operation<int> operation = new(target => {
+        Command<int>.Run operation = new(target => {
             _ = prepared.Swap(prior => prior.Add(target));
             return Observe(ran)(target);
         });
@@ -562,7 +562,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void HoveringAnOfferedFramePreviewsItsChangeAndLeavingCancelsWithoutCommitting() {
         Atom<Seq<Edit<Exposed>>> log = Atom(Seq<Edit<Exposed>>());
         Exposed original = new(-1d, "cover", "full");
-        Offer<Exposed, double> stops = Row.Choose<Exposed, double>("Exposure", static _ => [-2d, 0d, 2d],
+        Command<Exposed>.Choose<double> stops = Row.Choose<Exposed, double>("Exposure", static _ => [-2d, 0d, 2d],
             static (value, stop) => value with { Exposure = stop }).Styled(arrangement: Some<Arrangement>(new Arrangement.Frames())) with {
             Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
         };
@@ -605,7 +605,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Catalogued full = new([new Tagged("First", "a")]);
         Atom<Seq<Catalogued>> added = Atom(Seq<Catalogued>());
         Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued state) => state.Rows)) {
-            Added = Some<Command<Catalogued>>(new Operation<Catalogued>(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : s_refusal)),
+            Added = Some<Command<Catalogued>>(new Command<Catalogued>.Run(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : s_refusal)),
         };
         Snapshot<Catalogued> selected = new([empty, full], static (_, _) => unitIO);
 

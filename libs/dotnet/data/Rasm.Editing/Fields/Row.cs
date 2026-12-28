@@ -54,11 +54,11 @@ public abstract record Row {
 
     // --- [COMMANDS]
 
-    public static Update<TState> Change<TState>(string name, Func<TState, Fin<TState>> change) where TState : notnull => new(change) { Name = name };
+    public static Command<TState>.Change Change<TState>(string name, Func<TState, Fin<TState>> change) where TState : notnull => new(change) { Name = name };
 
-    public static Operation<TState> Run<TState>(string name, Func<TState, Fin<IO<Unit>>> run) where TState : notnull => new(run) { Name = name };
+    public static Command<TState>.Run Run<TState>(string name, Func<TState, Fin<IO<Unit>>> run) where TState : notnull => new(run) { Name = name };
 
-    public static Offer<TState, T> Choose<TState, T>(string name, Func<TState, Seq<T>> offered, Func<TState, T, Fin<TState>> change) where TState : notnull where T : notnull
+    public static Command<TState>.Choose<T> Choose<TState, T>(string name, Func<TState, Seq<T>> offered, Func<TState, T, Fin<TState>> change) where TState : notnull where T : notnull
         => new(offered, change) { Name = name };
 }
 

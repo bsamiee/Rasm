@@ -142,17 +142,17 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     }
 
     private sealed record OfferedResult(Snapshot<TState> State, Search Filter, CultureInfo Culture) : CommandReader<TState, Option<IO<Unit>>> {
-        public override Option<IO<Unit>> Read(Update<TState> change) => None;
+        public override Option<IO<Unit>> Read(Command<TState>.Change change) => None;
 
-        public override Option<IO<Unit>> Read(Operation<TState> effect) => None;
+        public override Option<IO<Unit>> Read(Command<TState>.Run effect) => None;
 
-        public override Option<IO<Unit>> Read<T>(Offer<TState, T> offer)
+        public override Option<IO<Unit>> Read<T>(Command<TState>.Choose<T> offer)
             => Form<TState>.Choices(offer, State, Filter, Culture).ToOption().Bind(static choices => choices.Head.Map(static choice => choice.Action.Run));
     }
 
     private View Switcher(Seq<Tool<TState>> tools, Key active, PhysicalAxis axis)
         => Declared.Switcher is Arrangement.List
-            ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Open.Key)) {
+            ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Command<TState>.Run(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Open.Key)) {
                 Key = tool.Key, Name = tool.Name, Help = tool.Help, Appearance = new RowAppearance { Icon = Some(tool.Icon) },
             }), State)
             : new Tabs(tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Open with { Value = active }) {

@@ -177,7 +177,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
     internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state)
         => commands.Filter(command => CommandState.Targets(state).ForAll(command.Shown))
             .Bind(command => CommandState.ChoicesFor(command, state).Map(CommandsIn).IfNone([command]))
-            .Map(command => (Command<Unit>)new Operation<Unit>(_ => CommandState.Resolve(command, state) switch {
+            .Map(command => (Command<Unit>)new Command<Unit>.Run(_ => CommandState.Resolve(command, state) switch {
                 CommandState<TState>.Executable { Run: var run } => run,
                 CommandState<TState>.Refused { Reason: var reason } => reason,
                 CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, command.Key),

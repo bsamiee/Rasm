@@ -97,7 +97,7 @@ internal static class ArchEditing {
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
         Func<Commit<ArchState>, IO<Unit>> written) => [
-        new Operation<ArchState>(_ =>
+        new Command<ArchState>.Run(_ =>
             from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Identity)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
@@ -106,7 +106,7 @@ internal static class ArchEditing {
             from changed in written(new Commit<ArchState>("Bays along a curve",
                 state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)) { Selection = Some(targets) })
             select unit) { Name = AlongCurve },
-        new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
+        new Command<ArchState>.Change(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
             Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
         },
     ];

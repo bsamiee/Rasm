@@ -148,7 +148,7 @@ internal sealed class SessionPanes<TState>(
     private static Seq<PaneContent> Received(Interface<TState> declared, Snapshot<TState> snapshot, Seq<PaneContent> contents)
         => declared.Dropped
             .Map(dropped => Drop.Of<Transfer.Files>((files, _, _) =>
-                CommandState.Resolve(new Operation<TState>(state => dropped(state, files.Entries)), snapshot) switch {
+                CommandState.Resolve(new Command<TState>.Run(state => dropped(state, files.Entries)), snapshot) switch {
                     CommandState<TState>.Executable { Run: var run } => run,
                     CommandState<TState>.Refused { Reason: var reason } => reason,
                     CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, typeof(TState)),
@@ -195,7 +195,7 @@ internal sealed class SessionPanes<TState>(
 
     private Seq<TRow> Closing<TRow>(Seq<TRow> rows) where TRow : Row<TState>
         => rows.Map(row => (TRow)((Row<TState>)row switch {
-            Operation<TState> operation => operation with { Effect = state => operation.Effect(state).Map(run => run.Bind(_ => unsearched)) },
+            Command<TState>.Run operation => operation with { Effect = state => operation.Effect(state).Map(run => run.Bind(_ => unsearched)) },
             Group<TState> group => group with { Rows = Closing(group.Rows), Actions = Closing(group.Actions) },
             Field<TState> or Command<TState> or Display<TState> => (Row<TState>)row,
         }));

@@ -61,7 +61,7 @@ public static class MaterialForm {
         }
     }
 
-    private static Offer<MaterialDesign, (MaterialStage Stage, Option<MaterialStage> Second)> Added(MaterialLibrary library, string place)
+    private static Command<MaterialDesign>.Choose<(MaterialStage Stage, Option<MaterialStage> Second)> Added(MaterialLibrary library, string place)
         => Row.Choose<MaterialDesign, (MaterialStage Stage, Option<MaterialStage> Second)>("Add",
             _ => library.Stages.Filter(stage => place is not "weathered" || stage.Role is material_role.wear or material_role.join)
                 .Bind<(MaterialStage, Option<MaterialStage>)>(stage => stage.Surfaces switch {

@@ -357,7 +357,7 @@ internal static class Overlays {
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        Rasm.Editing.Fields.Operation<Workspace> render = RenderRows.Primary(workspace, culture);
+        Command<Workspace>.Run render = RenderRows.Primary(workspace, culture);
         Seq<Command<Unit>> renderMenu = workspace.Picture.Frame.IsSome ? [
             Row.Run<Unit>(Wording.Write(culture, "Rail.Plain"),
                 _ => Workspace.Write(workspace.Document, view => view with { Plain = !view.Plain, ModelReference = None })),
@@ -414,7 +414,7 @@ internal static class Overlays {
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
                     Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
-                    new Rasm.Editing.Fields.Operation<Workspace>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
+                    new Command<Workspace>.Run(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => workspace.View.Tool.Filter(_ => session.Tool == PanelInterface.Picture && workspace.Picture.Active.IsNone).Bind(tool => tool switch {
@@ -456,5 +456,5 @@ internal static class Overlays {
             Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
         });
 
-    internal static Update<Workspace> Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
+    internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
 }

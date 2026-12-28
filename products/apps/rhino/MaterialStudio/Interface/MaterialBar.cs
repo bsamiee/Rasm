@@ -1,3 +1,4 @@
+using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -10,6 +11,7 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -30,7 +32,7 @@ internal static class MaterialBar {
         Emphasis = Emphasis.Primary,
     };
 
-    internal static Offer<StudioState, Reach> ApplyTo { get; } = Row.Choose<StudioState, Reach>("Apply To", Reach.Offered,
+    internal static Command<StudioState>.Choose<Reach> ApplyTo { get; } = Row.Choose<StudioState, Reach>("Apply To", Reach.Offered,
         static (state, reach) => state with { Bench = state.Bench with { Reach = reach } }) with {
         Face = static (state, reach) => new Item<Reach>(reach.Caption(state)),
         Shown = static state => Apply.Shown(state) && state.Bench.SettingOut.IsNone,
@@ -43,7 +45,7 @@ internal static class MaterialBar {
         Shown = static state => !state.Previewed.IsEmpty || state.Bench.Original,
     };
 
-    private static readonly Offer<StudioState, MaterialEntry> s_stored = Row.Choose<StudioState, MaterialEntry>("In This Model", static state => state.Materials,
+    private static readonly Command<StudioState>.Choose<MaterialEntry> s_stored = Row.Choose<StudioState, MaterialEntry>("In This Model", static state => state.Materials,
         static (state, entry) => state with { Bench = state.Bench.With(new Subject.Stored(entry.Id)) }) with {
         Face = static (_, entry) => new Item<MaterialEntry>(entry.Name) { Section = "In this model", Note = Used(entry), Terms = [entry.Kind, entry.Tags] },
         Identity = Some<Func<MaterialEntry, Key>>(static entry => entry.Key),
@@ -167,12 +169,13 @@ internal static class MaterialBar {
         _ => None,
     };
 
-    private static Seq<View> Swatch(StudioState state)
-        => state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.8f }), new Sizing.Fixed(new StyleLength { Controls = 0.8f })),
-            Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
-            }),
-            Spoken = Accessible.Derived with { Label = "Base color" },
-        }).ToSeq();
+    private static Seq<View> Swatch(StudioState state) {
+        Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.8f });
+        return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
+            || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
+                Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
+                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
+                }),
+            })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
+    }
 }

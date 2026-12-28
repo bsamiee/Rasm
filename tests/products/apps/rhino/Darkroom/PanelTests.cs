@@ -1,6 +1,7 @@
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -26,7 +27,7 @@ public sealed class PanelTests(Fixtures fixtures) {
             let state = Workspace.Of(doc)
             from shown in state.Read
             let actions = ViewRows.Entries.Face(Assert.Single(shown), source).Actions
-            let duplicate = Assert.Single(actions.OfType<Rasm.Editing.Fields.Operation<QueuedRender>>(), static action => action.Name == Some("Duplicate"))
+            let duplicate = Assert.Single(actions.OfType<Command<QueuedRender>.Run>(), static action => action.Name == Some("Duplicate"))
             from copied in IO.lift(duplicate.Effect(source)).Flatten()
             from result in state.Read
             select Assert.Single(result)).OnMainThread);

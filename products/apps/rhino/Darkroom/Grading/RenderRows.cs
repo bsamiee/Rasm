@@ -53,13 +53,13 @@ internal static class RenderRows {
             };
         }));
 
-    internal static Rasm.Editing.Fields.Operation<Workspace> RenderAction(Workspace workspace, CultureInfo culture)
+    internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
         => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
             static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
             Shown = static state => state.CanRender,
         };
 
-    internal static Rasm.Editing.Fields.Operation<Workspace> Primary(Workspace workspace, CultureInfo culture)
+    internal static Command<Workspace>.Run Primary(Workspace workspace, CultureInfo culture)
         => (workspace.Run.InProgress, workspace.RenderingPreview) switch {
             (true, _) => Row.Run<Workspace>(Wording.Write(culture, "Run.OpenQueue"), static held => FinishingPanel.Page(held, PanelInterface.Views))
                 .Styled(icon: Overlays.IconFor("Views")),

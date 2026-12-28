@@ -90,7 +90,7 @@ internal static class PanelInterface {
         RowHeight = Some<Func<int, StyleLength>>(static span => new StyleLength(span is 1 ? 55f : 92f)),
     };
 
-    internal static Rasm.Editing.Fields.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
+    internal static Command<Workspace>.Run Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
         static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Arrange(static layout => {
             SessionLayout look = layout with { Tool = Picture };
             return look with { Queries = look.Queries.TryAdd(look.Query, "") };
@@ -242,7 +242,7 @@ internal static class PanelInterface {
 
     private static View RenderPanel(Workspace workspace, Snapshot<Workspace> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Rasm.Editing.Fields.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
+        Option<Command<Workspace>.Run> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {

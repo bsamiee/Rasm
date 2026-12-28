@@ -175,7 +175,7 @@ internal static class FileRows {
         => RenderQueue.Of(workspace.Document).Write(new Commit<RenderQueue>(Wording.Write(LocalText.Culture, label),
             queue => write(queue.Output).Map(output => queue with { Output = output })));
 
-    private static Offer<Workspace, OutputTarget> AddFormat { get; } = Row.Choose<Workspace, OutputTarget>(
+    private static Command<Workspace>.Choose<OutputTarget> AddFormat { get; } = Row.Choose<Workspace, OutputTarget>(
         Wording.Write(LocalText.Culture, "Files.AddFormat"), static _ => OutputTarget.Offered,
         static (workspace, format) => workspace with { Queue = workspace.Queue with { Output = workspace.Queue.Output.Added(format) } }) with {
         Shown = static workspace => workspace.Delivery.Active.IsNone,

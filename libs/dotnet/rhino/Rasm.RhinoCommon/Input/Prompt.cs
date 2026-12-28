@@ -195,15 +195,15 @@ public static class PromptOptions {
 
     private sealed record Commanding<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation)
         : CommandReader<TState, Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> where TState : notnull {
-        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Update<TState> change)
+        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Command<TState>.Change change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
 
-        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Rasm.Editing.Fields.Operation<TState> effect)
+        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Command<TState>.Run effect)
             => Some(Labeled(effect, (getter, name) => Plain(getter, name, None, hidden: !effect.Shown(State),
                 () => IO.lift(effect.Effect(State)).Bind(static run => run).Bind(_ => AfterOperation.Match(
                     Some: static resumed => resumed(), None: () => Changed(new Commit<TState>(name.English, static state => state)))))));
 
-        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TItem>(Offer<TState, TItem> offer)
+        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TItem>(Command<TState>.Choose<TItem> offer)
             => (offer.Shown(State), offer.Offered(State)) switch {
                 (false, _) or (_, []) => None,
                 (true, [var item]) => Some(Labeled(offer, (getter, name) =>

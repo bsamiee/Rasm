@@ -117,7 +117,7 @@ internal static class EffectRows {
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
     }
 
-    internal static Rasm.Editing.Fields.Operation<Effect> Variation(Workspace workspace, Key setting)
+    internal static Command<Effect>.Run Variation(Workspace workspace, Key setting)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting))
             .Styled(icon: Overlays.IconFor("Two"));
 
@@ -143,9 +143,9 @@ internal static class EffectRows {
                         Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != held.Id),
                     });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
-                Option<Rasm.Editing.Fields.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
+                Option<Command<Effect>.Run> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
                     held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps")));
-                Option<Rasm.Editing.Fields.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
+                Option<Command<Effect>.Run> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
@@ -219,7 +219,7 @@ internal static class EffectRows {
     internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
         => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
 
-    internal static Rasm.Editing.Fields.Operation<Effect> Remove(Workspace workspace)
+    internal static Command<Effect>.Run Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
             >> Workspace.Write(workspace.Document, view => view with {
                 Open = view.Open.Filter(id => id != held.Id),

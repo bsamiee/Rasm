@@ -193,7 +193,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     private static Field<Effect, float> Mix(Property<Effect, float> mix)
         => new Field<Effect, float>(mix).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound));
 
-    private static Rasm.Editing.Fields.Operation<Effect> Tool(Workspace workspace, string name, PictureTool tool)
+    private static Command<Effect>.Run Tool(Workspace workspace, string name, PictureTool tool)
         => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
 
     private Items<Effect, CoverageLayer> CoverageLayers(Property<Effect, Coverage> coverage) {

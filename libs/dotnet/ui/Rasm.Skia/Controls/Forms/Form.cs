@@ -277,7 +277,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     }
 
     internal static Fin<Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)>> Choices<T>(
-        Offer<TState, T> offer, Snapshot<TState> state, Search find, CultureInfo culture) where T : notnull
+        Command<TState>.Choose<T> offer, Snapshot<TState> state, Search find, CultureInfo culture) where T : notnull
         => CommandState.Candidates(offer, state).Map(choices => choices.Choose(choice =>
             from key in choice.Command.Key
             let face = choice.Face.In(culture)
@@ -286,11 +286,11 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             select (choice.Value, key, face, action)));
 
     private sealed record Commands(Form<TState> Owner, CultureInfo Culture) : CommandReader<TState, Option<View>> {
-        public override Option<View> Read(Update<TState> change) => Button(change);
+        public override Option<View> Read(Command<TState>.Change change) => Button(change);
 
-        public override Option<View> Read(Operation<TState> effect) => Button(effect);
+        public override Option<View> Read(Command<TState>.Run effect) => Button(effect);
 
-        public override Option<View> Read<T>(Offer<TState, T> offer) {
+        public override Option<View> Read<T>(Command<TState>.Choose<T> offer) {
             Search find = Owner.Narrowed(offer, Culture);
             return (Owner.Results || offer.Arrangement).Bind(layout => Choices(offer, Owner.State, layout is Arrangement.Tabs ? Search.Everything : find, Culture)
                 .ToOption().Map(static entries => entries.Strict()).Filter(static entries => !entries.IsEmpty)
@@ -300,7 +300,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         private Option<View> Button(Command<TState> command)
             => Owner.Narrowed(command, Culture).Terms.IsEmpty || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Owner.State)) : None;
 
-        private CollectionView<(Key Key, T Value)> Offered<T>(Offer<TState, T> offer, Arrangement layout,
+        private CollectionView<(Key Key, T Value)> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
             Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
             Key key = offer.Key.IfNone(Slots.Handle);
             string name = offer.Name.IfNone(key.Identifier);
