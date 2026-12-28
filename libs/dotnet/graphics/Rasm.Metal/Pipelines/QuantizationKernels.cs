@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using CommunityToolkit.HighPerformance;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -15,13 +13,22 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QuantizationKernels {
-    private static readonly ConditionalWeakTable<object, Fin<PixelTable>> s_tables = [];
-    private static readonly Picture.Retained s_blueNoise = new(DitherPattern.BlueNoise.Values);
+    private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<PixelTable>> s_screens = [];
 
-    internal static KernelRecord Uniform(QuantizationScheme.Uniform uniform)
-        => Dithered(ShaderFunction.Quantized, uniform.Amount is 0f ? Dither.Off.Pattern : uniform.Pattern, uniform.Period, new Quantized {
-            max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding),
-        });
+    // --- [STEPS]
+
+    internal static KernelRecord Uniform(QuantizationScheme.Uniform uniform) {
+        DitherPattern pattern = uniform.Amount is 0f ? Dither.Off : uniform.Pattern;
+        return KernelRecord.Of(bind => Rounding(uniform) with {
+            dither = Thresholds(pattern, uniform.Period) with {
+                thresholds = pattern switch {
+                    DitherPattern.Ordered ordered => bind(Screen(ordered)),
+                    DitherPattern.Mask mask => bind(new Picture.Retained(mask.Values)),
+                    DitherPattern.Rounding or DitherPattern.WhiteNoise or DitherPattern.Diffusion => default,
+                },
+            },
+        }).Called(ShaderFunction.Quantized);
+    }
 
     internal static KernelRecord Posterized(Posterized posterized)
         => KernelRecord.Of(new Quantized {
@@ -29,18 +36,21 @@ internal static class QuantizationKernels {
             dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
         }).Called(ShaderFunction.Quantized);
 
+    // --- [PASSES]
+
+    internal static IO<Unit> Diffused(CommandScope scope, QuantizationScheme.Uniform uniform, MPSImage input, MPSImage destination)
+        => Planned(scope, Rounding(uniform), uniform.Pattern, uniform.Period, input, None, destination);
+
     internal static IO<Unit> Painted(CommandScope scope, Palettized palette, MPSImage input, MPSImage destination) {
-        DitherPattern pattern = palette.Strength is 0f ? Dither.Off.Pattern : palette.Pattern;
-        KernelRecord record = Dithered(ShaderFunction.PaletteMapped, pattern, palette.Period, new Quantized {
-            max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength, curve = Curve(new Transfer.Linear()),
-        });
+        DitherPattern pattern = palette.Strength is 0f ? Dither.Off : palette.Pattern;
         return (from entries in palette.Source switch {
             PaletteSource.Reduced reduced => Reduced(scope, input, reduced.Count),
             PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
         }
                 let colors = (long)entries.Width * (long)entries.Height
-                from held in IO.lift(Fault.Unless(colors <= (long)(record.GroupBytes > 0 ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
-                from written in scope.Dispatch(record, destination, [input, entries])
+                from held in IO.lift(Fault.Unless(colors <= (long)(pattern is DitherPattern.Diffusion ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
+                from written in Planned(scope, new Quantized { max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength, curve = Curve(new Transfer.Linear()) },
+                    pattern, palette.Period, input, Some(entries), destination)
                 select written).Bracket();
     }
 
@@ -56,36 +66,40 @@ internal static class QuantizationKernels {
            }, extent, ((uint)imaging_measurement_role.entries, entries), [((uint)imaging_measurement_role.picture, Some(input))])
            select (MPSImage)entries;
 
-    private static KernelRecord Dithered(ShaderFunction screened, DitherPattern pattern, uint period, Quantized record) {
-        return pattern is DitherPattern.Diffusion diffusion ? Diffused(diffusion) : KernelRecord.Of(bind => record with {
-            dither = pattern switch {
-                DitherPattern.Rounding or DitherPattern.Diffusion => default,
-                DitherPattern.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
-                DitherPattern.Ordered ordered => new() { period = period, source = Threshold_code.screen, thresholds = bind(Texels(ordered, ordered.Thresholds)), cell = 1f },
-                DitherPattern.Mask mask => new() {
-                    period = period, source = Threshold_code.masks, thresholds = bind(mask == DitherPattern.BlueNoise ? s_blueNoise : mask.Values),
-                    frames = (uint)mask.Noise.Frames, cell = 1f,
-                },
-            },
-        }).Called(screened);
-
-        KernelRecord Diffused(DitherPattern.Diffusion kernel) {
-            (int rows, int columns) = (kernel.Weights.Height, kernel.Weights.Width);
-            return KernelRecord.Of(bind => record with {
-                dither = new() {
-                    offset = kernel.Offset,
-                    weights = bind(Fault.Unless(kernel.Weights.Length <= (long)Palette_limit.weights && rows <= (int)Dither_tile.rows && columns <= (int)Dither_tile.reach,
-                        ImagingReason.Range, (rows, columns)).Bind(_ => Texels(kernel, kernel.Weights))),
-                },
-            }).Called(ShaderFunction.Diffused) with {
-                Grid = KernelGrid.Tiles((int)Dither_tile.width, (int)Dither_tile.height),
-                GroupBytes = rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>(),
-            };
-        }
+    private static unsafe IO<Unit> Planned(
+        CommandScope scope, Quantized rounding, DitherPattern pattern, uint period, MPSImage input, Option<MPSImage> palette, MPSImage destination) {
+        float[] weights = pattern is DitherPattern.Diffusion spread ? [.. spread.Weights.ToArray().Cast<float>()] : [];
+        uint columns = pattern is DitherPattern.Diffusion { Weights.Width: var width } ? (uint)width : 0u;
+        return from extent in IO.lift(input.Dimensions)
+               from thresholds in pattern switch {
+                   DitherPattern.Ordered ordered => IO.lift(Screen(ordered)).Bind(scope.Table).Map(Some),
+                   DitherPattern.Mask mask => scope.Image(new Picture.Retained(mask.Values)).Map(Some),
+                   DitherPattern.Rounding or DitherPattern.WhiteNoise or DitherPattern.Diffusion => IO.pure(Option<MPSImage>.None),
+               }
+               from rounded in scope.Record(nameof(Planners.imaging_dither_plan), pins => new imaging_dither {
+                   rounding = rounding with { dither = Thresholds(pattern, period) }, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length, columns = columns,
+               }, extent, ((uint)imaging_dither_role.picture, destination), [
+                   ((uint)imaging_dither_role.scene, Some(input)), ((uint)imaging_dither_role.palette, palette), ((uint)imaging_dither_role.thresholds, thresholds),
+               ])
+               select rounded;
     }
 
-    private static Fin<PixelTable> Texels(object pattern, ReadOnlyMemory2D<float> samples)
-        => s_tables.GetOrAdd(pattern, static (_, values) => PixelTable.Validated([.. values.ToArray().Cast<float>().Select(Vector4.CreateScalar)], values.Width), samples);
+    // --- [RECORDS]
+
+    private static Quantized Rounding(QuantizationScheme.Uniform uniform)
+        => new() { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding) };
+
+    private static Dither_parameters Thresholds(DitherPattern pattern, uint period)
+        => pattern switch {
+            DitherPattern.Rounding => default,
+            DitherPattern.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
+            DitherPattern.Ordered => new() { period = period, source = Threshold_code.screen, cell = 1f },
+            DitherPattern.Mask mask => new() { period = period, source = Threshold_code.masks, frames = (uint)mask.Noise.Frames, cell = 1f },
+            DitherPattern.Diffusion diffusion => new() { offset = diffusion.Offset },
+        };
+
+    private static Fin<PixelTable> Screen(DitherPattern.Ordered pattern)
+        => s_screens.GetValue(pattern, static held => PixelTable.Validated([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], held.Thresholds.Width));
 
     private static Code_curve Curve(Transfer encoding)
         => encoding switch {

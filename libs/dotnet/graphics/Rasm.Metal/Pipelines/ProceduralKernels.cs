@@ -14,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using static Rasm.Metal.Pictures.KernelRecord;
@@ -142,7 +143,10 @@ internal static class ProceduralKernels {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
                 seed = tiled.Seed.Map(static seed => seed.Parameters()).IfNone(new metal_seed_parameters()),
             })),
-            ProceduralField.NoiseMask mask => Work.Draw((mask, generated.Extent), generated.Extent, NoiseMasks.Ranked),
+            ProceduralField.NoiseMask mask => Work.Draw((Mask: mask, generated.Extent), generated.Extent, static (scope, held, destination) =>
+                scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
+                    domain = held.Mask.Domain, frames = (uint)held.Mask.Frames, seed = held.Mask.Seed, spread = held.Mask.Deviation, persistence = held.Mask.Persistence,
+                }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
             ProceduralField.Patches patches => Dispatch(KernelRecord.Of(new field_patches {
                 reach = patches.Reach, finest = patches.Finest, exponent = patches.Exponent, share = patches.Share, rise = patches.Rise, stretch = patches.Stretch,
                 seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([patches.Seed])),

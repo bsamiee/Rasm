@@ -425,10 +425,10 @@ internal sealed class PictureGraph {
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Kernel.Entry),
         };
 
-    private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform) {
-        KernelRecord dispatch = QuantizationKernels.Uniform(uniform);
-        return dispatch.GroupBytes > 0 ? new Work.Kernel(dispatch, [input]) : new Work.FusedChain(input, Straight(input, [dispatch]));
-    }
+    private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)
+        => uniform is { Pattern: DitherPattern.Diffusion, Amount: not 0f }
+            ? Work.Transform(input, uniform, QuantizationKernels.Diffused)
+            : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
 
     private Fin<UInt128> Sampled(Picture.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {
         PixelExtent extent = pass.Extent;

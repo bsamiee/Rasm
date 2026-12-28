@@ -24,8 +24,8 @@ namespace Rasm.Metal.Pipelines;
 
 internal enum ShaderFunction {
     AirLayer, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, ChartScaledColors, ClearSky, ClearSkyScattering, CloudLayer, CloudShading,
-    ColorMatchApplied, ColorMatchCurve, ColorMatchDisplaced, ColorMatchSmoothed, ColorProgram, ColorProgramFragment, CornerColors, DefocusGather, DefocusLayers,
-    DefocusLimited, DefocusMagnitude, DefocusReduce, DefocusReduceGuided, DefocusResolve, DepthMeters, Diffused, Distance, EffectPrismDelays,
+    ColorProgram, ColorProgramFragment, CornerColors, DefocusGather, DefocusLayers,
+    DefocusLimited, DefocusMagnitude, DefocusReduce, DefocusReduceGuided, DefocusResolve, DepthMeters, Distance, EffectPrismDelays,
     EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
     ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
@@ -36,7 +36,7 @@ internal enum ShaderFunction {
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPatches, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced, ImagingStructureTensor,
-    ImagingTransfer, NegativeDesaturation, NoiseMaskRanks, NoiseMaskValues, Opaque, PaletteMapped, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
+    ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
     PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, SpreadResolve, StarInstrumentReach,
     StarInstrumentSpread, StippleCentroid, StippleDots, StippleLabels, StippleMeasure, StippleSeeds, StippleStamp, ToneCurveLogarithmic, ToneCurveRational,
     ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply, ViewportMarked, ViewportOccluded, ViewportOcclusionFiltered, ViewportShadowed,
