@@ -1,7 +1,6 @@
 """Declarations a native library was built from, and what each value of its records means to a person."""
 
 from collections.abc import Iterable, Mapping
-from difflib import get_close_matches
 from functools import cached_property
 from itertools import chain
 import math
@@ -10,10 +9,9 @@ import re
 import sys
 from typing import Final, Self
 
-from expression import Error, Ok
 import msgspec
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
 
@@ -230,18 +228,6 @@ def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> dict[str, obje
     return {step: joined(parts) for step, parts in grouped((steps[0], (steps[1:], value)) for steps, value in rows).items()}
 
 
-def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
-    """Reads an entry by name.
-
-    Returns:
-        The entry, or a fault listing the names the subject holds, the nearest of them where they are many.
-    """
-    if name in held:
-        return Ok(held[name])
-    near = get_close_matches(name, held, n=5, cutoff=0.0)
-    return Error(Fault.of(Reason.ABSENT, subject, f"Nearest: {', '.join(near)}" if len(held) > 2 * len(near) else f"Fits: {', '.join(held)}", member=name))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed", "named"]
+__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed"]

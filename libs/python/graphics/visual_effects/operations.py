@@ -10,10 +10,9 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture, Volume
 from rasm.bindings.values import Records
-from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -110,12 +109,12 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
         volumes = tuple(dict.fromkeys(_volumes(operation.record)))
 
         def numbered(names: Iterable[str], /) -> Outcome[dict[str, int]]:
-            return keyed((role, named(roles, role, at)) for role in names)
+            return keyed((role, named(at, role, roles)) for role in names)
 
         def returned(role: str, /) -> Outcome[int]:
             made = ", ".join(name for name in roles if name not in operation.inputs)
             taken = role in operation.inputs and role not in operation.targets
-            return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}")) if taken else named(roles, role, at)
+            return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}")) if taken else named(at, role, roles)
 
         def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, record: ctypes.Structure, /) -> Planned:
             supplied = ((number + index, value) for role, number in inputs.items() for index, value in enumerate(_listed(operation.inputs[role])))
@@ -124,12 +123,12 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 
         def stated(kind: str, /) -> Outcome[Planned]:
             given = len(_listed(operation.inputs.get("grid", ())))
-            grid = named(roles, "grid", at).map(lambda number: number + given) if volumes else Ok(0)
+            grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
             record = self.records.record(kind, _replaced(operation.record, slots), place)
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
 
-        return named(self.operations, operation.name, place or "library").bind(stated)
+        return named(place or "library", operation.name, self.operations).bind(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

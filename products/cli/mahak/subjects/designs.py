@@ -9,12 +9,11 @@ from typing import Self
 from expression import Error, Ok
 import msgspec
 
-from rasm.bindings.listing import named
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture
 from rasm.mahak.subjects.sources import Lookup, Provenance, Stated
-from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,7 +62,7 @@ class Entry(Stated, frozen=True, kw_only=True):
             except (LookupError, ValueError) as error:
                 return Error(Fault.of(Reason.INVALID, f"variant {name}", error))
 
-        return named(self.variants, name, "the list of variants").bind(stated)
+        return named("the list of variants", name, self.variants).bind(stated)
 
     @classmethod
     def chain(cls, word: str, /) -> "Entry | None":

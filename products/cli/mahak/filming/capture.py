@@ -17,7 +17,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.bindings.library import Progress
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Texture, Volume
 from rasm.mahak.filming.shoots import Camera, filled, Gate, Ground, Reached, Reel, Shoot, Take, Transfer
 from rasm.mahak.subjects.captures import Capture, MANIFEST
@@ -28,7 +27,7 @@ from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_cur
 from rasm.rasters.files.clips import write_clips
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, named, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
 from rasm.solvers.simulations import SolverLibrary
@@ -226,7 +225,7 @@ def supplier(libraries: Libraries, take: Take, folder: Path, run: Run, /) -> Cal
             case {"supplied": str(reel)}:
                 return supplied(before, index, reel)
             case {"layer": str(name), **rest}:
-                return named(before, f"{name}.{rest.get('output', 'picture')}", "the pictures drawn before it")
+                return named("the pictures drawn before it", f"{name}.{rest.get('output', 'picture')}", before)
             case {"light": held}:
                 return inner(held).bind(lambda codes: libraries.queue.upload(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), codes) * shine))
             case {"codes": held}:

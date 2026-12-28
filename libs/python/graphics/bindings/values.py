@@ -14,8 +14,8 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.bindings.listing import Control, Description, Field, Listing, named, NativeType, Preset, Record, Signature
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.bindings.listing import Control, Description, Field, Listing, NativeType, Preset, Record, Signature
+from rasm.records.faults import accumulated, combined, converted_value, Fault, named, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -101,14 +101,14 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             stated, subject = signature.parameters, place or function
             answers = sum(1 for _ in takewhile(lambda parameter: parameter.pointer > 1 and parameter.name not in given, reversed(stated)))
             parameters = {parameter.name: parameter for parameter in stated[first : len(stated) - answers]}
-            unknown = (named(parameters, name, subject) for name in given if name not in parameters)
+            unknown = (named(subject, name, parameters) for name in given if name not in parameters)
             values = (
                 self._stored(parameter, None, given[name], _Place(place).member(name, 0)) if name in given else Error(Fault.of(Reason.UNMET, subject, member=name))
                 for name, parameter in parameters.items()
             )
             return accumulated(chain(unknown, values))
 
-        return named(self.listing.interface.functions, function, place or "library").bind(built)
+        return named(place or "library", function, self.listing.interface.functions).bind(built)
 
     def record(self, kind: str, values: Mapping[str, object], place: str = "", /) -> Outcome[ctypes.Structure]:
         """Builds a record from values by member, which keeps the records its pointers reach.
@@ -157,7 +157,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         described = self._described(kind)
         stated = {"base": values} if isinstance(values, str) else _members(values)
         base = stated.pop("base", next(iter(described.presets), None))
-        start: Outcome[Mapping[str, object]] = Ok(self._start(described)) if base is None else named(described.presets, str(base), at.text or kind).map(lambda preset: preset.stated)
+        start: Outcome[Mapping[str, object]] = Ok(self._start(described)) if base is None else named(at.text or kind, str(base), described.presets).map(lambda preset: preset.stated)
         return start.map(lambda held: self._over(kind, held, stated))
 
     def _start(self, described: Description, /) -> Mapping[str, object]:
@@ -212,7 +212,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             if (member := layout.members.get(name := lanes.get(step, step))) is not None
         }
         counts = {counter: len(self._entries(layout.members[name].type, value)) for name, value in known.items() if isinstance(value, list | tuple) and (counter := layout.counters.get(name))}
-        unknown = (named(layout.members, name, at.text or kind) for name in values if name not in layout.members and name not in lanes)
+        unknown = (named(at.text or kind, name, layout.members) for name in values if name not in layout.members and name not in lanes)
         return accumulated(chain(unknown, starmap(filled, {**counts, **known}.items()))).map(lambda _: record)
 
     def _stored(self, member: Field, present: object, value: object, at: _Place, /) -> Outcome[object]:
@@ -251,7 +251,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case _ if member.type == "field_node" and not listed and not isinstance(value, ctypes.Structure):
                 return self._node(at.fields or _Fields(), member, value, at)
             case str() if cases is not None:
-                return named(cases, value, at.text)
+                return named(at.text, value, cases)
             case str() if member.type == "char" and member.pointer:
                 return Ok(value.encode())
             case str() | Mapping() | Preset() if layout is not None and member.count <= 1:
@@ -322,7 +322,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def _field(self, fields: _Fields, held: object, at: _Place, /) -> Outcome[int]:
         """Numbers the field a value names, or one it states in place."""
-        return named(fields.names, held, at.text) if isinstance(held, str) else self._node(fields, Field(name="fields"), held, at).map(fields.add)
+        return named(at.text, held, fields.names) if isinstance(held, str) else self._node(fields, Field(name="fields"), held, at).map(fields.add)
 
     def _node(self, fields: _Fields, member: Field, held: object, at: _Place, /) -> Outcome[ctypes.Structure]:
         """Builds an entry of a list of nodes, whose own numbers follow the fields before it."""
@@ -330,7 +330,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         inside = _Place(at.text, _Fields(names=fields.names, nodes=fields.nodes, controls=controls))
 
         def numbered(stage: str, record: Callable[[], Outcome[ctypes.Structure]], /) -> Outcome[ctypes.Structure]:
-            number = named(self.listing.interface.kinds[member.kinds] if member.record is None else {member.record: 0}, stage, at.text)
+            number = named(at.text, stage, self.listing.interface.kinds[member.kinds] if member.record is None else {member.record: 0})
             node = self.types.structure("field_node")()
             return number.bind(lambda number: record().bind(lambda record: self._filled(node, {"type": number, "record": record, "controls": tuple(controls)}, _Place(at.text))))
 

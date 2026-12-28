@@ -11,13 +11,12 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.bindings.listing import named
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, pictures
 from rasm.mahak.subjects.designs import Design, Entry
 from rasm.mahak.subjects.maps import mapped
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, spelled, Subject
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, named, Outcome, Reason
 from rasm.records.files import read_bytes
 from rasm.records.iterables import grouped
 from rasm.records.structs import layered
@@ -103,7 +102,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             if isinstance(held, Entry):
                 return (near.entered(held, held.name or title, place),)
             rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(held, 1))
-            asked = (named(rows, chosen, path).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
+            asked = (named(path, chosen, rows).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
             return asked if rows else (Error(Fault.of(Reason.ABSENT, path, member="row")),)
 
         return content.bind(decoded).map(read).default_with(lambda faults: (Error(faults),))

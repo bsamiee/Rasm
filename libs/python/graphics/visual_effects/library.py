@@ -10,9 +10,8 @@ from typing import ClassVar
 from expression import Error, Ok
 
 from rasm.bindings.library import NativeLibrary, Progress
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Texture
-from rasm.records.faults import accumulated, Fault, keyed, Outcome, present, Reason
+from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, present, Reason
 from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, Stream
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -46,7 +45,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             for result in passed
             if result.operation in operations and result.role in result.operation.outputs
         )
-        unknown = (named(self.catalog.roles(result.operation.name), result.role, result.operation.name) for result in passed)
+        unknown = (named(result.operation.name, result.role, self.catalog.roles(result.operation.name)) for result in passed)
 
         def planned(index: int, operation: Operation, /) -> Outcome[Planned]:
             return self.catalog.planned(operation, f"{operation.name}[{index}]" if len(ordered) > 1 else "")

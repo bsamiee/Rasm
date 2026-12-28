@@ -10,10 +10,9 @@ from expression import Ok
 import msgspec
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Volume
 from rasm.bindings.values import Records, to_builtins
-from rasm.records.faults import keyed, Outcome, present
+from rasm.records.faults import keyed, named, Outcome, present
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -86,7 +85,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             pictures = ((name, shown("void", None, picture.value)) for name, picture in filled.items() if isinstance(picture, ctypes.c_void_p))
             return self.library.call(function, solver.kind, solver.native, frame=self, **filled).bind(lambda _: keyed(chain(held, pictures)))
 
-        signature = named(records.listing.interface.functions, function, solver.kind)
+        signature = named(solver.kind, function, records.listing.interface.functions)
         return signature.bind(lambda signature: answered({given.name: given.type for given in signature.parameters[2:-1]}))
 
 
@@ -110,7 +109,7 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Solver, or a fault for an unknown kind, a record left out and each value a record does not take.
         """
-        made = named(solver_kinds(self.library.records), kind, "simulation").bind(lambda function: self.library.create(function, kind, self.native, **records))
+        made = named("simulation", kind, solver_kinds(self.library.records)).bind(lambda function: self.library.create(function, kind, self.native, **records))
         return made.map(lambda handle: Solver(kind=kind, library=self.library, native=handle))
 
     def advance(self, time: float, /, *, pace: Mapping[str, float] | None = None, progress: Progress | None = None) -> Outcome[Frame]:

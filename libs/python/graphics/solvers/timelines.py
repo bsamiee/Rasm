@@ -10,8 +10,7 @@ from expression import Ok
 import msgspec
 
 from rasm.bindings.library import Progress
-from rasm.bindings.listing import named
-from rasm.records.faults import accumulated, keyed, Outcome
+from rasm.records.faults import accumulated, keyed, named, Outcome
 from rasm.solvers.simulations import Frame, Simulation, Solver, SolverLibrary
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -125,7 +124,7 @@ def _followed(records: Mapping[str, object], solvers: Mapping[str, Solver], /) -
     def placed(value: object, /) -> Outcome[object]:
         match value:
             case Follows(solver=solver):
-                return named(solvers, solver, "simulation")
+                return named("simulation", solver, solvers)
             case Mapping():
                 return _followed({str(name): held for name, held in value.items()}, solvers)
             case list() | tuple():

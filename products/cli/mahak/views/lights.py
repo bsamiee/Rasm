@@ -14,13 +14,12 @@ import httpx2
 import msgspec
 import PyOpenColorIO
 
-from rasm.bindings.listing import named
 from rasm.lighting_design.rigs import emitters
 from rasm.lighting_design.rigs.placement import Rig
 from rasm.lighting_design.rigs.skies import CLEAR_HAZE, Haze, OvercastSky, PhotographedSky
 from rasm.lighting_design.solar import Site
 from rasm.rasters.files.exif import Photograph
-from rasm.records.faults import Fault, keyed, Outcome, Reason
+from rasm.records.faults import Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite
 from rasm.records.files import atomic_write, read_bytes, RecordFile
 from rasm.records.hashes import file_hash
@@ -168,6 +167,6 @@ def _fetched(name: str, cache: Path, /) -> Outcome[Panorama]:
 
     def found() -> Outcome[Panorama]:
         rows = asked("https://api.polyhaven.com/assets?t=hdris").bind(lambda raw: listed(raw).map_error(functools.partial(Fault.of, Reason.INVALID, "the list of Poly Haven")))
-        return rows.bind(lambda held: named(held, name, f"Poly Haven, beside the lights {', '.join(Light)},")).bind(fetched)
+        return rows.bind(lambda held: named(f"Poly Haven, beside the lights {', '.join(Light)},", name, held)).bind(fetched)
 
     return kept.read().or_else_with(lambda _: found())
