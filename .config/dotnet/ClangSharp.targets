@@ -120,6 +120,7 @@
 
         <PropertyGroup>
             <_BindingLibraryNamespace>@(_BindingLibrary->'%(Namespace)')</_BindingLibraryNamespace>
+            <_BindingLibraryPath>@(_BindingLibrary->'%(LibraryPath)')</_BindingLibraryPath>
             <_BoundLibrary>@(_BindingLibrary->'lib%(LibraryPath)')</_BoundLibrary>
             <_BindingToolFolders>$(PATH.Split($([System.IO.Path]::PathSeparator)))</_BindingToolFolders>
             <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_InterfaceHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;@(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
@@ -136,7 +137,7 @@
             <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=%(_BindingSet.Identity)/headers" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate=helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
             <_BindingArgument Include="@(_BindingSet->WithMetadataValue('Namespace', '$(_BindingLibraryNamespace)')->'--generate=disable-runtime-marshalling')" KeepMetadata="MethodClassName" />
-            <_BindingArgument Include="--library-path=@(_BindingLibrary->'%(LibraryPath)')" MethodClassName="%(_BindingSet.Identity)" Condition="'@(_BindingLibrary)' != ''" />
+            <_BindingArgument Include="--library-path=$(_BindingLibraryPath)" MethodClassName="%(_BindingSet.Identity)" Condition="'@(_BindingLibrary)' != ''" />
             <_BindingArgument Include="@(_BindingLibrary->'# $(_InterfaceDigestCommand) %(DigestEntry) %(LibraryScope) $(MACOSX_DEPLOYMENT_TARGET)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory=%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file=%(FullPath)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
