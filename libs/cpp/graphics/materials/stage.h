@@ -399,6 +399,10 @@ struct Surface_state {
     Surface_object object{};
     Surface_sheet sheet{};
 
+    Surface_state() = default;
+    Surface_state(const Surface_state&);
+    auto operator=(const Surface_state&) -> Surface_state&;
+
     template <auto... Member, typename... Values>
     [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
         return ::with<Member...>(*this, values...);
@@ -581,6 +585,9 @@ struct Surface_state {
     }
 };
 
+[[gnu::noinline]] inline Surface_state::Surface_state(const Surface_state&) = default;
+[[gnu::noinline]] inline auto Surface_state::operator=(const Surface_state&) -> Surface_state& = default;
+
 struct Surface_loss {
     Dual<2> depth MEANING("Meters of matter gone below the face the event met, as the mean over a texel");
     float coverage MEANING("Share of the texel the event touched, 1 where it works the whole face, however deep it goes from place to place");
@@ -682,7 +689,8 @@ template <typename Stage>
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
     const Pattern_period period = {}) -> Surface_state {
-    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F)}};
+    return Surface_state{}.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::site, &Surface_state::stock, &Surface_state::period, &Surface_state::unit>(
+        dielectric_surface(), surroundings, at, at, period, Surface_unit{.within = at * float3(1.0F, -1.0F, 1.0F)});
 }
 
 // --- [PIECES]
