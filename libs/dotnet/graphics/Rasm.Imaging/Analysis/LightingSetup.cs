@@ -144,8 +144,6 @@ file sealed class VectorConverter : JsonConverter<Vector3> {
 }
 
 file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions members) : JsonConverter<T> where T : class {
-    private static readonly FrozenSet<string> s_about = ["base", "family", "name", "source", "synonyms", "title"];
-
     public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => Whole(SetupJson.Stated(ref reader)).Deserialize<T>(members) ?? throw new JsonException(typeof(T).Name);
 
@@ -153,7 +151,7 @@ file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions 
 
     private JsonObject Whole(JsonObject own) {
         JsonObject held = own["base"] is { } standing ? Stock(standing.GetValue<string>()) : [];
-        return own.Where(static member => !s_about.Contains(member.Key)).Aggregate(held, static (sum, member) => {
+        return own.Where(static member => member.Key is not ("base" or "family" or "name" or "source" or "synonyms" or "title")).Aggregate(held, static (sum, member) => {
             sum[member.Key] = member.Value?.DeepClone();
             return sum;
         });
