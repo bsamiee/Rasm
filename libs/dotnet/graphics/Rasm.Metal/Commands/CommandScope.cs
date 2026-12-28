@@ -242,7 +242,7 @@ internal sealed class CommandScope {
             KernelResource resource => Argument(resource).Bind(argument => argument switch {
                 Option<IMTLTexture> texture => IO.pure(Textured(texture)),
                 KernelBuffer rows => rows switch {
-                    BufferRange range => IO.pure(Placed(Some<IMTLResource>(range.Buffer)) with { Offset = range.Offset }),
+                    BufferRange range => IO.pure(Ranged(range)),
                     BoundRecord { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
                         .Map(lease => Placed(Some<IMTLResource>(lease.Buffer))),
                     BoundRecord => IO.fail<PlannedResource>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
@@ -251,11 +251,14 @@ internal sealed class CommandScope {
             PictureCopies copies => Copied(copies).Map(Textured),
             MPSImage image => IO.pure(Textured(Some(image.Texture))),
             Option<IMTLTexture> texture => IO.pure(Textured(texture)),
+            BufferRange range => IO.pure(Ranged(range)),
             IMTLResource resource => IO.pure(Placed(Some(resource))),
         };
 
         PlannedResource Textured(Option<IMTLTexture> texture)
             => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(VersionOf).IfNone(0UL) };
+
+        PlannedResource Ranged(BufferRange range) => Placed(Some<IMTLResource>(range.Buffer)) with { Offset = range.Offset };
 
         PlannedResource Placed(Option<IMTLResource> held) => new(role, held, filled);
     }
@@ -386,20 +389,27 @@ internal sealed class CommandScope {
         return outputs is [KernelOutput.Picture { Channels: 4 } only]
             ? Produced(node, only.Extent.IfNone(plan.Size), destination => Record(operation, plan.Size, destination).Map(static _ => unit)).Map(static image => new Made(image))
             : from matched in IO.lift(Fault.Unless(outputs.Count == plan.Writes.Count, ImagingReason.Mismatch, (outputs.Count, plan.Writes.Count)))
-              from leased in outputs.MapM(output => output is KernelOutput.Picture { Extent: var extent, Channels: var channels }
-                  ? extent.Traverse(size => IO.lift(() => Renderer.Textures.Leased(size, channels, TargetKind.Written).Map(Stream.Resources.Hold))).As()
-                  : IO.pure(Option<TextureLease>.None))
-              from made in Record(operation, plan.Size, outputs.Zip(leased, static (output, lease) => output is KernelOutput.Updated { Prior: var prior }
-                  ? new PlannedSource(prior) : new PlannedSource(lease.Map(static held => held.Texture))).Strict())
-              from results in plan.Writes.Zip(leased).Zip(outputs, static (row, output) => (Role: row.First, Lease: row.Second, Output: output)).MapM(row => IO.lift(row.Lease.Match(
-                  Some: static lease => new RunOutput(lease), None: () => made.Find(row.Role).Bind(resource => Written(resource, row.Output)).ToFin(Fault.Of(MetalReason.Missing, row.Role)))))
+              from given in outputs.MapM(Given)
+              from made in Record(operation, plan.Size, given.Map(static held => held.Map(Stood).IfNone(new PlannedSource(Option<IMTLTexture>.None))).Strict())
+              from results in plan.Writes.Zip(given).Zip(outputs, static (row, output) => (Role: row.First, Given: row.Second, Output: output)).MapM(row => IO.lift(
+                  (row.Given || made.Find(row.Role).Bind(resource => Written(resource, row.Output))).ToFin(Fault.Of(MetalReason.Missing, row.Role))))
               select outputs is [KernelOutput.Picture] && results is [var alone] ? Alone(alone) : new Made(results.Strict());
+
+        IO<Option<RunOutput>> Given(KernelOutput output)
+            => output switch {
+                KernelOutput.Picture { Extent: var extent, Channels: var channels } => extent.Traverse(size => IO.lift(() => Renderer.Textures.Leased(size, channels, TargetKind.Written)
+                    .Map(lease => new RunOutput(Stream.Resources.Hold(lease))))).As(),
+                KernelOutput.Updated { Prior: var prior } => Changed(prior).Map(Some),
+                KernelOutput.Volume or KernelOutput.Rows => IO.pure(Option<RunOutput>.None),
+            };
+
+        static PlannedSource Stood(RunOutput held)
+            => held switch { TextureLease lease => new PlannedSource((IMTLResource)lease.Texture), IMTLTexture texture => new PlannedSource((IMTLResource)texture), BufferRange rows => new PlannedSource(rows) };
 
         static Made Alone(RunOutput result) => result switch { TextureLease lease => new Made(lease.Texture), IMTLTexture texture => new Made(texture), BufferRange rows => new Made(rows) };
 
         static Option<RunOutput> Written(IMTLResource resource, KernelOutput output)
-            => output is KernelOutput.Rows or KernelOutput.Updated { Prior: KernelRows }
-                ? resource.As<IMTLBuffer>().Map(static buffer => new RunOutput(new BufferRange(buffer))) : resource.As<IMTLTexture>().Map(static texture => new RunOutput(texture));
+            => output is KernelOutput.Rows ? resource.As<IMTLBuffer>().Map(static buffer => new RunOutput(new BufferRange(buffer))) : resource.As<IMTLTexture>().Map(static texture => new RunOutput(texture));
     }
 
     private Fin<Made> Claimed(Node node, Work.Output output)

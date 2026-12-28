@@ -17,7 +17,7 @@ namespace Rasm.Metal.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("What stands in a role of a plan: a picture, rows or a volume of the graph, pictures copied for it, or what a pass already holds. None leaves the role empty")]
-internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, IMTLResource) {
+internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, BufferRange, IMTLResource) {
     internal static PlannedSource Of<T>(Option<T> resource) where T : KernelResource => resource.Map(static held => new PlannedSource((KernelResource)held)).IfNone(new PlannedSource(Option<Picture>.None));
 }
 
@@ -41,7 +41,7 @@ internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, b
 }
 
 internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, [property: Description("Pictures of a stream that decide one, as scheduling_plan counts them")] uint Earlier,
-    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size);
+    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size, [property: Description("Length of the buffer it was asked for")] ulong Bytes);
 
 [Description("An operation of the native library: its plan, its record, the roles it writes and what stands in the roles it reads. Stated once, it draws, runs for a caller, and says how far it reads and how large its result is")]
 internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMemory, nint> Record, Seq<uint> Written, Seq<(uint Role, PlannedSource Source)> Read) {
@@ -85,7 +85,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             Option<Picture> picture => picture.Map(static held => (KernelResource)held),
             Picture picture => picture,
             KernelResource resource => resource,
-            PictureCopies or MPSImage or Option<IMTLTexture> or IMTLResource => None,
+            PictureCopies or MPSImage or Option<IMTLTexture> or BufferRange or IMTLResource => None,
         };
 
     // --- [QUESTIONS]
@@ -108,7 +108,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)Planner;
         using PinnedMemory pins = new();
         void* record = (void*)Record(pins);
-        Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
+        Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or Option<IMTLTexture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
         scheduling_request request = Request(size, filled.Map(static role => new PlannedResource(role, None, Filled: true)) + Written.Map(static role => new PlannedResource(role, None, Filled: false))) with { kept = kept };
         scheduling_refusal refusal = default;
         nuint bytes = plan(record, &request, null, 0, &refusal);
@@ -122,11 +122,12 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         }
     }
 
-    private unsafe PlannedWindow Stated(scheduling_plan* plan)
-        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
-            toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
-                .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role))
-                .Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()));
+    private unsafe PlannedWindow Stated(scheduling_plan* plan) {
+        Option<scheduling_resource> written = toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
+            .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role));
+        return new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
+            written.Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()), written.Map(static resource => resource.bytes).IfNone(0UL));
+    }
 
     internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(

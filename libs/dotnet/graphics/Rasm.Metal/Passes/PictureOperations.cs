@@ -64,17 +64,22 @@ internal static class PictureOperations {
                 stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
         };
 
+    [Description("Work of a field a plan draws. What its settings refuse by themselves is refused here, before anything is recorded")]
+    internal static Fin<Work> Plan(ProceduralField field, PixelExtent extent)
+        => Stated(field, extent, Unread).Map(static _ => unit).BindFail(static Fin<Unit> (error) => error.HasReason(ImagingReason.Unsupported) ? unit : error)
+            .Map(_ => Work.Operation(field, extent, Stated));
+
     [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
-    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) {
-        return step switch {
+    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
+        => step switch {
             ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             ProceduralField field => Stated(field, whole, Unread).Bind(operation => operation.Reach(whole, field.GetType())),
             QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
         };
 
-        static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
-    }
+    [Description("Stands for a texture where an operation is asked about ahead of its pictures")]
+    private static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
 
     // --- [FILTERS]
 

@@ -476,7 +476,7 @@ internal sealed class PictureGraph {
             ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
             ProceduralField.STMap or StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
-            var field => Work.Operation(field, generated.Extent, PictureOperations.Stated),
+            var field => PictureOperations.Plan(field, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 }
