@@ -196,7 +196,7 @@ public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
     public Settlements Held { get; init; } = new();
 
     public IO<Seq<RhinoObject>> Objects { get; init; } = IO.pure(Seq<RhinoObject>());
-    public IO<Selection> Selected { get; init; } = IO.pure(Selection.Empty);
+    public IO<SelectionSet> Selected { get; init; } = IO.pure(SelectionSet.Empty);
     public IO<Option<RhinoViewport>> Viewport { get; init; } = IO.pure(Option<RhinoViewport>.None);
     public Option<IO<Seq<RenderContent>>> Contents { get; init; }
     public Func<IO<Unit>, IO<Unit>> Modify { get; init; } = static edit => edit;

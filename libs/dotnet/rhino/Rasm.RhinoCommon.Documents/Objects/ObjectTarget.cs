@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
@@ -116,8 +117,8 @@ public closed record ObjectTarget {
                     ? layers.Bind(static layer => Conversions.Rows(layer.GetChildren(allChildren: true))).Filter(static child => !child.IsDeleted) : []))),
             Lookup lookup => IO.lift(() => Conversions.Rows(lookup.Find(doc.Objects))),
             Window window => (from viewport in IO.lift(() => InDocument(doc, window.Viewport))
-                              from held in Scopes.Acquired(Selection.Read(doc), prior => prior.Select(doc, SelectionChange.Replaced))
-                              from found in Selection.Empty.Select(doc, SelectionChange.Replaced)
+                              from held in Scopes.Acquired(SelectionSet.Read(doc), prior => prior.Select(doc, SelectionChange.Replace))
+                              from found in SelectionSet.Empty.Select(doc, SelectionChange.Replace)
                                   >> IO.lift(() => window.Region.Find(doc.Objects, viewport, window.Inside, window.Crossing, window.Filter))
                               select found).Bracket(),
             Named named => named.State.ObjectIds(doc).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),

@@ -71,7 +71,7 @@ internal static class ArchEditing {
 
     internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids)
         => IO.lift(() => ids.Choose(id => Optional(doc.Objects.FindId(id))).Bind(ArchObjects.Definition.ObjectIds).Strict())
-            .Bind(parts => Selection.OfObjects(parts).Select(doc, SelectionChange.Replaced));
+            .Bind(parts => SelectionSet.OfObjects(parts).Select(doc, SelectionChange.Replace));
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
