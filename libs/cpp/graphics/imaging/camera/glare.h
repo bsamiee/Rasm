@@ -235,12 +235,12 @@ static inline packed_float3 imaging_glare_share(const imaging_glare_spread sprea
     return share;
 }
 
-MEANING("Lobes of both, up to the most one spread holds. What is added takes its share of the light the others send on, so together they take no more than all of it") static inline imaging_glare_spread
-    imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
+MEANING("Lobes of both, up to the most one spread holds. What is added takes its share of the light the others send on, so together they take no more than all of "
+        "it") static inline imaging_glare_spread
+imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
     const packed_float3 taken = imaging_glare_share(held);
     const packed_float3 asked = imaging_glare_share(added);
-    const packed_float3 part = {
-        (1.0F - taken.x) / (asked.x > 1.0F ? asked.x : 1.0F), (1.0F - taken.y) / (asked.y > 1.0F ? asked.y : 1.0F), (1.0F - taken.z) / (asked.z > 1.0F ? asked.z : 1.0F)};
+    const packed_float3 part = {(1.0F - taken.x) / (asked.x > 1.0F ? asked.x : 1.0F), (1.0F - taken.y) / (asked.y > 1.0F ? asked.y : 1.0F), (1.0F - taken.z) / (asked.z > 1.0F ? asked.z : 1.0F)};
     for (uint32_t index = 0U; index < added.count && held.count < imaging_glare_lobe_limit; ++index) {
         imaging_glare_lobe lobe = added.lobes[index];
         lobe.share.x *= part.x;
