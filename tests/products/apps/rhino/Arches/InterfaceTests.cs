@@ -116,7 +116,7 @@ public sealed class InterfaceTests {
             Ring = new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d },
         });
         Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.StoneCount.Domain(state)).Scale;
-        Seq<(int Index, Track Track, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, state.Arch.Section.ToFin().ThrowIfFail(), scale);
+        Seq<(int Index, Track Track, Line Bed)> guides = ArchParts.JointGuides(state.Arch, state.Arch.Section.ToFin().ThrowIfFail(), scale);
         Assert.Equal([1, 4], guides.Map(static guide => guide.Index));
         Assert.All(guides, static guide => RhinoHost.PointsClose(guide.Bed.PointAt(0.5), guide.Track.At(5d).ThrowIfFail().Origin, 1e-8));
     }

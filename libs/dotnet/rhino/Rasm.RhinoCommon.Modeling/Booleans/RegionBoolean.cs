@@ -45,9 +45,13 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
                     split: (from outside in Scopes.Acquired(difference)
                             from inside in Scopes.Acquired(intersection)
                             select new Shapes<Curve>(outside.Values + inside.Values) { Sources = outside.Sources + inside.Sources }).BracketFail())
-                .Map(result => new RegionShapes(result.Values) {
-                    Sources = result.Sources, Findings = result.Unused(Operation == SetOperation.Union ? curves.All.Count : curves.First.Count),
-                });
+                .Map(result => new RegionShapes(result.Values) { Sources = result.Sources })
+                .Map(result => Operation == SetOperation.Union
+                    ? result with {
+                        Refused = toSeq(Enumerable.Range(0, curves.All.Count).Except(result.Sources.Flatten()))
+                            .Map(static input => (Seq(input), (Error)Fault.Of(RhinoReason.Declined, nameof(SetOperation.Union)))).Strict(),
+                    }
+                    : result with { Findings = result.Unused(curves.First.Count) });
 
             IO<Shapes<Curve>> PerFirst(Func<Curve, IO<Seq<Curve>>> step)
                 => Scopes.Transfer(curves.First.Map(step)).Map(static groups => Shapes<Curve>.Sourced(groups, static pieces => new Shapes<Curve>(pieces)));
@@ -87,9 +91,11 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
         }
     }
 
-    public IO<RegionShapes> Run(Conditions conditions, Operands<Curve> curves)
+    public IO<RegionShapes> Run(Conditions conditions, Operands<Curve> curves) => Attempt(conditions, curves).Bind(static made => made.Whole);
+
+    public IO<RegionShapes> Attempt(Conditions conditions, Operands<Curve> curves)
         => Calls.OnGeometry(curves.Held, this switch {
             Combined operation => operation.Combine(conditions.Tolerances.Absolute, curves),
-            Bounded bounded => bounded.Bound(conditions.Tolerances.Absolute, curves.All),
+            Bounded bounded => bounded.Bound(conditions.Tolerances.Absolute, curves.All).Map(made => made with { Findings = made.Unused(curves.All.Count) }),
         });
 }

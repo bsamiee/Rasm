@@ -30,14 +30,13 @@ public class MorphBenchmarks {
             from guide in use(static () => new LineCurve(Point3d.Origin, new Point3d(Length, 0d, 0d)))
             from rail in use(static () => DeterministicFixtures.CreateNurbsCurve(span: Length))
             select (Guide: guide, Rail: rail), (path, cancellation) => {
-                Seq<Point3d> points = toSeq(new DeterministicLcg(325u).Generate(Points, (rng, index) => {
-                    (Vector3d offset, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (_, y, z) => new Vector3d(0d, y * 0.5d, z * 0.5d));
-                    Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
-                    return (index % 16 is 0 ? center : center + offset, next);
-                }).Items);
+                Random random = new(325);
+                Seq<Point3d> points = toSeq(Enumerable.Range(0, Points)).Map(index => new Point3d(Length * (index + 0.5d) / Points, Offset(index), Offset(index))).Strict();
                 _flow = new Morph.Along(path.Guide, path.Rail, new Spacing.Count(Stations)).Points(ModelGrid.Model, points);
                 ulong expected = Digest(RhinoBenchHost.Run(_flow, cancellation), path.Rail, points);
                 _verify = _flow.Bind(moved => IO.lift(() => DigestValidator.RequireEqual(nameof(Along), expected, Digest(moved, path.Rail, points))));
+
+                double Offset(int index) => index % 16 is 0 ? 0d : double.Lerp(-0.5d, 0.5d, random.NextDouble());
             }, Cancellation).Scope;
 
     [Benchmark]

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Microsoft.VisualStudio.Threading;
+using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -113,7 +114,7 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
             from shaded in IO.lift(() => Shade(encoded))
             from colored in IO.lift(() => encoded.IsPhysicallyBased switch {
                 true => ignore(encoded.PhysicallyBased.BaseColor = Color4f.ApplyGamma(encoded.PhysicallyBased.BaseColor, 1f / gamma)),
-                false => ignore(encoded.DiffuseColor = Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).AsSystemColor()),
+                false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).ToUnicolour())),
             })
             from render in use(() => RenderMaterial.FromMaterial(encoded, doc))
             from prepared in Contents.Ready(doc, Some(render))
@@ -421,7 +422,7 @@ public sealed unsafe record RenderJob {
             _ => Fault.Of(RhinoReason.Unsupported, settings.BackgroundStyle),
         };
 
-        Color Between(int row) => Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma).AsSystemColor();
+        Color Between(int row) => RhinoTheme.ToColor(Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma).ToUnicolour());
     }
 
     // --- [SESSIONS]

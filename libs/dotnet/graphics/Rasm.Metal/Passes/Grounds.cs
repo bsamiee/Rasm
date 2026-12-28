@@ -17,12 +17,13 @@ internal static class Grounds {
         => Work.Draw(weather, extent, static (scope, held, destination) =>
             scope.Record(nameof(NativeMethods.effect_ground_weather_plan), _ => Settled(held), (effect_ground_weather_role.picture, destination), [
                 (effect_ground_weather_role.scene, held.Scene), (effect_ground_weather_role.depth, held.Depth), (effect_ground_weather_role.cover, held.Cover),
+                .. held.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
             ]));
 
     private static effect_ground_weather_scene Settled(ProceduralField.GroundWeather weather) {
         GroundWeather stated = weather.Settings;
         return new() {
-            time = weather.Time, surroundings = new metal_environment { turn = Quaternion.Identity }, storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
+            time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
             view = Atmospheres.Upright(weather.Camera), level = (float)stated.Level.Meters, steps = (uint)stated.Steps,
             light = new effect_ground_light {
                 direction = stated.Sun.Map(static sun => Vector3.Normalize(Atmospheres.Upright(sun.Direction))).IfNone(Vector3.UnitY),

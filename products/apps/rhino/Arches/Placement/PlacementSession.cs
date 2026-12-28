@@ -2,16 +2,116 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Viewport;
+using Rhino.DocObjects;
 
 namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
+    public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }
+
+    private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
+
+    public static Fin<ArchGround> Of(PointPick pick, Option<ViewFrame> coordinates = default)
+        => from view in (pick.View || coordinates).ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
+           from model in Fault.Unless(view.Space == Space.Model, ArchReason.ModelViewport, view.Viewport)
+           from point in Fault.Ensure(pick.Resolved, static at => at.IsValid, ArchReason.Degenerate)
+           select Resolved(point, view, pick.Face) with {
+               Wall = pick.Face.Bind(WallFit.At).Map(static wall => (new ObjectRevision(wall.Object.Id, wall.Object.RuntimeSerialNumber), wall.Depth)),
+           };
+
+    public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)
+        => new(point, view, face.Filter(Surface).Map(static hit => (hit.At, hit.Plane.IfNone(hit.Frame))));
+
+    public static ViewFrame Coordinates => new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis };
+
+    private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
+
+    public bool FromAbove => double.Abs(View.Direction.Z) > Right.Length;
+    public Plane Construction => View.ConstructionPlane;
+
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Facing
+        => Face.Map(static hit => hit.Frame).Match(Some: On, None: () => FromAbove ? On(Construction) : Upright);
+
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Upright {
+        get {
+            Vector3d along = Unit(Right, Unit(new Vector3d(Construction.XAxis.X, Construction.XAxis.Y, 0d), Vector3d.XAxis));
+            return (along, Vector3d.CrossProduct(along, Vector3d.ZAxis), Some(View.Direction));
+        }
+    }
+
+    internal Fin<ArchSpan> Baseline(Line line, ArchPlane placement) {
+        (Vector3d along, Vector3d normal, _) = placement.Laid(this);
+        Vector3d direction = line.UnitTangent;
+        Vector3d preferred = placement == ArchPlane.Vertical ? Vector3d.CrossProduct(direction, Vector3d.ZAxis) : normal;
+        return ArchSpan.Validated(line.From, line.To, preferred).BindFail(_ => ArchSpan.Validated(line.From, line.To, placement == ArchPlane.Vertical
+            ? normal : Vector3d.CrossProduct(direction, Vector3d.CrossProduct(normal, along))));
+    }
+
+    internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
+
+    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
+
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane) {
+        Vector3d normal = View.Direction * plane.Normal > 0d ? -plane.Normal : plane.Normal;
+        Vector3d level = Vector3d.CrossProduct(Vector3d.ZAxis, normal);
+        return (Unit(level, Unit(Right - normal * (Right * normal), plane.XAxis)), normal, Some(View.Direction));
+    }
+
+    private static Vector3d Unit(Vector3d along, Vector3d fallback) => along.IsTiny() ? fallback : along / along.Length;
+}
+
+[SmartEnum]
+internal sealed partial class ArchPlane {
+    public static readonly ArchPlane Facing = new(static ground => ground.Facing);
+    public static readonly ArchPlane Vertical = new(static ground => ground.Upright);
+    public static readonly ArchPlane CPlane = new(static ground => (ground.Construction.XAxis, ground.Construction.ZAxis, None));
+
+    [UseDelegateFromConstructor]
+    public partial (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Laid(ArchGround ground);
+}
+
+internal sealed record RingProportions(ArchRing Share) {
+    public Option<double> Deepest { get; init; }
+
+    private double LeastCrown { get; init; }
+
+    public static RingProportions Of(ArchType type)
+        => type.HasSkewback
+            ? new(new ArchRing(0.1, 0.25)) { Deepest = Some(0.8), LeastCrown = 0.22 }
+            : new(new ArchRing(1d / 12d, 0.25)) { Deepest = Some(0.8) };
+
+    public ArchRing Sized(double span, double metres)
+        => Share with {
+            Crown = double.Max(Share.Crown * span, LeastCrown / metres),
+            Joint = Share.Joint / metres,
+            Step = Share.Step / metres,
+            Depth = Deepest.Map(deepest => double.Min(Share.Depth * span, deepest / metres)).IfNone(Share.Depth * span),
+        };
+
+    public RingProportions Taking(ArchType type) {
+        RingProportions next = Of(type);
+        return this with { Share = Share with { Crown = next.Share.Crown }, LeastCrown = next.LeastCrown };
+    }
+
+    public RingProportions Remembered(ArchRing ring, double span, double metres, bool walled, bool typed) {
+        ArchRing share = ring with { Crown = ring.Crown / span, Joint = ring.Joint * metres, Step = ring.Step * metres, Depth = ring.Depth / span };
+        return walled || (!typed && Deepest.IsSome && ring.Depth.Equals(Sized(span, metres).Depth))
+            ? this with { Share = share with { Depth = Share.Depth }, LeastCrown = 0d }
+            : new(share);
+    }
+}
 
 internal sealed record ArchDraft(ArchSpan Span, Point3d Anchor, Func<Arch, ArchState> Dress, Option<Vector3d> Eye) {
     public bool SpanPicked { get; init; }
@@ -59,10 +159,8 @@ internal closed record PlacementSite(ArchGround Ground) {
         : PlacementSite(Ground) {
         public Option<(double Distance, bool Outward)> FreeDepth { get; init; }
     }
-}
 
-internal sealed record PlacedArch(PlacementSession Settings, Arch Arch, Seq<PlacementRefusal> Refusals) {
-    public Option<ObjectRevision> Wall => Settings.CuttingWall;
+    internal sealed record Placed(ArchGround Ground, Arch Arch, Seq<PlacementRefusal> Refusals) : PlacementSite(Ground);
 }
 
 internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
@@ -84,12 +182,11 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public Option<ObjectRevision> Into { get; init; }
 
     public bool Named { get; init; }
+    public bool Editing { get; init; }
     public HashMap<Key, PlacementEdit> Edits { get; init; }
     public Option<PlacementSite> Site { get; init; }
 
     public ArchType Type => Shape.Type;
-    public ArchCrown Crown => Shape.Crown;
-    public int Lobes => Shape.Lobes;
     public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit is PlacementEdit.Value<int> pending ? Some(pending.Target) : None)
         .IfNone(Ring.Share.Rings);
 
@@ -129,7 +226,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     internal Option<PlacementSite.Span> AtSpan => Site.Bind(static site => site is PlacementSite.Span spanned ? Some(spanned) : None);
 
     public PlacementSession Taking(ArchType type, Option<double> rise = default) {
-        ArchShape shape = AtSpan.IsSome ? Shape : ArchShape.First(type).Crowned(Crown).Lobed(Type.Lobes.IsSome ? Lobes : type.Lobes.IfNone(1));
+        ArchShape shape = AtSpan.IsSome ? Shape : ArchShape.First(type).Crowned(Shape.Crown).Lobed(Type.Lobes.IsSome ? Shape.Lobes : type.Lobes.IfNone(1));
         return this with {
             Named = true,
             Shape = shape.Taking(type, rise),

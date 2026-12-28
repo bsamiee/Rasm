@@ -69,11 +69,11 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         EffectChain document = EffectCatalog.Standard.Initial;
         EffectChain Printed(float mix) => document.Applied(new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default) with { Mix = mix })).ThrowIfFail();
-        Look.Stack look = new(Guid.NewGuid(), "Ink", LookPlace.Document, Printed(0.25f));
+        Look.Stack look = new(Guid.NewGuid(), "Ink", RenderSettingsSource.Stored, Printed(0.25f));
         EffectChain hovered = Printed(0.75f);
         QueuedRender view = Studio.Shot("Pool") with { Look = Some(look.Id) };
         Workspace left = Studio.Room(doc) with {
-            Looks = new([look], hasStudioFolder: false),
+            Looks = new([look], []),
             Queue = new ViewList([view], OutputCapture.Default),
             View = new WorkspaceView { Entry = Some(view.Id) },
         };

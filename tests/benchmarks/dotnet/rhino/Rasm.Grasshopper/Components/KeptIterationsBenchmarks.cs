@@ -60,11 +60,9 @@ public class KeptIterationsBenchmarks {
     }
 
     private EditCase Configured(Document document) {
-        ImmutableArray<(double Span, double Load)> panels = new DeterministicLcg(733u).Generate(Panels, static (rng, _) => {
-            (double span, DeterministicLcg next) = rng.NextRange(3d, 12d);
-            (double load, DeterministicLcg after) = next.NextRange(5d, 40d);
-            return ((span, load), after);
-        }).Items;
+        Random random = new(733);
+        ImmutableArray<(double Span, double Load)> panels = [.. Enumerable.Range(0, Panels).Select(_ =>
+            (double.Lerp(3d, 12d, random.NextDouble()), double.Lerp(5d, 40d, random.NextDouble())))];
         ModularComponent component = Hosting.Create<KeptRail, ModularComponent>().ThrowIfFail();
         DigestValidator.Require("Grasshopper accepted the benchmark component", document.Objects.Add(component));
         IO<SolutionReport> solve = DocumentSolutions.Solve(document, SolutionMode.Headless);

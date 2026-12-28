@@ -249,15 +249,8 @@ public sealed class Layers : CurrentTable<Layer> {
                 LockedObjects = true,
                 HiddenObjects = true,
             }),
-            found => found is ClippingPlaneObject plane && plane.ClippingPlaneGeometry.ParticipationListsEnabled
-                ? ClipParticipation.Of(plane.ClippingPlaneGeometry) switch {
-                    ClipParticipation.Only only when only.Layers.Contains(fromLayer)
-                        => [ClippingPlanes.Participation(new ClipParticipation.Only(only.Objects, only.Layers.Remove(fromLayer).Add(toLayer)))],
-                    ClipParticipation.Except except when except.Layers.Contains(fromLayer)
-                        => [ClippingPlanes.Participation(new ClipParticipation.Except(except.Objects, except.Layers.Remove(fromLayer).Add(toLayer)))],
-                    ClipParticipation.Only or ClipParticipation.Except or ClipParticipation.Everything => [],
-                }
-                : [],
+            found => Optional(found as ClippingPlaneObject).Bind(plane => ClipParticipation.Of(plane.ClippingPlaneGeometry).Moved(fromLayer, toLayer))
+                .Map(ClippingPlanes.Participation).ToSeq(),
             Some(ObjectModes.Ignored)).Map(unit);
 }
 
@@ -284,15 +277,10 @@ public static class LayerSteps {
     }
 
     public static Step<Layer> SectionStyle(RhinoDoc doc, Option<ComponentRef<SectionStyle>> reference)
-        => Step.Write<Layer>(row => reference.Match(
-            Some: address => SectionStyles.Table.Find(doc, address).Bind(style => IO.lift(() => {
-                row.RemoveCustomSectionStyle();
-                row.SectionStyleIndex = style.Index;
-            })),
-            None: () => IO.lift(() => {
-                row.RemoveCustomSectionStyle();
-                row.SectionStyleIndex = RhinoMath.UnsetIntIndex;
-            })));
+        => Step.Write<Layer>(row => reference.Traverse(address => SectionStyles.Table.Find(doc, address)).As().Bind(style => IO.lift(() => {
+            row.RemoveCustomSectionStyle();
+            row.SectionStyleIndex = style.Map(static held => held.Index).IfNone(RhinoMath.UnsetIntIndex);
+        })));
 
     public static Step<Layer> CustomSectionStyle(SectionStyle style)
         => Step.Write<Layer>(row => IO.lift(() => {

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,8 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union MeshCrossingSubject(Operands<Mesh>, Mesh);
-
 public sealed record MeshCrossingShapes(params Seq<PolylineCurve> Values) : Shapes<PolylineCurve>(Values) {
     public Seq<PolylineCurve> Overlaps { get; init; }
 
@@ -20,22 +19,17 @@ public sealed record MeshCrossingShapes(params Seq<PolylineCurve> Values) : Shap
     public override Seq<GeometryBase> Geometry => [.. Values, .. Overlaps, .. OverlapMesh.ToSeq()];
 }
 
-public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossingShapes> {
+[Description("Where the meshes of one set cross those of the other. Without a second set they cross each other, and one mesh alone crosses itself")]
+public sealed record MeshCrossing : IOperation<Operands<Mesh>, MeshCrossingShapes> {
+    [Description("Counts faces that lie on each other as well as those that cross")]
     public bool Overlaps { get; init; }
 
     public bool OverlapMesh { get; init; }
 
-    public IO<MeshCrossingShapes> Run(Conditions conditions, MeshCrossingSubject meshes)
-        => meshes switch {
-            Mesh single => Operations.Detached(Seq(single), held => Logged(conditions, held[0])),
-            Operands<Mesh> sets => sets.Detached(held => Logged(conditions, held)),
-            null => IO.fail<MeshCrossingShapes>(Fault.Of(RhinoReason.Missing, nameof(meshes))),
-        };
+    public IO<MeshCrossingShapes> Run(Conditions conditions, Operands<Mesh> meshes)
+        => meshes.Detached(held => use(static () => new TextLog()).Bind(log => Crossed(conditions, held, log)).Bracket());
 
-    private IO<MeshCrossingShapes> Logged(Conditions conditions, MeshCrossingSubject meshes)
-        => use(static () => new TextLog()).Bind(log => Crossed(conditions, meshes, log)).Bracket();
-
-    private IO<MeshCrossingShapes> Crossed(Conditions conditions, MeshCrossingSubject meshes, TextLog log)
+    private IO<MeshCrossingShapes> Crossed(Conditions conditions, Operands<Mesh> meshes, TextLog log)
         => (from token in cancelToken
             from answer in Scopes.Captured(() => Intersected(conditions, meshes, log, token), static result => [result.Merged])
             from active in token.Active
@@ -50,32 +44,31 @@ public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossing
                 Findings = message.Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
             }).BracketFail();
 
-    private (bool Accepted, Polyline[] Curves, Polyline[] Overlaps, Mesh? Merged) Intersected(Conditions conditions, MeshCrossingSubject meshes, TextLog log, CancellationToken token) {
+    private (bool Accepted, Polyline[] Curves, Polyline[] Overlaps, Mesh? Merged) Intersected(Conditions conditions, Operands<Mesh> meshes, TextLog log, CancellationToken token) {
         double tolerance = conditions.Tolerances.MeshIntersection;
         IProgress<double>? progress = conditions.Progress.ValueUnsafe();
         Polyline[] curves;
         Polyline[] overlaps;
         Mesh merged;
-        bool accepted = meshes switch {
-            Mesh single => single.GetSelfIntersections(tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
-            Operands<Mesh> { Second.IsSome: true } sets => Intersection.MeshMeshTwoSets(sets.First, sets.Others, tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
-            Operands<Mesh> within => Intersection.MeshMesh(within.First, tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
+        bool accepted = (meshes.Second.IsSome, meshes.First) switch {
+            (true, _) => Intersection.MeshMeshTwoSets(meshes.First, meshes.Others, tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
+            (_, [var alone]) => alone.GetSelfIntersections(tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
+            _ => Intersection.MeshMesh(meshes.First, tolerance, out curves, Overlaps, out overlaps, OverlapMesh, out merged, log, token, progress),
         };
         return (accepted, curves, overlaps, merged);
     }
-}
 
-public sealed record MeshPairs {
-    public bool Fast { get; init; }
+    // --- [PAIRS]
 
-    public IO<Seq<IntersectingMeshPair>> Run(Conditions conditions, Operands<Mesh> meshes)
+    [Description("Which meshes cross, with one face of each, and no curves")]
+    public IO<Seq<IntersectingMeshPair>> Pairs(Conditions conditions, Operands<Mesh> meshes)
         => Query(meshes, (first, second, log, token) => (
-            Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, Fast, out IntersectingMeshPair[] pairs, log, token),
+            Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, !Overlaps, out IntersectingMeshPair[] pairs, log, token),
             Conversions.Rows(pairs)));
 
     public IO<bool> Any(Conditions conditions, Operands<Mesh> meshes)
         => Query(meshes, (first, second, log, token) => {
-            bool found = Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, Fast, log, token);
+            bool found = Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, !Overlaps, log, token);
             return (found, found);
         });
 
@@ -91,13 +84,13 @@ public sealed record MeshPairs {
             select answer);
 }
 
+[Description("Meshes that come within a distance of each other, with one place between each two")]
 public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double Distance) {
-    [Range(1, int.MaxValue)]
-    public int MaximumEvents { get; init; } = 1;
+    public Option<int> MaximumEvents { get; init; }
 
-    public IO<Seq<(int First, int Second, Point3d Point, double Radius)>> Run(Operands<Mesh> operands)
+    public IO<Seq<(int First, int Second, Point3d Point)>> Run(Operands<Mesh> operands)
         => operands.Detached(meshes =>
-            from valid in IO.lift(Fault.Unless(Distance is >= 0d and < double.PositiveInfinity && MaximumEvents > 0, RhinoReason.OutOfRange, this))
+            from valid in IO.lift(Fault.Unless(Distance is >= 0d and < double.PositiveInfinity && MaximumEvents.ForAll(static most => most > 0), RhinoReason.OutOfRange, this))
             from token in cancelToken
             let first = Distinct(operands.First, meshes.First)
             let second = operands.Second.Map(others => Distinct(others, meshes.Others))
@@ -108,8 +101,8 @@ public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double D
                 .Where(static pair => !ReferenceEquals(pair.A.Source, pair.B.Source))
                 .SelectMany(pair => MeshClash.Search(pair.A.Mesh, pair.B.Mesh, Distance, 1)
                     .Where(static clash => clash.MeshA is not null && clash.MeshB is not null)
-                    .Select(clash => (First: pair.A.Index, Second: pair.B.Index, Point: clash.ClashPoint, Radius: clash.ClashRadius)))
-                .Take(MaximumEvents)).Strict())
+                    .Select(clash => (First: pair.A.Index, Second: pair.B.Index, Point: clash.ClashPoint)))
+                .Take(MaximumEvents.IfNone(int.MaxValue))).Strict())
             from completed in token.Active
             select clashes);
 

@@ -56,20 +56,14 @@ public static unsafe class ObjectEdits {
 
     public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default) {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
-        return prune.Switch(
-            (Doc: doc, Target: target, Mode: mode),
-            delete: static state => Commits.Write(state.Doc,
-                state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores))),
-            purge: static state => Purge(state.Doc, state.Target, Some(state.Mode)).Bind(static outcomes => IO.lift(
-                outcomes.Traverse(static row => row.Outcome.Map(_ => row.Id)).As()
-                    .MapFail(error => outcomes.Exists(static row => row.Outcome.IsSucc) ? Fault.Of(RhinoReason.Unfinished, outcomes, inner: error) : error))));
-    }
-
-    private static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> Purge(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes = default) {
-        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
-        return target.In(doc).Map(found => found.Map(static item => (Item: item, item.Id)).Strict().Map((row, index) => (
-            row.Id, Outcome: Fault.Unless(!row.Item.IsReference && mode.Admits(doc, row.Item) && doc.Objects.Purge(row.Item), RhinoReason.Declined, row.Id, index)))
-            .Strict()).OnMainThread;
+        return prune == Prune.Delete
+            ? Commits.Write(doc, target.Each(doc, found => doc.Objects.Delete(found, mode.Quiet, mode.Ignores)))
+            : target.In(doc).Bind(found => IO.lift(() => {
+                Seq<(Guid Id, Fin<Unit> Outcome)> outcomes = found.Map(static item => (Item: item, item.Id)).Strict().Map((row, index) => (
+                    row.Id, Fault.Unless(!row.Item.IsReference && mode.Admits(doc, row.Item) && doc.Objects.Purge(row.Item), RhinoReason.Declined, row.Id, index))).Strict();
+                return outcomes.Traverse(static row => row.Outcome.Map(_ => row.Id)).As()
+                    .MapFail(error => outcomes.Exists(static row => row.Outcome.IsSucc) ? Fault.Of(RhinoReason.Unfinished, outcomes, inner: error) : error);
+            })).OnMainThread;
     }
 
     // --- [EDITS]

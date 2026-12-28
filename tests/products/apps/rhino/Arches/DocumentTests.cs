@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Documents;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;

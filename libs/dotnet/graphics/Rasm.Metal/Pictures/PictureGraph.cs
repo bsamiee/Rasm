@@ -83,6 +83,9 @@ internal sealed class PictureGraph {
     [Description("Pictures of coded streams whose earlier ones can be drawn again, each after those it reads")]
     internal Seq<(Picture.Generated Picture, CodedFrame Frame, UInt128 Digest)> Coded { get; private set; }
 
+    [Description("Pictures drawn in commands of their own, which the commands of a host take only where they are kept already")]
+    internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
+
     private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support, Option<FramePixels> supplied)
         => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
 
@@ -109,6 +112,11 @@ internal sealed class PictureGraph {
 
     private UInt128 Retain(UInt128 digest) {
         _retained = _retained.Add(digest);
+        return digest;
+    }
+
+    private UInt128 Separate(UInt128 digest) {
+        Apart = Apart.Add(digest);
         return digest;
     }
 
@@ -398,7 +406,7 @@ internal sealed class PictureGraph {
                 Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
                     Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {
                         Coded += replays ? Seq((generated, coded, digest)) : [];
-                        return digest;
+                        return replays ? Separate(digest) : digest;
                     })),
             Picture.Generated generated => ProceduralKernels.Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Convolved convolved => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
@@ -414,7 +422,7 @@ internal sealed class PictureGraph {
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
-                retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))),
+                retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))).Map(Separate),
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Function),
         };

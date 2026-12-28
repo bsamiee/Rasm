@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO.Hashing;
 using System.Text.Json;
 using Rasm.Editing;
@@ -32,6 +33,9 @@ public sealed record EffectChain {
     public Seq<Effect> Effects { get; }
     public Seq<StoredEffect> Unread { get; }
     public EffectNeeds Needs { get; }
+
+    [Description("Refuses a chain that would run an entry nothing here can read")]
+    public Fin<Unit> Readable => Unread.Find(static stored => stored.Runs).Match<Fin<Unit>>(Some: static stored => stored.Reason, None: static () => unit);
 
     [MethodShape]
     public static Fin<EffectChain> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
@@ -173,7 +177,7 @@ public sealed record EffectChain {
             .Strict();
 
     public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
-        => (from unread in Unread.Find(static stored => stored.Runs).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
+        => (from readable in IO.lift(Readable)
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
                 Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),

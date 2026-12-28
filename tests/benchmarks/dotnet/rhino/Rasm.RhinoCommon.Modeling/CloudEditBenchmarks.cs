@@ -25,18 +25,19 @@ public class CloudEditBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         int columns = (int)double.Sqrt(Points);
-        _points = new DeterministicLcg(315u).Generate(Points, (rng, index) => {
-            (Vector3d noise, DeterministicLcg next) = rng.NextTriple(-1d, 1d,
-                static (dx, dy, dz) => new Vector3d(dx * 0.05d, dy * 0.05d, dz * 0.05d));
+        Random random = new(315);
+        _points = [.. Enumerable.Range(0, Points).Select(index => {
             double x = index % columns;
             double y = index / columns;
-            return (new Point3d(x, y, 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d)) + noise, next);
-        }).Items;
+            return new Point3d(x + Drawn(), y + Drawn(), 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d) + Drawn());
+        })];
         _scope = RhinoBenchHost.OpenSession(use(() => new PointCloud(_points)), (scan, cancellation) => {
             _estimate = new CloudEdit.Normals(Neighbors).Run(ModelGrid.Model, scan);
             using PointCloud probe = RhinoBenchHost.Run(_estimate, cancellation);
             _expected = Digest(probe);
         }, Cancellation).Scope;
+
+        double Drawn() => double.Lerp(-0.05d, 0.05d, random.NextDouble());
     }
 
     [Benchmark]

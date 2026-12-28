@@ -18,6 +18,7 @@ using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Geometry.Intersect;
 using SkiaSharp;
 
 namespace Arches.Viewport.Inspection;
@@ -340,7 +341,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         }
 
         Option<CalloutPlacement> Across(Joint bed, string name, string label) => Draw(bed, [bed.Intrados, bed.Extrados], label,
-            (face, radius) => ThrustDetail.At(arch, face, bed, name, radius, s_paper));
+            (face, radius) => Bed(arch, face, bed, name, radius));
 
         Option<CalloutPlacement> Draw(Joint bed, Seq<Complex> outline, Readout title, Func<Func<Complex, Point2d>, double, Seq<CalloutMark>> marks,
             bool whole = false, double closest = 12d) {
@@ -349,7 +350,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
             Option<CalloutPlacement> Fit() {
                 double radius = double.Min(Radius, 104d);
-                Complex pivot = (whole ? Load.Region(outline, 1d).ToOption().Map(static load => load.At) : None)
+                Complex pivot = (whole ? Load.Region(section.Stones[stone].Face, 1d).ToOption().Map(static load => load.At) : None)
                     .IfNone(() => outline.Fold(Complex.Zero, static (total, at) => total + at) / outline.Count);
                 Point3d focus = arch.At(pivot);
                 Seq<Point3d> fit = arch.At(outline);
@@ -514,12 +515,79 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             Point2d Face(Complex point) => fit.Project(bay.At(point));
             Seq<CalloutMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Stones[stone].Face.Flattened(ArchStone.Drawn)[0]) : None)
                 .Map<CalloutMark>(face => new CalloutMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
-            string name = ThrustReadout.Name(selected, CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
+            string name = ThrustSolutions.Name(selected, CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
             Readout title = State.Bays > 1 ? string.Create(CultureInfo.CurrentCulture, $"Bay {bayIndex + 1} · {name}") : name;
             return Drawn(widget, anchor, Radius, title, fit.PointsPerUnit, [
-                Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. ThrustDetail.At(bay, Face, joint, "Bed", Radius, s_paper, Some((standing, selected))),
+                Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. Bed(bay, Face, joint, "Bed", Radius, Some((standing, selected))),
             ], occurrence: ThrustDrawing.BedKey(State.Owner, bayIndex, index));
         });
+    }
+
+    // --- [THRUST]
+
+    private static Seq<CalloutMark> Bed(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
+        Option<(RingStability Solution, BedThrust Bed)> selected = default) {
+        (Point2d a, Point2d b) = (face(bed.Intrados), face(bed.Extrados));
+        double thickness = Complex.Abs(bed.Span) * arch.Length;
+        double margin = 0.58d * radius;
+        Option<Fin<RingStability>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | ThrustSolutions.Known(arch);
+        return a.DistanceTo(b) >= 1d ? solution.Map(result => result.Match(Succ: Traced, Fail: error => Seq<CalloutMark>(
+                Lettered(new Point2d(0d, -margin), ThrustSolutions.Unavailable(arch, error), 10.5d) with { Ink = ThrustDrawing.Ink(BedPressure.Departure) })))
+            .IfNone(() => Seq<CalloutMark>(Lettered(new Point2d(0d, -margin), "Calculating thrust", 10.5d)))
+            .Add(Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d })
+            : [];
+
+        Seq<CalloutMark> Traced(RingStability standing) {
+            Seq<CalloutMark> bands = standing.Thirds.Map<CalloutMark>(band => {
+                ColorBinding ink = ThrustDrawing.Ink(band.Pressure);
+                return new CalloutMark.Path((band.Inside + band.Outside.Rev()).Map(face), ink, 0.65d) {
+                    Closed = true, Fill = GuideDrawing.Faded(ink, 0.16d), Hatch = (7d, 0.55d, GuideDrawing.Faded(ink, 0.36d)),
+                };
+            });
+            Seq<CalloutMark> traces = standing.Traces.Bind(segment => {
+                Seq<Point2d> path = segment.Points.Map(face).Strict();
+                Option<DashPattern> dash = ThrustDrawing.Dash(segment.Pressure);
+                return Seq<CalloutMark>(new CalloutMark.Path(path, s_paper, 3.9d) { Dash = dash },
+                    new CalloutMark.Path(path, ThrustDrawing.Ink(segment.Pressure), 2.25d) { Dash = dash });
+            });
+            Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> crossing = selected.Match(
+                Some: held => Some(((1d + held.Bed.Governing.Eccentricity) / 2d, held.Bed.Pressure, Some(held.Bed.Governing))),
+                None: () => Crossing(standing, bed));
+            return bands + traces + crossing.ToSeq().Bind(row => Contact(row.At, row.Pressure, row.Exact, standing.Weight));
+        }
+
+        Seq<CalloutMark> Contact(double at, BedPressure pressure, Option<JointThrust> exact, double weight) {
+            ColorBinding ink = ThrustDrawing.Ink(pressure);
+            double clamped = double.IsFinite(at) ? double.Clamp(at, 0d, 1d) : 0.5d;
+            Point2d edge = face(bed.Intrados + bed.Span * clamped);
+            double clearance = exact.Map(joint => joint.EdgeClearance * arch.Length).IfNone(() => double.Min(at, 1d - at) * thickness);
+            Readout words = ThrustSolutions.Contact(exact.Map(static joint => joint.Normal).IfNone(1d), clearance, 2d * at - 1d);
+            Point2d resultant = double.IsFinite(at) ? face(bed.Intrados + bed.Span * at) : edge;
+            bool showDeparture = pressure is BedPressure.Departure && resultant.IsValid && resultant.DistanceTo(Point2d.Origin) < 0.78d * radius
+                && resultant.DistanceTo(edge) >= 2d;
+            Point2d hit = showDeparture ? resultant : edge;
+            Seq<CalloutMark> marker = pressure switch {
+                BedPressure.Departure => [new CalloutMark.Path([hit + new Vector2d(-3d, -3d), hit + new Vector2d(3d, 3d)], ink, 1.9d),
+                    new CalloutMark.Path([hit + new Vector2d(-3d, 3d), hit + new Vector2d(3d, -3d)], ink, 1.9d)],
+                BedPressure.Central => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 2.95d, ink)],
+                BedPressure.Eccentric or BedPressure.Edge => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 3.4d, ink), new CalloutMark.Dot(hit, 1.9d, s_paper)],
+            };
+            static Readout Force(double share) => Readout.Of(share, Scale.Percent.Notation);
+            return (showDeparture ? [new CalloutMark.Path([edge, hit], ink, 1.15d) { Dash = DashPattern.Of(2d, 2d) }, .. marker] : marker)
+                .Add(new CalloutMark.Label(new Point2d(0d, -margin), words, ink, 11d))
+                + exact.Map<CalloutMark>(joint => Lettered(new Point2d(0d, margin),
+                    Readout.Of($"Normal {Force(joint.Normal / weight)}   Shear {Force(joint.Shear / weight)}"), 10.5d)).ToSeq();
+        }
+    }
+
+    private static Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> Crossing(RingStability standing, Joint bed) {
+        static Point3d Point(Complex point) => new(point.Real, point.Imaginary, 0d);
+        Line bedLine = new(Point(bed.Intrados), Point(bed.Extrados));
+        return standing.Traces.Bind(span => span.Points.Zip(span.Points.Tail)
+            .Choose(pair => Intersection.LineLine(bedLine, new Line(Point(pair.First), Point(pair.Second)), out double at, out double station)
+                && double.IsFinite(at) && station is >= -ArchProfile.Tolerance and <= 1d + ArchProfile.Tolerance
+                    ? Some((At: at, span.Pressure, Exact: Option<JointThrust>.None)) : None))
+            .Map(static row => Some(row)).DefaultIfEmpty(None).MinBy(static row => row.Map(static held => double.Abs(held.At - 0.5d)).IfNone(double.PositiveInfinity));
     }
 
     // --- [MOVEMENT]

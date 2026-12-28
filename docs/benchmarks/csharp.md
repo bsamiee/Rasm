@@ -27,7 +27,7 @@ tests/
 └── support/dotnet/
     ├── Harness.props                     # BenchmarkDotNet, Rasm.Benchmarking, and the harness of the host a project names
     ├── ConsoleBenchHost.cs               # Entry point of projects outside a host application
-    ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
+    ├── Rasm.Benchmarking/                # Profiles, diagnosers, digest validator
     ├── RhinoHost/                        # Rhino startup, display harness, Grasshopper 2 plug-in
     └── MacOSHost/                        # macOS app on Apple silicon, unhosted library elsewhere
 ```
@@ -48,7 +48,7 @@ tests/
 
 ## [03]-[CASES]
 
-`DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
+Inputs draw from `new Random(seed)`, as both builds of a comparison run on one runtime, and `DigestValidator.RequireEqual` compares result digests:
 - Runs fail without a case, which includes a filter that matches nothing
 - Metal and Rhino projects refuse a runtime or toolchain option, as they run inside their host
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
@@ -107,7 +107,7 @@ Each case names the production change that turns it red and the metric that show
 - `SceneChanges` `ReplaceAll`: `Merged` drops its count branch (`alloc_bytes`)
 - `SceneMotion` `Dragged`: `Motions` or `After` reads every instance in place of those that changed (`wall_ns`, `alloc_bytes`)
 - `ContentRows` `RenameOne`: `Reread` lists the whole table in place of looking up one id (`wall_ns`)
-- `QueueReading` `Of`: the forecast adds up the frame times of every view again for each view not yet started, in place of once per program (`wall_ns`, `alloc_bytes`)
+- `QueuedJob` `Of`: the forecast adds up the frame times of every view again for each view not yet started, in place of once per program (`wall_ns`, `alloc_bytes`)
 - `RenderChannel` `Interleaved`: `Woven` runs serially in place of `Parallel.For` (`wall_ns`)
 - `RenderFrame` `Frame`: rGBA frames lose the pass-through and copy a second buffer (`alloc_bytes`)
 - `RenderFrame` `Tile`: `Exact` reads the whole window and crops (`alloc_bytes`, `wall_ns`)

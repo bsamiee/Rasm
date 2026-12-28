@@ -203,7 +203,8 @@ public closed record ImageFilter {
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
         [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }
-        [Description("Form the rows of each of the first eleven layers follow in place of the shared one, then its share of the tone in red and of its widths in green")]
+        [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
+        [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
         public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
         [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }

@@ -209,7 +209,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     private static IO<Seq<Mesh>> Meshes(GeometryBase piece, Option<MeshingParameters> meshing)
         => piece is Mesh mesh ? IO.pure(Seq(mesh))
-            : Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(piece, MeshType.Analysis, meshing).Map(static parts => toSeq(parts))));
+            : MeshRequest.Tessellate(piece, MeshType.Analysis, meshing);
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Material(GeometryBase piece, DisplayMaterial material)
         => piece switch {

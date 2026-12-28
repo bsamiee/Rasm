@@ -29,9 +29,9 @@ public class StandardNameBenchmarks {
             => StandardName.From(NamingStandard.Iso19650,
                 string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-L01-DR-{NamingStandard.Disciplines[sheet % Series].Code}-{FirstNumber + ordinal:D4}")).ThrowIfFail();
 
-        _sheets = toSeq(new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle<(int Sheet, StandardName Number)>([
-            .. Enumerable.Range(0, Sheets).Select(sheet => (sheet, Number(sheet, 3 * (sheet / Series)))),
-        ]).Shuffled);
+        (int Sheet, StandardName Number)[] sheets = [.. Enumerable.Range(0, Sheets).Select(sheet => (sheet, Number(sheet, 3 * (sheet / Series))))];
+        new Random(0).Shuffle(sheets);
+        _sheets = toSeq(sheets);
         _selected = _sheets.Filter(entry => entry.Sheet < Sheets / 2).Strict();
         _unchanged = _sheets.Filter(entry => entry.Sheet >= Sheets / 2).Map(static entry => entry.Number).Strict();
         _expected = toSeq(_selected.Index().GroupBy(entry => entry.Item.Sheet % Series)

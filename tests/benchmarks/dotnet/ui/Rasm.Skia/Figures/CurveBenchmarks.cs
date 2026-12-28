@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Skia.Figures;
@@ -43,12 +42,11 @@ public class CurveBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        float[] values = ImmutableCollectionsMarshal.AsArray(
-            new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(Values, (rng, index) => {
-                (float noise, DeterministicLcg next) = rng.NextSingle();
-                float reading = 18f + 2f * float.Sin(index / 211f) + 0.3f * noise;
-                return (Continuity is SampleContinuity.Dropouts && index % DropoutPeriod >= DropoutStart ? float.NaN : reading, next);
-            }).Items) ?? throw new InvalidDataException("The sampled curve has no storage.");
+        Random random = new(0);
+        float[] values = [.. Enumerable.Range(0, Values).Select(index => {
+            float reading = 18f + 2f * float.Sin(index / 211f) + 0.3f * random.NextSingle();
+            return Continuity is SampleContinuity.Dropouts && index % DropoutPeriod >= DropoutStart ? float.NaN : reading;
+        })];
         Samples samples = new(values);
         Figure.Curve curve = new(samples);
         AxisRange vertical = samples.Extent.Range.IfNone(static () => throw new InvalidDataException("The sampled curve has no finite extent."));

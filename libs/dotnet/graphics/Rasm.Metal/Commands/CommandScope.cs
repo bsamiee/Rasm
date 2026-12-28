@@ -152,10 +152,8 @@ internal sealed class CommandScope {
         => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
                .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
            from plane in Wrap(view)
-           from copied in Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
+           from copied in Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), plane, [Some(image)])
            select copied;
-
-    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => Stream.Resources.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
         => IO.lift(() => {
@@ -279,7 +277,7 @@ internal sealed class CommandScope {
         return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
-            ignore(_frame.Iter(static textures => textures.Raised()));
+            ignore(outcome.IsFail ? _frame.Iter(static textures => textures.Raised()) : unit);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
@@ -460,7 +458,7 @@ internal sealed class CommandScope {
            from scope in IO.lift(() => new CommandScope(Renderer, Stream, None, graph, _operation, 0, null, None) { _given = Some((root, destination)) })
            from drawn in (from encoded in scope.Encoded(graph.Compiled([], Stream.Resources.Found), picture)
                           from image in scope.Image(picture)
-                          from placed in ReferenceEquals(image, destination) ? IO.pure(unit) : Dispatch(new KernelRecord(ShaderFunction.PresentCopy), destination, [image])
+                          from placed in ReferenceEquals(image, destination) ? IO.pure(unit) : Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [image])
                           select placed).Bracket().Ensuring(IO.lift(scope.ReleaseImages))
            select drawn;
 
@@ -592,7 +590,7 @@ internal sealed class CommandScope {
         KernelRecord record = KernelRecord.Stitched(steps);
         bool drawn = destination.Texture.Drawn;
         IO<Unit> compiled = drawn
-            ? use(Stream.Pipelines.Drawing(record.Called(ShaderFunction.ColorProgramFragment), destination.PixelFormat)).Map(static _ => unit).Bracket()
+            ? use(Stream.Pipelines.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
             : use(Stream.Pipelines.Kernel(record)).Map(static _ => unit).Bracket();
         return compiled.Bind(_ => Reading([record], [source], handles => issue(drawn
             ? record.Draw(Stream, destination.Texture, source.Texture, handles[0])

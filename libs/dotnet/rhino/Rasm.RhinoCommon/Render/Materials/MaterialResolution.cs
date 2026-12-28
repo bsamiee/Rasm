@@ -21,7 +21,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino.Render.ChildSlotNames;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -148,8 +147,7 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
                 select extents.Somes().Map(held => new WornMap(material.Id, material.Name, new Size(held.Width, held.Height), TextureProjectionMode.MappingChannel, surface.Channel, Transform.Identity) {
                     Design = Some(surface.Design),
                 }).Strict(),
-            _ => IO.lift(() => toSeq(toSeq(LanguageExt.List.unfold(Optional(material.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling)))))
-                .Choose(static slot => Optional(slot as RenderTexture))
+            _ => IO.lift(() => toSeq(Contents.Children(material).Choose(static slot => Optional(slot as RenderTexture))
                 .Filter(slot => material.ChildSlotOn(slot.ChildSlotName)
                     && slot.GetProjectionMode() is TextureProjectionMode.MappingChannel or TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox)
                 .Bind(slot => Contents.Tree(slot).Choose(static content => Optional(content as RenderTexture)).Filter(static image => image.IsImageBased())
@@ -164,8 +162,7 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
         bool IsClear() {
             using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
             return simulated.Transparency > 0d || simulated is { IsPhysicallyBased: true, PhysicallyBased: { Opacity: < 1d } or { Alpha: < 1d } }
-                || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Map(role => material.TypeId == ContentUuids.PhysicallyBasedMaterialType
-                    ? PhysicallyBased.FromTextureType(role) : material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(role)))
+                || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Choose(role => MaterialTexture.Slot(material, role))
                     .Exists(slot => material.FindChild(slot) is not null && material.ChildSlotOn(slot));
         }
     }

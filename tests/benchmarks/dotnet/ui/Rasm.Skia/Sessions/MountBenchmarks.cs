@@ -25,7 +25,7 @@ public class MountBenchmarks : IDisposable {
             ImmutableArray<View> rows = MountedPanel.RenderQueue(Rows, TextScript.MixedBidi);
             Mount start = panel.Mount.Show(MountedPanel.Queue(rows), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
-            _contents = MountedPanel.Queue([.. MountedPanel.RenderQueue(1, TextScript.MixedBidi, revision: 1u), .. rows.Skip(1)]);
+            _contents = MountedPanel.Queue([.. MountedPanel.RenderQueue(1, TextScript.MixedBidi, revision: 1), .. rows.Skip(1)]);
             (Mount next, Dispatch output) = Shown();
             Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             Option<SKRect> affected = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union));

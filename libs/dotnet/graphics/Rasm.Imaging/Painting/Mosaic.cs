@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Painting;
@@ -15,6 +16,7 @@ namespace Rasm.Imaging.Painting;
 public closed record Tiling : ProceduralField {
     [Description("Pieces set over a picture, each in the color of what it covers or of a glass on hand")]
     public sealed record Laid(Picture Input, Mosaic Mosaic, HashSeed Cuts, HashSeed Faces, Gamut Working) : Tiling {
+        public Option<Picture> Form { get; init; }
         public Option<Picture> Detail { get; init; }
         public Option<Picture> Glasses { get; init; }
         public Option<Picture> Borders { get; init; }
@@ -24,7 +26,9 @@ public closed record Tiling : ProceduralField {
     }
 
     [Description("A picture set in the characters of a sheet")]
-    public sealed record Typeset(Picture Input, GlyphPage Page, Glyphs Sheet, HashSeed Seed, Gamut Working) : Tiling;
+    public sealed record Typeset(Picture Input, GlyphPage Page, Glyphs Sheet, HashSeed Seed, Gamut Working) : Tiling {
+        public Option<Picture> Form { get; init; }
+    }
 
     public sealed record Glyphs : Tiling {
         public Seq<string> Elements { get; }
@@ -69,6 +73,9 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     [Description("Glasses of the rows beside a contour, from the contour outward")]
     public Seq<Glass> Borders { get; init; }
 
+    [Description("What rows of tesserae run along, in place of what the picture shows by itself")]
+    public Option<FormGuides> Form { get; init; }
+
     [Description("Rendered plane that shows where tesserae shrink")]
     public Option<PlaneRole> DetailPlane { get; init; }
 
@@ -77,16 +84,17 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 
     private Option<PlaneRole> Regions => DrawingPlane.Filter(_ => Arrangement is MosaicArrangement.Drawing);
 
-    public EffectNeeds Needs => Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() };
+    public EffectNeeds Needs => (Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() }) + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from detail in DetailPlane.Traverse(context.Required).As()
                from drawing in Regions.Traverse(role => context.Required(role).Bind(regions => Greatest(regions).Map(greatest => (Regions: regions, Greatest: greatest)))).As()
+               from form in Form.Traverse(guides => guides.Measured(input, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
                from glasses in Table(Glasses)
                from borders in Table(Borders)
                let draw = Clock.At(context).Period
                select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
-                   Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
+                   Form = form, Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
                }));
 
         Fin<Option<Picture>> Table(Seq<Glass> held)
@@ -122,15 +130,19 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
     [Description("PostScript name of an installed font face. Leave unset for the host's monospaced font")]
     public Option<string> Font { get; init; }
 
+    [Description("What rows of characters run along once they follow a form, in place of what the picture shows by itself")]
+    public Option<FormGuides> Form { get; init; }
+
     [Description("Whether cells are as wide as the font spaces its characters, in place of the stated proportion")]
     public bool FontSpacing { get; init; }
 
     [Description("Time that draws new characters and colors for the cells")]
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.25d)) };
 
-    public EffectNeeds Needs => Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding;
+    public EffectNeeds Needs => (Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding) + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sheet in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Canvas), Font)
-           select Some(context.Replacement(new Tiling.Typeset(input, this, sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working)));
+           from form in Form.Traverse(guides => guides.Measured(input, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
+           select Some(context.Replacement(new Tiling.Typeset(input, this, sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working) { Form = form }));
 }

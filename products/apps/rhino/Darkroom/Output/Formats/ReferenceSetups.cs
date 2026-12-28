@@ -1,5 +1,4 @@
 using Darkroom.Grading;
-using Darkroom.Looks;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -78,16 +77,15 @@ internal static class ReferenceSetups {
     private static IO<Unit> Choosing(CommandRun run, Func<Preset<ReferenceLighting>, bool> offered, Func<CommandRun, Preset<ReferenceLighting>, IO<Unit>> act)
         => from setups in Saved.Of(Some(run.Document)).Read
            from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(offered),
-               static setup => GradeCommands.Placed(setup.Name, LookPlace.Of(setup.Location)))
+               static setup => GradeCommands.Placed(setup.Name, setup.Location))
            from done in act(run, setup)
            select done;
 
-    private static bool Writable(Preset<ReferenceLighting> setup) => LookPlace.Of(setup.Location).Writable;
+    private static bool Writable(Preset<ReferenceLighting> setup) => setup.Location.IsSome;
 
     private static IO<PresetLocation> Placed(RhinoDoc doc)
         => from locations in PlugInSettings.Locations.Read
-           from place in GradeCommands.Chosen(doc, "Command.Place", locations.Filter(static at => LookPlace.Of(at).Writable),
-               static at => Wording.Place(LookPlace.Of(at), LocalText.Culture))
+           from place in GradeCommands.Chosen(doc, "Command.Place", locations, static at => Wording.Place(at, LocalText.Culture))
            select place;
 
     private static IO<int> Counted(RhinoDoc doc, string prompt, int most, int usual)

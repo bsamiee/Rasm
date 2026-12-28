@@ -209,6 +209,10 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<PointStyle> Point { get; init; }
     public Option<float> PointRotation { get; init; }
 
+    public WidgetStyle Stroked(WidgetPaint paint, Scalar width) => this with { Stroke = Some(paint), Width = Some(width) };
+
+    public WidgetStyle Faded(Scalar opacity) => this with { Opacity = Some(opacity) };
+
     // --- [TEXT]
 
     public Option<string> Face { get; init; }

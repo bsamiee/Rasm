@@ -61,6 +61,24 @@ public sealed class DiagnosisTests {
         Assert.Equal(0.25, naked.Gap.IfNone(0d), ModelGrid.Model.Absolute / 10d);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task AnOpenBoxWithAFinAndTurnedFacesIsRepairedToASolidFacingOut(int turned) {
+        using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        box.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
+        MeshFace lid = box.Faces[0];
+        MeshFace far = Assert.Single(box.Faces, face => !Seq(face.A, face.B, face.C, face.D).Exists(corner => corner == lid.A || corner == lid.B || corner == lid.C || corner == lid.D));
+        Assert.Equal(1, box.Faces.DeleteFaces([0]));
+        Range(0, turned).Iter(index => box.Faces.SetFace(index, box.Faces[index].Flip()));
+        box.Faces.AddFace(far.A, far.B, box.Vertices.Add(new Point3d(9, 9, 9)));
+        Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, box));
+        using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, box));
+        Assert.True(repaired.IsClosed);
+        Assert.Equal(1, repaired.SolidOrientation());
+        Assert.Equal(24d, Math.Abs(repaired.Volume()), 52d * ModelGrid.Model.Absolute);
+    }
+
     [Fact]
     public async Task UnusedVerticesAreNamedAndRemovedWithoutTheOnesTheFacesUse() {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);

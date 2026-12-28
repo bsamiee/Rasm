@@ -33,7 +33,7 @@ internal static class DenoisedPicture {
            from committed in IO.lift(scope.Stream.CommitAndContinue)
            from written in scope.Stream.Joined()
            from denoised in denoiser.Denoise(picture, filter, Some(output))
-           from shown in direct ? unitIO : scope.Wrap(output).Bind(cleaned => scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), destination, [cleaned]))
+           from shown in direct ? unitIO : scope.Wrap(output).Bind(cleaned => scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [cleaned]))
            select shown;
 
     private static IO<IMTLTexture> Tracked(CommandScope scope, MPSImage image)

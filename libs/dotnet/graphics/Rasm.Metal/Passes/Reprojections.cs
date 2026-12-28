@@ -51,7 +51,7 @@ internal static class Reprojections {
             place = lamp.Place, range = lamp.Range, radiance = lamp.Radiance, angular_radius = lamp.AngularRadius, shadow_distance = lamp.ShadowDistance, rim = lamp.Rim,
         })];
         Relighting record = new() {
-            view = light.Camera.Metric(), level = new Vector3(light.PriorIllumination), retained = light.Retained, ambient = light.Ambient, discontinuity = light.Discontinuity,
+            view = light.Camera.Metric(), level = new Vector3(light.PriorIllumination), retained = light.Retained, ambient = new Vector3(light.Ambient), discontinuity = light.Discontinuity,
             shadow_bias = light.ShadowBias, roughness = light.Roughness, lamps = (uint)lamps.Length,
         };
         Present_light present = light.Present.Map(static held => held is PresentLight.Estimated estimated

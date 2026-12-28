@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Darkroom.Queue;
 using Rasm.Editing;
@@ -19,8 +18,8 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
 
     public QueueSettings Queue { get; init; } = new();
     [Range(1, int.MaxValue)] public int Samples { get; init; } = 32;
-    [DisplayName("Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
-    [DisplayName("Studio looks folder")] public Option<FolderPath> Looks { get; init; }
+    [Display(Name = "Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
+    [Display(Name = "Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 
     public static Preference<PlugInSettings> Stored { get; } = Preference.Current(new PlugInSettings());
 

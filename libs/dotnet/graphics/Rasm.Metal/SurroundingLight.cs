@@ -21,9 +21,9 @@ public static class SurroundingLight {
             PixelExtent extent = camera.Lens.Extent;
             effect_froxels cut = Cut(held);
             KernelOutput slices = new KernelOutput.Volume(PixelExtent.Validated((extent.Width - 1) / scene.View.Pixels + 1, (extent.Height - 1) / scene.View.Pixels + 1).ThrowIfFail(), scene.View.Slices);
-            KernelRun run = new(new KernelPlan(typeof(SurroundingLight).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.effect_volume_plan)), extent, () => Stated(held)) {
+            KernelRun run = new(new KernelPlan(typeof(SurroundingLight).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.effect_volume_plan)), extent, PlannedRun.Pinned(pins => LitVolumes.Stated(held, pins))) {
                 Reads = [
-                    .. depth.Map(static picture => ((uint)effect_volume_role.depth, (KernelResource)picture)),
+                    .. depth.Map(static picture => ((uint)effect_volume_role.depth, (KernelResource)picture)).ToSeq(),
                     .. grids.Map(static (grid, number) => ((uint)effect_volume_role.grid + (uint)number, (KernelResource)grid.Cells)),
                 ],
                 Writes = [
@@ -37,14 +37,8 @@ public static class SurroundingLight {
         }
     }
 
-    private static unsafe (nint Address, IDisposable Owner) Stated(ProceduralField.Volumes held) {
-        PinnedMemory pins = new();
-        return ((nint)pins.Of<effect_volume_scene>(new[] { LitVolumes.Stated(held, pins) }), pins);
-    }
-
     private static unsafe effect_froxels Cut(ProceduralField.Volumes held) {
-        (nint address, IDisposable owner) = Stated(held);
-        using (owner)
-            return NativeMethods.effect_volume_froxels((effect_volume_scene*)address);
+        using PinnedMemory pins = new();
+        return NativeMethods.effect_volume_froxels(pins.Of<effect_volume_scene>(new[] { LitVolumes.Stated(held, pins) }));
     }
 }

@@ -110,7 +110,7 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
             byte[] bytes = Pinned(node.Record.Bytes.Span);
             node.Record.Handles.Map((handle, index) => (handle.Offset, Number: (nint)(first + index))).Iter(row => MemoryMarshal.Write(bytes.AsSpan(row.Offset), row.Number));
             node.Lists.Iter(list => {
-                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Bytes.Span)));
+                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Record.Bytes.Span)));
                 MemoryMarshal.Write(bytes.AsSpan(list.Offset + sizeof(nint)), (uint)list.Rows.Count);
             });
             return new() { type = node.Kind, record = Address(bytes), controls = Rows(node.Followers.Map(Control)), control_count = (uint)node.Followers.Count };

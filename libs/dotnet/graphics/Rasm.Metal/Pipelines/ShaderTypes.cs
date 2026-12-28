@@ -23,19 +23,15 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectFlameDrawn, EffectPrismDelays,
-    EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
-    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
-    ImagingCubicUpsample, ImagingDeband, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
-    ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
-    ImagingFlickerRemoved, ImagingFringesRemoved,
-    ImagingGamutFit, ImagingLightLeak,
-    ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingResidualRestored,
-    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen,
-    ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
-    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, ToneCurveLogarithmic, ToneCurveRational,
-    ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply,
-    ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
+    CornerColors, Distance, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried,
+    ImagingAcesTable, ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth,
+    ImagingDepthVeil, ImagingDifferenceShown, ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate, ImagingFlickerRemoved,
+    ImagingFringesRemoved, ImagingGainMapped, ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid,
+    ImagingPeakKey, ImagingPictureGrain, ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray,
+    ImagingPresentFragment, ImagingPresentPlacedVertex, ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex,
+    ImagingQuantized, ImagingReciprocal, ImagingReferencePicture, ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen,
+    ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented, ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied,
+    ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes, PopulationRelax, RampTotals,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -182,8 +178,6 @@ public static partial class ShaderTypes {
     }
 
     internal static partial Primary_parameters Parameters(this ColorTransform.Primary source, Vector3 luminance);
-
-    internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 

@@ -21,32 +21,6 @@ using Rhino;
 
 namespace Darkroom.Queue;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal closed record RunAct {
-    internal sealed record RenderView(QueuedRender Entry) : RunAct;
-
-    internal sealed record Repair(QueuedRender Entry, KeptGeneration Source, RenderRegion.Share Region) : RunAct;
-
-    internal sealed record Use(KeptGeneration Frame) : RunAct;
-
-    internal sealed record Start(QueueTarget Target) : RunAct;
-
-    internal sealed record RenderFolder : RunAct;
-
-    internal sealed record Pause : RunAct;
-
-    internal sealed record Resume : RunAct;
-
-    internal sealed record Stop : RunAct;
-
-    internal sealed record Retry(Guid Entry) : RunAct;
-
-    internal sealed record MoveToFront(Guid Entry) : RunAct;
-
-    internal sealed record Cancel(Guid Entry) : RunAct;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class QueueRun {
@@ -66,15 +40,14 @@ internal static partial class QueueRun {
            from views in ViewList.Read(doc)
            from queue in settings.Queue
            from found in queue.Read(ViewRendering.Program).Try().runFin.As()
-           let reading = found.IfFail(static _ => new QueueReading([]))
-           from belongs in ViewRendering.Belonging(doc)
-           let own = ViewRun.Of(reading, ViewRendering.Program).Filter(run => run.Jobs.Exists(job => belongs(job.Job))).Strict()
+           let jobs = found.IfFail(static _ => Seq<QueuedJob>())
+           let own = ViewRun.Of(jobs).Filter(run => run.Jobs.Exists(job => Queued(doc, job.Job))).Strict()
            let work = own.Find(static run => run.Active.IsSome) || own.Find(static run => !run.Ended) || own.Last
-           from working in ViewRendering.Working(queue.Folder)
-           from local in Local(belongs)
+           from working in RenderWorker.Working(queue.Folder)
+           from local in Local(doc)
            from session in Drawing(doc, local)
            from state in session.Traverse(static held => held.State).As()
-           from other in Other(reading, belongs, views.Priority)
+           from other in IO.lift(() => Other(jobs, doc, views.Priority)).OnMainThread
            from visible in QueueInspection.Visible(doc)
            from planned in !review || !visible || session.IsSome || work.Exists(static run => !run.Ended)
                ? IO.pure((Findings: new RenderFindings([]), RequiredBytes: 0L))
@@ -96,61 +69,45 @@ internal static partial class QueueRun {
            from index in KeptFrames.ReadIndex((views.Entries + current.Entries).Map(static entry => entry.Id).Distinct().Strict(), current.Committed)
            select current with { Kept = index.Kept, RunPrints = index.RunPrints };
 
-    private static IO<Option<OtherRun>> Other(QueueReading reading, Func<QueuedJob, bool> belongs, int priority)
-        => reading.Jobs.Find(job => job.State is JobState.Rendering && !belongs(job)).Traverse(job =>
-            from origin in ViewRendering.Origin(job)
-            from open in IO.lift(() => origin.Map(static doc => (Serial: doc.RuntimeSerialNumber, doc.Name))).OnMainThread
-            let jobs = reading.Submitted(job.Submission)
-            select new OtherRun(open.Map(static doc => doc.Serial),
-                (open.Map(static doc => doc.Name) || job.Source.Map(static path => Path.GetFileName(path.To()))).IfNone(job.Program),
-                job.Title, ViewRendering.Program.Read(job).ToOption().Map(static held => held.Work.Entry),
-                jobs.Sum(static held => (long)held.Saved), jobs.Sum(static held => (long)held.Frames),
-                reading.Jobs.Filter(held => !held.Ended && !belongs(held) && held.Priority >= priority).Traverse(static held => held.Finishes).As()
-                    .Bind(static times => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)))))).As();
+    private static bool Queued(RhinoDoc doc, QueuedJob job) => job.Origin.Exists(origin => origin.RuntimeSerialNumber == doc.RuntimeSerialNumber);
 
-    private static IO<Option<QueuedJob>> Local(Func<QueuedJob, bool> belongs)
-        => RenderWorker.Running.Map(running => running.Find(job => ViewRendering.Program.Wrote(job) && belongs(job)));
+    private static Option<OtherRun> Other(Seq<QueuedJob> jobs, RhinoDoc doc, int priority)
+        => jobs.Find(job => job.State is JobState.Rendering { Silent.IsNone: true } && !Queued(doc, job)).Map(job => {
+            Seq<QueuedJob> run = jobs.Filter(held => held.Submission == job.Submission).Strict();
+            return new OtherRun(job.Origin.Map(static open => open.RuntimeSerialNumber),
+                (job.Origin.Map(static open => open.Name) || job.Source.Map(static path => Path.GetFileName(path.To()))).IfNone(job.Program),
+                job.Title, ViewRendering.Program.Read(job).ToOption().Map(static held => held.Work.Entry),
+                run.Sum(static held => (long)held.Saved), run.Sum(static held => (long)held.Frames),
+                jobs.Filter(held => !held.Ended && !Queued(doc, held) && held.Priority >= priority).Traverse(static held => held.Finishes).As().Bind(ViewRun.Latest));
+        });
+
+    private static IO<Option<QueuedJob>> Local(RhinoDoc doc)
+        => RenderWorker.Running.Map(running => running.Find(job => ViewRendering.Program.Wrote(job) && Queued(doc, job)));
 
     private static IO<Option<RenderSession>> Drawing(RhinoDoc doc, Option<QueuedJob> local)
         => local.Match(Some: static job => IO.pure(job.State is JobState.Rendering rendering ? rendering.Session : None), None: () => RenderJob.Current(doc));
 
-    internal static IO<Option<RenderSession>> Capture(RhinoDoc doc)
-        => ViewRendering.Belonging(doc).Bind(Local).Bind(local => Drawing(doc, local));
+    internal static IO<Option<RenderSession>> Capture(RhinoDoc doc) => Local(doc).Bind(local => Drawing(doc, local));
 
     // --- [ACTS]
 
-    public static IO<Unit> Act(RhinoDoc doc, RunAct act)
-        => act switch {
-            RunAct.RenderView view => RenderPreview.Render(doc, view.Entry),
-            RunAct.Repair repair => Shown(doc, repair.Source).Bind(job => RenderPreview.Repair(doc, repair.Entry, repair.Source, repair.Region, job)),
-            RunAct.Use use => Shown(doc, use.Frame).Bind(job => RenderPreview.Use(doc, use.Frame, job)),
-            RunAct.Start start => ViewList.Read(doc).Bind(views => Started(doc, views, start.Target)),
-            RunAct.RenderFolder => Handed(doc),
-            RunAct.Pause => Own(doc).Bind(static held => Controlled(held.Local, SessionControl.Pause)),
-            RunAct.Resume => Own(doc).Bind(static held => held.Local.Exists(static job => job.State is JobState.Waiting) || held.Run.CurrentRender.Exists(static state => state.Status is RenderStatus.Paused)
-                ? Controlled(held.Local, SessionControl.Resume)
-                : IO.lift(held.Run.Work.Filter(_ => held.Run.CanResume).ToFin(Fault.Of(FinishingReason.Missing, nameof(RunAct.Resume)))).Bind(ViewRendering.Resume)),
-            RunAct.Stop => Stopped(doc),
-            RunAct.Retry retry => Retried(doc, retry.Entry),
-            RunAct.MoveToFront front => Waiting(doc, front.Entry).Bind(static held => held.Queue.MoveToFront(held.Job.Id).Bind(Released(held.Job))),
-            RunAct.Cancel cancel => Waiting(doc, cancel.Entry).Bind(static held => Cancelled(held.Queue, held.Job)) >> ViewRendering.Signal,
-        };
+    internal static IO<Unit> Repair(RhinoDoc doc, QueuedRender entry, KeptGeneration source, RenderRegion.Share region)
+        => Shown(doc, source).Bind(job => RenderPreview.Repair(doc, entry, source, region, job));
 
-    private static IO<(RunReading Run, Option<QueuedJob> Local)> Own(RhinoDoc doc)
-        => from reading in Read(doc)
-           from belongs in ViewRendering.Belonging(doc)
-           from local in Local(belongs)
-           select (reading, local);
-
-    private static IO<(RenderQueue Queue, QueuedJob Job)> Waiting(RhinoDoc doc, Guid entry)
-        => from reading in Read(doc)
-           from job in IO.lift(reading.JobOf(entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
-           from queue in reading.Settings.Queue
-           select (queue, job.Job);
+    internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration frame) => Shown(doc, frame).Bind(job => RenderPreview.Use(doc, frame, job));
 
     private static IO<Option<Guid>> Shown(RhinoDoc doc, KeptGeneration frame)
         => Read(doc).Map(reading => reading.JobOf(frame.Entry).Filter(job => job.Completed.Exists(number => number == frame.Moment))
             .Map(static job => job.Job.Id));
+
+    internal static IO<Unit> Pause(RhinoDoc doc) => Local(doc).Bind(static local => Controlled(local, SessionControl.Pause));
+
+    internal static IO<Unit> Resume(RhinoDoc doc)
+        => from reading in Read(doc)
+           from local in Local(doc)
+           from resumed in local.IsSome && reading.Paused ? Controlled(local, SessionControl.Resume)
+               : IO.lift(reading.Work.Filter(_ => reading.CanResume).ToFin(Fault.Of(FinishingReason.Missing, nameof(Resume)))).Bind(ViewRendering.Resume)
+           select unit;
 
     private static IO<Unit> Controlled(Option<QueuedJob> local, SessionControl control)
         => from job in IO.lift(local.ToFin(Fault.Of(RhinoReason.Unsupported, control)))
@@ -159,13 +116,20 @@ internal static partial class QueueRun {
 
     private static Func<bool, IO<Unit>> Released(QueuedJob job) => done => IO.lift(Fault.Unless(done, FinishingReason.Busy, job.Title)) >> ViewRendering.Signal;
 
-    private static IO<Unit> Cancelled(RenderQueue queue, QueuedJob job)
-        => queue.Cancel(job.Id) >> RenderWorker.Control(job.Id, SessionControl.Stop).Map(unit);
+    internal static IO<Unit> MoveToFront(RhinoDoc doc, Guid entry) => Waiting(doc, entry).Bind(static held => held.Queue.MoveToFront(held.Job.Id).Bind(Released(held.Job)));
 
-    private static IO<Unit> Stopped(RhinoDoc doc)
+    internal static IO<Unit> Cancel(RhinoDoc doc, Guid entry) => Waiting(doc, entry).Bind(static held => held.Queue.Cancel(held.Job.Id).Map(unit)) >> ViewRendering.Signal;
+
+    private static IO<(RenderQueue Queue, QueuedJob Job)> Waiting(RhinoDoc doc, Guid entry)
+        => from reading in Read(doc)
+           from job in IO.lift(reading.JobOf(entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
+           from queue in reading.Settings.Queue
+           select (queue, job.Job);
+
+    internal static IO<Unit> Stop(RhinoDoc doc)
         => from reading in Read(doc)
            from queue in reading.Settings.Queue
-           from cancelled in toSeq(reading.Work.ToSeq().Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).OrderBy(static job => job.Active)).IterM(job => Cancelled(queue, job.Job))
+           from cancelled in toSeq(reading.Work.ToSeq().Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).OrderBy(static job => job.Active)).IterM(job => queue.Cancel(job.Job.Id).Map(unit))
            from stopped in when(reading.Work.ForAll(static run => run.Ended), RenderJob.Current(doc)
                .Bind(static found => found.Traverse(static held => held.Control(SessionControl.Stop)).As().Map(unit))).As()
            from cleared in ViewRendering.After(None)
@@ -179,7 +143,7 @@ internal static partial class QueueRun {
            from selected in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
            select unit;
 
-    private static IO<Unit> Retried(RhinoDoc doc, Guid entry)
+    internal static IO<Unit> Retry(RhinoDoc doc, Guid entry)
         => from reading in Read(doc)
            from run in IO.lift(reading.Work.Filter(_ => reading.CanRetry(entry)).ToFin(Fault.Of(FinishingReason.Missing, entry)))
            from job in IO.lift(run.Find(entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
@@ -189,6 +153,8 @@ internal static partial class QueueRun {
            select unit;
 
     // --- [STARTS]
+
+    internal static IO<Unit> Start(RhinoDoc doc, QueueTarget target) => ViewList.Read(doc).Bind(views => Started(doc, views, target));
 
     private static IO<Unit> Started(RhinoDoc doc, ViewList views, QueueTarget target, Option<Guid> run = default)
         => from camera in CameraNavigation.Stop(doc)
@@ -235,7 +201,7 @@ internal static partial class QueueRun {
            from opened in RhinoProcess.Open(new RhinoStart {
                Hidden = true,
                BatchMode = true,
-               Script = Some(Macro.Of(QueueCommands.Queue, MacroStep.Word(nameof(RunAct.RenderFolder)))),
+               Script = Some(Macro.Of(QueueCommands.Queue, MacroStep.Word(nameof(RenderFolder)))),
                Environment = [(key, queue.Folder.To())],
            })
            from quit in when(other.Quits, RhinoProcess.Quit.OnMainThread).As()
@@ -245,7 +211,7 @@ internal static partial class QueueRun {
 
     public static IO<Unit> Follow => ViewRendering.Follow >> IO.lift(static () => ignore(Session.StartAsync(Offered)));
 
-    private static IO<Unit> Handed(RhinoDoc doc)
+    internal static IO<Unit> RenderFolder(RhinoDoc doc)
         => from key in IO.lift(Variable(FolderVariable))
            from keyed in IO.lift(() => Conversions.Present(Environment.GetEnvironmentVariable(key)))
            from folder in keyed.Match(
@@ -254,7 +220,7 @@ internal static partial class QueueRun {
                    .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered.Value))))
            from started in keyed.IsNone ? ViewRendering.Start(folder)
                : IO.lift(() => ignore(ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), inherited => Session.StartAsync(
-                   ViewRendering.Rendered(folder).Ensuring(RhinoProcess.Quit.OnMainThread), nameof(Handed),
+                   ViewRendering.Rendered(folder).Ensuring(RhinoProcess.Quit.OnMainThread), nameof(RenderFolder),
                    inherited.TraceId != default ? Some(new TraceLink(inherited, ActivityKind.Consumer)) : None))))
            select unit;
 
@@ -262,8 +228,8 @@ internal static partial class QueueRun {
         => from settings in QueueSettings.Read
            from queue in settings.Queue
            from folder in IO.lift(() => Directory.Exists(queue.Folder.To()))
-           from reading in folder ? queue.Read(ViewRendering.Program) : IO.pure(new QueueReading([]))
-           from left in ViewRun.Of(reading, ViewRendering.Program).Filter(static run => !run.Ended).ChooseM(static run => Attended(run).Map(attended => Conversions.Present(!attended, run)))
+           from jobs in folder ? queue.Read(ViewRendering.Program) : IO.pure(Seq<QueuedJob>())
+           from left in ViewRun.Of(jobs).Filter(static run => !run.Ended).ChooseM(static run => Attended(run).Map(attended => Conversions.Present(!attended, run)))
            from told in left.IterM(run => NoticeSender.Notify(settings.Notices with { Here = true, Phone = false }, QueueNotice.Stopped.Of(run),
                Some((Caption: Wording.Write(LocalText.Culture, "Run.Resume"), Run: ViewRendering.Resume(run)))))
            select unit;

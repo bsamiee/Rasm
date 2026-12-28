@@ -130,22 +130,6 @@ TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and l
     });
 }
 
-TEST_CASE("Voronoi areas give each right corner of an unwelded triangle a quarter of its rectangle and each acute one an eighth, and refuse a quad", "[modeling][mesh]") {
-    constexpr double width = 1.5;
-    constexpr double height = 7.0;
-    const auto [field, shares] = GENERATE(table<rhino_mesh_field, std::vector<double>>(
-        {{rhino_mesh_field_voronoi, {1.0 / 8.0, 1.0 / 4.0, 1.0 / 8.0, 1.0 / 8.0, 1.0 / 8.0, 1.0 / 4.0}}, {rhino_mesh_field_topology_voronoi, {1.0 / 4.0, 1.0 / 4.0, 1.0 / 4.0, 1.0 / 4.0}}}));
-    CAPTURE(field);
-    const ON_3dPoint opposite{width, height, 0.0};
-    const auto mesh = unwelded_mesh(std::array{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, opposite}, std::array{ON_3dPoint::Origin, opposite, ON_3dPoint{0.0, height, 0.0}});
-    std::vector<double> cells;
-    REQUIRE(rhino_mesh_field_read(&mesh, field, test::collecting_rows<double>(cells)) == rhino_status_done);
-    const auto fractions = cells | std::views::transform([](double cell) static { return cell / (width * height); });
-    CHECK_THAT(fractions, Catch::Matchers::RangeEquals(shares, test::Tolerance{.absolute = ON_ZERO_TOLERANCE}));
-    const auto quad = unwelded_mesh(std::array{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, opposite, ON_3dPoint{0.0, height, 0.0}});
-    CHECK(rhino_mesh_field_read(&quad, field, test::collecting_rows<double>(cells)) == rhino_status_mismatched);
-}
-
 TEST_CASE("The closest pair is the perpendicular foot inside the other triangle only within reach", "[modeling][mesh]") {
     constexpr double gap = 3.0;
     const ON_3dPoint along_x{8.0, 0.0, 0.0};

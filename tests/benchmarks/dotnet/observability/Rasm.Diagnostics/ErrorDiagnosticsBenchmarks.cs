@@ -54,10 +54,9 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
                 },
             };
             Optional(_listener).Iter(ActivitySource.AddActivityListener);
-            ImmutableArray<string> messages = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(Workload.RejectedSheets, static (rng, index) => {
-                (int storey, DeterministicLcg next) = rng.NextInt(1, 32);
-                return (string.Create(CultureInfo.InvariantCulture, $"Sheet L{storey:D2}-{index + 1:D3} has an unresolved detail view"), next);
-            }).Items;
+            Random random = new(0);
+            ImmutableArray<string> messages = [.. Enumerable.Range(1, Workload.RejectedSheets).Select(sheet =>
+                string.Create(CultureInfo.InvariantCulture, $"Sheet L{random.Next(1, 32):D2}-{sheet:D3} has an unresolved detail view"))];
             _expectedStatus = string.Join(Environment.NewLine, messages);
             _edit = messages switch {
                 [] => IO.pure(1),

@@ -11,6 +11,8 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 
 public readonly union SilhouetteEye(ViewportInfo, Point3d, Vector3d);
 
+public readonly union OutlineProjection(Plane, RhinoViewport, (ViewportInfo View, Plane Plane));
+
 public sealed record SilhouetteShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(SilhouetteType Kind, ComponentIndex Component)> Kinds { get; init; }
 }
@@ -20,61 +22,48 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
         public Seq<Plane> Clips { get; init; }
     }
     public sealed record Draft(Vector3d Pull, double Angle) : SilhouetteCurves;
+    public sealed record Outline(OutlineProjection Onto) : SilhouetteCurves;
 
     public IO<SilhouetteShapes> Run(Conditions conditions, GeometryBase source) {
         Tolerances tolerances = conditions.Tolerances;
-        return Calls.OnGeometry([source],
+        IO<SilhouetteShapes> traced =
             (from token in cancelToken
              from active in token.Active
-             from valid in IO.lift(() => this switch {
-                 Draft draft => Fault.Unless(draft.Pull.IsValid && !draft.Pull.IsZero && RhinoMath.IsValidDouble(draft.Angle), RhinoReason.Invalid, draft),
-                 Seen seen => Fault.Unless(seen.Eye switch {
-                     Point3d eye => eye.IsValid,
-                     Vector3d direction => direction.IsValid && !direction.IsZero,
-                     ViewportInfo view => view.IsValidCamera,
-                     null => false,
-                 }, RhinoReason.Invalid, seen.Eye)
-                     .Bind(_ => Calls.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
-             })
-             from answer in Scopes.Captured(() => this switch {
-                 Seen { Eye: ViewportInfo view } seen => Silhouette.Compute(source, seen.Kinds, view, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
-                 Seen { Eye: Point3d eye } seen => Silhouette.Compute(source, seen.Kinds, eye, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
-                 Seen { Eye: Vector3d direction } seen => Silhouette.Compute(source, seen.Kinds, direction, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
-                 Draft draft => Silhouette.ComputeDraftCurve(source, draft.Angle, draft.Pull, tolerances.Absolute, tolerances.Angle, token),
-             }, static made => (made ?? []).Select(static silhouette => silhouette?.Curve))
+             from sighted in IO.lift(() => Fault.Unless(this switch { Seen seen => seen.Eye.Value, Draft draft => draft.Pull, Outline outline => outline.Onto.Value } switch {
+                 Point3d eye => eye.IsValid,
+                 Vector3d direction => direction.IsValid && !direction.IsZero,
+                 ViewportInfo view => view.IsValidCamera,
+                 Plane plane => plane.IsValid,
+                 ValueTuple<ViewportInfo, Plane> view => view.Item1.IsValidCamera && view.Item1.IsValidFrustum && view.Item2.IsValid,
+                 RhinoViewport viewport => viewport.IsValidCamera && viewport.IsValidFrustum,
+                 _ => false,
+             } && (this is not Draft drafted || RhinoMath.IsValidDouble(drafted.Angle)), RhinoReason.Invalid, this))
+             from meshed in IO.lift(Fault.Unless(this is not Outline || source is Mesh, RhinoReason.Mismatched, source.ObjectType))
+             from clipped in IO.lift(() => Calls.Each(this is Seen shown ? shown.Clips : [], static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)))
+             from rows in Scopes.Captured(() => (this, source) switch {
+                 (Seen { Eye: ViewportInfo view } seen, _) => Kinded(Silhouette.Compute(source, seen.Kinds, view, tolerances.Absolute, tolerances.Angle, seen.Clips, token)),
+                 (Seen { Eye: Point3d eye } seen, _) => Kinded(Silhouette.Compute(source, seen.Kinds, eye, tolerances.Absolute, tolerances.Angle, seen.Clips, token)),
+                 (Seen { Eye: Vector3d direction } seen, _) => Kinded(Silhouette.Compute(source, seen.Kinds, direction, tolerances.Absolute, tolerances.Angle, seen.Clips, token)),
+                 (Draft draft, _) => Kinded(Silhouette.ComputeDraftCurve(source, draft.Angle, draft.Pull, tolerances.Absolute, tolerances.Angle, token)),
+                 (Outline { Onto: Plane plane }, Mesh mesh) => Outlined(mesh.GetOutlines(plane)),
+                 (Outline { Onto: ValueTuple<ViewportInfo, Plane> view }, Mesh mesh) => Outlined(mesh.GetOutlines(view.Item1, view.Item2)),
+                 (Outline { Onto: RhinoViewport viewport }, Mesh mesh) => Outlined(mesh.GetOutlines(viewport)),
+                 _ => None,
+             }, static made => made.ToSeq().Flatten().Map(static row => row.Curve).AsEnumerable())
              from completed in token.Active
-             from traced in IO.lift(Conversions.Required(answer, subject: nameof(Silhouette)))
-             let rows = toSeq(traced).Choose(static silhouette => Optional(silhouette.Curve)
-                 .Map(curve => (Curve: curve, Kind: (silhouette.SilhouetteType, silhouette.GeometryComponentIndex)))).Strict()
-             from checkedCurves in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.Curve.IsValid, RhinoReason.Invalid, row.Kind, index)))
-             select new SilhouetteShapes(rows.Map(static row => row.Curve).Strict()) {
-                 Kinds = rows.Map(static row => row.Kind).Strict(),
-                 Sources = rows.Map(static _ => Seq(0)).Strict(),
-             }).BracketFail());
+             from held in IO.lift(Conversions.Required(rows, subject: nameof(Silhouette)))
+             from checkedCurves in IO.lift(() => Calls.Each(held, static (row, index) => Fault.Unless(row.Curve.IsValid, RhinoReason.Invalid, (row.Kind, row.Component), index)))
+             select new SilhouetteShapes(held.Map(static row => row.Curve).Strict()) {
+                 Kinds = held.Map(static row => (row.Kind, row.Component)).Strict(),
+                 Sources = held.Map(static _ => Seq(0)).Strict(),
+             }).BracketFail();
+        return this is Outline { Onto: RhinoViewport } ? traced.OnMainThread : Calls.OnGeometry([source], traced);
     }
-}
 
-public readonly union OutlineProjection(Plane, RhinoViewport, (ViewportInfo View, Plane Plane));
+    private static Option<Seq<(Curve Curve, SilhouetteType Kind, ComponentIndex Component)>> Kinded(Silhouette[]? made)
+        => Optional(made).Map(static held => toSeq(held).Choose(static silhouette => Optional(silhouette.Curve)
+            .Map(curve => (Curve: curve, Kind: silhouette.SilhouetteType, Component: silhouette.GeometryComponentIndex))).Strict());
 
-public sealed record MeshOutlines(OutlineProjection Projection) : IOperation<Mesh, Shapes<PolylineCurve>> {
-    public IO<Shapes<PolylineCurve>> Run(Conditions conditions, Mesh source) {
-        IO<Shapes<PolylineCurve>> outlines =
-            from token in cancelToken
-            from active in token.Active
-            from valid in IO.lift(() => Fault.Unless(Projection switch {
-                Plane plane => plane.IsValid,
-                ValueTuple<ViewportInfo, Plane> view => view.Item1.IsValidCamera && view.Item1.IsValidFrustum && view.Item2.IsValid,
-                RhinoViewport viewport => viewport.IsValidCamera && viewport.IsValidFrustum,
-                null => false,
-            }, RhinoReason.Invalid, Projection))
-            from polylines in IO.lift(() => Conversions.Required(Projection switch {
-                Plane plane => source.GetOutlines(plane),
-                ValueTuple<ViewportInfo, Plane> view => source.GetOutlines(view.Item1, view.Item2),
-                RhinoViewport viewport => source.GetOutlines(viewport),
-            }, subject: nameof(Mesh.GetOutlines)))
-            from completed in token.Active
-            from curves in Scopes.Transfer(toSeq(polylines).Map(line => token.Active >> Calls.Of(() => new PolylineCurve(line))))
-            select new Shapes<PolylineCurve>(curves) { Sources = curves.Map(static _ => Seq(0)).Strict() };
-        return Projection is RhinoViewport ? outlines.OnMainThread : Calls.OnGeometry([source], outlines);
-    }
+    private static Option<Seq<(Curve Curve, SilhouetteType Kind, ComponentIndex Component)>> Outlined(Polyline[]? made)
+        => Optional(made).Map(static held => toSeq(held).Map(static line => (Curve: (Curve)new PolylineCurve(line), Kind: SilhouetteType.Boundary, Component: ComponentIndex.Unset)).Strict());
 }

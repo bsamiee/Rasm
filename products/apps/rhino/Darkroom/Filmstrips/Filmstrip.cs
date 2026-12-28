@@ -267,8 +267,8 @@ internal static class Filmstrip {
                 .Bind(look => workspace.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, workspace.Stack, frame).ToOption()))
                 .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)) ||
                 Conversions.Present<PicturePreview>(workspace.ShowingModel && item.Exists(static look => look.IsNone), new PicturePreview.Chain(workspace.Stack))),
-            Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Place.Writable && edit.Phase == EditPhase.Commit)
-                .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => EffectGallery.Updated(workspace, new LookEdit.Renamed(look.Id, name), culture))).IfNone(unitIO)));
+            Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Location.IsSome && edit.Phase == EditPhase.Commit)
+                .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => LookLibrary.Edit(workspace.Document, look, held => held with { Name = name }))).IfNone(unitIO)));
 
         Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new Item<Option<Looks.Look.Stack>>(item.Map(look => look.DisplayName(culture))
             .IfNone(() => Wording.Write(culture, workspace.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
@@ -282,15 +282,15 @@ internal static class Filmstrip {
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held, culture) >> Workspace.Write(workspace.Document, view =>
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held) >> Workspace.Write(workspace.Document, view =>
                         view with { Preview = None, Sheet = new SheetState.Compare(view.Sheet.Seen) })),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Copy"), _ =>
                         from page in FinishingPanel.Page(workspace, PanelInterface.Picture)
-                        from applied in EffectGallery.ApplyLook(workspace, held, culture)
+                        from applied in EffectGallery.ApplyLook(workspace, held)
                         from snapshot in DocumentGrade.Read(workspace.Document)
                         from drafted in Workspace.Write(workspace.Document, view => view with {
-                            Preview = None, Naming = Some(LookDraft.Of(Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
-                                LookPlace.Document, snapshot.Stack) with { Controls = held.Controls }),
+                            Preview = None, Naming = Some(new Looks.Look.Stack(Guid.CreateVersion7(), Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
+                                RenderSettingsSource.Stored, snapshot.Stack) { Controls = held.Controls }),
                         })
                         select unit),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),
@@ -298,18 +298,16 @@ internal static class Filmstrip {
         ];
 
         Seq<Command<Option<Looks.Look.Stack>>> Writable(Looks.Look.Stack held)
-            => held.Place.Writable ? [
+            => held.Location.Match<Seq<Command<Option<Looks.Look.Stack>>>>(Some: current => [
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Rename"), _ => FinishingPanel.Interface.Ask(workspace.Document,
                             new Question<string>(Wording.Write(culture, "Look.Rename"), held.Name) { Accept = Wording.Write(culture, "Look.Rename") },
-                            name => EffectGallery.Updated(workspace, new LookEdit.Renamed(held.Id, name), culture))),
+                            name => LookLibrary.Edit(workspace.Document, held, look => look with { Name = name }))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.MoveTo"), _ => FinishingPanel.Interface.Ask(workspace.Document,
-                        new Question<LookPlace>(Wording.Write(culture, "Look.MoveTo"), held.Place,
-                        new Group<LookPlace>(Row.Choose<LookPlace, LookPlace>(Wording.Write(culture,
-                            "Command.Place"), _ => workspace.Looks.SavePlaces, static (_, place) => place) with {
-                            Face = static (_, place) => new Item<LookPlace>(Wording.Place(place, LocalText.Culture)),
-                        })), place => EffectGallery.Updated(workspace, new LookEdit.Moved(held.Id, place), culture))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Delete"), _ => EffectGallery.Updated(workspace, new LookEdit.Deleted(held.Id), culture)) with { Emphasis = Emphasis.Destructive },
-        ] : [];
+                        new Question<PresetLocation>(Wording.Write(culture, "Look.MoveTo"), current,
+                            new Group<PresetLocation>(LookRows.Placed<PresetLocation>(Wording.Write(culture, "Command.Place"), workspace.Looks, static (_, place) => place))),
+                        place => LookLibrary.Edit(workspace.Document, held, look => look with { Location = place }))),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Delete"), _ => LookLibrary.Delete(workspace.Document, held)) with { Emphasis = Emphasis.Destructive },
+        ], None: static () => []);
     }
 
     private static IO<Unit> ChooseLook(Workspace workspace, Looks.Look.Stack look) {
@@ -323,7 +321,7 @@ internal static class Filmstrip {
                 queue => queue.Entries.Find(entry => sheet.Target == Some(entry.Id))
                     .ToFin(Fault.Of(FinishingReason.Missing, sheet.Target))
                     .Map(entry => queue.Replaced(entry with { Look = Conversions.Present(shared != Some(look.Id), look.Id) }))))
-            : when(shared != Some(look.Id) || workspace.LookChanged, EffectGallery.ApplyLook(workspace, look, culture)).As();
+            : when(shared != Some(look.Id) || workspace.LookChanged, EffectGallery.ApplyLook(workspace, look)).As();
         return (chosen >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None })).Ensuring(Preview(workspace, None));
     }
 

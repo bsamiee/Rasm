@@ -136,7 +136,7 @@ public sealed class FramePresenter {
                color = color.Map(mapping => mapping with { frame = picture.Frame }).IfNone(default(Present_color)),
            }
            from placed in picture.Place.Match(
-               Left: static corners => Fin.Succ((Vertex: "present_placed_vertex", Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
+               Left: static corners => Fin.Succ((Vertex: KernelRecord.Kernel(ShaderFunction.ImagingPresentPlacedVertex).Entry, Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
                    Record: Record.Of(MTLRenderStages.Vertex, 1, new Vector4(corners.First, corners.Last.X, corners.Last.Y)))),
                Right: held => Projected(held, uniforms, picture.Texture))
            let textures = placed.Depth.ToSeq().Map(static depth => (Stage: MTLRenderStages.Vertex, Texture: depth)).Add((MTLRenderStages.Fragment, picture.Texture)).Strict()
@@ -145,7 +145,8 @@ public sealed class FramePresenter {
                ImagingReason.Unsupported, (picture.Texture.PixelFormat, picture.Texture.Usage))
            let tested = view.Filter(_ => pass.Depth is not MTLPixelFormat.Invalid)
            from depth in _pipelines.DepthTest(tested.Map(static held => held.DepthCompare).IfNone(MTLCompareFunction.Always), tested.Exists(static held => held.WritesDepth))
-           from pipeline in _pipelines.Presenting(new PresentKey(pass, placed.Vertex, sections.IsEmpty ? "present_fragment" : "present_sectioned_fragment",
+           from pipeline in _pipelines.Presenting(new PresentKey(pass, placed.Vertex,
+               KernelRecord.Kernel(sections.IsEmpty ? ShaderFunction.ImagingPresentFragment : ShaderFunction.ImagingPresentSectionedFragment).Entry,
                color.Map(static mapping => mapping.destination.alpha), picture.Blends, metal4))
                .MapFail(error => fun(depth.Dispose)().Return(error))
            select new Drawing(placed.Vertices, [
@@ -162,7 +163,7 @@ public sealed class FramePresenter {
                 .Map(_ => (scene.Depth, Grid: new Present_projected_uniforms {
                     columns = (uint)scene.Columns, rows = (uint)scene.Rows, silhouette_threshold = (float)scene.Jump.Meters, worn = true.Flag,
                 })))
-            .Map(placed => ("present_projected_vertex", 6 * (nuint)placed.Grid.columns * placed.Grid.rows, Some(placed.Depth), Record.Of(MTLRenderStages.Vertex, 0, placed.Grid with {
+            .Map(placed => (KernelRecord.Kernel(ShaderFunction.ImagingPresentProjectedVertex).Entry, 6 * (nuint)placed.Grid.columns * placed.Grid.rows, Some(placed.Depth), Record.Of(MTLRenderStages.Vertex, 0, placed.Grid with {
                 presentation = uniforms,
                 world_to_clip = view.WorldToClip,
                 camera = view.Camera.Parameters(),

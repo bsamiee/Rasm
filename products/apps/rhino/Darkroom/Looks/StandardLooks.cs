@@ -19,19 +19,24 @@ namespace Darkroom.Looks;
 internal static class StandardLooks {
     private const string Halation = "halation";
 
-    public static Seq<Look.Stack> Stacks { get; } = [
-        Stack("4631370d-7180-015b-4fb1-831a122a7177", "Dusk",
+    private static Seq<Look> Looks { get; } = [
+        .. Varied(Stack("4631370d-7180-015b-4fb1-831a122a7177", "Dusk",
             Light(0.28f), Warmth(6250d),
             Balance(shadows: new(0.84f, 1f, 1.2f, 0.92f), midtones: new(0.99f, 0.98f, 1.035f, 1.04f),
                 highlights: new(1.1f, 0.99f, 0.83f, 1.01f), shadowChroma: 0.88f, highlightChroma: 0.9f),
             Bloom(share: 0.23f, threshold: 1.6f, reach: 0.13f, tint: new Unicolour("#FFD4A3")),
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.17f),
             Grain(0.5f, 0.35f), Stock(ImageFormation.Default)),
+            "Amber Dusk", static effect => effect switch {
+                Effect<WhiteBalance> => Warmth(6950d),
+                Effect<GlareScene> => Bloom(share: 0.33f, threshold: 1.6f, reach: 0.13f, tint: new Unicolour("#FFBD7D")),
+                _ => effect,
+            }),
         Stack("19344495-2b22-ab52-c776-860a176b138b", "Noon",
             Light(0.34f), Warmth(5650d),
             Stock(new PrimaryGrade(Contrast: 1.18f, Pivot: 0.22f, Vibrance: 0.11f, Saturation: 0.96f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumHighContrast)))),
-        Stack("cb29e07f-e3eb-0a78-f941-f21ba1ec4109", "Film 500T",
+        .. Varied(Stack("cb29e07f-e3eb-0a78-f941-f21ba1ec4109", "Film 500T",
             Light(0.2f), Warmth(5700d),
             Stock(ToneZones.Default with {
                 Zones = ToneZones.Default.Zones with {
@@ -44,18 +49,28 @@ internal static class StandardLooks {
             Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f } }, 0.63f, key: Halation),
             Bloom(share: 0.09f, threshold: 1.6f, reach: 0.09f),
             Grain(1f, 1f, FilmStock.Vision3_500t), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
-        Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
+            "Soft Print", static effect => effect switch {
+                Effect<FilmGrain> grain => grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } },
+                Effect<GlareScene> { Kind.Key: Halation } halation => halation with { Mix = halation.Mix.Value * 0.55f },
+                _ => effect,
+            }),
+        .. Varied(Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
             Light(0.22f), Warmth(6400d),
             Bloom(share: 0.12f, threshold: 1.34f, reach: 0.21f),
             Stock<Fog>(new Fog.Veil { Color = new Unicolour("#DCE5EA"), Amount = 0.16f }),
             Stock(new PrimaryGrade(Contrast: 0.88f, Saturation: 0.68f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
+            "Clear Mist", static effect => effect switch {
+                Effect<Fog> fog => fog with { Mix = fog.Mix.Value * 0.35f },
+                Effect<GlareScene> bloom => bloom with { Mix = bloom.Mix.Value * 0.7f },
+                _ => effect,
+            }),
         Stack("b2bffa9f-a0b7-5c8c-5bc0-d28fe60eeb54", "Cyanotype",
             Light(0.32f), Stock(new PrimaryGrade(Contrast: 1.04f)),
             Grain(0.4f, 0f), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#11264A"), (0.055f, "#174572"), (0.22f, "#4282AE"), (0.54f, "#A5C6D4"), (0.87f, "#F3F0E3"), (1f, "#FAF6EB"))),
-                stage: EffectStage.Display)),
+                key: "print-toning")),
         Stack("b574fcf9-03c4-0486-9c05-645b347c0bfc", "Newsprint",
             Light(0.66f), Stock(new PrimaryGrade(Contrast: 1.08f, Saturation: 0f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
@@ -87,7 +102,7 @@ internal static class StandardLooks {
             Stock(new Monochrome(LensFilter.Orange)), Stock(new PrimaryGrade(Contrast: 1.03f)), Grain(1f, 0f, FilmStock.TriX400),
             Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
             Stock(new GradientMapping(PrintRamp(
-                (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), stage: EffectStage.Display)),
+                (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), key: "print-toning")),
         Stack("3db15b36-eaae-0e3d-28d2-502a7e51ed8f", "Print",
             Stock(new PrimaryGrade(Contrast: 1.08f, Saturation: 0.95f)),
             Stock(Vignette.Default, 0.21f), Stock(new ImageFormation(ToneMapping.FilmPrint.Default))),
@@ -101,37 +116,21 @@ internal static class StandardLooks {
             Warmth(6300d), Stock(FilmPhotograph.Portrait)),
         Stack("67c25e44-c140-46aa-9f22-28dee8f2abb3", "Material Proof",
             Stock(new ImageFormation(new ToneMapping.PbrNeutral()))),
+        .. toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage))).Bind(static kind => kind.Looks.Map(Look (look) => new Look.Single(
+            ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, None, look.Effect))),
     ];
 
-    public static Seq<Look.Single> Singles { get; } = toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage)))
-        .Bind(static kind => kind.Looks.Map(look => new Look.Single(
-            ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
+    internal static Seq<Preset<SavedLook>> Presets { get; } = Looks.Map(static look => look.Preset.ThrowIfFail()).Strict();
 
-    private static Seq<Look.Stack> Variations { get; } = Stacks.Bind(static basis =>
-        basis.Name switch {
-            "Dusk" => [Variation(basis, "Amber Dusk", static effect => effect is Effect<WhiteBalance> white
-                ? white with { State = new WhiteBalance(new(6950d)) } : effect is Effect<GlareScene>
-                    ? Bloom(share: 0.33f, threshold: 1.6f, reach: 0.13f, tint: new Unicolour("#FFBD7D")) with { Id = effect.Id } : effect)],
-            "Film 500T" => [Variation(basis, "Soft Print", static effect => effect is Effect<FilmGrain> grain
-                ? grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } }
-                : effect is Effect<GlareScene> { Kind.Key: Halation } halation ? halation with { Mix = halation.Mix.Value * 0.55f } : effect)],
-            "Mist" => [Variation(basis, "Clear Mist", static effect => effect is Effect<Fog> fog ? fog with { Mix = fog.Mix.Value * 0.35f }
-                : effect is Effect<GlareScene> bloom ? bloom with { Mix = bloom.Mix.Value * 0.7f } : effect)],
-            _ => Seq<Look.Stack>(),
-        }).Strict();
+    private static Look.Stack Stack(string id, string name, params Seq<Effect> effects) => new(new Guid(id), name, None, EffectChain.Validated(effects).ThrowIfFail());
 
-    private static Look.Stack Variation(Look.Stack basis, string name, Func<Effect, Effect> change)
-        => new(ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, basis.Id).Text(name)).Id,
-            name, LookPlace.Included, EffectChain.Validated(basis.Effects.Effects.Map(change), basis.Effects.Unread).ThrowIfFail()) {
+    private static Seq<Look> Varied(Look.Stack basis, string name, Func<Effect, Effect> change)
+        => [basis, basis with {
+            Id = ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, basis.Id).Text(name)).Id,
+            Name = name,
+            Effects = EffectChain.Validated(basis.Effects.Effects.Map(change)).ThrowIfFail(),
             Basis = Some(new LookBasis(basis.Id, basis.Effects)),
-        };
-
-    public static Seq<Look> All { get; } = [.. Stacks, .. Variations, .. Singles];
-
-    internal static Seq<Preset<SavedLook>> Presets { get; } = All.Map(static look => look.Preset.ThrowIfFail()).Strict();
-
-    private static Look.Stack Stack(string id, string name, params Seq<Effect> effects)
-        => new(new Guid(id), name, LookPlace.Included, EffectChain.Validated(effects).ThrowIfFail());
+        }];
 
     private static Effect<GlareScene> Bloom(float share, float threshold, float reach, Option<Unicolour> tint = default)
         => Stock(GlareScene.Bloom with {
@@ -160,9 +159,9 @@ internal static class StandardLooks {
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
         => new(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))));
 
-    private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null, Option<string> key = default) where T : class, IEffect<T> {
-        EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>()
-            .Single(kind => (stage is null || kind.Stage == stage) && key.ForAll(held => string.Equals(kind.Key, held, StringComparison.Ordinal)));
-        return kind.First with { State = state, Mix = mix };
-    }
+    private static Effect<T> Stock<T>(T state, float mix = 1f, Option<string> key = default) where T : class, IEffect<T>
+        => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => key.ForAll(held => string.Equals(kind.Key, held, StringComparison.Ordinal))).First with {
+            State = state,
+            Mix = mix,
+        };
 }

@@ -294,7 +294,7 @@ public sealed unsafe class ParticleSimulation : SimulationSolver {
             Reads = [
                 ((uint)simulation_particle_sprites_role.particles, Rows<simulation_particle>(stored.Particles, (int)Capacity)), ((uint)simulation_particle_sprites_role.order, Rows<uint>(stored.Order, (int)Capacity)),
                 ((uint)simulation_particle_sprites_role.store, Rows<simulation_particle_store>(stored.Store, 1)),
-                .. view.Slices.Bind(static slices => slices.Fluence).Map(static fluence => ((uint)simulation_particle_sprites_role.fluence, (KernelResource)fluence)),
+                .. view.Slices.Bind(static slices => slices.Fluence).Map(static fluence => ((uint)simulation_particle_sprites_role.fluence, (KernelResource)fluence)).ToSeq(),
                 .. Pictures().Map(static (texture, number) => ((uint)simulation_particle_sprites_role.pictures + (uint)number, (KernelResource)new KernelVolume.Held(TextureLease.Lent(texture)))),
             ],
             Writes = [(uint)simulation_particle_sprites_role.sprites],

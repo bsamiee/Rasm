@@ -35,18 +35,20 @@ public class ScalarFieldBenchmarks {
             PrimitiveSpacing.Separated => 1.8d,
             PrimitiveSpacing.Overlapping => 0.55d,
         };
-        _shapes = toSeq(new DeterministicLcg(47u).Generate<ScalarField>(side * side * side, (rng, index) => {
-            (Vector3D<double> center, DeterministicLcg drawn) = rng.NextTriple(-0.12d, 0.12d, (x, y, z) =>
-                new Vector3D<double>(x + step * (index % side), y + step * (index / side % side), z + step * (index / (side * side))));
-            (double size, DeterministicLcg next) = drawn.NextRange(0.44d, 0.67d);
+        Random random = new(47);
+        _shapes = toSeq(Enumerable.Range(0, side * side * side)).Map(ScalarField (index) => {
+            Vector3D<double> center = new(Drawn() + step * (index % side), Drawn() + step * (index / side % side), Drawn() + step * (index / (side * side)));
+            double size = double.Lerp(0.44d, 0.67d, random.NextDouble());
             Vector3D<double> half = new(size, 0.8d * size, 0.9d * size);
-            return (int.IsEvenInteger(index)
-                ? ScalarField.Sphere.Validated(center, size).ThrowIfFail()
-                : new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), next);
-        }).Items);
+            return int.IsEvenInteger(index)
+                ? ScalarField.Sphere(center, size).ThrowIfFail()
+                : new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail());
+        }).Strict();
         _field = ScalarField.Combined.Validated(_shapes, Combination.Union).ThrowIfFail();
         double[] axis = Generate.LinearSpaced(SamplesPerAxis, -0.9d, step * (side - 1) + 0.9d);
         _lattice = [.. from x in axis from y in axis from z in axis select new Vector3D<double>(x, y, z)];
+
+        double Drawn() => double.Lerp(-0.12d, 0.12d, random.NextDouble());
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]

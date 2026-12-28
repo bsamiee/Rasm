@@ -130,7 +130,7 @@ internal static class ViewRows {
                     select unit),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Remove"),
                     held => Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.RenderView(held))),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => RenderPreview.Render(workspace.Document, held)),
             ],
         };
 
@@ -398,7 +398,7 @@ internal static class ViewRows {
     // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.ProgressOf(entry.Id),
+        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry,
             Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,

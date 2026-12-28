@@ -35,8 +35,7 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
         => this switch {
             Offset offset =>
                 from made in Calls.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
-                from turned in when(offset.Solid && made.Value.SolidOrientation() < 0, IO.lift(() =>
-                    made.Value.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true))).As()
+                from turned in when(offset.Solid, IO.lift(() => MeshEdit.Outward(made.Value))).As()
                 select new WalledMeshes(made.Value) { Walls = toSeq(made.Out) },
             Extruded extruded =>
                 (from held in IO.lift(() => mesh.Within(extruded.Components))
