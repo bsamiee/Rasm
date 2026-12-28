@@ -5,7 +5,6 @@ using Darkroom.Cameras;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Grading.Masks;
-using Darkroom.Lighting;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using Darkroom.Queue.Frames;

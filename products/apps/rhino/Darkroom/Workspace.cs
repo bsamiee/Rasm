@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using Darkroom.Cameras;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
-using Darkroom.Lighting;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Proofs;

@@ -3,7 +3,6 @@ using System.Numerics;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Grading.Masks;
-using Darkroom.Lighting;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
 using Darkroom.Queue;

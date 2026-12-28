@@ -1,6 +1,5 @@
 using System.Globalization;
 using Darkroom.Grading.Masks;
-using Darkroom.Lighting;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using MathNet.Numerics;
