@@ -14,7 +14,9 @@ public abstract record Shapes : IDisposable {
 
     public abstract Seq<GeometryBase> Geometry { get; }
 
-    public virtual Seq<Finding> Findings { get; init; }
+    public Seq<Finding> Findings { get; init; }
+
+    public Seq<(Seq<int> At, Error Error)> Refused { get; init; }
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
@@ -125,36 +127,18 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
         => Calls.Each(pieces, static (piece, index) => piece is T held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, piece?.ObjectType, index));
 }
 
-public abstract record PartialShapes : Shapes {
-    public abstract Seq<(Seq<int> At, Error Error)> Refusals { get; }
-}
+public sealed record Batch<TShapes> : Shapes where TShapes : Shapes {
+    public Seq<(int Source, TShapes Made)> Made { get; }
 
-public sealed record Partial<TShapes>(TShapes Made, Seq<(int Source, Error Error)> Refused) : PartialShapes where TShapes : Shapes {
-    public override Seq<GeometryBase> Geometry => Made.Geometry;
-
-    public override Seq<Finding> Findings => Made.Findings;
-
-    public override Seq<(Seq<int> At, Error Error)> Refusals => Refused.Map(static row => (Seq(row.Source), row.Error)).Strict();
-
-    protected override IEnumerable<IDisposable> Owned => [Made];
-
-    public IO<TShapes> Whole => IO.lift(() => Claim().Match<Fin<TShapes>>(
-        Some: owned => Refused.IsEmpty
-            ? Made
-            : Calls.Disposed(owned).Return(Error.Many(Refused.Map(static row => row.Error.Indexed(row.Source)).Strict())),
-        None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Whole))));
-}
-
-public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : PartialShapes where TShapes : Shapes {
     public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
 
-    public override Seq<Finding> Findings => Made.Bind(static row => row.Made.Findings).Strict();
-
-    public override Seq<(Seq<int> At, Error Error)> Refusals
-        => Refused.Map(static row => (Seq(row.Source), row.Error)).Strict() + Made.Bind(static row => row.Made is PartialShapes inner
-            ? inner.Refusals.Map(refusal => (row.Source.Cons(refusal.At).Strict(), refusal.Error)) : []).Strict();
-
     protected override IEnumerable<IDisposable> Owned => Made.Select(static row => row.Made).AsEnumerable();
+
+    public Batch(Seq<(int Source, TShapes Made)> made, Seq<(Seq<int> At, Error Error)> refused = default) {
+        Made = made;
+        Findings = made.Bind(static row => row.Made.Findings).Strict();
+        Refused = refused + made.Bind(static row => row.Made.Refused.Map(refusal => (At: row.Source.Cons(refusal.At).Strict(), refusal.Error))).Strict();
+    }
 }
 
 public closed record Finding {

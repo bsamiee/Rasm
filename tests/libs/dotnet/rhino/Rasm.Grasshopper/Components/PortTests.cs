@@ -63,10 +63,11 @@ internal sealed class Reciprocal : IDefined<ObjectDefinition> {
 internal sealed class Rods : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x5b1d0a7e, 0x3c42, 0x4f0e, 0x9a, 0x61, 0x7d, 0x28, 0xe4, 0x13, 0x5c, 0x90),
-        static (Seq<double> lengths) => new Partial<Shapes<Curve>>(
-            new Shapes<Curve>(lengths.Filter(static length => length > 0d).Map(static Curve (length) => new LineCurve(Point3d.Origin, new Point3d(length, 0, 0))).Strict()),
-            lengths.Map(static (length, at) => (Source: at, Length: length)).Filter(static row => row.Length <= 0d)
-                .Map<(int Source, Error Error)>(static row => (row.Source, Fault.Of(RhinoReason.OutOfRange, row.Length))).Strict()));
+        static (Seq<double> lengths) => new Shapes<Curve>(
+            lengths.Filter(static length => length > 0d).Map(static Curve (length) => new LineCurve(Point3d.Origin, new Point3d(length, 0, 0))).Strict()) {
+            Refused = lengths.Map(static (length, at) => (Source: at, Length: length)).Filter(static row => row.Length <= 0d)
+                .Map<(Seq<int> At, Error Error)>(static row => (Seq(row.Source), Fault.Of(RhinoReason.OutOfRange, row.Length))).Strict(),
+        });
 }
 
 internal sealed class Offsets : IDefined<ObjectDefinition> {

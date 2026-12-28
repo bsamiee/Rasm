@@ -86,12 +86,12 @@ public sealed class EdgeFilletTests {
     public async Task AnEdgeShorterThanItsRadiusIsRefusedInPlaceWhileTheOtherIsRounded() {
         using Brep box = Brick(30, 20, 4);
         (int worn, int broken) = (Upright(box, 30, 20), Upright(box, 0, 0));
-        using Partial<Shapes<Brep>> rounded = await RhinoHost.RunAsync(new EdgeFillet().Attempt(ModelGrid.Model,
+        using Shapes<Brep> rounded = await RhinoHost.RunAsync(new EdgeFillet().Attempt(ModelGrid.Model,
             new EdgeRadii(box, Map<int, Law>((worn, 2d), (broken, 25d)))));
-        Brep solid = Assert.Single(rounded.Made.Values);
+        Brep solid = Assert.Single(rounded.Values);
         Assert.Equal(2400d - Removed(2d, 4d), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
-        (int edge, Error error) = Assert.Single(rounded.Refused);
-        Assert.Equal(broken, edge);
+        (Seq<int> at, Error error) = Assert.Single(rounded.Refused);
+        Assert.Equal(Seq(broken), at);
         Finding.Located place = Assert.IsType<Finding.Located>(Assert.Single(Expect.FailedReason(Fin.Fail<Unit>(error), RhinoReason.OutOfRange).Findings));
         Assert.Equal(DefectKind.UnroundedEdges, place.Kind);
         RhinoHost.PointsClose(new Point3d(0, 0, 2), Assert.Single(place.At), ModelGrid.Model.Absolute);
@@ -101,12 +101,11 @@ public sealed class EdgeFilletTests {
     public async Task EveryBrickComesBackAndAnArrisThatStaysSharpIsNamedByBrickAndEdge() {
         using Brep box = Brick(30, 20, 4);
         int edge = Upright(box, 0, 0);
-        using Batch<Partial<Shapes<Brep>>> bricks = await RhinoHost.RunAsync(new EdgeFillet().AttemptEach(ModelGrid.Model,
+        using Batch<Shapes<Brep>> bricks = await RhinoHost.RunAsync(new EdgeFillet().AttemptEach(ModelGrid.Model,
             Seq(1d, 25d, 3d).Map(radius => new EdgeRadii(box, Map<int, Law>((edge, radius))))));
-        Assert.Empty(bricks.Refused);
-        Assert.Equal(Seq(1, edge), Assert.Single(bricks.Refusals).At);
+        Assert.Equal(Seq(1, edge), Assert.Single(bricks.Refused).At);
         Assert.All(bricks.Made.Zip(Seq(1d, 0d, 3d)), static row => {
-            Brep solid = Assert.Single(row.First.Made.Made.Values);
+            Brep solid = Assert.Single(row.First.Made.Values);
             Assert.Equal(2400d - Removed(row.Second, 4d), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
         });
     }

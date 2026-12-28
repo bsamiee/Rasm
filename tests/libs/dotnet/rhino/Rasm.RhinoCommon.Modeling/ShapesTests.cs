@@ -21,7 +21,7 @@ public sealed class ShapesTests {
     [Fact]
     public async Task AskingForTheWholeOfAPartialResultReleasesWhatWasMadeAndNamesTheRefusedInput() {
         LineCurve made = new(Point3d.Origin, new Point3d(3, 4, 0));
-        using Partial<Shapes<Curve>> tried = new(new Shapes<Curve>(made), [(3, Fault.Of(RhinoReason.Declined, nameof(made)))]);
+        using Shapes<Curve> tried = new(made) { Refused = [(Seq(3), Fault.Of(RhinoReason.Declined, nameof(made)))] };
         Assert.Equal(Some(3), (await Expect.FailReasonAsync(tried.Whole, RhinoReason.Declined)).Index);
         Assert.True(made.Disposed);
     }

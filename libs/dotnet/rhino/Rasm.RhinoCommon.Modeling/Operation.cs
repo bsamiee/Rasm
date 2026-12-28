@@ -18,11 +18,9 @@ public interface IOperation<in TSubject> {
 public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where TShapes : Shapes {
     public IO<TShapes> Run(Conditions conditions, TSubject subject);
 
-    IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
-}
+    public IO<TShapes> Attempt(Conditions conditions, TSubject subject) => Run(conditions, subject);
 
-public interface IPartialOperation<in TSubject, TShapes> : IOperation<TSubject, TShapes> where TShapes : Shapes {
-    public IO<Partial<TShapes>> Attempt(Conditions conditions, TSubject subject);
+    IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
 }
 
 public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
@@ -145,10 +143,15 @@ public static class Operations {
             => Scopes.Acquired(operation.Run(conditions, subject)).Bind(use).Bracket();
 
         public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Run);
+
+        public IO<Batch<TShapes>> AttemptEach(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Attempt);
     }
 
-    extension<TSubject, TShapes>(IPartialOperation<TSubject, TShapes> operation) where TShapes : Shapes {
-        public IO<Batch<Partial<TShapes>>> AttemptEach(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Attempt);
+    extension<TShapes>(TShapes shapes) where TShapes : Shapes {
+        public IO<TShapes> Whole => IO.lift(() => shapes.Refused.IsEmpty
+            ? Fin.Succ(shapes)
+            : Calls.Disposed(Seq<IDisposable>(shapes))
+                .Return(Error.Many(shapes.Refused.Map(static row => row.At.Last.Fold(row.Error, static (error, at) => error.Indexed(at))).Strict())));
     }
 
     private static IO<Batch<TShapes>> Batched<TSubject, TShapes>(Conditions conditions, Seq<TSubject> subjects, Func<Conditions, TSubject, IO<TShapes>> run) where TShapes : Shapes
@@ -158,11 +161,11 @@ public static class Operations {
             .BracketFail();
 
     extension<T>(Seq<(int Source, T Item)> rows) {
-        internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(int Source, Error Error)> Refused)> Apart<TMade>(Conditions conditions, Func<T, IO<TMade>> run) {
-            (Seq<(int Source, TMade Made)> Made, Seq<(int Source, Error Error)> Refused) empty = ([], []);
+        internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused)> Apart<TMade>(Conditions conditions, Func<T, IO<TMade>> run) {
+            (Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused) empty = ([], []);
             return cancelToken.Bind(token => rows.Map(static (row, at) => (row.Source, row.Item, At: at)).FoldM(empty, (held, row) =>
                 from next in run(row.Item).Map(made => (Made: held.Made.Add((row.Source, made)), held.Refused))
-                    | @catch(static error => !error.WasCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((row.Source, error)))))
+                    | @catch(static error => !error.WasCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((Seq(row.Source), error)))))
                 from reported in conditions.Report((row.At + 1d) / rows.Count, token)
                 select next));
         }

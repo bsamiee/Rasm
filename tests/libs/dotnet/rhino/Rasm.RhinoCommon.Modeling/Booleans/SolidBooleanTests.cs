@@ -71,10 +71,10 @@ public sealed class SolidBooleanTests {
             Point3d last = first + size / 2d * Vector3d.YAxis;
             Vector3d rise = size / 2d * Vector3d.ZAxis;
             using Brep sheet = Brep.CreateFromCornerPoints(first - rise, last - rise, last + rise, first + rise, ModelGrid.Model.Absolute);
-            using Partial<SolidBooleanShapes> made = await RhinoHost.RunAsync(new SolidBoolean(united ? SetOperation.Union : SetOperation.Difference)
+            using SolidBooleanShapes made = await RhinoHost.RunAsync(new SolidBoolean(united ? SetOperation.Union : SetOperation.Difference)
                 .Attempt(ModelGrid.Model, new Operands<Brep>([block, other], Seq(sheet))));
-            Assert.Empty(Assert.Single(made.Made.Pieces, static piece => piece.Sources == Seq(1)).Cutters);
-            Error refusal = Assert.Single(made.Refused, row => row.Source == refused).Error;
+            Assert.Empty(Assert.Single(made.Pieces, static piece => piece.Sources == Seq(1)).Cutters);
+            Error refusal = Assert.Single(made.Refused, row => row.At == Seq(refused)).Error;
             Assert.Equal(united ? Seq<Seq<int>>() : Seq(Seq(0)), toSeq(refusal.Findings.OfType<Finding.FailedCutters>()).Map(static failed => failed.Inputs));
             Finding.Located location = Assert.Single(Expect.FailedReason(Fin.Fail<Unit>(refusal), RhinoReason.Declined).Findings.OfType<Finding.Located>());
             Assert.Equal(DefectKind.NakedEdges, location.Kind);
@@ -130,20 +130,20 @@ public sealed class SolidBooleanTests {
         Assert.False(broken.IsValid);
         SolidBoolean difference = new(SetOperation.Difference);
         Operands<Brep> bricks = new([left, broken, right], Seq(cutter));
-        using Partial<SolidBooleanShapes> cut = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, bricks));
-        Assert.Equal([0, 2], cut.Made.Sources.Bind(static owners => owners).Order());
-        Assert.All(cut.Made.Values, static piece => Assert.Equal(8d, piece.GetVolume(), piece.GetArea() * ModelGrid.Model.Absolute));
-        (int source, Error error) = Assert.Single(cut.Refused);
-        Assert.Equal(1, source);
+        using SolidBooleanShapes cut = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, bricks));
+        Assert.Equal([0, 2], cut.Sources.Bind(static owners => owners).Order());
+        Assert.All(cut.Values, static piece => Assert.Equal(8d, piece.GetVolume(), piece.GetArea() * ModelGrid.Model.Absolute));
+        (Seq<int> at, Error error) = Assert.Single(cut.Refused);
+        Assert.Equal(Seq(1), at);
         _ = Expect.FailedReason(Fin.Fail<Unit>(error), RhinoReason.Invalid);
         Assert.Equal(Some(1), (await Expect.FailReasonAsync(difference.Run(ModelGrid.Model, bricks), RhinoReason.Invalid)).Index);
 
         using Brep beside = new Box(new BoundingBox(13, 0, 0, 24, 2, 2)).ToBrep();
         Assert.NotNull(beside);
-        using Partial<SolidBooleanShapes> spared = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, new Operands<Brep>([left, beside], Seq(cutter, broken))));
-        Assert.Equal(8d, Assert.Single(spared.Made.From(0)).GetVolume(), 40d * ModelGrid.Model.Absolute);
-        (source, error) = Assert.Single(spared.Refused);
-        Assert.Equal(1, source);
+        using SolidBooleanShapes spared = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, new Operands<Brep>([left, beside], Seq(cutter, broken))));
+        Assert.Equal(8d, Assert.Single(spared.From(0)).GetVolume(), 40d * ModelGrid.Model.Absolute);
+        (at, error) = Assert.Single(spared.Refused);
+        Assert.Equal(Seq(1), at);
         Assert.Equal(Seq(1), Assert.Single(error.Findings.OfType<Finding.FailedCutters>()).Inputs);
     }
 
@@ -157,8 +157,8 @@ public sealed class SolidBooleanTests {
         double near = looser / 2d;
         using Brep sheet = Brep.CreateFromCornerPoints(new Point3d(3, near, -1), new Point3d(3, 7, -1), new Point3d(3, 7, 5), new Point3d(3, near, 5), ModelGrid.Model.Absolute);
         SolidBoolean difference = new(SetOperation.Difference) { LooserTolerance = Conversions.Present(allowed, looser) };
-        using Partial<SolidBooleanShapes> cut = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, new Operands<Brep>([block], Seq(sheet))));
-        Assert.Equal(allowed ? Seq<int>() : Seq(0), cut.Refused.Map(static row => row.Source));
+        using SolidBooleanShapes cut = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, new Operands<Brep>([block], Seq(sheet))));
+        Assert.Equal(allowed ? Seq<int>() : Seq(0), cut.Refused.Bind(static row => row.At));
         Assert.Equal(allowed ? Seq((looser, Seq(0))) : Seq<(double, Seq<int>)>(), toSeq(cut.Findings.OfType<Finding.ToleranceRaised>()).Map(static raised => (raised.Tolerance, raised.Inputs)));
     }
 
@@ -177,20 +177,20 @@ public sealed class SolidBooleanTests {
             }).Strict());
             Seq<Brep> standing = joints.Values.Take(count - 1).Strict();
             Seq<Brep> after = standing.Map((joint, at) => at == moved ? joints.Values[count - 1] : joint).Strict();
-            using Partial<SolidBooleanShapes> first = await RhinoHost.RunAsync(
+            using SolidBooleanShapes first = await RhinoHost.RunAsync(
                 new SolidBoolean(SetOperation.Difference).Attempt(ModelGrid.Model, new Operands<Brep>(stones.Values, Some(standing))));
-            Seq<Brep> before = toSeq(Range(0, count)).Map(at => Assert.Single(first.Made.From(at))).Strict();
-            using Partial<SolidBooleanShapes> second = await RhinoHost.RunAsync(first.Made.Updated(ModelGrid.Model, new Operands<Brep>(stones.Values, Some(after))));
+            Seq<Brep> before = toSeq(Range(0, count)).Map(at => Assert.Single(first.From(at))).Strict();
+            using SolidBooleanShapes second = await RhinoHost.RunAsync(first.Updated(ModelGrid.Model, new Operands<Brep>(stones.Values, Some(after))));
             Assert.Empty(second.Refused);
             Assert.All(before, (piece, at) => {
-                Brep now = Assert.Single(second.Made.From(at));
+                Brep now = Assert.Single(second.From(at));
                 bool touched = at == moved || at == moved + 1;
                 Assert.Equal(!touched, ReferenceEquals(piece, now));
                 Assert.Equal(touched, piece.Disposed);
                 double ends = Half * ((at > 0 ? 1 : 0) + (at < count - 1 ? 1 : 0)) + (at == moved ? -shift / 50d : at == moved + 1 ? shift / 50d : 0d);
                 Assert.Equal(20d * (Length - ends), now.GetVolume(), now.GetArea() * ModelGrid.Model.Absolute);
             });
-            _ = await Expect.FailReasonAsync(first.Made.Updated(ModelGrid.Model, new Operands<Brep>(stones.Values, Some(standing))), RhinoReason.Unavailable);
+            _ = await Expect.FailReasonAsync(first.Updated(ModelGrid.Model, new Operands<Brep>(stones.Values, Some(standing))), RhinoReason.Unavailable);
         }, iter: 8);
 
     [Fact]

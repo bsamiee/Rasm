@@ -234,37 +234,25 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
     }
 
     private static Outlet Shaping<T>(Slot slot, StateShape shape) where T : notnull {
-        Seq<StateMember> members = shape is StateShape.Record record ? record.Members : [];
-        Outlet whole = Slot.Argument(typeof(T), typeof(Partial<>)).Bind(_ => members.Find(static member => member.Key == new Key.Named(nameof(Partial<>.Made)))).Match(
-            Some: made => {
-                Outlet inner = made.Shape.Read(new Result(slot));
-                return inner with { Solved = (environment, value) => inner.Solved(environment, Optional(value).Bind(made.Held).ValueUnsafe()) };
-            },
-            None: () => Shaped(typeof(T).IsAssignableTo(typeof(PartialShapes)) ? [] : members));
-        return whole with {
-            Solved = (environment, value) => IterationResult.Reported(whole.Solved(environment, value), value is PartialShapes partial
-                ? partial.Refusals.Map(static row => SolveNotice.Warning(row.Error.Message, string.Join(';', row.At.Map(static at => at.ToString(CultureInfo.InvariantCulture))))).Strict()
-                : []),
+        Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new Wire<GeometryBase>());
+        Outlet named = Members(slot.Within(typeof(T)), shape is StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source, Members: var declared }
+            && Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
+            ? toSeq(source.Properties)
+                .Filter(static property => (property.MemberInfo switch {
+                    PropertyInfo { GetMethod: { } getter } => getter.GetBaseDefinition().DeclaringType,
+                    var member => member?.DeclaringType,
+                } ?? property.DeclaringType.Type) == typeof(T) && property.Name is not nameof(Shapes<>.Only))
+                .Choose(property => declared.Find(member => member.Key == new Key.Named(property.Name))).Strict()
+            : []);
+        return named with {
+            Ports = port.Cons(named.Ports),
+            Solved = (environment, value) =>
+                from shapes in Conversions.Cast<Shapes>(value, slot.Named(typeof(T)))
+                from result in IterationResult.Reported(named.Solved(environment, shapes),
+                    shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding))).Strict()
+                    + shapes.Refused.Map(static row => SolveNotice.Warning(row.Error.Message,
+                        string.Join(';', row.At.Map(static at => at.ToString(CultureInfo.InvariantCulture))))).Strict())
+                select result.With(at => at.Assigned(port, shapes.Geometry)),
         };
-
-        Outlet Shaped(Seq<StateMember> declared) {
-            Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new Wire<GeometryBase>());
-            Outlet named = Members(slot.Within(typeof(T)), shape is StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source }
-                ? toSeq(source.Properties)
-                    .Filter(static property => (property.MemberInfo switch {
-                        PropertyInfo { GetMethod: { } getter } => getter.GetBaseDefinition().DeclaringType,
-                        var member => member?.DeclaringType,
-                    } ?? property.DeclaringType.Type) == typeof(T) && property.Name is not nameof(Shapes<>.Only))
-                    .Choose(property => declared.Find(member => member.Key == new Key.Named(property.Name))).Strict()
-                : []);
-            return named with {
-                Ports = port.Cons(named.Ports),
-                Solved = (environment, value) =>
-                    from shapes in Conversions.Cast<Shapes>(value, slot.Named(typeof(T)))
-                    from result in IterationResult.Reported(named.Solved(environment, shapes),
-                        shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding))).Strict())
-                    select result.With(at => at.Assigned(port, shapes.Geometry)),
-            };
-        }
     }
 }

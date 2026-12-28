@@ -18,7 +18,7 @@ public sealed record ShellShapes(params Seq<Brep> Values) : Shapes<Brep>(Values)
     public override Seq<GeometryBase> Geometry => [.. Values, .. Blends, .. Walls];
 }
 
-public closed record Shell : IPartialOperation<Brep, ShellShapes> {
+public closed record Shell : IOperation<Brep, ShellShapes> {
     public sealed record Offset(double Distance) : Shell {
         public bool Solid { get; init; }
 
@@ -47,11 +47,13 @@ public closed record Shell : IPartialOperation<Brep, ShellShapes> {
         public bool Loose { get; init; }
     }
 
-    public IO<ShellShapes> Run(Conditions conditions, Brep brep) => Attempt(conditions, brep).Bind(static tried => tried.Whole);
+    public IO<ShellShapes> Run(Conditions conditions, Brep brep) => Attempt(conditions, brep).Bind(static made => made.Whole);
 
-    public IO<Partial<ShellShapes>> Attempt(Conditions conditions, Brep brep)
-        => Operations.Abandonable(Seq(brep), held => Made(conditions.Tolerances, held[0]).Map(static made => new Partial<ShellShapes>(made with { Findings = [] },
-            made.Findings.IsEmpty && made.Blends.IsEmpty && made.Walls.IsEmpty ? [] : [(0, Fault.Of(RhinoReason.Declined, made.Findings))])));
+    public IO<ShellShapes> Attempt(Conditions conditions, Brep brep)
+        => Operations.Abandonable(Seq(brep), held => Made(conditions.Tolerances, held[0]).Map(static made => made with {
+            Findings = [],
+            Refused = made.Findings.IsEmpty && made.Blends.IsEmpty && made.Walls.IsEmpty ? [] : [(Seq(0), Fault.Of(RhinoReason.Declined, made.Findings))],
+        }));
 
     private IO<ShellShapes> Made(Tolerances tolerances, Brep brep)
         => this switch {
