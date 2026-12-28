@@ -118,7 +118,7 @@ internal static class GradePanel {
         ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
             summary: culture.Figure(listed.Count));
         View Detail(Effect effect) {
-            Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
+            Option<PictureDifference> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
             bool near = form.State.Hovered.Exists(key => key.Within(film));
             Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);

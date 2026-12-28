@@ -1,5 +1,6 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
+using Rasm.Editing.Values;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -40,10 +41,10 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
     private static readonly Picture s_fusedLook = new Picture.Point(s_fusedPrefix, Exposure(0.25f));
     private static readonly Picture s_retainedLook = new Picture.Retained(new Picture.Point(s_retainedPrefix, Exposure(0.25f)));
     private static readonly Reading<Unit> s_liveReadings = (
-            s_fusedLook.Read(new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.Acescg)),
-            s_fusedLook.Read(new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
+            s_fusedLook.Read(new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
+            s_fusedLook.Read(new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
             s_fusedLook.Read(new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
-            s_fusedLook.Read(new Measurement.Histogram(HistogramScale.Highlights.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail())))
+            s_fusedLook.Read(new Measurement.Histogram(HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail()) { Working = Gamut.Acescg }))
         .Apply(static (_, _, _, _) => unit).As();
 
     [ParamsAllValues]

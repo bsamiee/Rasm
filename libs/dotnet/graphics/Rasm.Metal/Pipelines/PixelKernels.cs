@@ -19,25 +19,19 @@ internal static class PixelKernels {
 
     internal static Fin<KernelRecord> Positional(PositionalOperation operation, Picture input)
         => operation switch {
-            PositionalOperation.Difference { Gain: DifferenceGain.Scaled scaled } when
-                !(scaled.Quantile is >= 0f and <= 1f && scaled.Low <= scaled.High && scaled.Floor is >= 0f and < float.PositiveInfinity) =>
-                Fault.Of(ImagingReason.Range, scaled),
-            PositionalOperation.Difference difference => KernelRecord.Of(bind => {
-                DifferenceAlpha alpha = difference.Alpha.IfNone(DifferenceAlpha.Opaque);
+            PositionalOperation.Difference { Gain: var gain } when !(gain.Low <= gain.High && gain.Floor is >= 0f and < float.PositiveInfinity) => Fault.Of(ImagingReason.Range, gain),
+            PositionalOperation.Difference { Gain: var gain } difference => KernelRecord.Of(bind => {
                 Difference_parameters parameters = new() {
-                    reference = bind(difference.Reference), midpoint = difference.Midpoint,
-                    alpha_base = alpha.Base, alpha_limit = alpha.Limit, alpha_slope = alpha.Slope,
+                    reference = bind(difference.From.Reference), midpoint = difference.Midpoint, gain = gain.Low,
+                    alpha_base = difference.Alpha.Base, alpha_limit = difference.Alpha.Limit, alpha_slope = difference.Alpha.Slope,
                 };
-                return difference.Gain switch {
-                    DifferenceGain.Fixed fixedGain => parameters with { gain = fixedGain.Gain },
-                    DifferenceGain.Scaled gain => parameters with {
-                        reach = bind(new Picture.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
-                        scaled = 1u,
-                        gain = gain.Target,
-                        low = gain.Low,
-                        high = gain.High,
-                        floor = gain.Floor,
-                    },
+                return gain.Low == gain.High ? parameters : parameters with {
+                    reach = bind(difference.From.Of(input)),
+                    scaled = 1u,
+                    gain = gain.Target,
+                    low = gain.Low,
+                    high = gain.High,
+                    floor = gain.Floor,
                 };
             }),
             PositionalOperation.Contours contours =>

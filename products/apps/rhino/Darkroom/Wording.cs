@@ -113,18 +113,17 @@ internal static class Wording {
 
     public static DifferenceGain FilmGain(bool hovered)
         => hovered
-            ? new DifferenceGain.Scaled(170f / byte.MaxValue, 4f, 60f, Quantile: 0.96f)
-            : new DifferenceGain.Fixed(4f);
+            ? new DifferenceGain(4f, 60f) { Target = 170f / byte.MaxValue }
+            : DifferenceGain.Fixed(4f);
 
-    public static string FilmCaption(Effect effect, Option<DifferenceReach> reach, bool hovered, CultureInfo culture)
+    public static string FilmCaption(Effect effect, Option<PictureDifference> reach, bool hovered, CultureInfo culture)
         => (effect.On, reach, FilmGain(hovered)) switch {
             (false, _, _) => Write(culture, "Picture.FilmOff"),
             (_, _, _) when effect.Mix.Value is 0f => Write(culture, "Picture.FilmMild"),
             (true, { IsSome: true } measured, _) when measured.Exists(static value => value.Quantile < 3f / byte.MaxValue) => Write(culture, "Picture.FilmMild"),
-            (true, _, DifferenceGain.Fixed { Gain: var gain }) => Write(culture, "Picture.FilmShown", ("gain", gain)),
-            (true, var measured, DifferenceGain.Scaled gain) => measured
-                .Map(value => float.Clamp(float.Round(gain.Target / float.Max(value.Quantile, 1f / byte.MaxValue), MidpointRounding.ToEven), gain.Low, gain.High))
-                .Map(shown => Write(culture, "Picture.FilmShown", ("gain", shown)))
+            (true, _, { Low: var low, High: var high }) when low == high => Write(culture, "Picture.FilmShown", ("gain", low)),
+            (true, var measured, var gain) => measured
+                .Map(value => Write(culture, "Picture.FilmShown", ("gain", gain.Of(value))))
                 .IfNone(() => Write(culture, "Picture.FilmAdaptive")),
         };
 

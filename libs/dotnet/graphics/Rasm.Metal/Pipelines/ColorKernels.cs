@@ -392,7 +392,7 @@ internal static class ColorKernels {
             FrameStatistic statistic => (bind(Statistic(input, statistic, working)), 0f),
         };
 
-    private static Picture.Measured Statistic(Picture input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));
+    private static Picture.Measured Statistic(Picture input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic) { Working = working });
 
     // --- [LIGHTS]
 

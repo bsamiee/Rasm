@@ -31,7 +31,7 @@ public sealed class KernelRunTests {
         KernelRun sums = Sums();
 
         PixelFrame peaks = TestHost.Renderer.Rendered(sums.Picture()).Run();
-        ReadOnlyMemory<Vector4> rows = TestHost.Renderer.Read<Vector4>(sums.Rows(1)).Run();
+        ReadOnlyMemory<Vector4> rows = TestHost.Renderer.Measured(sums.Rows(1).Read<Vector4>()).Run();
 
         Expect.Close([new Vector4(4f, 2f, 3f, 1f), new Vector4(5f, 4f, 6f, 1f), new Vector4(6f, 6f, 9f, 1f)], [.. peaks.View.Span], 1e-5f);
         Expect.Close([new Vector4(18f, 7f, 4f, 6f), new Vector4(23f, 9f, 7f, 6f), new Vector4(28f, 11f, 18f, 6f)], rows.Span, 1e-5f);
@@ -68,7 +68,7 @@ public sealed class KernelRunTests {
         using Submission submission = await TestHost.Renderer.Submit(Raised(new KernelRows.Held(held, count: 2, stride: 16, offset: 16L))).RunAsync(token);
         _ = await submission.Completed.RunAsync(token);
 
-        ReadOnlyMemory<Vector4> rows = await TestHost.Renderer.Read<Vector4>(new KernelRows.Held(held, count: 3, stride: 16)).RunAsync(token);
+        ReadOnlyMemory<Vector4> rows = await TestHost.Renderer.Measured(new KernelRows.Held(held, count: 3, stride: 16).Read<Vector4>()).RunAsync(token);
         Expect.Close([new Vector4(1f, 2f, 3f, 4f), new Vector4(15f, 18f, 21f, 24f), new Vector4(-3f, 0f, 1.5f, 27f)], rows.Span, 1e-5f);
     }
 

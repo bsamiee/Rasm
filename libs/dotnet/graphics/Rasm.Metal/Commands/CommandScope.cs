@@ -377,6 +377,14 @@ internal sealed class CommandScope {
             KernelRows.Written => Found(rows).Bind(static found => IO.lift(found.Made is BufferRange range ? Fin.Succ(new KernelBuffer(range)) : Fault.Of(MetalReason.Missing, nameof(KernelRows)))),
         };
 
+    [Description("Copies what a reading asks for out of the commands, for it to be answered once they have ended")]
+    internal IO<Unit> Read(KernelResource asked)
+        => asked switch {
+            Picture.Measured measured => Image(measured).Bind(image => Stream.Reading(measured, image)),
+            KernelRows rows => Rows(rows).Bind(held => held is BufferRange range ? Stream.Reading(rows, range) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, nameof(KernelRows.Stated)))),
+            _ => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, asked.GetType())),
+        };
+
     [Description("Draws a picture into an image a pass holds, in the middle of the pass's own commands")]
     internal IO<Unit> Drawn(Picture picture, MPSImage destination)
         => from graph in IO.lift(() => PictureGraph.Lowered(picture, [], MetalRenderer.Contents, Stream.Pipelines.Stitchable, Renderer.Support))

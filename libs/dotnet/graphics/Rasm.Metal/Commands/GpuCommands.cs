@@ -37,7 +37,7 @@ public sealed class Submission : IDisposable {
 
     [Description("The value of a reading the frame was encoded with, once it has ended. Commands a renderer did not record measure none")]
     public IO<T> Measured<T>(Reading<T> reading)
-        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured(reading) : reading.From(static _ => None)));
+        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured(reading) : reading.From(static asked => Fault.Of(MetalReason.Missing, asked.GetType()))));
 
     [Description("Time from the first command starting on the GPU to the last one ending")]
     public IO<NodaTime.Duration> Took

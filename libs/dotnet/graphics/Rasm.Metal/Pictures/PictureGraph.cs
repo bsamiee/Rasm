@@ -88,7 +88,7 @@ internal sealed class PictureGraph {
     // --- [DIGESTS]
 
     internal static Fin<PictureGraph> Lowered(
-        GraphItem root, Seq<Picture.Measured> readings, Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support,
+        GraphItem root, Seq<KernelResource> readings, Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support,
         Option<FramePixels> supplied = default) {
         PictureGraph graph = new(content, stitched, support, supplied);
         return root.Cons(readings.Map(static reading => new GraphItem(reading))).Traverse(graph.Walked).As().Map(outputs => {
@@ -337,6 +337,7 @@ internal sealed class PictureGraph {
             KernelVolume.Written volume => Taken(volume, volume.Run, volume.Output, static output => output is KernelOutput.Volume or KernelOutput.Updated { Prior: KernelVolume }),
             KernelRows.Written rows => Taken(rows, rows.Run, rows.Output, static output => output is KernelOutput.Rows or KernelOutput.Updated { Prior: KernelRows }, textured: false),
             Picture pass => Lowering(pass),
+            KernelRows.Held rows => HashRead((new XxHash128(), []), rows).Map(static read => read.Digest.GetCurrentHashAsUInt128()),
             KernelResource read => Fault.Of(ImagingReason.Unsupported, read.GetType()),
         };
 
@@ -381,7 +382,6 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
-            Picture.Generated { Field: ProceduralField.Bolt bolt } generated => Sampled(generated, frame => bolt with { Frame = frame * bolt.Frame }),
             Picture.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),
             Picture.Generated { Field: ProceduralField.Particles motes } generated =>
                 Sampled(generated, _ => motes, motes.Shutter > 0d ? 3 : 2),

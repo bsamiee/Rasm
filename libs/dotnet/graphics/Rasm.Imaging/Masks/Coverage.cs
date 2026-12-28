@@ -249,7 +249,7 @@ public closed record CoverageSource {
         Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
         return new Picture.Generated(extent, new ProceduralField.Peaks(
             light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
-            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum, context.Working)), stops, within, context.Working));
+            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum) { Working = context.Working }), stops, within, context.Working));
     }
 
     private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)

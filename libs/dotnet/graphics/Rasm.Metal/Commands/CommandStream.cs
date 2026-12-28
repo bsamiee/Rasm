@@ -30,7 +30,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private readonly PacedQueue _queue;
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
-    private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<HistogramScale, PixelExtent> Layout)> _readings = [];
+    private readonly List<(NativeHandle Source, Seq<KernelResource> Asked, IMTLBuffer Shared, Func<IMTLBuffer, Func<KernelResource, Fin<object>>> Opened)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
     private IMTLComputeCommandEncoder? _dispatching;
@@ -138,17 +138,36 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [READINGS]
 
+    [Description("Buffer the counts of a histogram go into, which its reading is answered from")]
     internal IO<IMTLBuffer> Histogram(MPSImage target, HistogramScale scale)
         => Shared(target.Texture.Device, (nuint)scale.Bins * (nuint)HistogramScale.Planes * sizeof(uint))
             .Map(buffer => {
-                _readings[target.Handle] = ([], buffer, scale);
+                _readings.Add((target.Handle, [], buffer, shared => {
+                    Fin<object> counts = Fin.Succ<object>(Statistics.Histogram(shared, scale));
+                    return _ => counts;
+                }
+                ));
                 return buffer;
             }).BracketFail();
 
-    internal IO<Unit> Reading(Picture.Measured reading, MPSImage source)
-        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<HistogramScale, PixelExtent> Layout) held)
-            ? IO.lift(() => ignore(_readings[handle] = held with { Readings = held.Readings.Add(reading) }))
-            : Copied(source.Texture).Map(copy => ignore(_readings[handle] = ([reading], copy.Shared, copy.Extent))).BracketFail());
+    internal IO<Unit> Reading(Picture.Measured asked, MPSImage source)
+        => IO.lift(() => _readings.FindIndex(row => row.Source == source.Handle)).Bind(index => index >= 0
+            ? IO.lift(() => ignore(_readings[index] = _readings[index] with { Asked = _readings[index].Asked.Add(asked) }))
+            : Copied(source.Texture).Bind(copy => IO.lift(() => _readings.Add((source.Handle, [asked], copy.Shared, shared => {
+                ReadOnlyMemory2D<Vector4> texels = Framed(shared, copy.Extent, new PixelContent.Values()).View;
+                return read => read is Picture.Measured measured ? Statistics.Read(measured, texels) : Fault.Of(ImagingReason.Unsupported, read.GetType());
+            }
+            )))).BracketFail());
+
+    internal IO<Unit> Reading(KernelRows asked, BufferRange source)
+        => from length in IO.lift(() => (long)asked.Count * asked.Stride is >= 0L and <= int.MaxValue and var bytes ? Fin.Succ((int)bytes) : Fault.Of(MetalReason.Oversize, (asked.Count, asked.Stride)))
+           from kept in (from shared in Shared(source.Buffer.Device, nuint.Max(1, (nuint)length))
+                         from copied in length is 0 ? IO.pure(unit) : Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, shared, 0, (nuint)length))
+                         from added in IO.lift(() => _readings.Add((default, [asked], shared, held => _ => Rows(held, length))))
+                         select unit).BracketFail()
+           select kept;
+
+    private static unsafe Fin<object> Rows(IMTLBuffer shared, int length) => Fin.Succ<object>((ReadOnlyMemory<byte>)new ReadOnlySpan<byte>((void*)shared.Contents, length).ToArray());
 
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
         => from valid in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D },
@@ -160,25 +179,16 @@ internal sealed class CommandStream : MPSCommandBuffer {
            select (shared, extent);
 
     internal Fin<T> Measured<T>(Reading<T> reading)
-        => from done in Outcome(this)
-           from values in toSeq(_readings.Values)
-               .Map(held => held with { Readings = held.Readings.Filter(request => reading.Measured.Exists(wanted => ReferenceEquals(wanted, request))).Strict() })
-               .Filter(static held => !held.Readings.IsEmpty)
-               .Traverse(static held => Read(held.Readings, held.Shared, held.Layout)).As()
-           let found = toHashMap(values.Flatten())
-           from value in reading.From(found.Find)
-           select value;
-
-    private static Fin<Seq<(Picture.Measured, object)>> Read(Seq<Picture.Measured> readings, IMTLBuffer buffer, Either<HistogramScale, PixelExtent> layout)
-        => layout.Match(
-            Left: scale => {
-                object value = Statistics.Histogram(buffer, scale);
-                return readings.Map(reading => (reading, value)).Strict();
-            },
-            Right: extent => {
-                ReadOnlyMemory2D<Vector4> view = Framed(buffer, extent, new PixelContent.Values()).View;
-                return readings.Traverse(reading => Statistics.Read(reading.Measurement, view).Map(value => (reading, value))).As();
-            });
+        => Outcome(this).Bind(_ => {
+            HashMap<KernelResource, Fin<object>> found = toHashMap(
+                from row in toSeq(_readings)
+                let asked = row.Asked.Filter(held => reading.Reads.Exists(wanted => ReferenceEquals(wanted, held))).Strict()
+                where !asked.IsEmpty
+                let read = row.Opened(row.Shared)
+                from resource in asked
+                select (resource, read(resource)));
+            return reading.From(asked => found.Find(asked).IfNone(() => Fault.Of(MetalReason.Missing, asked.GetType())));
+        });
 
     internal static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
         => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))));

@@ -84,6 +84,9 @@ public closed class Picture : KernelResource {
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
         public Measurement Measurement { get; } = measurement;
+
+        [Description("Primaries whose light is measured")]
+        public Gamut Working => (Measurement.Working || Input.Content.Encoding.Map(static stated => stated.Gamut)).IfNone(Gamut.StandardRgb);
     }
 
     public sealed class Quantized(Picture input, QuantizationScheme scheme) : InputPass(input) {
@@ -125,7 +128,7 @@ public closed class Picture : KernelResource {
 
     public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
         Measured request = measurement.Of(this);
-        return new([request], found => found(request).Bind(static value => value is T held ? Some(held) : None).ToFin(Fault.Of(ImagingReason.Missing, request.Measurement)));
+        return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
     }
 
     public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);

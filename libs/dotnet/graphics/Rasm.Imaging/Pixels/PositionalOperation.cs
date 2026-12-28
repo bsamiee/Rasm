@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
@@ -31,11 +32,21 @@ public closed record PullField {
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
-public closed record DifferenceGain {
-    public sealed record Fixed(float Gain) : DifferenceGain;
-    public sealed record Scaled(
-        float Target, float Low, float High, float Quantile, float Floor = 0f,
-        Option<ShortSideLength> Window = default, Option<PixelExtent> Analysis = default, Option<UnitRect> Interior = default) : DifferenceGain;
+[Description("How far a difference is enlarged: by the whole number that brings its quantile nearest to a target, within two limits")]
+public sealed record DifferenceGain(float Low, float High) {
+    public float Target { get; init; }
+
+    [Description("Least quantile the target is divided by")]
+    public float Floor { get; init; }
+
+    public static DifferenceGain Fixed(float gain) => new(gain, gain);
+
+    [Description("The gain a difference is drawn with")]
+    public float Of(PictureDifference measured)
+        => float.Clamp(float.Max(measured.Quantile, Floor) switch {
+            > 0f and var reach => float.Round(Target / reach, MidpointRounding.ToEven),
+            _ => Target > 0f ? High : Low,
+        }, Low, High);
 }
 
 public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
@@ -55,7 +66,11 @@ public sealed record OverlayHatch(SignalLight Color, float Pitch, float Opacity)
 }
 
 public closed record PositionalOperation {
-    public sealed record Difference(Picture Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
+    [Description("What a measurement finds between two pictures, enlarged around a gray")]
+    public sealed record Difference(Measurement.Difference From, DifferenceGain Gain) : PositionalOperation {
+        public float Midpoint { get; init; } = 0.5f;
+        public DifferenceAlpha Alpha { get; init; } = DifferenceAlpha.Opaque;
+    }
     public sealed record Contours(
         Picture Light, Gamut Working, SignalLight Above, SignalLight Below, float Step, float Saturation, float Dim,
         float LineWidth, float ZeroWidth, float LineOpacity) : PositionalOperation {

@@ -36,7 +36,7 @@ internal sealed partial class ScopeKind {
 
     internal const int ContourInterval = 2;
     internal const float BurnStops = 3.4f;
-    internal const float HighlightQuantile = 0.995f;
+    internal static Fraction HighlightQuantile { get; } = Fraction.Clamped(0.995f);
 
     public static AxisRange Stops { get; } = AxisRange.Validated(-8f, 6f).ThrowIfFail();
 
@@ -45,7 +45,7 @@ internal sealed partial class ScopeKind {
     internal static int VisibleBins { get; } = Count(Stops);
 
     public static readonly ScopeKind Histogram = new(static _ => Option<VideoScope>.None);
-    public static readonly ScopeKind Waveform = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Waveform(plot, working))));
+    public static readonly ScopeKind Waveform = new(static _ => s_plot.Map(static plot => Some<VideoScope>(new VideoScope.Waveform(plot))));
     public static readonly ScopeKind Vectorscope = new(static _ => s_plot.Bind(static plot => VideoScope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, magnification: 1f))
         .Map(static scope => Some<VideoScope>(scope)));
     public static readonly ScopeKind Chromaticity = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Chromaticity(plot, ColorEncoding.Linear(working)))));
@@ -53,8 +53,7 @@ internal sealed partial class ScopeKind {
     [UseDelegateFromConstructor]
     public partial Fin<Option<VideoScope>> Scoped(Gamut working);
 
-    internal static Fin<HistogramScale.Exposure> Binned(Gamut working)
-        => HistogramScale.Exposure.Validated(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High), working);
+    internal static Fin<HistogramScale> Bins => HistogramScale.Exposure(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High));
 
     private static int Count(AxisRange range) => int.CreateChecked(range.Span * BinsPerStop);
 }

@@ -5,6 +5,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Pixels;
@@ -72,6 +74,12 @@ public closed class KernelRows(int count, int stride) : KernelResource {
     [Description("Rows whose texture fields come from the function each is handed, as for a record")]
     public static KernelRows Of<TRow, T>(Seq<TRow> rows, Func<Func<KernelResource, KernelHandle>, TRow, T> stated) where T : unmanaged
         => new Stated(BoundRecord.Stacked(rows.Map(row => BoundRecord.Of<T, KernelResource>(bind => stated(bind, row)))), Unsafe.SizeOf<T>());
+
+    [Description("Their values, once what writes them has run. A renderer reads them in one pass with the measurements they are combined with")]
+    public Reading<ReadOnlyMemory<T>> Read<T>() where T : unmanaged
+        => new(this is Stated ? [] : [this], found => Fault.Unless(Stride == Unsafe.SizeOf<T>(), ImagingReason.Mismatch, (typeof(T), Stride))
+            .Bind(_ => this is Stated stated ? Fin.Succ<object>(stated.Record.Bytes) : found(this))
+            .Bind(Fin<ReadOnlyMemory<T>> (bytes) => bytes is ReadOnlyMemory<byte> held ? held.Cast<byte, T>() : Fault.Of(ImagingReason.Mismatch, (typeof(T), Count))));
 }
 
 public closed class KernelVolume : KernelResource {

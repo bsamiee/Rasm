@@ -11,12 +11,12 @@ namespace Rasm.Imaging.Tests.Analysis;
 public sealed class ScopeTests {
     [Fact]
     public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
-        => Gen.Int[1, 200].Sample(static weight => {
+        => Gen.UInt[1U, 200U].Sample(static weight => {
             double share = Assert.Single(HistogramScale.Cumulative([weight, weight * 3, weight * 4], 1).ToSeq());
 
             Assert.Equal(0.5d, share);
         });
 
     [Fact]
-    public void AHistogramWithoutLightHasNoPercentile() => Assert.True(HistogramScale.Cumulative([0f, 0f], 0).IsNone);
+    public void AHistogramWithoutLightHasNoPercentile() => Assert.True(HistogramScale.Cumulative([0U, 0U], 0).IsNone);
 }
