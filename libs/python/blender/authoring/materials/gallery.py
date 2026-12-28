@@ -35,6 +35,7 @@ from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.blend_files.libraries import LibraryFile
 from rasm.blend_files.registration import AssetDestination
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
@@ -211,7 +212,7 @@ class MaterialGallery:
                     self._own = {source: held for source, held in self._own.items() if source in sources}
                     unread = tuple(source for source in sources if source not in self._own)
                     for number, source in enumerate(unread, 1):
-                        self._own[source] = _materials_of(self.addon, library, source)
+                        self._own[source] = self.addon.log.to_option(bpy_call(source[0], _materials_of, library, source).bind(identity)).default_value(())
                         self.message = f"Reading your own materials, {number} of {len(unread)}"
                         _redrawn()
                         yield 0.0
@@ -290,16 +291,16 @@ def _files() -> tuple[_Source, ...]:
     return tuple((LibraryFile(path), name, held.st_mtime_ns) for name, path in paths for held in stated(path).to_option().to_list())
 
 
-def _materials_of(addon: Addon, library: MaterialLibrary, source: _Source, /) -> tuple[OwnMaterial, ...]:
+def _materials_of(library: MaterialLibrary, source: _Source, /) -> Outcome[tuple[OwnMaterial, ...]]:
     """Reads one material of the open file, or those a file of an asset library offers in a database of its own."""
     match source:
         case (LibraryFile() as file, shelf, _):
             with bpy.data.temp_data(filepath="") as data:
                 names = file.contents(assets_only=True).map(lambda contents: contents.names(bpy.types.Material))
                 held = names.bind(lambda offered: file.link({bpy.types.Material: offered}, data=data, assets_only=True) if offered else Ok(()))
-                return tuple(OwnMaterial.of(library, material, file, shelf) for material in addon.log.to_option(held).default_value(()))
+                return held.map(lambda materials: tuple(OwnMaterial.of(library, material, file, shelf) for material in materials))
         case (reference, *_):
-            return tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_option().to_list())
+            return Ok(tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_option().to_list()))
 
 
 def _seen(library: MaterialLibrary, preview: bpy.types.ImagePreview, width: float, /) -> Look | None:

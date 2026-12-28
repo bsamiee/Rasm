@@ -14,10 +14,10 @@ from rasm.addons.menus import Append
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.blend_files.interchange.files import export_collection, import_file
+from rasm.blend_files.interchange.files import export_collection, ExportedFile, import_file
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.interchange.stages import export_hook, import_hook
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -51,40 +51,41 @@ class StageExport(bpy.types.PropertyGroup):
 @Operator.of(invoke=OpenFiles(extensions=_USD), icon="IMPORT", label="Import USD")
 def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
-    layer = call.context.view_layer
-    if layer is None:
-        return Error(Fault.of(Reason.ABSENT, call.context, member="view layer"))
-    hook = partial(import_hook, call.addon)
+    hook, layer = partial(import_hook, call.addon), call.context.view_layer
     results = tuple(import_file(bpy.ops.wm.usd_import, path, view_layer=layer, hook=hook, import_subdivision=True) for path in call.paths)
     imported = tuple(stage for result in results for stage in result.to_option().to_list())
-    skipped = tuple(fault for stage in imported for faults in (*stage.translated.values(), *stage.untranslated.values()) for fault in faults)
-    return Finished.of(results, reports=tuple(("INFO", f"{stage.path.name} imported {len(stage.translated)} editable materials") for stage in imported)).map(
-        lambda done: Finished(reports=done.reports, skipped=(*done.skipped, *skipped))
-    )
+    lost = (Error((fault,)) for stage in imported for faults in (*stage.translated.values(), *stage.untranslated.values()) for fault in faults)
+    reports = ((("INFO", f"{stage.path.name} imported {len(stage.translated)} editable materials"), *(("WARNING", text) for text in stage.warnings)) for stage in imported)
+    return Finished.of((*results, *lost), reports=tuple(chain.from_iterable(reports)))
 
 
 @Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset(), label="Export USD Collection")
 def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
-    context, form = call.context, call.properties
-    if context.view_layer is None or context.collection is None:
-        return Error(Fault.of(Reason.ABSENT, context, member="collection in a view layer"))
+    form = call.properties
     shaded, preview, materialx = UsdShading[form.shading].value
-    exported = export_collection(
-        bpy.ops.wm.usd_export,
-        context.collection,
-        call.paths[0],
-        view_layer=context.view_layer,
-        hook=export_hook,
-        export_materials=shaded,
-        generate_preview_surface=preview,
-        generate_materialx_network=materialx,
-        rename_uvmaps=False,
-        export_animation=form.export_animation,
-        use_instancing=form.use_instancing,
-        export_hair=form.export_hair,
-    )
-    return exported.map(lambda file: Finished(reports=Finished.wrote((file.path,)).reports, skipped=tuple(chain.from_iterable(file.translated.values()))))
+
+    def exported(collection: bpy.types.Collection, /) -> Outcome[ExportedFile]:
+        return export_collection(
+            bpy.ops.wm.usd_export,
+            collection,
+            call.paths[0],
+            view_layer=call.context.view_layer,
+            hook=export_hook,
+            export_materials=shaded,
+            generate_preview_surface=preview,
+            generate_materialx_network=materialx,
+            rename_uvmaps=False,
+            export_animation=form.export_animation,
+            use_instancing=form.use_instancing,
+            export_hair=form.export_hair,
+        )
+
+    def finished(file: ExportedFile, /) -> OperatorResult:
+        warned = tuple(("WARNING", text) for text in file.warnings)
+        return Finished(reports=(*Finished.wrote((file.path,)).reports, *warned), skipped=tuple(chain.from_iterable(file.translated.values())))
+
+    return present("The view layer", "active collection", call.context.collection).bind(exported).map(finished)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
