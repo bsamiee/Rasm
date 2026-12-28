@@ -150,6 +150,8 @@ struct Surface_piece {
 struct Surface_pieces {
     Surface_piece through MEANING("Between the cracks and cuts that part the whole body"){};
     Surface_piece within MEANING("Between those that end inside the body"){};
+    Differential crack MEANING("Meters to the middle of the nearest crack that stands open, infinite where none is near") = Dual<2>(INFINITY);
+    float crack_depth MEANING("Meters that crack reaches below the face") = 0.0F;
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
 
@@ -161,12 +163,20 @@ struct Surface_pieces {
 
     auto parted(const Surface_piece piece) const -> Surface_pieces {
         const float reach = within.key != 0U ? metal::min(within.depth, piece.depth) : piece.depth;
-        return piece.depth > 0.0F ? Surface_pieces{through, within.parted(piece, reach)} : Surface_pieces{through.parted(piece, INFINITY), within};
+        return piece.depth > 0.0F ? with<&Surface_pieces::within>(*this, within.parted(piece, reach)) : with<&Surface_pieces::through>(*this, through.parted(piece, INFINITY));
     }
 
     auto parted(const uint name, const float wall) const -> Surface_pieces { return parted(Surface_piece{name, wall}); }
 
-    auto lowered(const float loss) const -> Surface_pieces { return {through, loss < within.depth ? with<&Surface_piece::depth>(within, within.depth - metal::max(loss, 0.0F)) : Surface_piece{}}; }
+    auto cracked(const Dual<2> distance, const float depth) const -> Surface_pieces {
+        return distance.value < crack.value ? with<&Surface_pieces::crack, &Surface_pieces::crack_depth>(*this, distance, depth) : *this;
+    }
+
+    auto lowered(const float loss) const -> Surface_pieces {
+        const float taken = metal::max(loss, 0.0F);
+        const Surface_pieces left = with<&Surface_pieces::within>(*this, loss < within.depth ? with<&Surface_piece::depth>(within, within.depth - taken) : Surface_piece{});
+        return loss < crack_depth ? with<&Surface_pieces::crack_depth>(left, crack_depth - taken) : with<&Surface_pieces::crack>(left, Dual<2>(INFINITY));
+    }
 };
 
 struct Surface_object {
@@ -196,6 +206,7 @@ struct Surface_unit {
     metal::packed_float3 neighbor_along MEANING("Direction of the neighbor's length in wall coordinates"){0.0F, 0.0F, 0.0F};
     metal::packed_float2 period MEANING("Repeat of the layout, 0 where it does not repeat"){0.0F, 0.0F};
     metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
+    metal::packed_float2 course MEANING("Step on the wall, y up, from its course to the one counted next, the joint included. It ignores the tilt and the turns of the piece"){0.0F, 0.0F};
     float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
     float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
     float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;

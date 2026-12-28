@@ -584,6 +584,7 @@ struct Unit_layout {
                 .along = float3(safe_normalize(grid.tile.laid * (pose.turned * unseated[0])), 0.0F),
                 .period = grid.tile.period,
                 .address = int3(int2(metal::floor(place / grid.pitch)), 0),
+                .course = grid.tile.laid * float2(0.0F, grid.pitch.y),
                 .projection = found.rise,
                 .sawn = uint(metal::all(found.direction == 0.0F))
             },
@@ -1242,7 +1243,7 @@ template <typename Distort>
                                   &Surface_state::wear,
                                   &Surface_state::corner,
                                   &Surface_state::unit>(unit.stock,
-                                  float2(0.0F),
+                                  Pattern_period(float2(0.0F), held.period.stretch),
                                   outline,
                                   held.height + rise,
                                   gap,
