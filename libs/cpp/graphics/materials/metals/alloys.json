@@ -1,7 +1,7 @@
 {
     "material_deposit": {
         "magnetite": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 },
-        "chromium_spinel": { "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 150000.0, "ior": 2.5 },
+        "chromium_spinel": { "source": "Absorption fitted to the minutes of Higginson 2015, Mater. High Temp. 32:113, as an extinction near 0.2 in green light", "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 870000.0, "ior": 2.5 },
         "titania": { "fresh": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "aged": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "scattering": 100.0, "ior": 2.35 }
     },
     "material_tarnish": {
@@ -16,8 +16,41 @@
         "anodic_yellow": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 70 V", "synonyms": ["gold titanium"], "base": "passive_titanium", "thickness": 0.124, "spread": 0.08 },
         "anodic_magenta": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 90 V, where the film pales", "synonyms": ["pink titanium"], "base": "passive_titanium", "thickness": 0.174, "spread": 0.14 },
         "silver": { "dulling": 0.22, "matter": "acanthite", "age": 2.0, "thickness": 0.014, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5 },
-        "blued": { "matter": "magnetite", "thickness": 0.064, "spread": 0.07, "size": 0.12, "seed": 7 },
+        "temper": {
+            "source": "Fujimura, J. Japan Soc. Precision Eng. 38 (1972) 902: straw 26 nm, purple 38 nm, blue 54 nm. Shop colors at 493, 538 and 568 K. Time law of McAdam and Geil, NBS RP1221 (1939)",
+            "matter": "magnetite",
+            "thickness": 0.054,
+            "growth": { "heat": { "temperature": 600.0, "ambient": 450.0, "reach": 0.09, "beyond": { "field": { "stage": "field_ramp", "start": [0.02, 0.0, 0.0], "end": [1.02, 0.0, 0.0] } } }, "hold": 2400.0, "period": 2400.0, "reference": 568.0, "order": 0.16, "activation": 2730.0 },
+            "spread": 0.07,
+            "size": 0.05,
+            "seed": 96
+        },
+        "blued": { "base": "temper", "growth": { "heat": { "temperature": 568.0, "beyond": 0.0 } }, "size": 0.12, "seed": 7 },
         "straw": { "base": "blued", "thickness": 0.026, "spread": 0.4, "size": 0.06, "seed": 8 },
+        "stainless": {
+            "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K. Thickness strays by 0.3 from grain to grain, as bright annealed 304 grays by the minute at 923 K (Higginson 2015, Mater. High Temp. 32:113)",
+            "matter": "chromium_spinel",
+            "thickness": 0.054,
+            "growth": { "heat": { "temperature": 900.0, "ambient": 420.0, "reach": 0.05, "beyond": { "field": { "stage": "field_ramp", "start": [0.008, 0.0, 0.0], "end": [1.008, 0.0, 0.0] } } }, "hold": 3600.0, "period": 3600.0, "reference": 813.0, "order": 0.16, "activation": 1330.0 },
+            "spread": 0.05,
+            "size": 0.03,
+            "grain": 0.3,
+            "seed": 98
+        },
+        "steel_weld": {
+            "source": "The law of stainless held for the seconds an arc takes to pass, 1700 K at the toe. The excess falls by 2.72 over 6.4 mm on 9.5 mm plate of 304L, read on its back (Metals 2025, 15:1371, table 8). Thin sheet carries it further",
+            "base": "stainless",
+            "growth": { "heat": { "temperature": 1700.0, "ambient": 298.0, "reach": 0.0064, "beyond": 0.0 }, "hold": 8.0 }
+        },
+        "titanium": {
+            "source": "Grade 2 in still air, PMC7730219: 1.26 um after 24 h at 873 K, growth by the root of time, 205 kJ/mol between 873 and 973 K. Held for the seconds an arc takes to pass, straw comes near 900 K and blue near 950 K",
+            "matter": "titania",
+            "thickness": 1.26,
+            "growth": { "heat": { "temperature": 1000.0, "ambient": 293.0, "reach": 0.05, "beyond": { "field": { "stage": "field_ramp", "start": [0.008, 0.0, 0.0], "end": [1.008, 0.0, 0.0] } } }, "hold": 10.0, "period": 86400.0, "reference": 873.0, "order": 0.5, "activation": 12350.0 },
+            "spread": 0.08,
+            "size": 0.03,
+            "seed": 99
+        },
         "shakudo": {
             "source": "Patinated copper with gold, CIELAB 24.70, 2.95, 1.67 under D65 and 10 degrees, taken as D65 and 2 (PLOS ONE 10.1371/journal.pone.0289728, table S4). Thickness estimated",
             "matter": { "fresh": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "aged": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "scattering": 300000.0, "ior": 2.7 },
@@ -53,5 +86,14 @@
     "material_scratches": {
         "ticks": { "strokes": { "length": 0.005, "length_spread": 1.0, "width": 6e-5, "width_spread": 1.2, "depth": -2e-6, "depth_spread": 1.2, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 0.0004, "density_spread": 1.5, "taper": 0.6, "displaced": 0.6, "seed": 1 }, "reference": 0.28 }
     },
-    "material_fingerprints": { "carried": { "extent": [0.015, 0.02], "ridge": 0.00048, "spacing": 0.12, "share": 0.2, "direction": 1.5708, "disorder": 0.6, "slide": 0.4, "grease": { "roughness": 0.34 }, "seed": 4 } }
+    "material_fingerprints": { "carried": { "extent": [0.015, 0.02], "ridge": 0.00048, "spacing": 0.12, "share": 0.2, "direction": 1.5708, "disorder": 0.6, "slide": 0.4, "grease": { "roughness": 0.34 }, "seed": 4 } },
+    "material_glow": {
+        "forging": {
+            "fields": { "cooled": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_ramp", "start": [0.12, 0.0, 0.0], "end": [1.12, 0.0, 0.0] }, "second": { "stage": "field_noise", "wavelength": [0.07, 0.07, 0.0], "seed": 91 }, "share": 0.01 } },
+            "heat": { "temperature": 1330.0, "ambient": 700.0, "reach": 0.18, "beyond": { "field": "cooled" } },
+            "chill": 170.0
+        },
+        "pouring": { "heat": { "temperature": 1830.0 }, "chill": 380.0 },
+        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "reach": 0.25, "beyond": { "field": { "stage": "field_ramp", "start": [0.1, 0.0, 0.0], "end": [1.1, 0.0, 0.0] } } }, "chill": 60.0 }
+    }
 }
