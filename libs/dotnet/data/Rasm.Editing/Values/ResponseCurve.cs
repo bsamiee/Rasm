@@ -11,7 +11,7 @@ public sealed partial class ResponseCurve {
     public ResponseBlend Blend { get; }
 
     [IgnoreMember]
-    private Response<double> Response => field ??= new(Knots.Map(static knot => new Knot<double>((float)knot.X, (float)knot.Y))) { Blend = Blend };
+    public Response<double> Response => field ??= new(Knots.Map(static knot => new Knot<double>((float)knot.X, (float)knot.Y))) { Blend = Blend };
 
     public Fraction At(Fraction input) => Response.At((float)input).Map(static level => Fraction.Clamped((float)level)).IfNone(input);
 
@@ -31,6 +31,9 @@ public sealed partial class ResponseCurve {
         => TryCreate(knots, blend, out ResponseCurve? curve, out Fault<EditingReason>? fault) ? curve : fault;
 
     public static Fin<ResponseCurve> Validated(Seq<UnitPoint> knots) => Validated(knots, ResponseBlend.Smooth);
+
+    public static Fin<ResponseCurve> Of(Response<double> response)
+        => Validated(response.Knots.Map(static knot => new UnitPoint(Fraction.Clamped((float)knot.At), Fraction.Clamped((float)knot.Value))), response.Blend);
 
     static partial void ValidateFactoryArguments(ref Fault<EditingReason>? validationError, ref Seq<UnitPoint> knots, ref ResponseBlend blend)
         => (validationError, knots) = knots.Strict() switch {
