@@ -93,7 +93,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
     const float2 half_size = 0.5F * float2(extent);
     const float pixel = held.site.footprint();
     const float4 skin = wander(held.site.point, extent.x, brownian, 1.0F, pixel, branch(seed, 1U)).standard();
-    const float shown = noise_visibility(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
+    const float shown = frequency_clamp(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
     const auto touched = [&](const float over, const Boolean_element<2> place) {
         const auto finger = rotation(-direction - disorder * (2.0F * place.draw.x - 1.0F)) * place.local;
         const float2 at = place.radius * float2(finger[1].value, finger[0].value) + strain * skin.xy;

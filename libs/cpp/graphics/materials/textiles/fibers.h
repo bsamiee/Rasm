@@ -157,7 +157,7 @@ static inline auto sample_fiber_course(
     constexpr uint most = 4U;
     constexpr float growth = 4.0F;
     const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
-    const Dual<2> seen = noise_visibility(span / 1.5F);
+    const Dual<2> seen = frequency_clamp(span / 1.5F);
     const Dual<2> gathered = fiber.clumping > 0.0F ? 1.0F - exp(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
     const Dual<2> distinct = gathered * seen;
     const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
@@ -171,7 +171,7 @@ static inline auto sample_fiber_course(
             const float size = wide * fiber.diameter;
             const auto at = placed(float2(0.0F), footprint).moved({{{(fibers.across + lean * fibers.along) / size, fibers.along / (fiber.run * size)}}});
             const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
-            const Dual<2> weight = saturate(octaves - float(octave)) * noise_visibility(squeezed / (2.0F * wide));
+            const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
             return {
                 held.rise + fiber.relief * size * weight * noise,
                 held.tone + metal::sqrt(share) * weight.value * noise.value,
@@ -203,7 +203,7 @@ inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along
         const metal::float2x2 pixel(1.0F);
         const Dual<2> width = strand_width(across, pixel) / diameter;
         const Fiber_course course = sample_fiber_course(*this, path, breadth, count, width, pixel, 0.0F);
-        const Dual<2> seen = noise_visibility(max(width, strand_width(along, pixel) / (diameter * run)));
+        const Dual<2> seen = frequency_clamp(max(width, strand_width(along, pixel) / (diameter * run)));
         const Fiber_bundle fine = seen.value > 0.0F ? sample_resolved_fibers(*this, path, width) : Fiber_bundle{};
         const Dual<2> rise = course.rise + seen * fine.rise;
         const auto lost = rise.slope_covariance;

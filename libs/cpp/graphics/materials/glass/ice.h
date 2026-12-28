@@ -188,7 +188,7 @@ struct Ice_crystal {
 
     auto loosened(const material_ice_columns columns, const Surface_state held) const -> Surface_state {
         const float pixel = held.stock.footprint();
-        const float seen = noise_visibility(pixel / columns.breadth);
+        const float seen = frequency_clamp(pixel / columns.breadth);
         const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * columns.parting / columns.breadth, 1.0F)), coverage(wall - 0.5F * columns.parting), seen);
         const Dual<2> relief = (columns.standing * draw - exp(-squared(wall / columns.parting)) * columns.groove) * seen;
         const auto frosted = with<&metal_surface_properties::roughness>(beneath(held.surface, float3(1.0F)), 1.0F);

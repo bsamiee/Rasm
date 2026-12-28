@@ -160,11 +160,11 @@ static inline auto cut_fibers(const material_fiber fiber, const float3 color, co
 inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
     const Strand_sample sample = chips.drawn<material_strand_tooled / 2U>(straight_guide(held.stock, 0.0F), fiber);
     const float cover = sample.coverage();
-    const float resolved = sample.order > 0.0F ? noise_visibility(metal::length(sample.offset().slope) / chips.width) : 0.0F;
+    const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset().slope) / chips.width) : 0.0F;
     const float2 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U)))).xy;
     const auto towed = [&] {
         const Dual<2> phase = sample.offset() / tow_pitch;
-        const Dual<2> seen = sample.order > 0.0F ? noise_visibility(length(gradient(phase))) : 0.0F;
+        const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
         const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
         const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
         return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
@@ -208,7 +208,7 @@ inline auto material_honeycomb::dimpled(const Surface_location at) const -> Dual
     constexpr float steepness = 1.21F;
     const auto sunk = [&] {
         const float radius = 0.5F * cell;
-        const float seen = noise_visibility(at.footprint() / cell);
+        const float seen = frequency_clamp(at.footprint() / cell);
         const Dual<2> inside = max(1.0F - length_squared(hexagon_cell(at, cell).offset) * (1.0F / (radius * radius)), 0.0F);
         const float slope = dimpling / radius;
         return (squared(inside) * seen + mean * (1.0F - seen)) * -dimpling + at.hidden(steepness * slope * slope, seen);
@@ -236,7 +236,7 @@ inline auto material_honeycomb::cut(const Surface_state held, const Surface_loca
     const Dual<2> across = min(reached(float2(1.0F, 0.0F)), min(reached(row), reached(float2(row.x, -row.y))));
     const float bottom = outward.z > shallowest ? metal::max(below, 0.0F) / outward.z : 2.0F * cell;
     const Dual<2> depth = min(across, Dual<2>(bottom));
-    const float seen = noise_visibility(at.footprint() / cell);
+    const float seen = frequency_clamp(at.footprint() / cell);
     const float share = metal::min(2.0F * mean_sheets * wall / cell, 1.0F);
     const Dual<2> hollow = (1.0F - foil) * depth * seen + mean_reach * cell * (1.0F - share) * (1.0F - seen);
     const auto paper = with<&metal_surface_properties::conductor>(dielectric_surface(float3(color), roughness), float4(float3(color), metalness));
@@ -331,7 +331,7 @@ static inline auto tow_section(const material_weave& cloth, const Surface_locati
     const auto lens = [&] {
         const Dual<2> beside = (across - (number + 0.5F) * pitch[side]) / width;
         const Dual<2> above = (rise - level * (0.5F * thickness - height)) / height;
-        const float seen = noise_visibility(at.footprint() / (2.0F * height));
+        const float seen = frequency_clamp(at.footprint() / (2.0F * height));
         return coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * thickness) * (1.0F - seen);
     };
     return {metal::min(height, width) > 0.0F ? lens() : Dual<2>(), float3(facing.yx, 0.0F), as_type<uint>(int(number)) * 2U + uint(side)};
@@ -348,7 +348,7 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
         const Dual<2> away = length(plane_axis(at, float2(1.0F, 0.0F)) - center.x, plane_axis(at, float2(0.0F, 1.0F)) - center.y);
         return smoothstep(0.0F, rim, 1.0F - away / radius);
     };
-    const float seen = noise_visibility(at.footprint() / size);
+    const float seen = frequency_clamp(at.footprint() / size);
     const float mean = metal::min(share * mean_area * 0.25F * M_PI_F * size * size / (grid.pitch.x * grid.pitch.y), 1.0F);
     return (draw.x < share ? opened() : Dual<2>()) * seen + mean * (1.0F - seen);
 }

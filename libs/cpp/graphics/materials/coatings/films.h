@@ -333,7 +333,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             const Dual<2> volume = 1.0F - area * (3.0F * moments.x - area * (3.0F * moments.y - area * moments.z));
             const float square = area.value * area.value;
             const float energy = 1.0F - square * (6.0F * moments.y - area.value * (8.0F * moments.z - 3.0F * area.value * moments.w));
-            const Dual<2> seen = noise_visibility(pixel / level.size);
+            const Dual<2> seen = frequency_clamp(pixel / level.size);
             const Dual<2> mean = (level.share * level.radius * slope / 3.0F) * (1.0F - seen) * volume;
             const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
             const Dual<2> holes = area * (level.share * moments.x);
@@ -355,7 +355,7 @@ static inline auto sample_film_damage(const thread material_coating& coat, const
     const bool divided = set.network.divides();
     const float4 pose = drawn(int4(as_type<int>(crack.piece), 0, 0, 0), branch(coat.seed, 5U));
     const bool exposed = loss.dose > 0.0F || weather.dose > 0.0F;
-    const float broken = divided ? loss.breakage * noise_visibility(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
+    const float broken = divided ? loss.breakage * frequency_clamp(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
     const auto anchor = [&] {
         const float3 normal = set.network.attitude()[2];
         const auto shift = [&](const float3 offset) { return broken * (set.network.down > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };

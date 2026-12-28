@@ -152,7 +152,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const float2 today = day_at(at.point.xy);
 
         const float pixel = at.footprint();
-        const float seen = noise_visibility(pixel / metal::min(fitted.x, fitted.y));
+        const float seen = frequency_clamp(pixel / metal::min(fitted.x, fitted.y));
         const float fade = metal::min(feather, 0.25F * size.y);
         const float border = 1.5F * fade + 0.5F * metal::min(pixel, size.y);
         const float widest = turn.field != 0U || turn.response.knots.count != 0U ? M_PI_2_F : metal::min(swing, M_PI_2_F);

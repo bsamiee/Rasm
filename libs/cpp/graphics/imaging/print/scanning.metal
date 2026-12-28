@@ -67,7 +67,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const auto line = [&](const float at, const float width, const uint stream) {
         const auto octave = [&](const uint index) {
             const float finer = metal::exp2(2.0F * float(index));
-            return gradient_noise(at * finer / width, branch(field, stream + index)) * noise_visibility(texel * finer / width) / noise_deviation;
+            return gradient_noise(at * finer / width, branch(field, stream + index)) * frequency_clamp(texel * finer / width) / noise_deviation;
         };
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
@@ -111,7 +111,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     };
     const float near = spread(copier.blur, Steps<12U>());
     const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, Steps<48U>()) : 0.0F);
-    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * noise_visibility(texel / copier.grain_size);
+    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * frequency_clamp(texel / copier.grain_size);
     const float faded = copier.supply + copier.fading.amount * varied(copier.fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (charge * faded - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
     const Boolean_model spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};

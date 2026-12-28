@@ -110,7 +110,7 @@ static inline auto gouged(const material_gouging cuts, const Dual_vector<2, 2> p
     const Dual<2> along = composed<2>(guide.along, point) / cuts.length;
     const Dual<2> across = composed<2>(guide.across, point) / cuts.width;
     const float2 first = metal::floor(float2(along.value, across.value)) - 1.0F;
-    const Dual<2> seen = noise_visibility(max(length(gradient(along)), length(gradient(across))));
+    const Dual<2> seen = frequency_clamp(max(length(gradient(along)), length(gradient(across))));
     const Dual<2> lowest = fold(Steps<9U>(seen.value > 0.0F ? 9U : 0U), Dual<2>(), [&](const uint index, const Dual<2> held) {
         const float2 cell = first + float2(index % 3U, index / 3U) + 0.5F;
         const float4 draw = cuts.spread * (unit_draws(int4(int2(metal::floor(cell)), 0, 0), field) - 0.5F);

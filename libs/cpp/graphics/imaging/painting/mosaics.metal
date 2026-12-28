@@ -80,7 +80,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const Mosaic_frame frame{parameters.pitch / pixels};
     const int2 cell = frame.origin(texture_extent(output)) + int2(position);
     const Cells<Minkowski_norm> cells{{voronoi.exponent}, voronoi.randomness, 0.0F};
-    const auto found = [&, field = seeded(parameters.seed)](const float2 at) __attribute__((always_inline)) { return cells(placed(at).branched(field)); };
+    const auto found = [&, field = seeded(parameters.seed)](const float2 at) __attribute__((always_inline)) { return cells(placed(at).branched(field).branched(0U)); };
     const float2 middle = float2(cell) + 0.5F;
     const float2 site = middle + found(middle).site(int2(0)).from;
     const float reach = voronoi.randomness == 0.0F ? 0.5F : 0.5F * (1.0F + voronoi.randomness) * metal::exp2(1.0F / voronoi.exponent);
@@ -142,14 +142,14 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
             const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
             const auto strayed = cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place;
             const auto at = strayed.branched(field);
-            const auto found = Cells<Minkowski_norm>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at);
+            const auto found = Cells<Minkowski_norm>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at.branched(0U));
             const auto border = [&] {
                 const auto wall = found.lifted(found.nearest_wall().gap);
                 const float2 gradient = float2(wall.slope[0], wall.slope[1]) * pixel;
                 const float slope = metal::length(gradient);
                 return slope > 0.0F ? float3(wall.value, -gradient) / slope : interior;
             };
-            const auto site = [&] { return voronoi_sample(strayed, cells.octaves, voronoi, field).site.xy; };
+            const auto site = [&] { return voronoi_site(at, voronoi, cells.octaves).xy; };
             const auto local = at.at.value() + found.first.from;
             return Tile{int2(found.first.cell[0], found.first.cell[1]), plain ? float2(local[0], local[1]) : site(), reach > 0.0F ? border() : interior};
         });

@@ -14,7 +14,7 @@ template <typename Pictures>
     const float2 point = at.point() + 0.5F * whole + at.jitter * at.step();
     const float bead = metal::max(thickness, at.step().y);
     const float total = (whole.y + bead) / (1.0F - stretch) * at.progress * at.progress;
-    const auto level = [&](const float frequency, const uint stream) { return gradient_noise_slope(float2(point.x * frequency, 0.5F), branch(frame.seed, stream)).xw * float2(frequency, 1.0F); };
+    const auto level = [&](const float frequency, const uint stream) { return gradient_noise<float4>(float2(point.x * frequency, 0.5F), branch(frame.seed, stream)).xw * float2(frequency, 1.0F); };
     const float2 noise = level(runs, 0U) + second_run.y * level(second_run.x * runs, 1U);
     const float share = 1.0F / (1.0F + metal::exp(-contrast * noise.y));
     const float fallen = total * (1.0F + unevenness * share);

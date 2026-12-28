@@ -17,7 +17,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/depth/relighting.h"
+#include "graphics/imaging/relighting.h"
 }
 
 namespace imaging {

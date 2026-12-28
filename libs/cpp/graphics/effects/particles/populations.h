@@ -9,6 +9,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
 
@@ -463,13 +464,12 @@ template <typename Drawn>
         return element.share > 0.0F && metal::all(metal::abs(center) < 1.0F + metal::abs(clip[0]) * half_size.x + metal::abs(clip[1]) * half_size.y);
     };
     const uint kept = uint(index < metal::min(draw.count, draw.capacity) && visible());
-    const uint rank = metal::simd_prefix_exclusive_sum(kept);
-    const uint count = metal::simd_sum(kept);
-    each(Steps<1>(kept), [&](const uint) { batch.kept[rank] = uchar(lane); });
+    const Ranked<uint> places = simd_ranked(kept);
+    each(Steps<1>(kept), [&](const uint) { batch.kept[places.before] = uchar(lane); });
     each(Steps<1>(uint(lane == 0U)), [&](const uint) {
         batch.first = first;
-        batch.count = count;
-        grid.set_threadgroups_per_grid(uint3(uint(count > 0U), 1U, 1U));
+        batch.count = places.total;
+        grid.set_threadgroups_per_grid(uint3(uint(places.total > 0U), 1U, 1U));
     });
 }
 

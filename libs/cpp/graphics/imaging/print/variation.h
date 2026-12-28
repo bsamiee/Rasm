@@ -29,7 +29,7 @@ static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U);
 
 static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
     const float2 along = rotation(-variation.angle) * point;
-    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) / noise_deviation * noise_visibility(texel / variation.width); };
+    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) / noise_deviation * frequency_clamp(texel / variation.width); };
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
 
@@ -38,7 +38,7 @@ static inline auto roughened(const float2 point, const float size, const float t
     const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
         const float finer = metal::exp2(float(octave));
         const float weight = metal::exp2(-falloff * float(octave));
-        const float seen = noise_visibility(texel * finer / size);
+        const float seen = frequency_clamp(texel * finer / size);
         return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
     });
     return sums.x / (noise_deviation * metal::sqrt(sums.y));
@@ -47,7 +47,7 @@ static inline auto roughened(const float2 point, const float size, const float t
 static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
 
 static inline auto share_below(const float share, const float level, const float grains_per_texel) -> float {
-    const float seen = noise_visibility(grains_per_texel);
+    const float seen = frequency_clamp(grains_per_texel);
     const float width = metal::sqrt(1.0F - seen * seen + grains_per_texel * grains_per_texel);
     return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level * seen - normal_quantile(share)) / metal::max(width, FLT_EPSILON));
 }

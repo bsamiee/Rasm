@@ -360,7 +360,7 @@ inline auto material_crown::raised(const Surface_location within, const float2 h
     const auto arched = [&](const float height, const Dual<2> across, const uint count) {
         const float step = metal::clamp(metal::floor(0.5F * (across.value + 1.0F) * float(count)), 0.0F, float(count - 1U));
         const Dual<2> local = across * float(count) - (2.0F * step + 1.0F - float(count));
-        const Dual<2> seen = noise_visibility(0.5F * length(gradient(local.without_unresolved_variance())));
+        const Dual<2> seen = frequency_clamp(0.5F * length(gradient(local.without_unresolved_variance())));
         const Dual<2> level = height * power_cap(local / share, fullness, true);
         const float steepness = height * height * fullness * fullness / ((2.0F * fullness - 1.0F) * share);
         return mix(Dual<2>(height * share * fullness / (fullness + 1.0F)), level, seen) + hidden(local, steepness, seen.value);
@@ -587,7 +587,7 @@ struct Unit_layout {
             return (units.crown.rolls > 0U ? units.crown.raised(face, extent) : Dual<2>()) + warp.raised(face, extent);
         };
         const float2 span = local.span().xy * 0.5F / metal::max(found.half_extent, finest_relief);
-        const float visible = noise_visibility(metal::max(span.x, span.y));
+        const float visible = frequency_clamp(metal::max(span.x, span.y));
         const Dual<2> leaned = plane_axis(local, units.lap + pose.lean) + pose.proud;
         const Dual<2> face = leaned * visible + hidden(leaned, 1.0F, visible) + found.rise;
         return {
@@ -1165,7 +1165,7 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
     const bool joined = pair.second.distance < FLT_MAX;
     const Unit neighbor = joined ? layout.finished(pair.second) : unit;
     const float2 footprints = unit.within.span().xy * 0.5F / unit.half_extent;
-    const float seen = noise_visibility(metal::max(footprints.x, footprints.y));
+    const float seen = frequency_clamp(metal::max(footprints.x, footprints.y));
     const auto merged = [&] {
         const float open = tessellation == material_tessellation_cell && !arched ? layout.openness(unit.setback) : unit.open;
         const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);

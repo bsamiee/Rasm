@@ -252,9 +252,7 @@ struct Sky_mode {
     const metal::array<float4, profile_samples> samples{{classified(0U), classified(1U), classified(2U), classified(3U)}};
     const auto summed = [&](const auto term) __attribute__((always_inline)) {
         const metal::float2x4 own = term(samples[0]) + term(samples[1]) + term(samples[2]) + term(samples[3]);
-        const auto across = [](const metal::float2x4 terms) { return metal::float2x4(metal::simd_sum(terms[0]), metal::simd_sum(terms[1])); };
-        const auto added = [](const metal::float2x4 left, const metal::float2x4 right) { return left + right; };
-        return group_reduced(own, metal::float2x4(0.0F), scratch, merged, {wave, waves}, across, added);
+        return group_sum(own, scratch, merged, {wave, waves});
     };
     const auto split = [](const float4 value, const bool first, const bool second) { return metal::float2x4(first ? value : float4(0.0F), second ? value : float4(0.0F)); };
     const metal::float2x4 kinds = summed([&](const float4 sample) { return split(float4(sample.xyz, 1.0F), sample.w > 0.0F, sample.w < 0.0F); });

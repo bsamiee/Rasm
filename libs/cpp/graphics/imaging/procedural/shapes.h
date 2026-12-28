@@ -178,7 +178,7 @@ static inline auto bolt_corona(const Shape_sample<float> stroke, const float rea
     const Shape_sample<float> shape = style.inverted != 0U ? shape_inverted(field) : field;
     const auto gated = [&] {
         const float frequency = style.roughness_frequency;
-        return metal::saturate(basis_sample(style.gate, float4(frequency * point, 0.0F, 0.0F), key, metal::abs(frequency) * pixel).value);
+        return metal::saturate(basis_sample<float>(style.gate, float4(frequency * point, 0.0F, 0.0F), key, metal::abs(frequency) * pixel));
     };
     return shape_coverages(style, shape, shape_banded(style, shape) ? -style.roughness * (2.0F * gated() - 1.0F) : 0.0F);
 }

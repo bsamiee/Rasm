@@ -9,7 +9,7 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/imaging/relief/profiles.h"
+#include "graphics/imaging/relief/outlines.h"
 #include "regions.hpp"
 
 using graphics::scheduling::Argument;
@@ -31,7 +31,7 @@ auto integrate_normals(Recorder& recorder, id<MTLTexture> normals, const Relief_
     std::vector rises{recorder.relief("relief_rises", {recorder.image(MTLPixelFormatRG32Float, raster), normals})};
     std::ranges::for_each(std::views::indices(std::bit_width(std::max(raster.width, raster.height) - 1U)), [&](auto) {
         const id<MTLTexture> finer = rises.back();
-        rises.push_back(recorder.relief("relief_rises_reduced", {recorder.image(MTLPixelFormatRG32Float, MTLSizeMake((finer.width + 1U) / 2U, (finer.height + 1U) / 2U, 1U)), finer}));
+        rises.push_back(recorder.relief("relief_rises", {recorder.image(MTLPixelFormatRG32Float, MTLSizeMake((finer.width + 1U) / 2U, (finer.height + 1U) / 2U, 1U)), nil, finer}));
     });
     const auto solved = std::ranges::fold_left(rises | std::views::reverse, id<MTLTexture>{nil}, [&](id<MTLTexture> _Nullable coarse, id<MTLTexture> rise) {
         return recorder.relief("relief_heights", {recorder.image(MTLPixelFormatR32Float, MTLSizeMake(rise.width, rise.height, 1U)), rise, coarse});

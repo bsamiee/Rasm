@@ -58,6 +58,10 @@ inline constexpr auto scalar_type = [] consteval {
     return match != scalars.end() ? match->type : MTLDataTypeNone;
 }();
 
+template <typename Enum>
+    requires std::is_enum_v<Enum>
+inline constexpr auto scalar_type<Enum> = scalar_type<std::underlying_type_t<Enum>>;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename T>

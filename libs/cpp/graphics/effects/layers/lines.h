@@ -102,7 +102,7 @@ static inline auto line_colors(const thread effect_layer_line& line, const float
         float3(through, around.contour.slope) / metal::max(line.width.y, FLT_EPSILON));
     const auto bent = [&] {
         const float rate = wave.grain / metal::max(metal::min(region.rectangle.z, region.rectangle.w), pixel);
-        const float4 noise = gradient_noise_slope(local * rate + bearing(math_tau * line.phase), 0U);
+        const float4 noise = gradient_noise<float4>(local * rate + bearing(math_tau * line.phase), 0U);
         return wave.bend * float3(noise.w, noise.xy * rate);
     };
     const float moved = (wave.period > 0.0F ? waves : 1.0F) * wave.drift * line.phase - wave.offset;

@@ -19,7 +19,6 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/camera/sensors.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/grain.h"
@@ -118,7 +117,7 @@ auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std:
     });
 }
 
-auto camera_noise(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto film_grain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     auto grain_draws = lift(
         [&](id<MTLTexture> draws, id<MTLBuffer> settings) {
@@ -131,21 +130,6 @@ auto camera_noise(const Compute_harness& harness, const benchmark::State& state)
             return stitched_of(harness,
                 extent,
                 std::array{
-                    step("photon_noise",
-                        Photon_noise_parameters{
-                            .hot = {},
-                            .size = 0.001F,
-                            .row = 0.001F,
-                            .shot = 0.015F,
-                            .read = 0.002F,
-                            .mix = {0.5F, 0.5F, 0.5F, 0.5F},
-                            .luminance = rec709_luminance,
-                            .seed = default_seed(0U),
-                            .defect_weights = {},
-                            .defect_crosstalk = 0.0F,
-                            .defect_softness = 0.0F,
-                            .window = {}
-                        }),
                     step("picture_grain",
                         Picture_grain{
                             .scan = table_handle(draws),
@@ -180,7 +164,7 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
     register_workload(context, "imaging/video/picture_damage", picture_damage);
     register_workload(context, "imaging/video/jpeg", jpeg);
-    register_workload(context, "imaging/finish/camera_noise", camera_noise);
+    register_workload(context, "imaging/film/grain", film_grain);
     register_workload(context, "imaging/video/tape_play", signal("tape_play"));
     register_workload(context, "imaging/video/video_demodulate", signal("video_demodulate"));
 }

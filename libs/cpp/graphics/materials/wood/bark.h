@@ -324,7 +324,7 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
                                        held.stock, max(held.edge, -crack.edge), plate, held.local_visibility * scale.seen)
                                    .raised(swell - scale.depth);
     const float pitch = metal::max3(skin.pitch, cork.pitch, scales.rhythm.thickness);
-    const float detail = noise_visibility(safe_div(growth.fronts.preference.reach, pitch));
+    const float detail = frequency_clamp(safe_div(growth.fronts.preference.reach, pitch));
     return climbers.over(growth.over(bark, mix(held.height + swell - along(loss, pixel[0], pixel[1]), bark.height, detail)), stem);
 }
 

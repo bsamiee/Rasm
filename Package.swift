@@ -347,8 +347,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             [
-                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Imaging", "Interface", "Materials", "MaterialsLayout", "Pointer", "Rendering", "ShadingLayout",
-                "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Imaging", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
+                "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ), (library("ColorUI", "libs/swift/ui/Color", ["Color"]), nil),
     (
@@ -376,7 +376,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"],
+            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"],
             swift: resourceSwiftSettings), []
     )
 ]

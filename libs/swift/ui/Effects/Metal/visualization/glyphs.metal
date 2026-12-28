@@ -299,8 +299,8 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
         const float2 at = site.at / record.fiber_scale;
         const float2 along = at * record.fiber_stretch;
         const float footprint = site.pixel / record.fiber_scale;
-        const float fibers = 1.0F - metal::abs(gradient_noise(along, record.seed)) * noise_visibility(footprint * metal::max(record.fiber_stretch.x, record.fiber_stretch.y));
-        const float paper = gradient_noise(at, branch(record.seed, 1U)) * noise_visibility(footprint);
+        const float fibers = 1.0F - metal::abs(gradient_noise(along, record.seed)) * frequency_clamp(footprint * metal::max(record.fiber_stretch.x, record.fiber_stretch.y));
+        const float paper = gradient_noise(at, branch(record.seed, 1U)) * frequency_clamp(footprint);
         const float center = metal::saturate(-2.0F * site.distance / width);
         const float kept = metal::saturate(record.settled_deposit + record.paper_grain * paper - record.center_depletion * center);
         return premultiply(record.color, shape_coverage(site.distance - reach * fibers, site.pixel) * record.density * metal::mix(1.0F, kept, record.paper_height));

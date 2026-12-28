@@ -88,7 +88,7 @@ struct Volume {
     }
 
     auto textured(const float3 point, const float width) const -> float {
-        return stored(point) * shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation);
+        return stored(point) * shading::swung(noise_sample<float>(density.noise, float4(point, 0.0F), seeded(density.seed), width), density.variation);
     }
 
     auto operator()(const float3 point, const float) const -> shading::Medium<> {

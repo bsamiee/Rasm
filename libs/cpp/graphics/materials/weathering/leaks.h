@@ -77,7 +77,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
     return fold(Steps<nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
         const float size = metal::ldexp(1.0F, -int(generation));
         const Dual<2> mean = average_load(size * mean_speed);
-        const Dual<2> visible = noise_visibility(pixel / size);
+        const Dual<2> visible = frequency_clamp(pixel / size);
         const float2 place = field.place(int(generation));
         const auto resolved = [&] {
             const Dual<2> outline = ground.strayed(int(generation));

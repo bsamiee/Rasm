@@ -158,7 +158,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             const Dual<2> volume = 1.0F - area * (3.0F * moments.x - area * (3.0F * moments.y - area * moments.z));
             const float square = area.value * area.value;
             const float energy = 1.0F - square * (6.0F * moments.y - area.value * (8.0F * moments.z - 3.0F * area.value * moments.w));
-            const Dual<2> seen = noise_visibility(pixel / level.size);
+            const Dual<2> seen = frequency_clamp(pixel / level.size);
             const Dual<2> mean = (level.share * level.radius * slope / 3.0F) * (1.0F - seen) * volume;
             const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
             const Dual<2> holes = area * (level.share * moments.x);
@@ -218,7 +218,7 @@ inline auto material_detachment::lost(const Surface_state ground, const thread m
     const thread material_fracture_network& set = cracks.network;
     const bool divided = set.divides();
     const bool failing = age > 0.0F && fronts.sites.speed > 0.0F;
-    const float whole = divided ? breakage * noise_visibility(ground.site.footprint() / metal::min(set.across, set.along)) : 0.0F;
+    const float whole = divided ? breakage * frequency_clamp(ground.site.footprint() / metal::min(set.across, set.along)) : 0.0F;
     const float4 pose = divided ? unit_draws(int4(as_type<int>(crack.piece), 0, 0, 0), branch(seed, 2U)) : float4(0.5F);
     const auto receded = [&] {
         const auto anchored = [&] {

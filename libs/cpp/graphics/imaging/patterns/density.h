@@ -153,7 +153,7 @@ template <typename Table>
         };
         const metal::float3x4 places = bend_reach != 0.0F ? bent() : still;
         const float span = spanned(places);
-        const float level = noise_sample(noise, places[0], branch(field, 0U), span).value;
+        const float level = noise_sample<float>(noise, places[0], branch(field, 0U), span);
         const float inside = metal::saturate(1.0F - metal::length(place.xyz * float3(envelope)));
         const float density = metal::saturate(metal::fma(level - 0.5F - threshold_offset, contrast, 0.5F) - (1.0F - inside * inside));
         return Density_sample{density, kept, height, level, places[0], span};
@@ -162,7 +162,7 @@ template <typename Table>
 }
 
 [[gnu::always_inline]] inline auto imaging_noise_density::shaded(const Density_sample here, const float3 toward) const -> float {
-    const auto rise = [&] { return noise_sample(noise, here.place + float4(toward, 0.0F), branch(seeded(seed), 0U), here.footprint).value - here.level; };
+    const auto rise = [&] { return noise_sample<float>(noise, here.place + float4(toward, 0.0F), branch(seeded(seed), 0U), here.footprint) - here.level; };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }
 

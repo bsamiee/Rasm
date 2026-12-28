@@ -42,8 +42,14 @@ typedef enum effect_layer_style_side : uint32_t {
     effect_layer_style_side_over MEANING("Over the layer and what surrounds it")
 } effect_layer_style_side;
 
+typedef enum effect_layer_ink : uint32_t {
+    effect_layer_ink_even MEANING("The color of the style"),
+    effect_layer_ink_regions MEANING("One color for each region, mixed where they run together"),
+    effect_layer_ink_content MEANING("The layer itself, carried from the edge of each region into the joint between them")
+} effect_layer_ink;
+
 typedef struct effect_layer_style {
-    packed_float4 color MEANING("Linear Rec.709 and opacity");
+    packed_float4 color MEANING("Linear Rec.709 and opacity, a factor on the ink of regions and content");
     packed_float2 offset MEANING("Points right and down from the shape to its copy");
     packed_float2 facing MEANING("Direction right and down from which the style is lit. It shows on the side turned that way, 0 for all around");
     float height PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points the shape stands above what it shades. Above 0 each lamp throws a copy, and sets its offset and softness")
@@ -60,6 +66,10 @@ typedef struct effect_layer_style {
     effect_layer_style_side side;
     uint32_t mirrored PARAMETER(parameter_unit_one, 0U, 1U, "1 to take the difference to a copy shifted the other way, as satin does");
     Blending_parameters blending;
+    effect_layer_ink ink;
+    uint32_t first_color MEANING("First of the premultiplied colors the regions take in order");
+    float pull PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest the content of a region is carried into a joint") USUAL(0.0F, 64.0F);
+    uint32_t reserved;
 } effect_layer_style;
 
 typedef struct effect_layer_styles {
@@ -72,7 +82,7 @@ typedef struct effect_layer_styles {
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, effect_layer_most_lamps, "metal_light rows after the lines, then the knots. Lengths are points, x to the right, y up and z toward the viewer");
 } effect_layer_styles;
 
-static_assert(sizeof(effect_layer_style) == 112U && alignof(effect_layer_style) == 4U && __builtin_offsetof(effect_layer_style, blending) == 80U);
+static_assert(sizeof(effect_layer_style) == 128U && alignof(effect_layer_style) == 4U && __builtin_offsetof(effect_layer_style, blending) == 80U);
 static_assert(sizeof(effect_layer_styles) == 32U && alignof(effect_layer_styles) == 4U);
 
 // --- [PRESETS]
@@ -241,6 +251,31 @@ struct Styled_shape {
         return measured() ? distant() : softened();
     }
 
+    auto inked(const thread effect_layer_style& style) const -> float4 {
+        const float4 color(style.color);
+        const Site site = at.site;
+        const float2 local = site.position - float2(style.offset) - site.bounds.xy - middle;
+        const float2 point = middle + local * inverse;
+        const auto mixed = [&](const auto fill) {
+            return unpremultiply(regions_joined(point, [&](const uint index) { return regions[index]; }, count, Shape_join<float4>{flow, float4(0.0F)}, fill).mixed());
+        };
+        const auto own = [&](const uint index, const Shape_contour) { return site.linear(site.colors[style.first_color + index]); };
+        const auto carried = [&](const uint index, const Shape_contour contour) {
+            const float4 rectangle = regions[index].rectangle;
+            const float2 inner = contour.distance > 0.0F ? point - contour.slope * (contour.distance + site.pixel) : point;
+            const float2 anchor = metal::clamp(inner, rectangle.xy, rectangle.xy + rectangle.zw);
+            return site.linear(at.clamped(site.bounds.xy + point + metal::clamp(anchor - point, -style.pull, style.pull)));
+        };
+        switch (style.ink) {
+        case effect_layer_ink_even:
+            return color;
+        case effect_layer_ink_regions:
+            return count > 0U ? color * mixed(own) : color;
+        case effect_layer_ink_content:
+            return color * (count > 0U ? mixed(carried) : unpremultiply(site.linear(at.clamped(site.position))));
+        }
+    }
+
     auto turned(const float2 offset, const float2 facing, const float radius) const -> float {
         const float2 heading = safe_normalize(facing);
         const auto stepped = [&] {
@@ -314,9 +349,8 @@ template <typename Shape>
 [[gnu::always_inline]] static inline auto styled(const Layer_rows rows, const uint count, const Shape shape, const Style_lamps lamps, const float inside, const Layer_stack start) -> Layer_stack {
     return fold(Steps<effect_layer_most_styles>(count), start, [&](const uint index, const Layer_stack held) {
         const effect_layer_style style = rows.styles[index];
-        const float4 color(style.color);
-        const auto filled = [&]() -> Lit_layer { return {premultiply(color, style_share(style, shape, lamps, rows.knots)), float3(0.0F)}; };
-        const auto lined = [&]() -> Lit_layer {
+        const auto filled = [&](const float4 color) -> Lit_layer { return {premultiply(color, style_share(style, shape, lamps, rows.knots)), float3(0.0F)}; };
+        const auto lined = [&](const float4 color) -> Lit_layer {
             const effect_layer_line line = rows.lines[style.line - 1U];
             const Outline_run copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
             const Site site = shape.at.site;
@@ -337,7 +371,8 @@ template <typename Shape>
             }
         };
         const auto laid = [&]() __attribute__((always_inline)) -> Layer_stack {
-            const Lit_layer ink = style.line > 0U ? lined() : filled();
+            const float4 color = shape.inked(style);
+            const Lit_layer ink = style.line > 0U ? lined(color) : filled(color);
             const auto beneath = [&](const float kept) -> Layer_stack {
                 return {blend_premultiplied(style.blending, held.ground, kept * ink.matter), held.layer, held.cover, held.light + (kept * (1.0F - held.cover)) * ink.light};
             };
@@ -361,7 +396,7 @@ template <typename Shape>
                 return above();
             }
         };
-        return color.a <= 0.0F || unseen() ? held : laid();
+        return style.color.w <= 0.0F || unseen() ? held : laid();
     });
 }
 

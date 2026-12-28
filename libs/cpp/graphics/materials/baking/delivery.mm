@@ -4,6 +4,8 @@
 #include <ranges>
 #include <string>
 
+#include "graphics/imaging/filters/distance_transform.h"
+
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
@@ -125,15 +127,14 @@ auto Delivery::pad_charts(id<MTLTexture> donors, std::span<const material_plane>
     auto& storing = recorder.storing;
     const auto padding = recorder.domain.bounds.padding;
     const auto target = MTLSizeMake(donors.width, donors.height, 1U);
-    const auto texels = target.width * target.height;
-    const std::vector<Argument> arguments{
-        {.slot = 0U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 1U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 2U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 3U, .value = bytes(padding * padding)}
+    const imaging_distance_transform transform{
+        .threshold = 0.0F, .first = 1U << 3U, .second = 0U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
     };
-    recorder.dispatch("atlas_rows", MTLSizeMake(target.height, 2U, 1U), {donors}, arguments, static_cast<double>(target.width));
-    recorder.dispatch("atlas_nearest", MTLSizeMake(target.width, 1U, 1U), {donors}, arguments, static_cast<double>(target.height));
+    const Range nearest{.buffer = storing.room<std::byte>(imaging_distance_bytes(transform, static_cast<std::uint32_t>(target.width), static_cast<std::uint32_t>(target.height)))};
+    const std::vector<Argument> searched{{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(transform)}};
+    const std::vector<Argument> arguments{{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(padding * padding)}};
+    recorder.dispatch("imaging_distance_rows", MTLSizeMake(target.height, 1U, 1U), {donors}, searched, static_cast<double>(target.width));
+    recorder.dispatch("imaging_distance_columns", MTLSizeMake(target.width, 1U, 1U), {donors}, searched, static_cast<double>(target.height));
     std::ranges::for_each(std::views::zip(planes, exports) | std::views::filter([](const auto& pair) static { return colored(std::get<0>(pair)); }), [&](const auto& pair) {
         const auto& [plane, made] = pair;
         std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);

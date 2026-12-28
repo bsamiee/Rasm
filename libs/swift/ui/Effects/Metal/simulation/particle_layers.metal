@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/morton.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/viewport/view.h"
 #include "particle_flow.h"
@@ -313,13 +314,12 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         strand.set_vertex(corner + edge, Layer_particle{metal::fma(reach, float4(outward), section.clip), float2(outward, shade), color, layout.softness});
     });
     const bool drawn = lane > 0U && lane <= ribbon_segments && linked && (finite & next_finite) != 0U;
-    const uint rank = metal::simd_prefix_exclusive_sum(uint(drawn));
-    const uint total = metal::simd_sum(uint(drawn));
+    const Ranked<uint> quads = simd_ranked(uint(drawn));
     each(Steps<6U>(drawn ? 6U : 0U), [&](const uint index) {
         constexpr metal::array<uint, 6> corners{0U, 1U, 2U, 2U, 1U, 3U};
-        strand.set_index(6U * rank + index, uchar(corner + corners[index]));
+        strand.set_index(6U * quads.before + index, uchar(corner + corners[index]));
     });
-    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { strand.set_primitive_count(2U * total); });
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { strand.set_primitive_count(2U * quads.total); });
 }
 
 [[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::abs(in.local.x)); }

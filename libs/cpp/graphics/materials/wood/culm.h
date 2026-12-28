@@ -68,7 +68,7 @@ inline auto material_poles::operator()(const Surface_state held) const -> Surfac
     const Dual<2> wave = 2.0F * (lie.along / bow_length + draw.y);
     const float stray = 0.5F * bow * thick;
     const Dual<2> beside = lie.across - (number + 0.5F) * pitch - stray * cospi(wave - 0.5F);
-    const float seen = noise_visibility(held.stock.footprint() / pitch);
+    const float seen = frequency_clamp(held.stock.footprint() / pitch);
     const Dual<2> front = sqrt(max(thick * thick - beside * beside, lowest * lowest * thick * thick));
     const float scale = radius / thick;
     const auto placed = [&](const int axis) { return scale * float3(lie.along.slope[axis], beside.slope[axis], front.slope[axis]); };
@@ -102,7 +102,7 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) { return 1.0F - thinning * saturate(depth - beyond / wall); };
     const Vessel_population strands{size, crowding, spread, disorder, 0.0F};
-    const Dual<2> seen = crowding > 0.0F ? noise_visibility(frayed.pixel() / strands.pitch()) : Dual<2>();
+    const Dual<2> seen = crowding > 0.0F ? frequency_clamp(frayed.pixel() / strands.pitch()) : Dual<2>();
     const Dual_vector<2, 2> facing{{{normal.y, normal.z}}};
     const Lumen_sample mean = strands.mean(standing(0.0F), length(facing));
     const auto near = [&] { return vessels_cut(strands, frayed, facing, fibers.length, branch(stalk, 4U), [&](const float beyond) { return standing(beyond).value; }); };

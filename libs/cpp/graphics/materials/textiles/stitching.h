@@ -154,7 +154,7 @@ inline auto material_quilting::over(const Surface_state held, const Finish finis
             const Dual<2> middle = 1.0F - beside * (2.0F / pitch[index]);
             const auto gathered = [&] {
                 const Dual<2> phase = seam.along / stitch;
-                const float seen = noise_visibility(metal::length(phase.slope));
+                const float seen = frequency_clamp(metal::length(phase.slope));
                 const Dual<2> crest = cospi(phase * 2.0F) * seen + hidden(phase, 0.5F * math_tau * math_tau, seen);
                 const Dual<2> distance = beside / gather;
                 return crest * distance * exp(1.0F - distance) * pucker;

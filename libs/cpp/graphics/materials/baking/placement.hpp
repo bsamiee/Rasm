@@ -8,8 +8,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "domain.hpp"
-#include "graphics/imaging/relief/conversion.h"
 #include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 
 #pragma clang assume_nonnull begin

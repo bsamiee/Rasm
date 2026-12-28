@@ -204,7 +204,7 @@ inline auto shading_weather_wind::operator()(const float3 point, const float tim
     };
 
     const Eddies stirred = fold(Steps<2U>(), Eddies{float3(0.0F), 1.0F, 1.0F}, [&](const uint octave, const Eddies held) {
-        const float seen = held.weight * noise_visibility(narrower.y * held.scale * footprint / gust_length);
+        const float seen = held.weight * frequency_clamp(narrower.y * held.scale * footprint / gust_length);
         const float4 at(place * held.scale, age * held.scale);
         const auto drawn = [&](const uint axis) { return gradient_noise(at, branch(seed, 3U * octave + axis)); };
         return Eddies{held.swing + (seen > 0.0F ? seen * float3(drawn(0U), drawn(1U), drawn(2U)) : float3(0.0F)), finer * held.scale, falloff * held.weight};
@@ -259,7 +259,7 @@ struct Rain_rings {
         constexpr uint3 around(3U, 3U, landings);
         constexpr float wave = math_tau / wavelength;
         constexpr float steepness = wave * wave + 0.5F / (half_width * half_width);
-        const float visible = noise_visibility(footprint / wavelength);
+        const float visible = frequency_clamp(footprint / wavelength);
         const auto rippled = [&] {
             const int2 home = int2(metal::floor(point / reach));
             const auto ring = [&](const uint index) {
