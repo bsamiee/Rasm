@@ -89,7 +89,7 @@ auto Evaluations::measurements() const -> std::vector<field_measurement> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> std::expected<Chain, field_lowered> {
+auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain {
     static_assert(offsetof(material_shelter, map) == offsetof(material_curvature, map) && offsetof(material_shelter, pieces) == offsetof(material_curvature, pieces));
     const auto handle = [](id<MTLTexture> _Nullable map) static {
         return filled(map).transform([](id<MTLTexture> held) static { return std::bit_cast<std::uint64_t>(held.gpuResourceID); }).value_or(0U);
@@ -105,27 +105,24 @@ auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::ma
         put(std::span{record}.subspan(offsetof(material_shelter, pieces)), handle(map.pieces));
         fields[field - 1U].record = record.data();
     });
-    auto asked = graph_of(fields, measured);
-    asked.results = results.data();
-    asked.result_count = results.size();
+    const auto asked = graph_of(fields, measured);
     const field_storage nothing{};
-    const auto length = field_graph_lower(&asked, &nothing);
+    const auto length = lowered(asked, {}, results, nothing);
     Chain made{.bytes = std::vector<std::byte>(length.bytes)};
     std::vector<field_picture_slot> slots(length.pictures);
     const field_storage room{.bytes = made.bytes.data(), .capacity = made.bytes.size(), .pictures = slots.data(), .picture_capacity = slots.size()};
-    const auto answer = length.refusal == field_refusal_none ? field_graph_lower(&asked, &room) : length;
-    made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return borrowed(slot.texture); }));
-    const std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform([](id<MTLTexture> texture) static { return std::bit_cast<std::uint64_t>(texture.gpuResourceID); }));
-    made.bytes.append_range(std::as_bytes(std::span{handles}));
-    return answer.refusal == field_refusal_none ? std::expected<Chain, field_lowered>{std::move(made)} : std::unexpected{answer};
-}
-
-auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain {
-    auto chain = chain_of(results, maps);
+    const auto answer = length.refusal == field_refusal_none ? lowered(asked, {}, results, room) : length;
     auto& outcome = recorder_.storing.outcome;
-    outcome =
-        outcome.and_then([&] { return chain.transform([](const Chain&) static {}).transform_error([&](const field_lowered& answer) { return field_failure(program_->surfaces.fields, answer); }); });
-    return std::move(chain).value_or(Chain{});
+    outcome = std::move(outcome).and_then(
+        [&]() -> std::expected<void, Failure> { return answer.refusal == field_refusal_none ? std::expected<void, Failure>{} : std::unexpected{field_failure(program_->surfaces.fields, answer)}; });
+    return outcome
+        .transform([&] {
+            made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return borrowed(slot.texture); }));
+            const std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform(handle));
+            made.bytes.append_range(std::as_bytes(std::span{handles}));
+            return std::move(made);
+        })
+        .value_or(Chain{});
 }
 
 auto Evaluations::lower(std::size_t evaluation) -> void {
@@ -307,25 +304,20 @@ auto Evaluations::counted(std::size_t share) -> id<MTLBuffer> {
 }
 
 auto Evaluations::prepare() -> void {
-    const auto uncounted = [this] {
-        const auto ready = [this](std::size_t share) {
-            const auto stands = [&] {
-                const auto chain = chain_of(std::span{&plan_.shares[share].field, 1UZ}, {});
-                return chain || chain.error().refusal != field_refusal_distribution;
-            };
-            return recorder_.storing.outcome && shares_[share] == nullptr && stands();
+    const auto counted_fields = data::outcomes::iterate(measurements(), [this](const std::vector<field_measurement>& measured) {
+        const auto asked = graph_of(nodes_, measured);
+        const auto ready = [&](std::size_t share) {
+            return recorder_.storing.outcome && shares_[share] == nullptr && lowered(asked, {}, std::span{&plan_.shares[share].field, 1UZ}).refusal != field_refusal_distribution;
         };
-        return std::views::indices(shares_.size()) | std::views::filter(ready) | std::ranges::to<std::vector>();
-    };
-    const auto left = data::outcomes::iterate(uncounted(), [&](const std::vector<std::size_t>& next) {
+        const auto next = std::views::indices(shares_.size()) | std::views::filter(ready) | std::ranges::to<std::vector>();
         const auto counts = next | std::views::transform(std::bind_front(&Evaluations::counted, this)) | std::ranges::to<std::vector>();
         std::ranges::for_each(std::views::zip(next, counts), [this](const auto& entry) {
             const auto found = recorder_.landed<field_distribution>(std::get<1>(entry));
             shares_[std::get<0>(entry)] = found.empty() ? nullptr : std::make_unique<field_distribution>(found.front());
         });
-        return next.empty() ? std::nullopt : std::optional{uncounted()};
+        return next.empty() ? std::nullopt : std::optional{measurements()};
     });
-    prepared_ = left.empty();
+    prepared_ = recorder_.storing.outcome && counted_fields.size() == shares_.size();
     std::ranges::for_each(std::views::indices(evaluations_.size()), std::bind_front(&Evaluations::lower, this));
     std::ranges::for_each(guides_, std::bind_front(&Evaluations::prepare_guide, this));
     std::ranges::for_each(std::views::zip(stages_, program_->surfaces.nodes, plan_.stages), [this](const auto& row) {

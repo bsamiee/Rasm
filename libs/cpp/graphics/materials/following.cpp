@@ -139,15 +139,6 @@ auto controls_of(const auto& node) -> std::span<const field_control> { return bo
 
 // --- [LOWERING]
 
-auto lowered(const field_graph& fields, std::span<const field_control> controls, std::span<const std::uint32_t> results, std::optional<const field_storage&> storage = std::nullopt) -> field_lowered {
-    auto asked = fields;
-    asked.controls = controls.data();
-    asked.control_count = controls.size();
-    asked.results = results.data();
-    asked.result_count = results.size();
-    return field_graph_lower(&asked, storage ? &*storage : nullptr);
-}
-
 auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field_lowered> {
     return answer.refusal == field_refusal_none ? std::expected<field_lowered, field_lowered>{answer} : std::unexpected{answer};
 }
@@ -396,6 +387,14 @@ auto graph_of(std::span<const field_node> fields, std::span<const field_measurem
     };
 }
 
+auto lowered(field_graph asked, std::span<const field_control> controls, std::span<const std::uint32_t> results, std::optional<const field_storage&> storage) -> field_lowered {
+    asked.controls = controls.data();
+    asked.control_count = controls.size();
+    asked.results = results.data();
+    asked.result_count = results.size();
+    return field_graph_lower(&asked, storage ? &*storage : nullptr);
+}
+
 auto varies(std::span<const field_node> fields, const field_control& control) -> bool { return lowered(graph_of(fields), std::span{&control, 1UZ}, {}).steps != 0U; }
 
 auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered> {
@@ -409,19 +408,17 @@ auto plan_fields(std::span<const field_node> fields, std::span<const material_no
 }
 
 auto guides_in(const Definition& definition, const Record_bytes& record) -> std::vector<Address> {
-    const auto guides = [&](const Part& part) {
-        return part.definition->parameters
-               | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_guide; })
-               | std::views::transform([&part](const material_parameter& held) {
-                     return std::views::indices(std::max(held.count, 1U))
-                            | std::views::transform([&](std::size_t entry) { return Address{.list = part.at.list, .offset = part.at.offset + held.offset + entry * sizeof(material_guide)}; })
-                            | std::ranges::to<std::vector>();
-                 })
-               | std::views::join
-               | std::views::filter([&](const Address& at) { return got<material_guide>(record.at(at)).field != 0U; })
-               | std::ranges::to<std::vector>();
+    const auto guides = [](const Part& part) static {
+        return part.definition->parameters | std::views::filter([](const material_parameter& held) static {
+            return held.kind == material_parameter_kind_guide;
+        }) | std::views::transform([at = part.at](const material_parameter& held) {
+            return std::views::indices(std::max(held.count, 1U))
+                   | std::views::transform([at, offset = held.offset](std::size_t entry) { return Address{.list = at.list, .offset = at.offset + offset + entry * sizeof(material_guide)}; });
+        }) | std::views::join;
     };
-    return parts_of(definition, record, {}, {}) | std::views::transform(guides) | std::views::join | std::ranges::to<std::vector>();
+    return parts_of(definition, record, {}, {}) | std::views::transform(guides) | std::views::join | std::views::filter([&](const Address& at) {
+        return got<material_guide>(record.at(at)).field != 0U;
+    }) | std::ranges::to<std::vector>();
 }
 
 auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> Failure {

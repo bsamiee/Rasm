@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -85,6 +86,8 @@ auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_rea
 auto varies(std::span<const Node> fields, std::uint32_t number) -> bool;
 
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;
+
+auto lowered(field_graph asked, std::span<const field_control> controls, std::span<const std::uint32_t> results, std::optional<const field_storage&> storage = std::nullopt) -> field_lowered;
 
 auto varies(std::span<const field_node> fields, const field_control& control) -> bool;
 

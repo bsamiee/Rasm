@@ -111,8 +111,6 @@ private:
 
     auto measurements() const -> std::vector<field_measurement>;
 
-    auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> std::expected<Chain, field_lowered>;
-
     auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain;
 
     auto plane_over(std::optional<packed_float2> frame) -> std::expected<Plane, scheduling::Failure>;
