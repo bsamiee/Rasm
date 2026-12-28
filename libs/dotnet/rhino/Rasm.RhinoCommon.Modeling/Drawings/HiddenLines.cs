@@ -24,8 +24,6 @@ public sealed record HiddenLine(int Subject, string Name, int Curve, HiddenLineD
 
     public Option<double> Seam { get; init; }
 
-    public Seq<double> Breaks { get; init; }
-
     public bool Projecting { get; init; }
 
     public Option<LineKind> Kind
@@ -85,60 +83,125 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
             from valid in IO.lift(() => DrawingSubject.Valid(subjects))
             let held = DrawingSubject.Matched(_placed.Map(static row => row.Subject), subjects)
             from placed in IO.lift(() => subjects.Zip(held).Map(row => (Subject: row.First, Box: row.Second.Map(index => _placed[index].Box).IfNone(() => row.First.Bounds))).Strict())
-            from redrawn in Redrawn(conditions.Tolerances.Absolute, placed, held)
-            let whole = redrawn.Seen.Count == subjects.Count
-            from part in redrawn.Seen.IsEmpty
-                ? IO.pure(Option<HiddenLineShapes>.None)
-                : Scopes.Acquired((whole ? _drawing : _drawing with { FitDepth = false }).Run(conditions, redrawn.Seen.Map(index => subjects[index]).Strict()))
-                    .Map(static made => Some(made))
-            let stale = whole ? redrawn.Seen.ToFrozenSet() : redrawn.Stale.ToFrozenSet()
-            select new Func<Fin<HiddenLineShapes>>(() => Joined(placed, part,
-                kept: held.Map(static (old, index) => (Old: old, New: index)).Filter(row => !stale.Contains(row.New))
-                    .Choose(static row => row.Old.Map(old => (Old: old, row.New))).ToFrozenDictionary(static row => row.Old, static row => row.New),
-                fresh: redrawn.Seen.Index().Where(row => stale.Contains(row.Item)).ToFrozenDictionary(static row => row.Index, static row => row.Item))));
+            from changed in IO.lift(() => Changed(placed, held, conditions.Tolerances.Absolute))
+            from finish in changed.Match(
+                Some: local => Patched(conditions, placed, held, local.Region, local.Standing),
+                None: () => Scopes.Acquired(_drawing.Run(conditions, subjects))
+                    .Map(whole => new Func<Fin<HiddenLineShapes>>(() => Joined(placed, [], [], whole, basis: whole))))
+            select finish);
 
-    private Fin<HiddenLineShapes> Joined(
-        Seq<(DrawingSubject Subject, BoundingBox Box)> placed, Option<HiddenLineShapes> part, FrozenDictionary<int, int> kept, FrozenDictionary<int, int> fresh) {
-        HiddenLineShapes basis = part.Filter(_ => kept.Count is 0).IfNone(this);
-        return from old in Taken(kept, basis)
-               from drawn in part.Traverse(made => made.Taken(fresh, basis)).As()
-               select new HiddenLineShapes(_drawing with { View = basis._drawing.View }, placed, basis._seen, basis.WorldToDrawing,
-                   (old.Lines + drawn.Map(static made => made.Lines).IfNone([])).Strict(), (old.Points + drawn.Map(static made => made.Points).IfNone([])).Strict());
-    }
-
-    private Fin<(Seq<(Curve Curve, HiddenLine Line)> Lines, Seq<HiddenPoint> Points)> Taken(FrozenDictionary<int, int> subjects, HiddenLineShapes basis)
-        => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated))).Map(owned => {
-            Seq<(Curve Curve, HiddenLine Line)> lines = Values.Zip(Lines).Filter(row => subjects.ContainsKey(row.Second.Subject))
-                .Map(row => (row.First, row.Second with { Subject = subjects[row.Second.Subject] })).Strict();
-            Seq<HiddenPoint> points = Points.Filter(point => subjects.ContainsKey(point.Subject)).Map(point => point with { Subject = subjects[point.Subject] }).Strict();
-            return Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
-                [.. lines.Map(static row => row.Curve), basis._drawing.View], ReferenceEqualityComparer.Instance))).Return((lines, points));
-        });
-
-    private IO<(Seq<int> Stale, Seq<int> Seen)> Redrawn(double tolerance, Seq<(DrawingSubject Subject, BoundingBox Box)> placed, Seq<Option<int>> held) {
+    private Option<(Region Region, Seq<BoundingBox> Standing)> Changed(Seq<(DrawingSubject Subject, BoundingBox Box)> placed, Seq<Option<int>> held, double tolerance) {
         FrozenSet<int> matched = held.Somes().ToFrozenSet();
-        Seq<BoundingBox> changed = placed.Zip(held).Filter(static row => row.Second.IsNone).Map(static row => row.First.Box).Strict()
+        Seq<BoundingBox> moved = placed.Zip(held).Filter(static row => row.Second.IsNone).Map(static row => row.First.Box).Strict()
             + toSeq(_placed.Index().Where(row => !matched.Contains(row.Index)).Select(static row => row.Item.Box)).Strict();
-        return changed.IsEmpty || placed.IsEmpty
-            ? IO.pure((Seq<int>(), Seq<int>()))
-            : (from edited in changed.Traverse(box => Footprint(box, tolerance)).As()
-               from standing in placed.Traverse(row => Footprint(row.Box, tolerance)).As()
-               select (Edited: edited, Standing: standing)).Match<IO<(Seq<int> Stale, Seq<int> Seen)>>(
-                Some: flat => from stale in Overlapping(flat.Standing, flat.Edited)
-                              from seen in Overlapping(flat.Standing, stale.Map(index => flat.Standing[index]).Strict())
-                              select (stale, seen),
-                None: () => IO.pure((Seq<int>(), toSeq(Range(0, placed.Count)).Strict())));
+        Transform toDrawing = _drawing.Onto.IsSome ? _seen : Transform.Identity;
+        return moved.IsEmpty || placed.IsEmpty
+            ? Some((new Region([], [], toDrawing), Seq<BoundingBox>()))
+            : from boxes in moved.Traverse(box => Footprint(box, 2d * tolerance)).As()
+              from standing in placed.Traverse(row => Footprint(row.Box, tolerance)).As()
+              from back in Conversions.Present(toDrawing.TryGetInverse(out Transform inverse), inverse)
+              let sides = boxes.Bind(static box => Seq(
+                      new Plane(box.Min, Vector3d.XAxis), new Plane(box.Min, Vector3d.YAxis), new Plane(box.Max, Vector3d.XAxis), new Plane(box.Max, Vector3d.YAxis)))
+                  .Choose(side => Conversions.Present(side.Transform(back), side)).Strict()
+              select (new Region(boxes, sides, toDrawing), standing);
     }
 
-    private static IO<Seq<int>> Overlapping(Seq<BoundingBox> boxes, Seq<BoundingBox> regions)
-        => Search.Within(boxes, regions.Map(static SearchRegion (region) => region)).Map(static rows => toSeq(rows.Flatten().Distinct().Order()).Strict());
-
-    private Option<BoundingBox> Footprint(BoundingBox box, double tolerance) {
+    private Option<BoundingBox> Footprint(BoundingBox box, double margin) {
         ViewportInfo view = _drawing.View;
-        bool framed = box.IsValid && (view.IsParallelProjection || (view.TargetPoint.IsValid && box.GetCorners().All(corner =>
+        bool framed = box.IsValid && (view.IsParallelProjection || (_drawing.Onto.IsNone && view.TargetPoint.IsValid && box.GetCorners().All(corner =>
             (view.CameraLocation - corner) * view.CameraZ is var depth && depth >= view.FrustumNear && depth <= view.FrustumFar)));
         return Conversions.Present(framed && box.Transform(_seen),
-            new BoundingBox(new Point3d(box.Min.X - tolerance, box.Min.Y - tolerance, 0d), new Point3d(box.Max.X + tolerance, box.Max.Y + tolerance, 0d)));
+            new BoundingBox(new Point3d(box.Min.X - margin, box.Min.Y - margin, 0d), new Point3d(box.Max.X + margin, box.Max.Y + margin, 0d)));
+    }
+
+    private IO<Func<Fin<HiddenLineShapes>>> Patched(
+        Conditions conditions, Seq<(DrawingSubject Subject, BoundingBox Box)> placed, Seq<Option<int>> held, Region region, Seq<BoundingBox> standing) {
+        double tolerance = conditions.Tolerances.Absolute;
+        FrozenDictionary<int, int> now = held.Map(static (old, index) => (Old: old, New: index)).Choose(static row => row.Old.Map(old => (Old: old, row.New)))
+            .ToFrozenDictionary(static row => row.Old, static row => row.New);
+        return from found in region.Boxes.IsEmpty ? IO.pure(Seq<Seq<int>>()) : Search.Within(standing, region.Boxes.Map(static SearchRegion (box) => box))
+               let seen = toSeq(found.Flatten().Distinct().Order()).Strict()
+               let near = seen.ToFrozenSet()
+               from part in seen.IsEmpty
+                   ? IO.pure(Option<HiddenLineShapes>.None)
+                   : Scopes.Acquired((_drawing with { FitDepth = false }).Run(conditions, seen.Map(index => placed[index].Subject).Strict())).Map(static made => Some(made))
+               from old in IO.lift(() => Values.Zip(Lines).Filter(row => now.ContainsKey(row.Second.Subject)).Map(row => {
+                   HiddenLine line = row.Second with { Subject = now[row.Second.Subject] };
+                   return (Curve: row.First, Line: line, Spans: near.Contains(line.Subject) ? region.Spans(row.First, inside: false, tolerance) : Seq(row.First.Domain));
+               }).Strict())
+               from fresh in IO.lift(() => part.ToSeq().Bind(made => made.Values.Zip(made.Lines)).Map(row =>
+                   (Curve: row.First, Line: row.Second with { Subject = seen[row.Second.Subject] }, Spans: region.Spans(row.First, inside: true, tolerance))).Strict())
+               let whole = old.Filter(static row => row.Spans is [var span] && span == row.Curve.Domain).Map(static row => (row.Curve, row.Line)).Strict()
+               let parent = Parents(old.Map(static row => row.Line).Strict(), fresh.Map(static row => row.Line).Strict())
+               let runs = toSeq((old.Filter(static row => row.Spans is not [var span] || span != row.Curve.Domain)
+                           .Bind(static row => row.Spans.Map(span => new Piece(row.Curve, span, row.Line, Old: true)))
+                       + fresh.Bind(row => row.Spans.Map(span => new Piece(row.Curve, span, row.Line with { Curve = parent(row.Line) }, Old: false))))
+                   .GroupBy(static piece => (piece.Line.Subject, piece.Line.Curve, piece.Line.Visibility, piece.Line.SceneSilhouette)))
+                   .Bind(group => toSeq(group.OrderBy(static piece => piece.Span.T0)).Strict()
+                       .Runs((prior, next) => prior.Old != next.Old && prior.End.DistanceTo(next.Start) <= 2d * tolerance)).Strict()
+               from patch in Scopes.Acquired(Scopes.Transfer(() => new ViewportInfo(_drawing.View), view =>
+                   Scopes.Transfer(runs.Map(run => Stitched(conditions.Tolerances, run))).Map(curves => new HiddenLineShapes(_drawing with { View = view }, [], _seen, WorldToDrawing,
+                       curves.Zip(runs).Bind(static row => row.First.Map(curve => (curve, row.Second[0].Line))).Strict(),
+                       part.ToSeq().Bind(static made => made.Points).Filter(point => region.Holds(point.Location)).Map(point => point with { Subject = seen[point.Subject] }).Strict()))))
+               let points = Points.Filter(point => now.ContainsKey(point.Subject) && !region.Holds(point.Location)).Map(point => point with { Subject = now[point.Subject] }).Strict()
+               select new Func<Fin<HiddenLineShapes>>(() => Joined(placed, whole, points, patch, basis: this));
+    }
+
+    private static Func<HiddenLine, int> Parents(Seq<HiddenLine> old, Seq<HiddenLine> fresh) {
+        static FrozenDictionary<(int Subject, ComponentIndex Component, SilhouetteType Silhouette), Seq<int>> Traced(Seq<HiddenLine> lines)
+            => lines.GroupBy(static line => (line.Subject, line.Component, line.Silhouette), static line => line.Curve)
+                .ToFrozenDictionary(static traced => traced.Key, static traced => toSeq(traced.Distinct()).Strict());
+
+        FrozenDictionary<(int Subject, ComponentIndex Component, SilhouetteType Silhouette), Seq<int>> before = Traced(old), after = Traced(fresh);
+        int next = old.Fold(-1, static (last, line) => int.Max(last, line.Curve)) + 1;
+        return line => (line.Subject, line.Component, line.Silhouette) is var key && before.TryGetValue(key, out Seq<int> known) && known is [var only] && after[key].Count is 1
+            ? only
+            : next + line.Curve;
+    }
+
+    private static IO<Seq<Curve>> Stitched(Tolerances tolerances, Seq<Piece> run)
+        => run is [var only]
+            ? only.Cut.Map(static curve => Seq(curve))
+            : (from pieces in Scopes.Acquired(Scopes.Transfer(run.Map(static piece => piece.Cut)))
+               from joined in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(pieces, 2d * tolerances.Absolute, preserveDirection: true)))
+               from made in Scopes.Transfer(joined.Map(curve => Calls.Of(() => curve.Simplify(CurveSimplifyOptions.All, tolerances.Absolute, tolerances.Angle) ?? curve.DuplicateCurve())))
+               from spanned in when(made.Count is 1, IO.lift(() => ignore(made[0].Domain = new Interval(run[0].Span.T0, run[^1].Span.T1)))).As()
+               select made).Bracket();
+
+    private Fin<HiddenLineShapes> Joined(Seq<(DrawingSubject Subject, BoundingBox Box)> placed, Seq<(Curve Curve, HiddenLine Line)> lines, Seq<HiddenPoint> points,
+        HiddenLineShapes patch, HiddenLineShapes basis)
+        => from old in Released(lines.Map(static row => row.Curve), basis)
+           from drawn in patch.Released(patch.Values, basis)
+           select new HiddenLineShapes(_drawing with { View = basis._drawing.View }, placed, basis._seen, basis.WorldToDrawing,
+               (lines + patch.Values.Zip(patch.Lines)).Strict(), (points + patch.Points).Strict());
+
+    private Fin<Unit> Released(Seq<Curve> kept, HiddenLineShapes basis)
+        => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated))).Map(owned => Calls.Disposed(toSeq(
+            owned.AsEnumerable().Except<IDisposable>([.. kept, basis._drawing.View], ReferenceEqualityComparer.Instance))));
+
+    private sealed record Region(Seq<BoundingBox> Boxes, Seq<Plane> Sides, Transform ToDrawing) {
+        internal bool Holds(Point3d point) {
+            Point3d at = ToDrawing * point;
+            return Boxes.Exists(box => at.X >= box.Min.X && at.X <= box.Max.X && at.Y >= box.Min.Y && at.Y <= box.Max.Y);
+        }
+
+        internal Seq<Interval> Spans(Curve curve, bool inside, double tolerance) {
+            BoundingBox box = curve.GetBoundingBox(ToDrawing);
+            BoundingBox flat = new(new Point3d(box.Min.X, box.Min.Y, 0d), new Point3d(box.Max.X, box.Max.Y, 0d));
+            return (Boxes.Exists(held => BoundingBox.Intersection(held, flat).IsValid), inside) switch {
+                (true, _) => curve.SpansWhere(Sides, tolerance, point => Holds(point) == inside),
+                (false, true) => [],
+                (false, false) => [curve.Domain],
+            };
+        }
+    }
+
+    private sealed record Piece(Curve Curve, Interval Span, HiddenLine Line, bool Old) {
+        internal Point3d Start => Curve.PointAt(Span.T0);
+
+        internal Point3d End => Curve.PointAt(Span.T1);
+
+        internal IO<Curve> Cut => Calls.Of(() => Span == Curve.Domain ? Curve.DuplicateCurve() : Curve.Trim(Span));
     }
 }
 
@@ -251,7 +314,6 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                     Clip = clip(row.Parent.ClippingPlaneIndex),
                     Wire = placed[subject].Subject.Geometry is Curve,
                     Seam = Conversions.Present(row.Parent.OriginalDomainStart),
-                    Breaks = toSeq(row.Parent.Parameters).Strict(),
                     Projecting = row.Parent.IsProjecting,
                 })))
             let parents = traced.ToFrozenDictionary(static line => line.Curve)

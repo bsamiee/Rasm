@@ -90,7 +90,7 @@ public sealed class HiddenLinesTests {
     // --- [REVISIONS]
 
     [Fact]
-    public async Task MovingAnOccluderRedrawsTheLinesItCrossesAndKeepsTheRest() {
+    public async Task MovingAnOccluderRedrawsWhereItWasAndIsAndKeepsEveryOtherLineWhole() {
         using ViewportInfo top = ViewportInfo.DefaultTop;
         using Brep box = new Box(new BoundingBox(2, -1, 1, 6, 1, 3)).ToBrep();
         using LineCurve crossed = new(new Point3d(-6, 0, 0), new Point3d(6, 0, 0));
@@ -108,7 +108,7 @@ public sealed class HiddenLinesTests {
 
         using HiddenLineShapes cleared = await RhinoHost.RunAsync(moved.Updated(ModelGrid.Model, lines));
         Assert.All(cleared.Lines, static line => Assert.Equal((Some(LineKind.Curve), "Joint"), (line.Kind, line.Name)));
-        Assert.Equal(12d, Curves(cleared, 0, HiddenLineDrawingSegment.Visibility.Visible).Sum(static curve => curve.GetLength()), ModelGrid.Model.Absolute);
+        Assert.Equal(12d, Assert.Single(Curves(cleared, 0, HiddenLineDrawingSegment.Visibility.Visible)).GetLength(), ModelGrid.Model.Absolute);
         Assert.Same(kept, Assert.Single(Curves(cleared, 1, HiddenLineDrawingSegment.Visibility.Visible)));
 
         static Curve[] Curves(HiddenLineShapes shapes, int subject, HiddenLineDrawingSegment.Visibility visibility)

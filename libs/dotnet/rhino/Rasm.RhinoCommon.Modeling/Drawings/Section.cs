@@ -184,16 +184,6 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
     private static IO<(Seq<Curve> Curves, Seq<Point3d> Points)> Clipped(IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut, Seq<Plane> clips, double tolerance) {
         bool Inside(Point3d point) => clips.ForAll(plane => plane.DistanceTo(point) <= tolerance);
 
-        Seq<Interval> Visible(Curve curve) {
-            Seq<double> cuts = clips.Bind(plane => {
-                using CurveIntersections? events = Intersection.CurvePlane(curve, plane, tolerance);
-                return Conversions.Rows(events).Bind(static hit => hit.IsOverlap ? Seq(hit.OverlapA.T0, hit.OverlapA.T1) : Seq(hit.ParameterA)).Strict();
-            });
-            Seq<double> interior = toSeq(cuts.Filter(parameter => curve.Domain.IncludesParameter(parameter, strict: true)).Distinct().Order()).Strict();
-            return curve.Domain.T0.Cons(interior).Zip(interior.Add(curve.Domain.T1), static (a, b) => new Interval(a, b))
-                .Filter(span => Inside(curve.PointAt(span.Mid))).Strict();
-        }
-
         IO<Seq<Brep>> Trimmed(Seq<Brep> prior, Plane clip)
             => prior.MapM(cap => Scopes.Acquired(Calls.Many(() => cap.Trim(clip, tolerance), minimum: 0)))
                 .Map(static pieces => pieces.Flatten().Strict());
@@ -204,7 +194,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
             from caps in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance)))
             from visible in clips.FoldM(caps, Trimmed)
             from closed in visible.Bind(static cap => toSeq(cap.Loops)).MapM(loop => Scopes.Acquired(Calls.Of(loop.To3dCurve)).Scoped(Some(parent)))
-            from open in result.Curves.Filter(static curve => !curve.IsClosed).MapM(curve => Visible(curve).MapM(span =>
+            from open in result.Curves.Filter(static curve => !curve.IsClosed).MapM(curve => curve.SpansWhere(clips, tolerance, Inside).MapM(span =>
                 Scopes.Acquired(Calls.Of(() => curve.Trim(span))).Scoped(Some(parent))))
             select (closed + open.Flatten(), result.Points.Filter(Inside).Strict())).Bracket());
     }
