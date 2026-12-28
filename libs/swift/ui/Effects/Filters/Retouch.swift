@@ -125,7 +125,8 @@ extension Retouch {
         let frames = try beside.mapValues { shot throws(RenderingError) in
             let around = try filled(shot)
             let motion = try graph.encode(flow.held.plan(from: still ?? shown.picture, to: around, making: [.forward]))[imaging_flow_role.forward]?.texture
-            let cut = working.laid(shot.picture).combined(.product, with: working.laid(shot.holes).inverted, lanes: (.each, .w))
+            let whole = Following(working.laid(shot.holes), at: [.init(0.25 / 255, 1), .init(0.75 / 255, 0)], lane: .w)
+            let cut = working.laid(shot.picture).combined(.product, with: whole.answered)
             return (picture: around, motion: motion, donor: try graph.picture(of: cut, over: textures, format: .rgba16Float, in: working))
         }
 
