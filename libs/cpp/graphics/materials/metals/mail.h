@@ -42,7 +42,8 @@ typedef struct material_link_join {
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length over which the ends lap or were upset at a weld, 0 for a link punched whole or butted") USUAL(0.0F, 0.01F);
     float swell PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width the hammer added there over the width of the wire, its edges squared as far as it spread") USUAL(0.0F, 1.3F);
     float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of that lap: 0 running out into the wire both ways, 1 a teardrop round and blunt past its rivet");
-    float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rise of the upper end over the lower, over the thickness, 0 for ends welded into one");
+    float point PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of the end that lies on top, 0 round and 1 cut to a point");
+    float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rise of that end over the lower, over the thickness, 0 for ends welded into one");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Cut left between two butted ends, 0 for none") USUAL(0.0F, 0.0003F);
     float rivet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of the rivet head, 0 for none") USUAL(0.0002F, 0.001F);
     float head PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of that head over its radius") USUAL(0.4F, 1.0F);
@@ -115,7 +116,7 @@ typedef struct ROLE(substance, 0.1F) material_mail {
     STAGE
 } material_mail;
 
-static_assert(sizeof(material_link) == 104U && sizeof(material_mail) == 72U && alignof(material_mail) == 8U);
+static_assert(sizeof(material_link) == 108U && sizeof(material_mail) == 72U && alignof(material_mail) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -395,7 +396,8 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
             const float half_lap = 0.5F * join.length;
             const auto lapped = [&] {
                 const float blunt = metal::min(0.9F * join.broad(own.wire.width), half_lap);
-                const Dual<2> tongue = length(max(beside - (half_lap - blunt), 0.0F), offset) - blunt;
+                const Dual<2> beyond = max(beside - (half_lap - blunt), 0.0F);
+                const Dual<2> tongue = mix(length(beyond, offset), beyond + abs(offset), Dual<2>(join.point)) - blunt;
                 return shape_coverage(tongue) * smoothstep(-half_lap, -0.4F * half_lap, beside) * (join.step * own.wire.thickness);
             };
             const auto cut = [&] {
