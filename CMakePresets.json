@@ -46,6 +46,9 @@
 
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VCPKG_INSTALLED_DIR": "${sourceDir}/.cache/.build/cmake/$env{PRESET_FAMILY}/vcpkg_installed" } },
         { "name": "release", "inherits": "default", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO": true } },
+        { "name": "mingw", "inherits": "release", "hidden": true, "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}, "environment": {"PRESET_FAMILY": "mingw"}, "cacheVariables": { "BUILD_TESTING": false, "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_INSTALLED_DIR": "${sourceDir}/.cache/.build/cmake/$env{PRESET_DIRECTORY}/vcpkg_installed" } },
+        { "name": "win-arm64", "inherits": "mingw", "environment": { "MINGW_ARCH": "arm64" } },
+        { "name": "win-x64", "inherits": "mingw", "environment": { "MINGW_ARCH": "x64" } },
         { "name": "asan", "inherits": ["sanitizers", "llvm"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_TARGET_TRIPLET": "$env{PRESET_FAMILY}-${presetName}" } },
         { "name": "tsan", "inherits": ["sanitizers", "llvm"], "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }, "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "$env{PRESET_FAMILY}-${presetName}" } },
         { "name": "lint", "inherits": ["tidy", "llvm"] },
@@ -76,6 +79,8 @@
 
         { "name": "default", "inherits": "report", "configurePreset": "default" },
         { "name": "release", "inherits": "report", "configurePreset": "release" },
+        { "name": "win-arm64", "inherits": "report", "configurePreset": "win-arm64" },
+        { "name": "win-x64", "inherits": "report", "configurePreset": "win-x64" },
         { "name": "asan", "inherits": "report", "configurePreset": "asan" },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan" },
         { "name": "lint", "inherits": "report", "configurePreset": "lint" },
@@ -104,6 +109,8 @@
     ],
     "packagePresets": [
         { "name": "release", "configurePreset": "release" },
+        { "name": "win-arm64", "configurePreset": "win-arm64" },
+        { "name": "win-x64", "configurePreset": "win-x64" },
         { "name": "xcode", "configurePreset": "xcode" }
     ]
 }

@@ -94,8 +94,6 @@ if(TOOLCHAIN_LTO)
             "LINKER:-prune_after_lto,${TOOLCHAIN_LTO_CACHE_EXPIRATION}"
             "LINKER:-max_relative_cache_size_lto,${TOOLCHAIN_LTO_CACHE_PERCENT}"
         )
-    elseif(TOOLCHAIN_LTO_CACHE_DIR AND WIN32)
-        list(APPEND lto_link "LINKER:/lldltocache:${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:/lldltocachepolicy:${lto_policy}")
     elseif(TOOLCHAIN_LTO_CACHE_DIR)
         list(APPEND lto_link "LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:--thinlto-cache-policy=${lto_policy}")
     endif()

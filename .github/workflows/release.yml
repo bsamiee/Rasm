@@ -7,7 +7,7 @@ on:
     workflow_dispatch:
         inputs:
             native:
-                description: Build the shared libraries of these folders and release nothing, as {"cmake", "llvm", "linux", "windows", "packages"}
+                description: Build the shared libraries of these folders and release nothing, as {"linux", "windows", "packages"}
                 type: string
 
 concurrency:
@@ -95,15 +95,14 @@ jobs:
                               | {system: ({darwin: "aarch64-darwin", linux: "x86_64-linux", win32: "x86_64-linux"}[$part] // $part), channel: (channel // "archives"), signed: signed, packed: ($part == "win32"), name})
                       | group_by(.system, .channel, .signed, .packed) | map(.[0] + {projects: (map(.name) | join(","))} | del(.name))
                       | "deliveries=\(tojson)"' "${released}" | tee "${RUNNER_TEMP}/deliveries" >> "${GITHUB_OUTPUT}"
-                  compilers="$(nix eval --json .#legacyPackages.aarch64-darwin.windows-toolchain.compilers)"
-                  jq -r --argjson compilers "${compilers}" --rawfile deliveries "${RUNNER_TEMP}/deliveries" '
+                  jq -r --rawfile deliveries "${RUNNER_TEMP}/deliveries" '
                       .graph.nodes as $nodes
                       | def libraries($system): [.[] | select(.platforms // [$system] | index($system)) | .packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
                       $deliveries | ltrimstr("deliveries=") | fromjson
                       | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, platforms: .metadata.platforms, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
                       | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32"), packages: (map(select(.packed) | "\(.root):\(.name)") | unique)}
                       | select(any(. != []))
-                      | "native=\($compilers + . | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
+                      | "native=\(. | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
 
     # --- [LIBRARIES]
 
@@ -120,6 +119,7 @@ jobs:
         permissions:
             contents: read
         env:
+            PRESET: release
             FOLDERS: ${{ join(fromJSON(inputs.native || needs.version.outputs.native).linux, ' ') }}
         steps:
             - &commit
@@ -134,32 +134,32 @@ jobs:
             - &libraries
               name: Build the shared libraries of the folders
               run: |-
-                  api=.cache/.build/cmake/release/.cmake/api/v1
+                  api=".cache/.build/cmake/${PRESET}/.cmake/api/v1"
                   mkdir -p "${api}/query"
                   touch "${api}/query/codemodel-v2"
-                  cmake --preset release -DBUILD_TESTING=OFF
+                  cmake --preset "${PRESET}" -DBUILD_TESTING=OFF
                   names="$(jq --binary --null-input --raw-output --arg folders "${FOLDERS}" '[inputs | select(.type == "SHARED_LIBRARY" and (.paths.source | IN($folders | splits(" ")))).name] | join(" ")' "${api}"/reply/target-*.json)"
                   read -ra targets <<< "${names}"
-                  [[ -z "${names}" ]] || cmake --build --preset release --target "${targets[@]}"
+                  [[ -z "${names}" ]] || cmake --build --preset "${PRESET}" --target "${targets[@]}"
                   read -ra packages <<< "${PACKAGES:-}"
                   for package in "${packages[@]}"; do
                       folder="${package%:*}"
-                      cmake --build --preset release --target "${folder}/all"
+                      cmake --build --preset "${PRESET}" --target "${folder}/all"
                       created="$(date --utc --date="@${SOURCE_DATE_EPOCH}" +%FT%TZ)"
-                      find ".cache/.build/cmake/release/${folder}" -name '*.spdx.json' -exec sed --in-place --regexp-extended "s/(\"(created|builtTime)\" ?: ?\")[^\"]+/\1${created}/" {} +
-                      cpack --preset release --config "${folder}/CPackConfig.cmake" -B "${folder}" -D "CPACK_OUTPUT_FILE_PREFIX=../../../../.artifacts/cmake/projects/${package#*:}/cpack"
+                      find ".cache/.build/cmake/${PRESET}/${folder}" -name '*.spdx.json' -exec sed --in-place --regexp-extended "s/(\"(created|builtTime)\" ?: ?\")[^\"]+/\1${created}/" {} +
+                      cpack --preset "${PRESET}" --config "${folder}/CPackConfig.cmake" -B "${folder}" -D "CPACK_OUTPUT_FILE_PREFIX=../../../../.artifacts/cmake/projects/${package#*:}/cpack"
                   done
-                  runtime="${RUNNER_OS,,}-${RUNNER_ARCH,,}"
-                  mkdir -p .artifacts/cmake/release
-                  mv .artifacts/cmake/release ".artifacts/cmake/${runtime/#windows/win}"
+                  mkdir -p ".artifacts/cmake/${PRESET}"
+                  [[ "${PRESET}" != release ]] || mv .artifacts/cmake/release ".artifacts/cmake/linux-${RUNNER_ARCH,,}"
             - &artifact
               name: Keep the libraries for the packages that hold them
               uses: actions/upload-artifact@v7.0.2
               with:
-                  name: native-${{ runner.os }}-${{ runner.arch }}
+                  name: native-${{ env.PRESET }}-${{ runner.arch }}
                   path: |-
                       .artifacts/cmake/*/**/*.digest
                       .artifacts/cmake/*/**/*.dll
+                      .artifacts/cmake/win-x64/**/*.json
                       .artifacts/cmake/*/**/*.so
                   if-no-files-found: warn
     windows:
@@ -169,50 +169,29 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                system: [aarch64-windows, x86_64-windows]
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
+                system: [win-arm64, win-x64]
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        defaults:
+            run:
+                shell: bash -c "nix develop --no-update-lock-file .#windows --command bash --noprofile --norc -eo pipefail $0" {0}
         timeout-minutes: 90
         permissions:
             contents: read
-        defaults:
-            run:
-                shell: bash
         env:
-            CMAKE: ${{ fromJSON(inputs.native || needs.version.outputs.native).cmake }}
             FOLDERS: ${{ join(fromJSON(inputs.native || needs.version.outputs.native).windows, ' ') }}
-            LLVM: ${{ fromJSON(inputs.native || needs.version.outputs.native).llvm }}
             PACKAGES: ${{ join(fromJSON(inputs.native || needs.version.outputs.native).packages, ' ') }}
+            PRESET: ${{ matrix.system }}
             SOURCE_DATE_EPOCH: '946684800'
-            SYSTEM: ${{ matrix.system }}
-            VCPKG_FORCE_SYSTEM_BINARIES: '1'
         steps:
             - *commit
-            - name: Install the compiler, CMake and vcpkg the workspace builds with
-              run: |-
-                  folder="clang+llvm-${LLVM}-${SYSTEM%-*}-pc-windows-msvc"
-                  curl --fail --location --silent --show-error "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM}/${folder/+/%2B}.tar.zst" --output "${RUNNER_TEMP}/llvm.tar.zst"
-                  (cd "${RUNNER_TEMP}" && zstd --decompress --stdout llvm.tar.zst | tar --extract)
-                  pipx install "cmake~=${CMAKE}.0"
-                  baseline="$(jq --binary --raw-output '."builtin-baseline"' vcpkg.json)"
-                  commands="$(pipx environment --value PIPX_BIN_DIR)"
-                  git -C "${VCPKG_INSTALLATION_ROOT}" fetch origin "${baseline}"
-                  git -C "${VCPKG_INSTALLATION_ROOT}" checkout --detach FETCH_HEAD
-                  "${VCPKG_INSTALLATION_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
-                  printf '%s\n' "${RUNNER_TEMP}/${folder}/bin" "${commands}" >> "${GITHUB_PATH}"
-                  printf 'VCPKG_ROOT=%s\n' "${VCPKG_INSTALLATION_ROOT}" >> "${GITHUB_ENV}"
-            - name: Build the Windows C++ standard library
-              shell: pwsh
-              run: |-
-                  $root = Join-Path $env:RUNNER_TEMP 'libcxx'
-                  ./.config/cmake/toolchains/libcxx.ps1 $root
-                  "LIBCXX_ROOT=$root" >> $env:GITHUB_ENV
+            - *nix
             - *libraries
             - *artifact
             - name: Keep the archives a delivery job attaches
               if: ${{ env.PACKAGES != '' }}
               uses: actions/upload-artifact@v7.0.2
               with:
-                  name: archives-${{ runner.arch }}
+                  name: archives-${{ matrix.system }}
                   path: .artifacts/cmake/projects/*/cpack/*
                   if-no-files-found: error
 
@@ -255,7 +234,7 @@ jobs:
                   merge-multiple: true
                   path: .artifacts/cmake
                   pattern: native-*
-            - name: Get the archives Windows packed
+            - name: Get the Windows archives
               if: ${{ matrix.packed }}
               uses: actions/download-artifact@v8.0.2
               with:

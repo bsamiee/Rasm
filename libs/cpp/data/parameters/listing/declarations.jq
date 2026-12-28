@@ -31,11 +31,10 @@ def whole: capture("^(?<sign>u?)int(?<bits>\\d+)$") | pow(2; .bits | tonumber) a
 
 # --- [ANNOTATIONS]
 
-def constant: if (.value? // "" | test("inf"; "i")) then null
-    elif .kind == "ConstantExpr" and (.inner[0] | (.kind | IN("FloatingLiteral", "UnaryOperator", "ParenExpr")) or (.kind == "BinaryOperator" and .type.qualType == "float")) then .inner[0] | constant
+def constant: if .kind == "ConstantExpr" and (.inner[0] | (.kind | IN("FloatingLiteral", "UnaryOperator", "ParenExpr")) or (.kind == "BinaryOperator" and .type.qualType == "float")) then .inner[0] | constant
     elif .kind == "BinaryOperator" and (.type.qualType == "float") then .opcode as $opcode | (.inner | map(constant)) as [$left, $right]
         | if $left == null or $right == null then null elif $opcode == "*" then $left * $right elif $opcode == "/" then $left / $right elif $opcode == "+" then $left + $right else $left - $right end
-    elif has("value") then .value | tonumber
+    elif has("value") then .value | if test("inf"; "i") then null else tonumber end
     elif .opcode? == "-" then .inner[0] | constant | if . == null then null else -. end
     elif .inner then .inner[0] | constant
     else null end;

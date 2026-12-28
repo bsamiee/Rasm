@@ -88,7 +88,7 @@ Sources of each tool and variable:
 |  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
-- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, LLVM, libc++, Node, pnpm, resvg, svg_to_ico, uv and vcpkg
+- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, LLVM, Node, pnpm, resvg, svg_to_ico and uv
 - Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
 - Shell `default` requires every environment above, and shell `release` requires `dotnet`

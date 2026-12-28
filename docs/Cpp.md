@@ -106,7 +106,7 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- Windows port builds start from a cleared environment
+- The `windows` shell on x86-64 Linux supplies LLVM-MinGW with UCRT, Clang and libc++ for both Windows architectures
 - Triplet `llvm` passes the caller's compiler launchers and `SCCACHE_*` variables through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
@@ -117,9 +117,10 @@ Environment variables the flake sets:
 
 | [INDEX] | [FAMILY] | [PRESETS]                                                      | [COMPILER]                                  | [HOSTS]                            |
 | :-----: | :------- | :------------------------------------------------------------- | :------------------------------------------ | :--------------------------------- |
-|  [01]   | `llvm`   | `default`, `release`, `asan`, `tsan`, `lint`, `fix`            | Flake LLVM `clang++`                        | Linux and Windows, `tsan` on Linux |
+|  [01]   | `llvm`   | `default`, `release`, `asan`, `tsan`, `lint`, `fix`            | Flake LLVM `clang++`                        | Linux |
 |  [02]   | `xcode`  | `xcode`, `xcode-asan`, `xcode-tsan`, `xcode-lint`, `xcode-fix` | Flake LLVM `clang++`                        | Mac                                |
 |  [03]   | `unreal` | `unreal`                                                       | Engine Clang on Linux, Apple Clang on macOS | Linux or macOS with the engine     |
+| [04] | `mingw` | `win-arm64`, `win-x64` | LLVM-MinGW `clang++` | x86-64 Linux |
 
 Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
@@ -130,8 +131,8 @@ Family toolchains:
 - Linux targets build with PIC and `-glldb`
 - Linux libraries need glibc 2.34 and load libc, libm, libdl and libpthread alone, read from a release `rasm-meshes`
 - Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
-- On Windows, [libcxx.ps1](../.config/cmake/toolchains/libcxx.ps1) builds static libc++ from the release of `clang-cl` on PATH, with the Windows runtime. Forge and the Windows release job set `LIBCXX_ROOT` to its installation
-- Windows ports build Debug and Release. On Windows ARM64, Embree uses MSVC because its NEON headers assume the MSVC vector layout for every compiler defining `_MSC_VER`. The C API connects it to the Clang targets
+- The `win-arm64` and `win-x64` presets inherit `release` and build the libraries without their suites. In `flakenv exec --dev-shell windows -- nx build rasm-materials -c win-arm64`, the host compiler runs the generators and the cross-compiler writes the Windows DLLs
+- The MinGW triplet builds Embree with its internal task system. On ARM64 the toolchain reads the Windows declarations before switching Embree's intrinsics to Clang vector indexing. Meshes use oneTBB directly
 - With `BUILD_TESTING=OFF`, the non-Apple build and Unreal select the library ports before vcpkg runs. This leaves out suite, benchmark and Apple-only dependencies
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
@@ -276,7 +277,7 @@ Settings in force beyond tool defaults:
 |  [04]   | `-fexperimental-library`                       | `llvm.cmake`                 | Experimental libc++ features                           |
 |  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`           | `xcode.cmake`                | Hardening assertions that report and abort             |
 |  [06]   | `_LIBCPP_HARDENING_MODE` debug, then extensive | `clang.cmake`                | Checked libc++ in Debug, then optimized configurations |
-|  [07]   | `LIBCXX_ROOT`                                  | `llvm.cmake`                 | Windows libc++ headers and static libraries             |
+|  [07]   | `LLVM_MINGW`                                  | `mingw.cmake`                 | Windows cross-compilers, headers and libraries             |
 |  [08]   | `-ftrivial-auto-var-init` pattern, then zero   | `clang.cmake`                | Initialized locals, Debug then optimized               |
 |  [09]   | `-fstack-protector-strong`                     | `clang.cmake`                | Stack canaries                                         |
 |  [10]   | `-fstrict-flex-arrays=3`                       | `clang.cmake`                | Bounded trailing arrays                                |
@@ -305,7 +306,7 @@ Presets:
 - Build preset `report` passes Ninja `-k 0`, and one failing unit leaves every other unit's findings in the log
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
-- Package preset `release` packs members on Linux and Windows, and `xcode` on macOS
+- Package presets follow the build presets `release` on Linux, `win-arm64` and `win-x64` for Windows and `xcode` on macOS
 - Debug native code with `xcode-asan` on macOS and `default` elsewhere. Mac sanitizer presets use `-O0`
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
@@ -331,8 +332,8 @@ Options of every target:
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
 Triplets:
-- `llvm` is the base triplet: static ports, built Release alone outside Windows, and every other triplet includes it
-- Windows ports and libraries link Microsoft's C++ runtime statically, as neither Windows nor .NET installs its DLLs
+- Native triplets build static Release ports through `llvm`
+- `mingw` builds static ports for the architecture of the preset and links the C++ and threading runtimes into each DLL
 - System name, `CMAKE_CROSSCOMPILING=OFF`, and `CMAKE_SYSTEM_PROCESSOR` keep vcpkg from building a port as a cross build
 - `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `VCPKG_ABI_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
 - `VCPKG_HASH_ADDITIONAL_FILES` covers toolchains, triplets, SDK version and libc++ configuration, and Unreal’s `Build.version`

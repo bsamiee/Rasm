@@ -89,7 +89,10 @@
             "geometry-instance",
             "geometry-triangle",
             "geometry-user",
-            "tasking-tbb"
+            {
+              "name": "tasking-tbb",
+              "platform": "!mingw"
+            }
           ]
         },
         "tbb"

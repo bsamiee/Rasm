@@ -212,6 +212,8 @@ function(target_exports target)
         list(TRANSFORM prefixes REPLACE "^(.+)$" "LINKER:-exported_symbol,_\\1*")
         target_link_options(${target} PRIVATE ${prefixes})
     elseif(WIN32)
+        set_target_properties(${target} PROPERTIES PREFIX "")
+        set(exports "${CMAKE_CURRENT_BINARY_DIR}/${target}.def")
         list(JOIN prefixes "|" prefixes)
         add_custom_command(
             TARGET ${target}
@@ -221,7 +223,7 @@ function(target_exports target)
                 "-Dexports=${exports}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
             VERBATIM
         )
-        target_link_options(${target} PRIVATE "LINKER:/DEF:${exports}")
+        target_link_options(${target} PRIVATE "${exports}")
     else()
         list(JOIN prefixes "*; " prefixes)
         file(CONFIGURE OUTPUT "${exports}" CONTENT "{ global: ${prefixes}*; local: *; };")
