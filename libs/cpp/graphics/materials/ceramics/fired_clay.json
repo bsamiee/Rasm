@@ -680,24 +680,36 @@
                 "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
                 "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
                 "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
-                "years": { "stage": "field_value", "value": 140, "unit": "year", "least": 0, "most": 1000 }
+                "years": { "stage": "field_value", "value": 37, "unit": "year", "least": 0, "most": 1000 }
             },
             "stages": [
-                { "stage": "material_fired_clay", "base": "weathered_clamp", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
+                {
+                    "stage": "material_fired_clay",
+                    "base": "weathered_clamp",
+                    "units": {
+                        "size": "size",
+                        "joint": "joint",
+                        "lots": { "red": { "share": 0.42 }, "rose": { "share": 0.125 }, "brown": { "share": 0.18 }, "buff": { "share": 0.06 }, "salmon": { "share": 0.14 } },
+                        "tolerance": { "thickness": 0.0051 },
+                        "edge": { "width": 0.01, "corner": 0.012, "depth": 0.01, "chips": { "share": 0.52, "size": 0.073, "slope": 0.46 } }
+                    },
+                    "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } },
+                    "kiln": { "flames": [], "kissed": { "band": 0 }, "drift": 12, "lots": { "salmon": { "temperature": -62, "mixture": 0.25 }, "brown": { "reduction": 0.27 }, "rose": { "mixture": 0.34 }, "red": { "mixture": 0.16, "stray": 0.055 } } }
+                },
                 {
                     "stage": "material_mixture",
                     "share": {
                         "field": { "stage": "field_combination", "first": { "stage": "material_identity", "base": "piece_by_piece", "seed": 54 }, "operation": "sum", "second": { "stage": "material_curvature", "radius": 0.002 }, "second_lane": "y", "share": 0.0005 },
                         "knots": [
-                            [-0.15, 0.15],
-                            [0, 0.075],
-                            [0.11, 0]
+                            [-0.3, 0.68],
+                            [-0.02, 0.062],
+                            [0.13, 0]
                         ],
                         "blend": "linear"
                     },
                     "with": [{ "stage": "material_paint", "base": "worn_limewash", "coats": { "wash": { "pigments": "aged_lime", "strokes": { "dry": 0.65, "missed": 0.32 }, "film": { "coats": 1 }, "runs": { "rise": 0 } } } }]
                 },
-                { "stage": "material_pointing", "base": "receded_lime", "smear": 0.4 },
+                { "stage": "material_pointing", "base": "receded_lime", "smear": 0.26, "reach": 0.018, "joint": { "recess": 0.008 }, "mortar": { "matrix": { "body": { "color": [0.218, 0.166, 0.131] } } } },
                 { "chain": "exposed_masonry", "fields": { "years": "years" } }
             ]
         },

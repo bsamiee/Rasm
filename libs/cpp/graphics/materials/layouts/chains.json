@@ -131,9 +131,9 @@
                 {
                     "stage": "material_fired_clay",
                     "base": "plain_tile",
-                    "units": { "size": [0.141, 0.281], "bond": "stack", "lap": [0, 0.042], "depth": 0.01, "tolerance": { "thickness": 0.0022 }, "joint": [0.004, 0] },
-                    "kiln": { "temperature": 1320, "drift": 19, "gradient": 17, "lots": { "burnt": { "temperature": 48, "reduction": 0.12 } } },
-                    "clays": { "red": { "body": { "matrix": { "body": { "color": [0.134, 0.069, 0.037] }, "mottle": 0.17, "relief": 0.00014 } } } }
+                    "units": { "size": [0.15, 0.277], "bond": "stack", "lap": [0, 0.042], "depth": 0.005, "tolerance": { "thickness": 0.0013 }, "joint": [0.004, 0], "breadth": 0.006 },
+                    "kiln": { "temperature": 1320, "drift": 9, "gradient": 17, "lots": { "burnt": { "temperature": 48, "reduction": 0.12 } }, "flames": [], "kissed": { "band": 0 }, "arris": -78, "margin": 0.012 },
+                    "clays": { "red": { "body": { "matrix": { "body": { "color": [0.134, 0.069, 0.037] }, "mottle": 0.067, "relief": 0.00011 } } } }
                 }
             ]
         },

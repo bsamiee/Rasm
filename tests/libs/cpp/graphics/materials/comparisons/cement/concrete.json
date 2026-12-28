@@ -158,19 +158,27 @@
             {
                 "stage": "material_concrete",
                 "base": "pried_boards",
-                "matrix": { "body": { "color": [0.383, 0.297, 0.226] } },
+                "matrix": { "body": { "color": [0.383, 0.297, 0.226] }, "skin": { "tint": [0.84, 0.86, 0.88], "thickness": 0.0003 } },
                 "form": {
                     "tears": {
                         "share": {
                             "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" },
                             "knots": [
-                                [0, 0.012],
-                                [0.6, 0.04],
-                                [0.75, 0.36],
-                                [1, 0.6]
+                                [0, 0.015],
+                                [0.5, 0.04],
+                                [0.79, 0.21],
+                                [1, 0.64]
                             ]
-                        }
-                    }
+                        },
+                        "sizes": { "most": 0.24, "least": 0.007, "exponent": 1.23, "reach": 0.6 },
+                        "border": 0.027
+                    },
+                    "variety": 0.27,
+                    "depth": 0.0056,
+                    "fibers": 0,
+                    "prying": 0.48,
+                    "leak": 0.1,
+                    "opened": 0.38
                 }
             }
         ]

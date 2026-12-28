@@ -1777,12 +1777,34 @@
     "chains": {
         "cobble_pitching": {
             "width": 2,
-            "source": "studies/evidence/masonry/ground.md [03]. Sandstone cobbles on end, their faces worn by foot traffic. Wear and joint depth estimated.",
+            "source": "studies/evidence/masonry/ground.md [03]. Sandstone cobbles on end, their faces worn by foot traffic. Iron staining, lot shares, wear and joint depth estimated.",
             "stages": [
-                { "stage": "material_units", "base": "cobble_pitching" },
+                {
+                    "stage": "material_units",
+                    "base": "cobble_pitching",
+                    "lots": [
+                        { "name": "sand", "share": 0.43 },
+                        { "name": "blue", "share": 0.19 },
+                        { "name": "ochre", "share": 0.17 },
+                        { "name": "flint", "share": 0.14 },
+                        { "name": "rose", "share": 0.07 }
+                    ]
+                },
                 { "stage": "material_rock", "base": "sandstone" },
-                { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.49, 0.43, 0.38], "tint": [0.31, 0.34, 0.42], "stain": [0.64, 0.54, 0.46] } }, "reach": 0.024 },
-                { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.136, 0.112, 0.081] }, "mottle": 0.12, "pitch": 0.027 } }, "joint": { "recess": 0.001, "hollow": 0 }, "smear": 0.26, "reach": 0.012 },
+                {
+                    "stage": "material_shade_variation",
+                    "base": "iron_stained",
+                    "shades": [
+                        { "name": "pieces", "spread": [0.296, 0.271, 0.253], "roughness": 0.05, "stain": [0.71, 0.62, 0.59] },
+                        { "name": "sand", "lot": "sand", "tint": [0.39, 0.45, 0.52] },
+                        { "name": "blue", "lot": "blue", "tint": [0.139, 0.208, 0.326] },
+                        { "name": "ochre", "lot": "ochre", "tint": [0.339, 0.261, 0.244] },
+                        { "name": "flint", "lot": "flint", "tint": [0.107, 0.152, 0.224] },
+                        { "name": "rose", "lot": "rose", "tint": [0.322, 0.272, 0.312] }
+                    ],
+                    "reach": 0.024
+                },
+                { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.157, 0.131, 0.101] }, "mottle": 0.12, "pitch": 0.027, "speckle": 0.35 } }, "joint": { "recess": 0.001, "hollow": 0 }, "smear": 0.35, "reach": 0.018 },
                 { "stage": "material_abrasion", "base": "trodden", "years": 4 }
             ]
         },
