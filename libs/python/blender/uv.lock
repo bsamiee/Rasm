@@ -1847,10 +1847,9 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
     { name = "rasm-rasters" },
-    { name = "rasm-records" },
     { name = "rasm-render-jobs", extra = ["supervision"] },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
