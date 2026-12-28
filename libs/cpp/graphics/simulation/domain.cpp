@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -33,12 +32,6 @@ using scheduling::within;
 constexpr auto axes = 3UZ;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto halves(std::uint32_t count) -> bool {
-    constexpr auto odd_parts = 3U * 5U;
-    const auto odd = count >> static_cast<std::uint32_t>(std::countr_zero(count));
-    return count == 1U || (count % 2U == 0U && odd < odd_parts && odd_parts % odd == 0U);
-}
 
 }
 

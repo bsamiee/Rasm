@@ -31,14 +31,17 @@ auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictu
 }
 
 extern "C" auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    constexpr auto most_pictures = 63U;
+    const bool movement = (request->wanted & 2U) != 0U;
+    const auto first = movement ? 2U : 1U;
+    const auto most_pictures = 64U - first;
     const auto planned = [&] {
         auto pictures = pictures_in(standing->bodies);
         return scheduling::every(scheduling::within("bodies", standing->bodies.count, 0U, +simulation_most_bodies), scheduling::within("follows.fields", pictures.size(), 0U, most_pictures))
             .transform([&] {
                 scheduling::Plan plan{*request, 0U};
-                const Bound_pictures bound{plan, 1U, std::move(pictures)};
-                stand(plan, *standing, bound, {.faces = plan.result(0U, grid_of(scheduling_format_rgba16_float, standing->cells))});
+                const Bound_pictures bound{plan, first, std::move(pictures)};
+                const auto faces = grid_of(scheduling_format_rgba16_float, standing->cells);
+                stand(plan, *standing, bound, {.faces = plan.result(0U, faces), .moving = movement ? plan.result(1U, faces) : scheduling::Resource::none});
                 return plan;
             });
     };

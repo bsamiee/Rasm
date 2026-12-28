@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -31,6 +32,12 @@ struct Quantity {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CELLS]
+
+constexpr auto halves(std::uint32_t count) -> bool {
+    constexpr auto odd_parts = 3U * 5U;
+    const auto odd = count > 0U ? count >> static_cast<std::uint32_t>(std::countr_zero(count)) : odd_parts;
+    return count == 1U || (count % 2U == 0U && odd < odd_parts && odd_parts % odd == 0U);
+}
 
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
 

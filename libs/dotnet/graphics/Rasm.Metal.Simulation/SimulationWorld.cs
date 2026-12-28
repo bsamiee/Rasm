@@ -58,6 +58,14 @@ public sealed unsafe class SimulationWorld : IDisposable {
         }, static (waves, stated, error) => NativeMethods.simulation_waves_edit((simulation_waves*)waves, (simulation_wave_scene*)stated, error),
             static waves => NativeMethods.simulation_waves_destroy((simulation_waves*)waves));
 
+    [Description("Water over ground, one cell deep along the third axis. Height is relative to still water")]
+    public IO<Solver<ShallowWater>> Shallows(SimulationDomain box, UnitsNet.Length cell, ShallowWater scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_shallow_create(world, &domain, (float)cell.Meters, (simulation_shallow_scene*)stated, (simulation_shallow**)made, error);
+        }, static (water, stated, error) => NativeMethods.simulation_shallow_edit((simulation_shallow*)water, (simulation_shallow_scene*)stated, error),
+            static water => NativeMethods.simulation_shallow_destroy((simulation_shallow*)water));
+
     [Description("A pattern that grows by reaction and diffusion, as the marks of a hide, a maze, frost or rings that travel. Marks that rest take about nine cells to a spacing and pulses forty")]
     public IO<Solver<ReactionScene>> Growth(SimulationDomain box, UnitsNet.Length cell, ReactionScene scene)
         => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
@@ -239,6 +247,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
 
     public IO<VolumeGrid> Volume(Solver<WaveScene> waves, WaveQuantity quantity)
         => Grid(waves, quantity, (solver, frame, grid, error) => NativeMethods.simulation_waves_field_read((simulation_waves*)solver, frame, quantity, grid, error));
+
+    public IO<VolumeGrid> Volume(Solver<ShallowWater> water, ShallowQuantity quantity)
+        => Grid(water, quantity, (solver, frame, grid, error) => NativeMethods.simulation_shallow_field_read((simulation_shallow*)solver, frame, quantity, grid, error));
 
     public IO<VolumeGrid> Volume(Solver<ReactionScene> growth, ReactionQuantity quantity)
         => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, quantity, grid, error));

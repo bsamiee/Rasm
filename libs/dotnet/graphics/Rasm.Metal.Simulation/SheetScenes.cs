@@ -43,6 +43,58 @@ public sealed record WaveScene(
         })));
 }
 
+// --- [SHALLOWS]
+
+public sealed record ShallowWater([property: Description("Depth at rest and the greatest depth expected")] UnitsNet.Length Depth) {
+    [Description("Manning roughness of the bed")]
+    [Range(0, 1)] public float Friction { get; init; } = 0.025f;
+
+    [Description("Surface tension in newtons per meter")]
+    [Range(0, 1)] public float Tension { get; init; } = 0.073f;
+
+    [Description("Kinematic viscosity in square meters per second")]
+    [Range(0, 1)] public float Viscosity { get; init; } = 1e-6f;
+
+    [Description("Share of the short waves that move at their own phase speed")]
+    [Range(0, 1)] public float Dispersion { get; init; } = 1f;
+
+    public Speed Seepage { get; init; }
+    public Speed Evaporation { get; init; }
+    [Description("Wind along x and z in meters per second")]
+    public Vector2 Wind { get; init; }
+
+    [Range(0, 32)] public uint Cycles { get; init; } = 2;
+    public Seq<SimulationBody> Bodies { get; init; }
+
+    [Description("Elevation of the bed in meters relative to still water. Without it the bed is a depth below the surface")]
+    public Option<KernelResource> Bed { get; init; }
+
+    [Description("Initial surface elevation in meters, then speed along the first and second axes")]
+    public Option<KernelResource> Raised { get; init; }
+
+    [Description("Depth added each second, negative for a drain. Next two lanes carry velocity of the source")]
+    public Option<KernelResource> Inflow { get; init; }
+
+    [Description("Pressure in Pa over the surface")]
+    public Option<KernelResource> Pressure { get; init; }
+
+    [Description("Surface height and both velocities beyond the open sides")]
+    public Option<KernelResource> Sea { get; init; }
+
+    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
+        => BoundSheet.Of<simulation_shallow_scene>(renderer, nameof(simulation_shallow_scene.bodies), Bodies, Bed, Raised, Inflow, Pressure, Sea).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_shallow_scene>(new[] {
+            new simulation_shallow_scene {
+                water = new() {
+                    depth = (float)Depth.Meters, friction = Friction, tension = Tension, viscosity = Viscosity, dispersion = Dispersion, seepage = (float)Seepage.MetersPerSecond,
+                    evaporation = (float)Evaporation.MetersPerSecond, wind = Wind, cycles = Cycles,
+                },
+                passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+                bed = SimulationLibrary.Pointer(sheet.Textures[0]), raised = SimulationLibrary.Pointer(sheet.Textures[1]), inflow = SimulationLibrary.Pointer(sheet.Textures[2]),
+                pressure = SimulationLibrary.Pointer(sheet.Textures[3]), sea = SimulationLibrary.Pointer(sheet.Textures[4]),
+            },
+        })));
+}
+
 // --- [FOAM]
 
 [Description("White water left where crests break, kept on square rings around one middle, each twice as wide as the one inside it")]
