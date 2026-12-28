@@ -83,7 +83,7 @@ internal import simd
             let isHeld = margin > 0 || hold > 0
             return EffectDraw(
                 effect_sort(spans: record, headings: plane), payload: RecordRows(headings.rows), reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
-                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil), refusals: imaging_sort.refusals(of: hold, at: \.hold))
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil), refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
         } ?? .unchanged
     }
 
