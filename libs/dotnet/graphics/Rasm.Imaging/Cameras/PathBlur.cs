@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Cameras;
 

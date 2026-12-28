@@ -7,6 +7,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Pixels;
 using Rasm.Traversals;
 using TinyEXR;
