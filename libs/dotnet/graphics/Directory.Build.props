@@ -15,7 +15,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
-        <ImageRecord Include="$(NativeSources)imaging/media/displays.h;$(NativeSources)imaging/media/emulsions.h;$(NativeSources)imaging/media/panels.h;$(NativeSources)imaging/media/tubes.h;$(NativeSources)imaging/media/video_signals.h;$(NativeSources)imaging/print/*.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/print/*.h" MethodClassName="MediaTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
     </ItemGroup>
