@@ -4,18 +4,96 @@
         "reference": "Decrepit Wallpaper_Poly Haven",
         "width": 2.5,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float" },
+            {
+                "stage": "material_plaster",
+                "base": "sand_float"
+            },
             {
                 "stage": "material_mounting",
                 "base": "blistered",
                 "thickness": 0.00032,
                 "with": [
-                    { "stage": "material_units", "base": "wallpaper", "cut": [0, 0, 0] },
-                    { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.178, 0.143, 0.109], "grade": { "formation": 0.098, "floc": 0.0085 }, "mottle": 0.27 } },
-                    { "stage": "material_tearing", "base": "torn_along_grain", "share": 0.019, "size": 0.007, "depth": 0.36 }
+                    {
+                        "stage": "material_units",
+                        "base": "wallpaper",
+                        "cut": [
+                            0,
+                            0,
+                            0
+                        ],
+                        "joint": [
+                            0,
+                            0
+                        ],
+                        "size": [
+                            0.5,
+                            20
+                        ]
+                    },
+                    {
+                        "stage": "material_paper",
+                        "base": "watercolor",
+                        "pulp": {
+                            "color": [
+                                0.178,
+                                0.143,
+                                0.109
+                            ],
+                            "grade": {
+                                "formation": 0.098,
+                                "floc": 0.0085
+                            },
+                            "mottle": 0.08
+                        }
+                    },
+                    {
+                        "stage": "material_tearing",
+                        "base": "torn_along_grain",
+                        "share": 0.088,
+                        "size": 0.036,
+                        "depth": 0.86
+                    }
                 ]
             },
-            { "stage": "material_stain", "base": "rained", "strength": 0.106, "size": 0.014, "spacing": 0.027, "raggedness": 0.46, "color": [0.102, 0.06, 0.043] }
+            {
+                "stage": "material_stain",
+                "base": "rained",
+                "strength": {
+                    "field": {
+                        "stage": "field_noise",
+                        "wavelength": [
+                            0.027,
+                            0.31,
+                            0
+                        ],
+                        "seed": 72,
+                        "octaves": {
+                            "detail": 3,
+                            "roughness": 0.55,
+                            "lacunarity": 2
+                        }
+                    },
+                    "knots": [
+                        [
+                            -0.74,
+                            0.025
+                        ],
+                        [
+                            0.87,
+                            0.29
+                        ]
+                    ],
+                    "blend": "smooth"
+                },
+                "size": 0.014,
+                "spacing": 0.027,
+                "raggedness": 0.46,
+                "color": [
+                    0.102,
+                    0.06,
+                    0.043
+                ]
+            }
         ]
     },
     {

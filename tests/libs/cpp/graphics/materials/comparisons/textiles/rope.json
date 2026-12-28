@@ -8,11 +8,59 @@
             {
                 "stage": "material_laid_work",
                 "base": "manila_rope",
-                "cords": { "rope": { "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.022, "plies": 1, "ply_twist": 0, "twist": 8, "looseness": 0.052, "shade": 0.044 }, "strands": 1, "compression": 0.25 } },
-                "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] },
+                "cords": {
+                    "rope": {
+                        "strand": {
+                            "color": [
+                                0.23,
+                                0.17,
+                                0.093
+                            ],
+                            "melange": {
+                                "blend": {
+                                    "color": [
+                                        0.29,
+                                        0.22,
+                                        0.13
+                                    ]
+                                }
+                            },
+                            "diameter": 0.009765,
+                            "plies": 9,
+                            "ply_twist": -16.19,
+                            "twist": 8,
+                            "looseness": 0.052,
+                            "shade": 0.044,
+                            "fiber": {
+                                "diameter": 0.00017,
+                                "relief": 0.32,
+                                "disorder": 0.09
+                            }
+                        },
+                        "strands": 3,
+                        "compression": 0.19,
+                        "turn": 0.064
+                    }
+                },
+                "lines": {
+                    "pitch": [
+                        0.021,
+                        0
+                    ],
+                    "direction": [
+                        0.506,
+                        0
+                    ]
+                },
                 "layers": 1
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
+            {
+                "stage": "material_hairs",
+                "base": "manila",
+                "strands": {
+                    "density": 0.027
+                }
+            }
         ]
     },
     {
@@ -23,11 +71,59 @@
             {
                 "stage": "material_laid_work",
                 "base": "manila_rope",
-                "cords": { "rope": { "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.039, "ply_twist": 0, "twist": 2, "plies": 1, "looseness": 0.052, "shade": 0.044 }, "turn": 0.0909, "strands": 1, "compression": 0.45 } },
-                "lines": { "pitch": [0.037, 0], "direction": [-0.711, 0] },
+                "cords": {
+                    "rope": {
+                        "strand": {
+                            "color": [
+                                0.335,
+                                0.32,
+                                0.289
+                            ],
+                            "melange": {
+                                "blend": {
+                                    "color": [
+                                        0.36,
+                                        0.34,
+                                        0.3
+                                    ]
+                                }
+                            },
+                            "diameter": 0.017205,
+                            "ply_twist": -9.189,
+                            "twist": 2,
+                            "plies": 9,
+                            "looseness": 0.052,
+                            "shade": 0.044,
+                            "fiber": {
+                                "diameter": 0.00017,
+                                "relief": 0.32,
+                                "disorder": 0.09
+                            }
+                        },
+                        "turn": 0.1128,
+                        "strands": 3,
+                        "compression": 0.19
+                    }
+                },
+                "lines": {
+                    "pitch": [
+                        0.037,
+                        0
+                    ],
+                    "direction": [
+                        -0.711,
+                        0
+                    ]
+                },
                 "layers": 1
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
+            {
+                "stage": "material_hairs",
+                "base": "manila",
+                "strands": {
+                    "density": 0.027
+                }
+            }
         ]
     }
 ]

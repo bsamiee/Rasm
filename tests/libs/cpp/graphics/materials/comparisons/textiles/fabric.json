@@ -202,8 +202,44 @@
         "reference": "Crumpled Linen Bedding Fabric_13200_Poliigon",
         "width": 0.3,
         "formed": [
-            { "base": "linen", "stage": "material_weave", "warp": { "yarn": { "color": [0.69, 0.64, 0.61], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.69, 0.64, 0.61], "diameter": 0.00026 }, "pitch": 0.00036 } },
-            { "stage": "material_folding", "base": "crumpled", "opening": 0.79, "crushing": { "size": 0.076, "slope": 0.025, "wear": 0 } }
+            {
+                "base": "linen",
+                "stage": "material_weave",
+                "warp": {
+                    "yarn": {
+                        "color": [
+                            0.69,
+                            0.64,
+                            0.61
+                        ],
+                        "diameter": 0.00026
+                    },
+                    "pitch": 0.00036
+                },
+                "weft": {
+                    "yarn": {
+                        "color": [
+                            0.69,
+                            0.64,
+                            0.61
+                        ],
+                        "diameter": 0.00026
+                    },
+                    "pitch": 0.00036
+                }
+            },
+            {
+                "stage": "material_folding",
+                "base": "crumpled",
+                "opening": 0.48,
+                "crushing": {
+                    "size": 0.064,
+                    "slope": 0.172,
+                    "wear": 0,
+                    "count": 5,
+                    "width": 0.0012
+                }
+            }
         ]
     },
     {
@@ -970,11 +1006,84 @@
         "reference": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
         "width": 0.347,
         "formed": [
-            { "stage": "material_drawn_cloth", "stitching": { "base": "eyelet", "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" } } } },
-            { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_stamping", "base": "eyelet", "shapes": { "extent": [0.0092, 0.0102] } },
-            { "stage": "material_stitching", "base": "eyelet", "width": 0.0012, "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" } } },
-            { "stage": "material_stamping", "name": "openwork", "base": "eyelet", "shapes": { "rows": { "spacing": [0.004, 0.004], "stagger": 0.5 }, "extent": [0.0014, 0.0016] } }
+            {
+                "stage": "material_drawn_cloth",
+                "stitching": {
+                    "base": "eyelet",
+                    "lines": {
+                        "path": {
+                            "base": "rings",
+                            "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012"
+                        }
+                    }
+                }
+            },
+            {
+                "base": "poplin",
+                "stage": "material_weave",
+                "warp": {
+                    "yarn": {
+                        "color": [
+                            0.727,
+                            0.732,
+                            0.745
+                        ],
+                        "diameter": 0.00019
+                    },
+                    "pitch": 0.00034
+                },
+                "weft": {
+                    "yarn": {
+                        "color": [
+                            0.727,
+                            0.732,
+                            0.745
+                        ],
+                        "diameter": 0.00019
+                    },
+                    "pitch": 0.00034
+                }
+            },
+            {
+                "stage": "material_stamping",
+                "base": "eyelet",
+                "shapes": {
+                    "extent": [
+                        0.0092,
+                        0.0102
+                    ]
+                }
+            },
+            {
+                "stage": "material_stitching",
+                "base": "eyelet",
+                "width": 0.00162,
+                "lines": {
+                    "path": {
+                        "base": "rings",
+                        "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012"
+                    },
+                    "stitch": 0.00028
+                }
+            },
+            {
+                "stage": "material_stamping",
+                "name": "openwork",
+                "base": "eyelet",
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.004,
+                            0.004
+                        ],
+                        "stagger": 0.5
+                    },
+                    "extent": [
+                        0.001,
+                        0.0012
+                    ]
+                }
+            }
         ]
     },
     {
@@ -985,12 +1094,36 @@
             {
                 "stage": "material_composite",
                 "base": "twill_carbon",
-                "pinholes": { "share": 0 },
+                "pinholes": {
+                    "share": 0
+                },
                 "unevenness": 0.032,
                 "cover": 0.000085,
                 "roughness": 0.09,
-                "air": { "volume": 0 },
-                "cloth": { "warp": { "yarn": { "color": [0.033, 0.032, 0.041] } }, "weft": { "yarn": { "color": [0.061, 0.062, 0.078] } } },
+                "air": {
+                    "volume": 0
+                },
+                "cloth": {
+                    "warp": {
+                        "yarn": {
+                            "color": [
+                                0.033,
+                                0.032,
+                                0.041
+                            ]
+                        }
+                    },
+                    "weft": {
+                        "yarn": {
+                            "color": [
+                                0.061,
+                                0.062,
+                                0.078
+                            ]
+                        }
+                    },
+                    "grain": -1.35
+                },
                 "shrinkage": 0.032
             }
         ]
@@ -1314,14 +1447,56 @@
             {
                 "stage": "material_knit",
                 "base": "cable",
-                "yarn": { "color": [0.15, 0.276, 0.149], "diameter": 0.00224, "shade": 0.124, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }] },
-                "loop": { "gauge": [0.00355, 0.0031], "compression": 0.415, "depth": 0.49, "height": 1.04, "unevenness": 0.068 },
+                "yarn": {
+                    "color": [
+                        0.15,
+                        0.276,
+                        0.149
+                    ],
+                    "diameter": 0.00224,
+                    "shade": 0.124,
+                    "unevenness": 0.114,
+                    "melange": [
+                        {
+                            "color": [
+                                0.074,
+                                0.106,
+                                0.043
+                            ],
+                            "share": 0.118
+                        }
+                    ]
+                },
+                "loop": {
+                    "gauge": [
+                        0.00353,
+                        0.00332
+                    ],
+                    "compression": 0.32,
+                    "depth": 0.49,
+                    "height": 1.12,
+                    "unevenness": 0.068
+                },
                 "ribbing": 0.52,
-                "chart": { "wales": 60, "squares": ["kkppkkkkkkppkkppkppkkppkkppkkppkppkkppkkkkkkkkkkkkppkkppkppk", "kkppkkkkkkppkkpppkkppkkppkkppkkpppkkppkkkkkkkkkkkkppkkpppkkp"] },
+                "chart": {
+                    "wales": 22,
+                    "squares": [
+                        "ppkkkkppkkkkkkkkppkkpp"
+                    ]
+                },
                 "cables": [
-                    { "wales": 3, "first": 4, "courses": 9, "lift": 0.83 },
-                    { "wales": 3, "first": 38, "courses": 11, "lift": -1.2 },
-                    { "wales": 3, "first": 44, "courses": 11, "lift": 1.2 }
+                    {
+                        "wales": 2,
+                        "first": 2,
+                        "courses": 9,
+                        "lift": 0.76
+                    },
+                    {
+                        "wales": 4,
+                        "first": 8,
+                        "courses": 15,
+                        "lift": -0.91
+                    }
                 ]
             }
         ]
@@ -1331,31 +1506,127 @@
         "reference": "Faux Fur Geometric_Poly Haven",
         "width": 0.3019999563694,
         "formed": [
-            { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.185, 0.115, 0.122], "melange": [] } },
+            {
+                "stage": "material_knit",
+                "base": "jersey",
+                "yarn": {
+                    "color": [
+                        0.185,
+                        0.115,
+                        0.122
+                    ],
+                    "melange": []
+                }
+            },
             {
                 "stage": "material_pile",
                 "base": "sheared_fur",
                 "carving": {
-                    "length": 0.53,
+                    "length": 0.22,
                     "figure": {
                         "field": {
                             "stage": "field_shape",
                             "figures": [
-                                { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.049, 0], "[1]": [0, 0.036], "[2]": [0.01225, 0.009] } }, "second": [2, 1, 1, 0] } },
-                                { "base": "petal", "shape": { "first": [0.0245, 0, 0, 0.018], "second": [0.0022, 0.0022, 0, 0] } }
+                                {
+                                    "base": "tiled",
+                                    "shape": {
+                                        "frame": {
+                                            "rows": {
+                                                "[0]": [
+                                                    0.049,
+                                                    0
+                                                ],
+                                                "[1]": [
+                                                    0,
+                                                    0.036
+                                                ],
+                                                "[2]": [
+                                                    0.01225,
+                                                    0.009
+                                                ]
+                                            }
+                                        },
+                                        "second": [
+                                            2,
+                                            1,
+                                            1,
+                                            0
+                                        ]
+                                    }
+                                },
+                                {
+                                    "base": "petal",
+                                    "shape": {
+                                        "first": [
+                                            0.0245,
+                                            0,
+                                            0,
+                                            0.018
+                                        ],
+                                        "second": [
+                                            0.0022,
+                                            0.0022,
+                                            0,
+                                            0
+                                        ]
+                                    }
+                                }
                             ],
                             "depth": 2
                         }
                     },
-                    "groove": 0.0015,
-                    "depth": 0.36,
+                    "groove": 0.0021,
+                    "depth": 0.65,
                     "inlaid": 0.98
                 },
-                "nap": { "length": 0.00155, "lean": 0.13, "hollow": 0.085, "disorder": 0.075 },
-                "yarn": { "shade": 0.042, "color": [0.239, 0.137, 0.145], "diameter": 0.00071 },
-                "tufts": { "unevenness": 0.022, "disorder": 0.05, "crimp": 0.097, "height_spread": 0.04, "pitch": [0.00093, 0.00093], "level": 0.8, "spread": [1.1, 1.1], "strands": 57 },
-                "rows": { "runs": [{ "dye": 1, "count": 1 }] },
-                "dyes": [{ "color": [0.183, 0.095, 0.102] }]
+                "nap": {
+                    "length": 0.0048,
+                    "lean": 0.13,
+                    "hollow": 0.16,
+                    "disorder": 0.075
+                },
+                "yarn": {
+                    "shade": 0.042,
+                    "color": [
+                        0.239,
+                        0.137,
+                        0.145
+                    ],
+                    "diameter": 0.00071
+                },
+                "tufts": {
+                    "unevenness": 0.022,
+                    "disorder": 0.05,
+                    "crimp": 0.097,
+                    "height_spread": 0.04,
+                    "pitch": [
+                        0.00093,
+                        0.00093
+                    ],
+                    "level": 0.58,
+                    "spread": [
+                        1.1,
+                        1.1
+                    ],
+                    "strands": 57
+                },
+                "rows": {
+                    "runs": [
+                        {
+                            "dye": 1,
+                            "count": 1
+                        }
+                    ]
+                },
+                "dyes": [
+                    {
+                        "color": [
+                            0.183,
+                            0.095,
+                            0.102
+                        ]
+                    }
+                ]
             }
         ]
     },

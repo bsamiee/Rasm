@@ -5,8 +5,71 @@
         "reference": "Dirty Carpet_Poly Haven",
         "width": 1.22,
         "formed": [
-            { "stage": "material_weave", "base": "hessian", "warp": { "yarn": { "color": [0.028, 0.021, 0.017] } }, "weft": { "yarn": { "color": [0.028, 0.021, 0.017] } } },
-            { "stage": "material_pile", "base": "berber", "yarn": { "color": [0.038, 0.03, 0.022], "shade": 0.3 } }
+            {
+                "stage": "material_weave",
+                "base": "hessian",
+                "warp": {
+                    "yarn": {
+                        "color": [
+                            0.028,
+                            0.021,
+                            0.017
+                        ]
+                    }
+                },
+                "weft": {
+                    "yarn": {
+                        "color": [
+                            0.028,
+                            0.021,
+                            0.017
+                        ]
+                    }
+                }
+            },
+            {
+                "stage": "material_pile",
+                "base": "berber",
+                "yarn": {
+                    "color": [
+                        0.038,
+                        0.03,
+                        0.022
+                    ],
+                    "shade": 0.3
+                },
+                "heather_share": 0.82,
+                "rows": {
+                    "runs": [
+                        {
+                            "count": 6
+                        },
+                        {
+                            "dye": 1,
+                            "count": 1
+                        },
+                        {
+                            "count": 2
+                        },
+                        {
+                            "dye": 1,
+                            "count": 1
+                        }
+                    ]
+                },
+                "dyes": [
+                    {
+                        "color": [
+                            0.306,
+                            0.172,
+                            0.032
+                        ]
+                    }
+                ],
+                "tufts": {
+                    "scatter": 0.13
+                }
+            }
         ]
     },
     {
@@ -17,11 +80,81 @@
             {
                 "stage": "material_weave",
                 "base": "canvas",
-                "warp": { "yarn": { "base": "aran", "color": [0.51, 0.413, 0.305], "diameter": 0.00563, "plies": 0, "twist": 31, "shade": 0.165, "unevenness": 0.078 }, "pitch": 0.00855, "crimp": 0.59, "compression": 0.72, "bloom": 0.18 },
-                "weft": { "yarn": { "base": "aran", "color": [0.338, 0.26, 0.178], "diameter": 0.00512, "plies": 0, "twist": 31, "shade": 0.155, "unevenness": 0.078 }, "pitch": 0.0077, "crimp": 0.41, "compression": 0.74, "bloom": 0.13 },
-                "hairs": { "base": "wool", "strands": { "density": 0.18 } },
+                "warp": {
+                    "yarn": {
+                        "base": "aran",
+                        "color": [
+                            0.51,
+                            0.413,
+                            0.305
+                        ],
+                        "diameter": 0.00563,
+                        "plies": 0,
+                        "twist": 31,
+                        "shade": 0.165,
+                        "unevenness": 0.078
+                    },
+                    "pitch": 0.00855,
+                    "crimp": 0.59,
+                    "compression": 0.72,
+                    "bloom": 0.18
+                },
+                "weft": {
+                    "yarn": {
+                        "base": "aran",
+                        "color": [
+                            0.338,
+                            0.26,
+                            0.178
+                        ],
+                        "diameter": 0.00512,
+                        "plies": 0,
+                        "twist": 31,
+                        "shade": 0.155,
+                        "unevenness": 0.078
+                    },
+                    "pitch": 0.0077,
+                    "crimp": 0.41,
+                    "compression": 0.74,
+                    "bloom": 0.13
+                },
+                "hairs": {
+                    "base": "wool",
+                    "strands": {
+                        "density": 0.18
+                    }
+                },
                 "distortion": 0.00072,
-                "distortion_reach": [0.02, 0.02]
+                "distortion_reach": [
+                    0.02,
+                    0.02
+                ]
+            },
+            {
+                "stage": "material_pile",
+                "base": "berber",
+                "yarn": {
+                    "color": [
+                        0.46,
+                        0.351,
+                        0.233
+                    ],
+                    "melange": []
+                },
+                "tufts": {
+                    "pitch": [
+                        0.0082,
+                        0.0041
+                    ],
+                    "stagger": 0.5,
+                    "scatter": 0.04,
+                    "turn": 0.08
+                },
+                "nap": {
+                    "length": 0.006,
+                    "disorder": 0.15,
+                    "lean": 0.08
+                }
             }
         ]
     },
