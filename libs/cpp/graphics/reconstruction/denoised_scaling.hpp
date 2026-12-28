@@ -97,6 +97,15 @@ inline constexpr std::array<Guide_binding, std::to_underlying(Guide::reactive) +
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto scales(id<MTLDevice> device, MTLSize input, id<MTLTexture> output) -> bool {
+    const auto within = [least = [MTLFXTemporalDenoisedScalerDescriptor supportedInputContentMinScaleForDevice:device],
+                            most = [MTLFXTemporalDenoisedScalerDescriptor supportedInputContentMaxScaleForDevice:device]](NSUInteger from, NSUInteger into) {
+        const auto growth = static_cast<float>(into) / static_cast<float>(from);
+        return growth >= least && growth <= most;
+    };
+    return within(input.width, output.width) && within(input.height, output.height);
+}
+
 inline auto create_scaler_descriptor(const std::array<MTLPixelFormat, std::to_underlying(Guide::reactive) + 1UZ>& formats, MTLSize input, id<MTLTexture> output, bool manual_exposure = false)
     -> MTLFXTemporalDenoisedScalerDescriptor* {
     MTLFXTemporalDenoisedScalerDescriptor* const descriptor = [MTLFXTemporalDenoisedScalerDescriptor new];

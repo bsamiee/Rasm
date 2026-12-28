@@ -60,9 +60,15 @@ struct material_studio {
 };
 
 struct material_scene {
+    struct Shown_frame {
+        material_camera camera;
+        std::uint32_t frame;
+    };
+
     struct Temporal_scaler {
         id<MTL4FXTemporalDenoisedScaler> scaler;
         Transients guides;
+        std::optional<Shown_frame> last{};
 
         auto fits(MTLSize size, id<MTLTexture> output) const -> bool {
             return scaler.inputWidth == size.width && scaler.inputHeight == size.height && scaler.outputWidth == output.width && scaler.outputHeight == output.height
@@ -72,11 +78,8 @@ struct material_scene {
 
     struct View_history {
         __weak id<MTLTexture> _Nullable destination;
-        __weak id<MTLBuffer> _Nullable lighting{};
         std::mutex turn;
         std::optional<Temporal_scaler> screen{};
-        material_camera camera{};
-        std::uint32_t frame{};
 
         explicit View_history(id<MTLTexture> output)
             : destination{output} {}
@@ -137,7 +140,14 @@ constexpr auto depth_span = 100.0F;
 constexpr auto steepest_sine = 0.999F;
 constexpr auto macro_margin = 1.5F;
 constexpr std::array<MTLPixelFormat, std::to_underlying(graphics::reconstruction::Guide::reactive) + 1UZ> guide_formats{
-    MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatR32Float, MTLPixelFormatRG16Float, MTLPixelFormatR16Float
+    MTLPixelFormatRGBA32Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatR32Float,
+    MTLPixelFormatRG16Float,
+    MTLPixelFormatR16Float,
+    MTLPixelFormatR16Float
 };
 
 constexpr std::array views{
@@ -583,7 +593,7 @@ auto trace_scene(const material_scene& scene,
     return !scene.library->accepts(picture, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || picture.pixelFormat != MTLPixelFormatRGBA32Float
                ? failure(Cause::invalid, "radiance gathers in a readable and writable 32-bit float texture on this device")
            : !bare && !std::ranges::all_of(std::views::zip(guides, guide_formats | std::views::drop(1U)), paired)
-               ? failure(Cause::invalid, "the six floating point guides must be writable together at the size of the radiance")
+               ? failure(Cause::invalid, "the floating point guides must be writable together at the size of the radiance")
            : !independent(targets, reached) ? failure(Cause::invalid, "the picture and guides overlap one another or a scene input")
            : !usable(shot.camera) || shot.samples == 0U || shot.samples > 65536U || shot.frame > UINT32_MAX - (shot.samples - 1U) || shot.bounces > material_most_bounces
                    || shot.scatterings > material_most_scatterings
@@ -654,36 +664,38 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
 }
 
 auto make_temporal_scaler(const Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
-    const auto scaler = [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
-                                                                                                                                    compiler:library.machine->pipelines().compiler()];
+    const auto device = library.device();
+    const auto scaler = graphics::reconstruction::scales(device, size, output)
+                            ? [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:device
+                                                                                                                                          compiler:library.machine->pipelines().compiler()]
+                            : nil;
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
         const auto guide = [&](std::size_t index) {
             const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::reconstruction::guide_bindings[index].usage(made);
             return Transient{.content = Shape{.format = guide_formats[index], .extent = size, .usage = usage}};
         };
         const auto guides = std::views::indices(sizeof(material_picture) / sizeof(void*)) | std::views::transform(guide) | std::ranges::to<std::vector>();
-        return Transients::open(library.device(), guides).transform([&](const Transients& held) { return material_scene::Temporal_scaler{.scaler = made, .guides = held}; });
+        return Transients::open(device, guides).transform([&](const Transients& held) { return material_scene::Temporal_scaler{.scaler = made, .guides = held}; });
     });
 }
 
-auto render_scene(material_scene& scene, const material_studio& studio, material_shot shot, id<MTLTexture> output, float scale, scheduling_pace pace) -> std::expected<void, Failure> {
+auto render_scene(material_scene& scene, const material_studio& studio, const material_shot& shot, id<MTLTexture> output, float scale, scheduling_pace pace) -> std::expected<void, Failure> {
     const auto stream = scene.temporal->stream(output);
     auto& history = *stream;
     const std::unique_lock turn{history.turn};
     const auto size = MTLSizeMake(whole(scale * static_cast<float>(output.width)), whole(scale * static_cast<float>(output.height)), 1U);
-    const auto sequence = shot.frame;
-    const auto& previous = shot.previous.farthest > shot.previous.nearest ? shot.previous : shot.camera;
-    const bool fits = history.screen && history.screen->fits(size, output);
-    const bool proceeds = fits && history.lighting == studio.lights && sequence > 0U && sequence - 1U == history.frame
-                          && std::ranges::equal(std::as_bytes(std::span{&previous, 1UZ}).first(offsetof(material_camera, reserved)),
-                              std::as_bytes(std::span{&history.camera, 1UZ}).first(offsetof(material_camera, reserved)));
-    const auto offset = simd_float(simd_fract((sequence + 1.0) * simd_double2{1.0 / plastic_number, 1.0 / (plastic_number * plastic_number)}) - 0.5);
     const auto draw = [&](const material_scene::Temporal_scaler& screen) -> std::expected<void, Failure> {
-        const auto& [scaler, guides] = screen;
+        const auto& [scaler, guides, last] = screen;
+        const bool follows = last && shot.frame > 0U && shot.frame - 1U == last->frame;
+        const auto offset = simd_float(simd_fract((shot.frame + 1.0) * simd_double2{1.0 / plastic_number, 1.0 / (plastic_number * plastic_number)}) - 0.5);
+        auto traced = shot;
+        traced.jitter = offset;
+        traced.previous = follows ? last->camera : shot.camera;
+        traced.seed += std::exchange(traced.frame, 0U);
         std::array<id<MTLTexture> _Nullable, sizeof(material_picture) / sizeof(void*)> targets{};
         std::ranges::transform(std::views::indices(targets.size()), targets.begin(), [&](std::size_t at) { return guides.texture(at); });
         graphics::reconstruction::Temporal_frame frame{
-            .world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds
+            .world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !follows
         };
         std::ranges::copy(targets, frame.textures.begin());
         graphics::reconstruction::bind_scaler_frame(scaler, frame, output);
@@ -691,26 +703,23 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
                                                           [denoiser encodeToCommandBuffer:commands];
                                                       }};
         Schedule schedule{*scene.library->machine, scene.library->queue, pace.command > 0.0F ? pace : scheduling_pace_frame};
-        const bool takes = scene.library->accepts(output, scaler.outputTextureUsage);
-        const auto traced = takes ? schedule.finish([&] { return trace_scene(scene, studio, schedule, shot, size, {}, targets).and_then([&] { return schedule.run(denoise); }); })
-                                  : failure(Cause::invalid, "MetalFX writes a private texture whose usage allows it");
-        return traced.transform([&] {
-            scaler.outputTexture = nil;
-            history.lighting = studio.lights;
-            history.camera = shot.camera;
-            history.frame = sequence;
-        });
+        const auto shown = scene.library->accepts(output, scaler.outputTextureUsage)
+                               ? schedule.finish([&] { return trace_scene(scene, studio, schedule, traced, size, {}, targets).and_then([&] { return schedule.run(denoise); }); })
+                               : failure(Cause::invalid, "MetalFX writes a private texture whose usage allows it");
+        return shown.transform([&] { scaler.outputTexture = nil; });
     };
-    shot.jitter = offset;
-    shot.previous = proceeds ? history.camera : shot.camera;
-    shot.seed += std::exchange(shot.frame, 0U);
     auto prior = std::exchange(history.screen, std::nullopt);
     const auto opened = [&] {
         prior.reset();
         return make_temporal_scaler(*scene.library, size, output);
     };
-    auto screen = fits ? std::expected<material_scene::Temporal_scaler, Failure>{std::move(*prior)} : opened();
-    return screen.and_then([&](material_scene::Temporal_scaler& made) { return draw(made).transform([&] { history.screen.emplace(std::move(made)); }); });
+    auto screen = prior && prior->fits(size, output) ? std::expected<material_scene::Temporal_scaler, Failure>{std::move(*prior)} : opened();
+    return screen.and_then([&](material_scene::Temporal_scaler& made) {
+        return draw(made).transform([&] {
+            made.last = material_scene::Shown_frame{.camera = shot.camera, .frame = shot.frame};
+            history.screen.emplace(std::move(made));
+        });
+    });
 }
 
 // --- [SHEET]

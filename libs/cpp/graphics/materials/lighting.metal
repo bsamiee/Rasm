@@ -4,9 +4,9 @@
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/light/transport.h"
 #include "lighting.h"
 #include "lit_texel.h"
 
@@ -491,7 +491,7 @@ struct Scene {
                             : met;
         };
         const Shading_point at = path.bounce == 0U ? flashing() : continued();
-        path.bounce == 0U ? record(at) : void();
+        path.bounce == 0U ? record(at, float3(path.direction)) : void();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
         const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->shot.exterior_ior);
@@ -617,6 +617,7 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     metal::texture2d<float, metal::access::write> depths [[texture(4)]],
     metal::texture2d<float, metal::access::write> motions [[texture(5)]],
     metal::texture2d<float, metal::access::write> roughness [[texture(6)]],
+    metal::texture2d<float, metal::access::write> reflections [[texture(7)]],
     const metal::raytracing::primitive_acceleration_structure mesh [[buffer(0)]],
     const device material_part* parts [[buffer(1)]],
     constant material_view& view [[buffer(2)]],
@@ -629,11 +630,16 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const uint slot = view.rounds > 1U ? (pixel.y - view.row) * view.size.x + pixel.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
     const Scene scene{&view, parts, lights, mesh, openings};
-    const auto record = [&](const Shading_point at) {
+    const auto record = [&](const Shading_point at, const float3 toward) {
         const auto guided = [&] {
             const bool found = at.patch.extent > 0.0F;
             const float3 now = found ? projected(view.shot.camera, at.patch.point) : float3(0.0F);
             const float3 then = found ? projected(view.shot.previous, at.patch.point) : float3(0.0F);
+            const auto mirrored = [&] {
+                const float3 direction = metal::reflect(toward, at.texel.frame[2]);
+                const auto met = scene.met(at.lifted(direction), direction, INFINITY, pcg(uint4(pixel, view.shot.frame, view.shot.seed)).x);
+                return metal::min(Scene::is_miss(met) ? view.shot.camera.farthest : met.distance, float(HALF_MAX));
+            };
             const metal::float2x3 colors = found ? at.texel.reflectances() : metal::float2x3(float3(0.0F), float3(0.0F));
             normals.write(float4(at.texel.frame[2], 0.0F), target);
             diffuse.write(float4(colors[0], 1.0F), target);
@@ -641,11 +647,12 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
             depths.write(float4(now.z), target);
             motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * size, 0.0F, 0.0F), target);
             roughness.write(float4(metal::sqrt(metal::sqrt(at.texel.variance()))), target);
+            reflections.write(float4(found ? mirrored() : 0.0F), target);
         };
         metal::is_null_texture(normals) ? void() : guided();
     };
     const auto gather = [&](const material_path path) {
-        path.bounce == 0U ? record(Shading_point{}) : void();
+        path.bounce == 0U ? record(Shading_point{}, float3(0.0F)) : void();
         const float4 seen(float3(path.radiance), float(path.bounce > 0U));
         const float4 before = view.shot.frame > 0U ? gathered.read(target) : float4(0.0F);
         gathered.write(before + ((present(seen) ? seen : float4(0.0F)) - before) / (float(view.shot.frame) + 1.0F), target);

@@ -120,6 +120,7 @@ public enum MaterialSurface: Sendable {
         public var depths: any MTLTexture
         public var motions: any MTLTexture
         public var roughness: any MTLTexture
+        public var reflections: any MTLTexture
     }
 
     private let library: MaterialLibrary
@@ -163,7 +164,7 @@ public enum MaterialSurface: Sendable {
         defer { withExtendedLifetime((self, radiance, guides, studio)) {} }
         let picture = try unsafe material_picture(
             radiance: library.opaque(radiance), normals: (guides?.normals).map(library.opaque), diffuse: (guides?.diffuse).map(library.opaque), specular: (guides?.specular).map(library.opaque),
-            depths: (guides?.depths).map(library.opaque), motions: (guides?.motions).map(library.opaque), roughness: (guides?.roughness).map(library.opaque))
+            depths: (guides?.depths).map(library.opaque), motions: (guides?.motions).map(library.opaque), roughness: (guides?.roughness).map(library.opaque), reflections: (guides?.reflections).map(library.opaque))
         try withUnsafePointer(to: shot) { shot throws(RenderingError) in
             try withUnsafePointer(to: picture) { picture throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_light(handle, studio.handle, shot, picture, pace, error) }
