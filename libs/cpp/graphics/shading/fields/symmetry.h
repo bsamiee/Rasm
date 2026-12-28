@@ -21,10 +21,10 @@ constexpr constant uint pattern_most_visits = 1024U;
 
 typedef enum __attribute__((flag_enum)) shading_reversing_flags : uint32_t {
     shading_reversing_flags_none = 0U,
-    shading_reversing_flags_turn = 1U << 0U MEANING("Each turn"),
-    shading_reversing_flags_mirror = 1U << 1U MEANING("The reflection, as in a weave of straps, which shows its other face in a mirror"),
-    shading_reversing_flags_along = 1U << 2U MEANING("The first step"),
-    shading_reversing_flags_up = 1U << 3U MEANING("The second step")
+    shading_reversing_flags_turn MEANING("Each turn") = 1U << 0U,
+    shading_reversing_flags_mirror MEANING("The reflection, as in a weave of straps, which shows its other face in a mirror") = 1U << 1U,
+    shading_reversing_flags_along MEANING("The first step") = 1U << 2U,
+    shading_reversing_flags_up MEANING("The second step") = 1U << 3U
 } shading_reversing_flags;
 
 typedef struct shading_symmetry {
