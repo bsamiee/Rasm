@@ -28,9 +28,7 @@ public sealed class EditTransaction {
         internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
     }
 
-    private sealed class DocumentWrites(uint document) {
-        internal uint Document { get; } = document;
-
+    private sealed record DocumentWrites(uint Document) {
         internal Dictionary<Guid, uint> Revisions { get; } = [];
 
         internal System.Collections.Generic.HashSet<Guid> Restyled { get; } = [];
