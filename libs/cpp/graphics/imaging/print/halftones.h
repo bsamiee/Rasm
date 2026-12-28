@@ -27,6 +27,7 @@ enum { screen_constant_upright = 1 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;
+constexpr constant float depth_of_solid = 16.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -465,6 +466,14 @@ static inline auto mark_edge(const Print_screen screen, const float order, const
     return dark ? -outside : outside;
 }
 
+static inline auto cut_edge(const Plate_tone tone, const float radius, const float texel) -> float {
+    const float mean = 0.5F - tone.level;
+    const float reach = metal::max(radius / texel, 0.5F);
+    const float ratio = metal::min(safe_div(metal::abs(mean), metal::length(tone.slope) * texel * reach, INFINITY), 1.0e+4F);
+    const float within = ratio * metal::powr(1.0F + metal::powr(ratio, 1.4F), -1.0F / 1.4F);
+    return metal::copysign(reach, mean) * (mean == 0.0F ? 0.0F : metal::abs(mean) > 0.499F && radius > 0.5F * texel ? depth_of_solid : within);
+}
+
 template <typename Threshold>
 static inline auto screened_edge(
     const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
@@ -488,12 +497,7 @@ static inline auto screened_edge(
         const float mean = 0.5F - metal::mix(tone.level, level, screen_resolved(frequency * texel));
         return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
     };
-    const auto cut = [&] {
-        const float mean = 0.5F - tone.level;
-        const float reach = metal::max(screen.tool / texel, 0.5F);
-        return mean / metal::max(metal::length(tone.slope) * texel, metal::max(metal::abs(mean) / reach, FLT_MIN));
-    };
-    return screen.ruling > 0.0F ? screened() : cut();
+    return screen.ruling > 0.0F ? screened() : cut_edge(tone, screen.tool, texel);
 }
 
 static inline auto screened_coverage(const Print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {

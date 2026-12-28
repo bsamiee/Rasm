@@ -48,6 +48,8 @@ typedef struct SUBJECT(variation) Print_press {
     float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of an edge along the fibers it meets");
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Distance inside an edge where squeezed ink gathers");
     float rim_gain PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Film added at that distance, as a share of its thickness");
+    float gap PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Distance inside an edge of the pale line a relief plate leaves behind its squeezed rim");
+    float gap_loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film missing in that line, 0 for none");
     float bite PARAMETER(parameter_unit_meter, -0.0005F, 0.002F, "Depth the plate presses into the sheet, below 0 where paper is drawn up into an engraved line") USUAL(-0.0001F, 0.0002F);
     float starvation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a solid the ink fails to reach in the hollows of the sheet");
     float dryness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet the thin streaks and hollows of a dry brush or roller leave bare");
@@ -174,7 +176,7 @@ typedef struct SUBJECT(tone) Halftone {
 } Halftone;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 228U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 96U && __builtin_offsetof(Print_press, wash) == 144U);
+static_assert(sizeof(Print_press) == 236U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 104U && __builtin_offsetof(Print_press, wash) == 152U);
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
@@ -833,6 +835,19 @@ static inline auto area_tone(const device Print_press& press, const float tone) 
     return (1.0F - press.land) * (press.depth > 0.0F ? deepened() : tone);
 }
 
+static inline auto edge_film(const device Print_press& press, const float inside) -> float {
+    constexpr float breadth = 0.32F;
+    const float inset = safe_div(inside, press.rim);
+    const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
+    const auto starved = [&] {
+        const float away = (inside / press.gap - 1.0F) / breadth;
+        return press.gap_loss * metal::exp(-0.5F * away * away);
+    };
+    return squeezed - (press.gap > 0.0F && press.gap_loss > 0.0F ? starved() : 0.0F);
+}
+
+static inline auto edge_reach(const device Print_press& press) -> float { return metal::max(press.rim_gain != 0.0F ? 5.0F * press.rim : 0.0F, press.gap_loss > 0.0F ? 2.2F * press.gap : 0.0F); }
+
 static inline auto tone_film(const device Print_press& press, const float tone) -> float { return press.depth > 0.0F ? metal::powr(metal::saturate(tone), press.depth) : 1.0F; }
 
 static inline auto washed(const Ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
@@ -918,19 +933,26 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const float compensation) -> float {
     const Print_screen screen = plate.screen;
     const auto laid = [&](const float2 at) { return area_tone(plate.press, tone(at)); };
-    const auto rounded = [&] {
+    const auto rounded = [&](const float radius) {
         constexpr uint taps = 32U;
         const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
             const float2 step = fibonacci_point(tap, taps).disc();
             const float weight = 1.0F - metal::length_squared(step);
-            const float level = laid(point + step * screen.tool);
+            const float level = laid(point + step * radius);
             return held + float4(level, level * step, 1.0F) * weight;
         });
-        return Plate_tone{sums.x / sums.w, sums.yz / sums.w * 6.0F / screen.tool};
+        return Plate_tone{sums.x / sums.w, sums.yz / sums.w * 6.0F / radius};
     };
-    const Plate_tone held = screen.tool > 0.5F * texel ? rounded() : Plate_tone{laid(point), float2(0.0F)};
+    const Plate_tone held = screen.tool > 0.5F * texel ? rounded(screen.tool) : Plate_tone{laid(point), float2(0.0F)};
     const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
+    const float edge = screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
+    const float reach = edge_reach(plate.press);
+    const auto deeper = [&] {
+        const float level = rounded(reach).level;
+        const float share = level > 0.999F ? depth_of_solid : 1.0F - metal::sqrt(metal::saturate(2.0F - 2.0F * level));
+        return -metal::max(share * reach / texel, metal::max(screen.tool / texel, 0.5F));
+    };
+    return screen.ruling == 0.0F && held.level > 0.999F && reach > metal::max(screen.tool, 0.5F * texel) ? deeper() : edge;
 }
 
 // --- [HALFTONE]

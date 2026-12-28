@@ -1,6 +1,43 @@
 {
     "Print_press": {
-        "offset": { "film": 1e-6, "roughness": 0.35, "spread": 5e-6, "raggedness": 1.5e-6, "rim": 1.5e-5, "rim_gain": 0.08, "starvation": 0.002, "misregistration": 2.5e-5, "skew": 5e-5, "mottle": { "amount": 0.02, "width": 0.0006, "length": 0.0006 } },
+        "offset": {
+            "source": "Misregistration near the 29 um between cyan and magenta on a scan of a job in two inks at 1,200 dpi. The rest estimated",
+            "film": 1e-6,
+            "roughness": 0.35,
+            "spread": 5e-6,
+            "raggedness": 1.5e-6,
+            "rim": 1.5e-5,
+            "rim_gain": 0.08,
+            "starvation": 0.002,
+            "misregistration": 2.5e-5,
+            "skew": 5e-5,
+            "mottle": { "amount": 0.02, "width": 0.0006, "length": 0.0006 }
+        },
+        "offset_on_card": {
+            "source": "Raggedness gives the ink of a dot the 18 % of deviation counted over 6,515 dots of a pale tint at 164 lines an inch on uncoated card, scanned at 1,200 dpi. The rest estimated",
+            "base": "offset",
+            "roughness": 0.85,
+            "spread": 8e-6,
+            "raggedness": 4.5e-6,
+            "rim_gain": 0.0,
+            "starvation": 0.02,
+            "mottle": { "amount": 0.1, "width": 0.001, "length": 0.001 }
+        },
+        "flexography": {
+            "source": "A red solid on a label scanned at 1,200 dpi: pale line 42 to 64 um inside the edge and about 40 um wide, full film from 105 um, edges rough by 4 to 7 um. How much film the line lacks is estimated, as the scan clips the solid. Film inside the 2 to 3 um pffc-online.com states for flexography. The rest estimated",
+            "film": 2.5e-6,
+            "roughness": 0.45,
+            "spread": 1.5e-5,
+            "raggedness": 5e-6,
+            "rim": 1.5e-5,
+            "rim_gain": 0.3,
+            "gap": 5.5e-5,
+            "gap_loss": 0.5,
+            "starvation": 0.002,
+            "misregistration": 0.00015,
+            "skew": 0.0002,
+            "mottle": { "amount": 0.03, "width": 0.0006, "length": 0.0006 }
+        },
         "newsprint": {
             "film": 1.5e-6,
             "roughness": 0.9,
@@ -86,6 +123,8 @@
     },
     "Print_plate": {
         "offset": { "screen": "offset", "press": "offset" },
+        "offset_on_card": { "screen": { "base": "offset", "ruling": 164.0 }, "press": "offset_on_card" },
+        "flexography": { "screen": { "tool": 6e-5 }, "press": "flexography" },
         "newsprint": { "screen": "newsprint", "press": "newsprint" },
         "risograph": { "screen": "grain_touch", "press": "risograph" },
         "screen_print": { "screen": "screen_print", "press": "screen_print" },
@@ -103,6 +142,8 @@
     },
     "Print_process": {
         "offset": { "separation": { "ink_limit": 3.2, "gain_compensation": 1.0, "trap": 5e-5, "economy": 0.0001 }, "stock": "coated" },
+        "offset_on_card": { "separation": { "ink_limit": 3.0, "gain_compensation": 1.0, "trap": 5e-5, "economy": 0.0001 }, "stock": "card" },
+        "flexography": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "coated" },
         "newsprint": { "separation": { "ink_limit": 2.4, "gain_compensation": 0.6, "economy": 0.0001 }, "stock": "newsprint" },
         "risograph": { "separation": { "ink_limit": 2.6, "gain_compensation": 0.5, "economy": 0.0001 }, "stock": "recycled" },
         "screen_print": { "separation": { "ink_limit": 3.0, "gain_compensation": 0.8, "economy": 0.0001 }, "stock": "card" },

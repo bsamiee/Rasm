@@ -531,11 +531,9 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         };
         const float edge = metal::any(float2(press.slur) != 0.0F) ? smeared() : edge_at(point);
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
-        const float inset = safe_div(mark.y, press.rim);
-        const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
         const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, plate_place(process, index, point)), group)[index % 4U]; };
         const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
-        const float film = deepened * metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
+        const float film = deepened * metal::max(0.0F, 1.0F + edge_film(press, mark.y) + press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + level.value), texel / press.streaks.width) : 0.0F;
         const float reached = mark.x * (1.0F - share_below(press.starvation, level)) * (1.0F - dried);
