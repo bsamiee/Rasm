@@ -57,8 +57,8 @@ extension SurfaceRegion {
     internal func record(isRTL: Bool, offset: CGPoint = .zero) -> effect_layer_region {
         let turns = arc.map { arc in SIMD2(Float(arc.middle.degrees / 360 + 0.25), Float(arc.width.degrees / 360)) } ?? .zero
         return effect_layer_region(
-            rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL),
-            part: .zero, arc: isRTL ? turns * SIMD2(-1, 1) : turns, hole: Float(min(max(hole, 0), 1)), rounding: Float(max(rounding, 0)), smoothness: Float(min(max(smoothness, 0), 1)),
-            range: 0, growth: 0, tracing: .none, first_side: 0, sides: 0, reserved: (0, 0))
+            rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL), part: .zero,
+            arc: isRTL ? turns * SIMD2(-1, 1) : turns, hole: Float(hole), rounding: Float(rounding), smoothness: Float(smoothness), range: 0, growth: 0, tracing: .none, first_side: 0, sides: 0,
+            reserved: (0, 0))
     }
 }

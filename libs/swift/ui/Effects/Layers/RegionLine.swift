@@ -67,7 +67,7 @@ extension RegionLine {
         var line = effect_layer_line.solid
         (line.wave.turns, line.wave.offset) = (SIMD4(1, 0, 0, 0), Float(angle.degrees / 360))
         line.wave.pulse = periodic_pulse(rise: 0.25, hold: 0, fall: 0.25)
-        line.opacity = SIMD2(min(max(shade, 0), 1), 1)
+        line.opacity = SIMD2(shade, 1)
         return Self(line, thickness: thickness, side: side)
     }
 
