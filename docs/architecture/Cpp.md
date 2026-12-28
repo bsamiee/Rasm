@@ -123,6 +123,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 - Module maps exclude what an importer cannot read, and `target_exports(<target> <prefix>)` hides every symbol without the prefix
 - Helpers a header's templates share go to `private` static members of their type, as an unnamed namespace in a header copies into every unit
 - C++ namespaces are `<category>::<package>`, or `<host>::<subject>` in a host's package (`rhino::widgets`)
+- Keep shader overloads for C records at global scope beside the records so templates find them by argument-dependent lookup
 - Subjects are the folders directly under such a package. Folders inside them, and inside any other package, add no segment
 - Names no other file reads move into the file that uses them, and the operation above them offers what they did
 
