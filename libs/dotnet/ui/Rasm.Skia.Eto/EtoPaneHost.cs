@@ -164,7 +164,7 @@ public sealed class EtoPaneHost : OverlayHost {
     private readonly Seat _docked;
     private readonly EventHandler _rendered;
     private readonly IDisposable _appearing;
-    private Option<CoveredWindows> _covered;
+    private CoveredWindows? _covered;
     private Option<Window> _window;
     private Option<(Seat Seat, DataTransfer Transfer)> _dropping;
     private Option<(Seat Seat, PointF At)> _pointed;
@@ -216,17 +216,13 @@ public sealed class EtoPaneHost : OverlayHost {
 
     protected override Fin<Unit> Covered(Seq<CoveredView> views) {
         if (!views.IsEmpty && !EtoAppearance.Wpf(Docked)) return Fault.Of(SkiaReason.Refused, Docked.Platform.ID);
-        Uncover();
-        _covered = views.IsEmpty || !OperatingSystem.IsWindows() ? None : Some(new CoveredWindows(views, () => ignore(Restaged())));
+        if (OperatingSystem.IsWindows()) _covered?.Dispose();
+        _covered = views.IsEmpty || !OperatingSystem.IsWindows() ? null : new CoveredWindows(views, () => ignore(Restaged()));
         Views.Iter(Frame);
         return Restaged();
     }
 
-    private void Uncover() => _covered.Iter(static held => {
-        if (OperatingSystem.IsWindows()) held.Dispose();
-    });
-
-    private Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => _covered.ToSeq().Bind(static held => OperatingSystem.IsWindows() ? held.Regions : []);
+    private Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => OperatingSystem.IsWindows() && _covered is { } held ? held.Regions : [];
 
     private Option<nint> Rooted(Option<Key> region) {
         Seq<(CoveredView Covered, nint Root, SKRect Frame)> regions = Regions;

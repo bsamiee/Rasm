@@ -129,8 +129,9 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend = default, float blur = 0f, Option<StrokeLine> line = default)
         => Solids.GetOrAdd(resources, (color, blend, blur, line), () => {
             using SKMaskFilter? softened = blur > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, blur) : null;
-            return line.Fold(SkiaColors.Tagged(new SKPaint { IsAntialias = true, Blender = blend.ValueUnsafe(), MaskFilter = softened }, color),
-                static (paint, stroke) => stroke.Styled(paint));
+            SKPaint paint = SkiaColors.Tagged(new SKPaint { IsAntialias = true, Blender = blend.ValueUnsafe(), MaskFilter = softened }, color);
+            line.Iter(stroke => stroke.Styled(paint));
+            return paint;
         });
 
     internal (TextLayout Set, Inking Ink, TextLayout CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)

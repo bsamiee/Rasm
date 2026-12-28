@@ -63,8 +63,9 @@ internal static class Fills {
 
         SKPaint Brushed(SKShader shader) {
             using SKShader owned = shader;
-            return line.Fold(SkiaColors.Tagged(new SKPaint { IsAntialias = true, Shader = owned, IsDither = fill is Paint.Gradient or Paint.Effect }, new SKColorF(0f, 0f, 0f, alpha)),
-                static (paint, stroke) => stroke.Styled(paint));
+            SKPaint paint = SkiaColors.Tagged(new SKPaint { IsAntialias = true, Shader = owned, IsDither = fill is Paint.Gradient or Paint.Effect }, new SKColorF(0f, 0f, 0f, alpha));
+            line.Iter(stroke => stroke.Styled(paint));
+            return paint;
         }
     }
 
