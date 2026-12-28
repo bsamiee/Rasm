@@ -363,7 +363,9 @@ struct Strata_point {
 
     auto blur(const Dual<3>& level) const -> Dual<3> {
         const float crossed = metal::dot(level.slope, passed);
-        return max(place().blur(with<&Dual<3>::variance>(level, level.variance + crossed * crossed / 12.0F)), FLT_MIN);
+        const auto at = place();
+        const Dual<3> projected = squared(at.step(level, 0)) + squared(at.step(level, 1));
+        return sqrt(max(projected, 12.0F * level.variance + crossed * crossed + FLT_MIN));
     }
 };
 
@@ -699,8 +701,8 @@ static inline auto log_variance(const T variation) -> T {
         const Dual<3> unit = rate.value > 0.0F ? 1.0F / rate : Dual<3>(1.0F);
         const Dual<3> width = at.blur(margin);
         const bool near = margin.value < 0.5F * width.value;
-        const Dual<3> inside = near ? saturate(0.5F + margin / width) : Dual<3>(1.0F);
-        const Group other = near ? grouped(depth + (upper ? 2.0F : -2.0F) * margin) : own;
+        const Dual<3> inside = near ? saturate(min(0.5F + margin / width, thickness / width)) : Dual<3>(1.0F);
+        const Group other = near ? grouped(depth + (upper ? 0.5F : -0.5F) * (margin + 0.5F * width)) : own;
         const auto blended = [&]() __attribute__((always_inline)) { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
         return {
             .height = above,

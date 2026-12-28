@@ -295,18 +295,21 @@ struct Crystal_growth {
             const auto crowded = [&](const uint offset, const Progress& held) __attribute__((always_inline)) {
                 const uint index = generation.first + offset;
                 const material_crystal_phase phase = phases(index);
-                const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
-                const uint4 words = hashed(lattice(block).cell, branch(stream_of(generation), crowds + offset));
+                const uint stream = branch(stream_of(generation), crowds + offset);
+                const float size = phase.habit.size;
+                const float population = 1.0F + safe_div(metal::length(metal::cross(at.dx, at.dy)), size * size);
+                const float level = Phases > 1U ? grain_deviation(at, size, 0.0F, 0.0F, stream).value * metal::sqrt(population) : 0.0F;
+                const float rank = metal::clamp(normal_survival(-level), FLT_EPSILON, 1.0F - FLT_EPSILON);
                 const float left = generation.covering * (1.0F - drawn(phase)) * inverse;
                 const auto mean = min(1.0F, left * phase.share() / generation.share * enriched(phase.population.affinity, richness) / generation.richness);
                 const Crystallite crowd{
                     .active = active,
                     .arrival = Dual<3>(M_SQRT1_2_F),
                     .edge = Dual<3>(-0.5F * phase.habit.size),
-                    .draw = unit_draws(words),
-                    .population = metal::max(1.0F, safe_div(block * block, phase.habit.size * phase.habit.size)),
+                    .draw = float4(rank, rank, 0.5F, 0.5F),
+                    .population = population,
                     .phase = index,
-                    .key = words.x
+                    .key = stream
                 };
                 return laid(held, crowd, generation.confluent && index + 1U == generation.fine ? held.open : apart.open * along(crowd.sampled(mean, crowd.draw.y), at));
             };

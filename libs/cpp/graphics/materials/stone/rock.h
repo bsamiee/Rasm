@@ -554,7 +554,9 @@ struct Bed_reading {
                 const Stratigraphy_sample layers = layering.laminated(softened(nucleus), bed, Layer_grading{lamination.contrast * kind.lamination, lamination.coherence}, bushy);
 
                 const float3 own(kind.content);
-                const float3 across = bedded && bed.inside.value < 1.0F ? float3(row_at(strata, kind_of(bed.beside, bed.drawn.y) + 1U).content) : own;
+                const bool border = bedded && bed.inside.value < 1.0F;
+                const uint beside = border ? kind_of(bed.beside, bed.drawn.y) : index;
+                const float3 across = border ? float3(row_at(strata, beside + 1U).content) : own;
                 const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
                 const Dual<2> inside = bed.inside.pulled_back(place.pixel);
                 const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
@@ -581,7 +583,8 @@ struct Bed_reading {
                     const Dual<2> fading = saturate((stain.reach - joint) * (4.0F / stain.reach));
                     return seamed.taken(stain.mineral, stain.share * fading * (stain.rings.spacing > 0.0F ? stain.rings.settled(joint) : Dual<2>(1.0F)));
                 };
-                return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share)};
+                const Dual<2> pores = border ? mix(row_at(strata, beside + 1U).porosity, kind.porosity, inside) : Dual<2>(kind.porosity);
+                return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, pores).share)};
             });
         };
         const auto bodied = [&](const Bed_reading& bed, const Strata_point& place) __attribute__((always_inline)) {
