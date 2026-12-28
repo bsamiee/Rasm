@@ -40,7 +40,7 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
     std::minstd_rand draws{seed};
     const auto drawn = [&](const float least, const float most) { return std::uniform_real_distribution<float>{least, most}(draws); };
     functions::Surface held{};
-    std::ranges::generate(std::span{held.lanes}.first(offsetof(shading_surface_properties, reserved) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
+    std::ranges::generate(std::span{held.lanes}.first(offsetof(shading_surface_properties, haze_lean) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
     std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
     std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
     held.lanes[roughness] = drawn(0.05F, 0.7F);

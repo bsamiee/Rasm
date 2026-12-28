@@ -199,7 +199,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
     opens("a control beyond the end of its record", scheduling_status_invalid, [](NSMutableDictionary* listing) static {
         NSArray<NSDictionary*>* const records = listing[@"records"];
         const auto ground = [records indexOfObjectPassingTest:^BOOL(NSDictionary* record, NSUInteger, BOOL*) {
-            return [record[@"name"] isEqualToString:@"specimen_ground"];
+            return [static_cast<NSString*>(record[@"name"]) isEqualToString:@"specimen_ground"];
         }];
         NSArray<NSMutableDictionary*>* const controls = records[ground][@"parameters"];
         controls.lastObject[@"offset"] = records[ground][@"size"];
