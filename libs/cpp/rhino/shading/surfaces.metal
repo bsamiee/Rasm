@@ -1,9 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/lit_texel.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -363,6 +362,6 @@ template <uint... Map>
     const float3 light = is_finished ? texel.surface.base.rgb : lit();
     const float3 color = room.encoded != 0U ? srgb_encoded(light) : light;
     const float4 passed = texel.surface.transmission;
-    const float held = metal::saturate(texel.surface.opacity * (1.0F - passed.a * rec709_luma(passed.rgb)));
+    const float held = metal::saturate(texel.surface.opacity * (1.0F - passed.a * luminance(passed.rgb)));
     return is_translucent ? float4(color * held, held) : float4(color, 1.0F);
 }
