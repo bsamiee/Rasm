@@ -30,11 +30,11 @@ typedef struct material_roughness {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return amplitude > 0.0F && wavelength > 0.0F; }
 
-    auto operator()(const Surface_location at, const uint seed, const metal::float3x3 bend = metal::float3x3(0.0F)) const -> Dual<2>;
+    auto operator()(const Surface_location at, const uint seed) const -> Dual<2>;
     auto volume(const Surface_location at, const uint seed, const float3 origin = 0.0F) const -> Dual<3>;
 
     template <uint Octaves = 12U>
-    auto fields(const Surface_location at, const uint seed, const metal::float3x3 bend = metal::float3x3(0.0F), const float smoothing = 0.0F, const float3 origin = 0.0F) const -> Self_affine_fields;
+    auto fields(const Surface_location at, const uint seed, const float smoothing = 0.0F, const float3 origin = 0.0F) const -> Self_affine_fields;
 #endif
 } material_roughness;
 
@@ -49,7 +49,7 @@ typedef struct ROLE(field, 1.0F) material_patches {
     float stretch PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Length of a patch in that direction over its width, alike every way up to 1") USUAL(1.0F, 20.0F) SUBJECT(pattern);
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const Dual<2> lean = 0.0F, const metal::float3x3 bend = metal::float3x3(0.0F)) const -> Dual<2>;
+    auto operator()(const Surface_location at, const Dual<2> lean = 0.0F) const -> Dual<2>;
 
     template <typename Read>
     auto operator()(const Field_site at, const Read) const -> Field_sample {
@@ -70,41 +70,30 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
     return {float3(heading.x * along, -heading.y, 0.0F), float3(heading.y * along, heading.x, 0.0F), float3(0.0F, 0.0F, 1.0F)};
 }
 
-static inline auto bent_point(const Surface_location at, const metal::float3x3 bend = metal::float3x3(0.0F)) -> Dual_vector<3, 2> {
-    return Dual_vector<3, 2>::made([&](const int axis) {
-        const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
-        return Dual<2>(at.point[axis], float2(at.dx[axis], at.dy[axis]), curvature);
-    });
-}
-
 // --- [HEIGHT]
 
 template <uint Octaves = metal_octaves_limit_count>
-static inline auto rough(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const metal::float3x3 bend = metal::float3x3(0.0F))
-    -> Dual<2> {
-    return self_affine<Octaves>(bent_point(at, bend), wavelength, hurst, seed, finest).height;
+static inline auto rough(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
+    return self_affine<Octaves>(at.coordinates(), wavelength, hurst, seed, finest).height;
 }
 
 template <uint Octaves>
-inline auto material_roughness::fields(const Surface_location at, const uint seed, const metal::float3x3 bend, const float smoothing, const float3 origin) const -> Self_affine_fields {
+inline auto material_roughness::fields(const Surface_location at, const uint seed, const float smoothing, const float3 origin) const -> Self_affine_fields {
     const auto axes = lay_axes(direction, stretch);
-    return self_affine_fields<Octaves>(axes * at, axes * bend, wavelength, hurst, ductility, seed, metal::max(finest, finest_relief), smoothing, axes * origin);
+    return self_affine_fields<Octaves>(axes * at, metal::float3x3(0.0F), wavelength, hurst, ductility, seed, metal::max(finest, finest_relief), smoothing, axes * origin);
 }
 
-inline auto material_roughness::operator()(const Surface_location at, const uint seed, const metal::float3x3 bend) const -> Dual<2> {
-    return active() ? skewed(fields(at, seed, bend)[0], skew) * amplitude : Dual<2>();
-}
+inline auto material_roughness::operator()(const Surface_location at, const uint seed) const -> Dual<2> { return active() ? skewed(fields(at, seed)[0], skew) * amplitude : Dual<2>(); }
 
 inline auto material_roughness::volume(const Surface_location at, const uint seed, const float3 origin) const -> Dual<3> {
-    return active() ? skewed(fields(at, seed, metal::float3x3(0.0F), 0.0F, origin).volume(0), skew).pulled_back(lay_axes(direction, stretch)) * amplitude : Dual<3>();
+    return active() ? skewed(fields(at, seed, 0.0F, origin).volume(0), skew).pulled_back(lay_axes(direction, stretch)) * amplitude : Dual<3>();
 }
 
 // --- [PATCHES]
 
-inline auto material_patches::operator()(const Surface_location at, const Dual<2> lean, const metal::float3x3 bend) const -> Dual<2> {
+inline auto material_patches::operator()(const Surface_location at, const Dual<2> lean) const -> Dual<2> {
     const auto covered = [&] {
-        const auto axes = lay_axes(direction, stretch);
-        const Dual<2> field = rough(axes * at, size, hurst, seed, metal::max(finest, finest_relief), axes * bend);
+        const Dual<2> field = rough(lay_axes(direction, stretch) * at, size, hurst, seed, metal::max(finest, finest_relief));
         return patches(field + lean, share, change_across(border, size, hurst));
     };
     return share > 0.0F && size > 0.0F ? covered() : Dual<2>();
