@@ -25,7 +25,7 @@ internal static class Patterns {
         imaging_field_picture picture = new() {
             canvas = new imaging_canvas { extent = size, time = (float)pattern.Seconds, shutter = (float)pattern.Shutter },
             window = new Vector4(part.Low.Vector, part.High.Vector.X - part.Low.Vector.X, part.High.Vector.Y - part.Low.Vector.Y),
-            across = pattern.Closed.Across ? metal_wrap_mode_code.periodic : metal_wrap_mode_code.clamp, down = pattern.Closed.Down ? metal_wrap_mode_code.periodic : metal_wrap_mode_code.clamp,
+            across = pattern.Closed.Across ? WrapMode.Periodic : WrapMode.Clamp, down = pattern.Closed.Down ? WrapMode.Periodic : WrapMode.Clamp,
             holds = field_texel.lanes,
         };
         return Fault.Unless(double.IsFinite(pattern.Seconds) && pattern.Shutter is >= 0d and < double.PositiveInfinity, ImagingReason.Range, (pattern.Seconds, pattern.Shutter))

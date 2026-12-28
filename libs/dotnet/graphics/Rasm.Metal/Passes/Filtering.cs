@@ -202,11 +202,16 @@ internal static class Filtering {
         };
 
     private static imaging_blur_edge Edge(WrapMode border)
-        => border.Map(black: imaging_blur_edge.transparent, clamp: imaging_blur_edge.clamp, periodic: imaging_blur_edge.periodic, mirror: imaging_blur_edge.mirror);
+        => border switch {
+            WrapMode.Black => imaging_blur_edge.transparent,
+            WrapMode.Clamp => imaging_blur_edge.clamp,
+            WrapMode.Periodic => imaging_blur_edge.periodic,
+            WrapMode.Mirror => imaging_blur_edge.mirror,
+        };
 
     internal static unsafe IO<Unit> Correlate(Target target, Seq<ImageFilter.Correlation> kernels, imaging_correlation_joining joining, float gain = 1f) {
         float[] weights = [.. kernels.SelectMany(static kernel => kernel.Weights)];
-        metal_wrap_mode_code beyond = kernels.Head.Map(static kernel => kernel.Border.Code).IfNone(metal_wrap_mode_code.clamp);
+        WrapMode beyond = kernels.Head.Map(static kernel => kernel.Border).IfNone(WrapMode.Clamp);
         return target.Scope.Record(nameof(Planners.imaging_correlation_plan), pins => new imaging_correlation {
             filters = pins.Of<imaging_correlation_filter>(kernels.Map(static kernel => new imaging_correlation_filter {
                 width = (uint)kernel.Width, height = (uint)kernel.Height, left = -(kernel.Width / 2), top = -(kernel.Height / 2),
@@ -218,7 +223,7 @@ internal static class Filtering {
     internal static IO<Unit> Convolved(CommandScope scope, MPSImage spread, WrapMode border, MPSImage source, MPSImage destination)
         => from taps in spread.Colored
            from convolved in scope.Record(nameof(Planners.imaging_convolution_plan), _ => new imaging_convolution {
-               width = (uint)taps.Width, height = (uint)taps.Height, across = border.Code, down = border.Code, share = 1f, lanes = convolution_lanes.all,
+               width = (uint)taps.Width, height = (uint)taps.Height, across = border, down = border, share = 1f, lanes = convolution_lanes.all,
            }, (imaging_convolution_role.picture, destination), [(imaging_convolution_role.scene, source), (imaging_convolution_role.spread, spread)])
            select convolved;
 
@@ -276,7 +281,7 @@ internal static class Filtering {
     private static IO<Unit> Resize(Target target, ImageFilter.Scale scale, PixelContent content)
         => Resized(target.Scope, target.Source, target.Destination, new imaging_resizing {
             region = scale.Region.Map(Statistics.Region).IfNone(default(Sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
-            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across.Code, down = scale.Border.Down.Code,
+            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
             pixels = new metal_pixel_encoding { encoding = content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = content.Code() },
             numbers = (scale.Apart || content is PixelContent.Values).Flag,
         });
@@ -287,7 +292,7 @@ internal static class Filtering {
             ? IO.pure(source)
             : from held in scope.Scratch(extent, (int)source.FeatureChannels)
               from resized in Resized(scope, source, held, new imaging_resizing {
-                  shrinking = Resampling.Linear.Parameters(), growing = Resampling.Linear.Parameters(), across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, numbers = 1u,
+                  shrinking = Resampling.Linear.Parameters(), growing = Resampling.Linear.Parameters(), across = WrapMode.Clamp, down = WrapMode.Clamp, numbers = 1u,
               })
               select (MPSImage)held;
 

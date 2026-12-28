@@ -224,7 +224,7 @@ internal sealed class UsdAsset {
 
     private static UsdAttribute Id(string identifier) => UsdAttribute.Of("token", "info:id", new UsdValue.Text(identifier)) with { Uniform = true };
 
-    private static string Wrap(WrapMode mode) => mode.Map(black: "black", clamp: "clamp", periodic: "repeat", mirror: "mirror");
+    private static string Wrap(WrapMode mode) => mode is WrapMode.Periodic ? "repeat" : MaterialExr.AddressMode(mode);
 
     // --- [OPEN_PBR]
 

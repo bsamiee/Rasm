@@ -16,16 +16,6 @@ public sealed partial class Sampling {
     public metal_sampling_code Code { get; }
 }
 
-[SmartEnum<string>]
-public sealed partial class WrapMode {
-    public static readonly WrapMode Black = new("black", metal_wrap_mode_code.black);
-    public static readonly WrapMode Clamp = new("clamp", metal_wrap_mode_code.clamp);
-    public static readonly WrapMode Periodic = new("periodic", metal_wrap_mode_code.periodic);
-    public static readonly WrapMode Mirror = new("mirror", metal_wrap_mode_code.mirror);
-
-    public metal_wrap_mode_code Code { get; }
-}
-
 public sealed record Sampler(Sampling Sampling, WrapMode Across, WrapMode Down) {
     public static Sampler Default { get; } = new(Sampling.Linear, WrapMode.Mirror, WrapMode.Mirror);
 }

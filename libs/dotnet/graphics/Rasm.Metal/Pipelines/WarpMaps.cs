@@ -66,7 +66,7 @@ internal static class WarpMaps {
                .Map(static steps => s_moment.Followed(steps))).As()
            from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
                softened = warp.Softened.Map<metal_table_texture>(picture => bind(picture)).IfNone(default(metal_table_texture)),
-               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across.Code, down = warp.Sampler.Down.Code,
+               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
@@ -126,7 +126,12 @@ internal static class WarpMaps {
                 across = map.Border.Map(static border => Edge(border.Across)).IfNone(warp_edge.open), down = map.Border.Map(static border => Edge(border.Down)).IfNone(warp_edge.open),
             };
 
-        static warp_edge Edge(WrapMode mode) => mode.Map(black: warp_edge.black, clamp: warp_edge.clamp, periodic: warp_edge.periodic, mirror: warp_edge.mirror);
+        static warp_edge Edge(WrapMode mode) => mode switch {
+            WrapMode.Black => warp_edge.black,
+            WrapMode.Clamp => warp_edge.clamp,
+            WrapMode.Periodic => warp_edge.periodic,
+            WrapMode.Mirror => warp_edge.mirror,
+        };
 
         static Fin<BoundRecord<KernelResource>> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T, KernelResource>(record);
 

@@ -48,7 +48,7 @@ internal static class Reliefs {
             (imaging_relief_role.mesh_normals, held.Normals), (imaging_relief_role.mesh_tangents, held.Tangents)));
         imaging_relief asked = new() {
             domain = new Relief_domain {
-                texel_size = new Vector2((float)relief.Grid.Width.Meters, (float)relief.Grid.Height.Meters), across = relief.Grid.Across.Code, down = relief.Grid.Down.Code,
+                texel_size = new Vector2((float)relief.Grid.Width.Meters, (float)relief.Grid.Height.Meters), across = relief.Grid.Across, down = relief.Grid.Down,
             },
             relaxation = relief.Source is ReliefSource.Normals normals ? new Relief_relaxation { relaxation = normals.Relaxation, passes = (uint)normals.Passes } : default,
             channel = relief.Source is ReliefSource.Heights heights ? (uint)heights.Channel : 0u,

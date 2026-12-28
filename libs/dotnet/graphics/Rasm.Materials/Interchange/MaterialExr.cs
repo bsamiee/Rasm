@@ -117,7 +117,7 @@ public sealed record MaterialExr : MaterialFormat {
         ];
         return fields.AddOrUpdateRange(rows);
 
-        static Seq<(string, string)> Edges((WrapMode Across, WrapMode Down) edges) => Seq((AcrossAttribute, edges.Across.Key), (DownAttribute, edges.Down.Key));
+        static Seq<(string, string)> Edges((WrapMode Across, WrapMode Down) edges) => Seq((AcrossAttribute, AddressMode(edges.Across)), (DownAttribute, AddressMode(edges.Down)));
     }
 
     internal sealed record Description(MaterialValues Values, Option<UnitsNet.Length> Pitch, Option<WrapMode> Across, Option<WrapMode> Down, Option<string> UvMap, Map<string, string> Fields) {
@@ -145,8 +145,18 @@ public sealed record MaterialExr : MaterialFormat {
            select new Description(values, pitch, across, down, fields.Find(UvAttribute),
                fields.Filter(static (key, _) => key is not (TexelAttribute or PropertiesAttribute or RangesAttribute or ComponentsAttribute or PitchAttribute or AcrossAttribute or DownAttribute or UvAttribute)));
 
+    [Description("Word for what lies past an edge, as OpenEXR and MaterialX write it. MaterialX calls black constant")]
+    internal static string AddressMode(WrapMode mode)
+        => mode switch {
+            WrapMode.Black => "black",
+            WrapMode.Clamp => "clamp",
+            WrapMode.Periodic => "periodic",
+            WrapMode.Mirror => "mirror",
+        };
+
     internal static Fin<WrapMode> Address(string text)
-        => WrapMode.TryGet(text is "constant" ? WrapMode.Black.Key : text, out WrapMode? mode) ? mode : Fault.Of(ImagingReason.Unsupported, text);
+        => toSeq(Enum.GetValues<WrapMode>()).Find(mode => string.Equals(AddressMode(mode), text is "constant" ? AddressMode(WrapMode.Black) : text, StringComparison.OrdinalIgnoreCase))
+            .ToFin(Fault.Of(ImagingReason.Unsupported, text));
 
     private static Fin<MaterialValues> Uniform(string text)
         => from values in Decoded<ImmutableArray<float>>(text)

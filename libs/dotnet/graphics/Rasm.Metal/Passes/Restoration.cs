@@ -196,7 +196,7 @@ internal static class Restoration {
             filter = new imaging_restoring_filter {
                 width = taps.Map(static size => (uint)size.Width).IfNone(0u), height = taps.Map(static size => (uint)size.Height).IfNone(0u), noise = filter.Noise, smoothness = filter.Smoothness,
             },
-            overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border.Code, down = filter.Border.Code,
+            overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border, down = filter.Border,
             shake = filter.Blur is Vector2 way ? way : Vector2.Zero,
         };
 

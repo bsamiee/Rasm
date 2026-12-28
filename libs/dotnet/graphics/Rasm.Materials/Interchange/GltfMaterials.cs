@@ -197,7 +197,11 @@ internal sealed class GltfAsset {
             picture.Picture.Colors is LaneFit.Peak ? new Vector4(float.MaxValue) : Vector4.One);
 
     private static TextureWrapMode Wrap(WrapMode mode)
-        => mode.Map(black: TextureWrapMode.CLAMP_TO_EDGE, clamp: TextureWrapMode.CLAMP_TO_EDGE, periodic: TextureWrapMode.REPEAT, mirror: TextureWrapMode.MIRRORED_REPEAT);
+        => mode switch {
+            WrapMode.Black or WrapMode.Clamp => TextureWrapMode.CLAMP_TO_EDGE,
+            WrapMode.Periodic => TextureWrapMode.REPEAT,
+            WrapMode.Mirror => TextureWrapMode.MIRRORED_REPEAT,
+        };
 
     private void Light(Material material) {
         if (!_pictures.TryGetValue(s_light.Suffix, out MeasuredPicture? picture) || material.FindChannel("Emissive") is not { } channel)
@@ -310,7 +314,7 @@ internal sealed class GltfSource {
         string type = color ? "color4" : "vector4";
         MaterialExpression file = Value(FileOf(texture));
         return Named($"ND_image_{type}", string.Create(CultureInfo.InvariantCulture, $"{FileOf(texture)}_{type}_{chart}"), [
-            ("file", color ? file.Encoded("srgb_texture") : file), ("uaddressmode", Value(Edge(texture.Sampler?.WrapS).Key)), ("vaddressmode", Value(Edge(texture.Sampler?.WrapT).Key)),
+            ("file", color ? file.Encoded("srgb_texture") : file), ("uaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapS)))), ("vaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapT)))),
             .. chart > 0 ? Seq(("texcoord", Apply("ND_geompropvalue_vector2", $"chart_{chart}", Value($"TEXCOORD_{chart}")))) : [],
         ]);
 
