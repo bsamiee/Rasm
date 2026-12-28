@@ -409,4 +409,4 @@ xcrun metal-tt -gpu-family metal4 -L "$library_dir" "$pipeline_script" -o "$arch
 |  [06]   | `-ftexture-write-rounding-mode=native,rte,rtz` | Rounds stores to float textures after the shader's own arithmetic               |
 |  [07]   | `-fpreserve-invariance`                        | Honors `[[invariant]]`, so pipelines place a vertex alike                       |
 
-Workspace shaders compile with relaxed math and precise functions. [Function accuracy](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=368), [Pipeline scripts](https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script).
+Workspace compiles read `.config/metal.cfg`, which states MSL 4.1, logging, relaxed math and precise functions, and keeps the compiler from assuming that a loop ends. [Function accuracy](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=368), [Pipeline scripts](https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script).

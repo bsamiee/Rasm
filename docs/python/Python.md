@@ -25,9 +25,13 @@ Blender embeds Python 3.13, so its packages, its extensions and the products rea
 |  [15]   | Text file                        | UTF-8 by default                       | `encoding="utf-8"` stated                              |
 |  [16]   | Zstandard                        | `compression.zstd`                     | `zstandard`, which Blender bundles                     |
 |  [17]   | Bytes handed over from a buffer  | `buffer.take_bytes(count)`             | `bytes(buffer[:count])`, then `del buffer[:count]`     |
+|  [18]   | One coroutine per item           | `await amap(f, items)`, `gather`       | `create_task` per item, `return_value` after the group |
+|  [19]   | Annotations of one class         | `annotationlib.get_annotations`        | `inspect.get_annotations(<class>, eval_str=True)`      |
 
 - `__lazy_modules__ = ("<module>",)` above the imports defers those modules on 3.15 and does nothing on 3.13, for packages both interpreters load
-- `MappingProxyType` is a view over a mapping nothing else should hold. Over a `dict` it has no hash, and it refuses to pickle
+- `MappingProxyType` is a view over a mapping nothing else should hold. Over a `dict` it has no hash, and pickle and msgspec refuse it
+- Blender's lock holds a package to what the releases Blender bundles allow. AnyIO stays there without `amap`, `gather`, `as_completed` and `Future`
+- Look a member up in the release the member's own lock names, `libs/python/blender/uv.lock` for code Blender loads
 - `copy.replace`, type parameter defaults, `TypeIs`, `ReadOnly`, `ExceptionGroup` and `itertools.batched` are the same on both
 - Blender's stubs declare `bpy.stub_internal`, which no running Blender holds, so `rna_enums` takes the `TYPE_CHECKING` form
 - Release notes list the rest: [3.14](https://docs.python.org/3.14/whatsnew/3.14.html), [3.15](https://docs.python.org/3.15/whatsnew/3.15.html)
@@ -101,6 +105,8 @@ class Exposure(Row, frozen=True):
 
 - Special methods (`len`, `+`, `with`) look at the type and skip the instance
 - `cached_property` stores its value in the instance's `__dict__`, which a msgspec record has under `dict=True` alone
+- Weak references to a msgspec record need `weakref=True` on its class, and to a slotted dataclass `weakref_slot=True`
+- Msgspec classes answer a field's name with its descriptor (`Stack.layers`). Name a field that way in place of a string, so a rename reaches it
 - `@cache` on a method keeps every instance it was called on alive. Cache a function of plain values instead
 - Each read of a method builds a new bound object. Compare methods with `==`, and hold one weakly through `weakref.WeakMethod`
 - Defining `__eq__` sets `__hash__` to `None` unless the class defines both
@@ -135,7 +141,8 @@ Python 3.15 stores annotations as code and evaluates them when something reads t
 |  [02]   | `Format.FORWARDREF` | Values, with a `ForwardRef` for each such name                      |
 |  [03]   | `Format.STRING`     | Approximate source text, for display alone                          |
 
-- Read them through `annotationlib.get_annotations(<object>, format=...)`. `typing.get_type_hints(<class>, include_extras=True)` adds inherited ones
+- Read them through `annotationlib.get_annotations(<object>, format=...)` on 3.15, where the formats above exist
+- `typing.get_type_hints(<class>, include_extras=True)` adds inherited ones on both interpreters
 - `ForwardRef.evaluate(owner=<class>)` resolves a saved name once its class exists
 - `type` statements are lazy on both interpreters. `<Alias>.__value__` evaluates the right side, and `isinstance` refuses the alias
 - Names in annotations must exist when msgspec, cyclopts or `bpy.utils.register_class` reads them
@@ -181,6 +188,7 @@ def stored(database: str, lines: Iterator[bytes], /) -> None:
 - `tee` keeps every value its slowest branch has yet to read
 - `StopIteration` raised inside a generator becomes `RuntimeError`
 - Closing a generator raises at its `yield`, so `finally` runs and later lines do not. Finish work before the last `yield`
+- `with` blocks in a generator stay open while its caller runs, so `numpy.errstate` or `temp_override` in one changes the caller's code too
 - `@contextmanager` functions that catch at their `yield` and return swallow the exception
 - `ExitStack` unwinds in reverse. `pop_all()` moves its callbacks to a new stack, for a resource that outlives the function opening it
 - `math.fsum` rounds once over all terms. `sum` over floats compensates its error, and `reduce` with `+` does not
@@ -194,7 +202,7 @@ def stored(database: str, lines: Iterator[bytes], /) -> None:
 
 ## [08]-[CONCURRENCY]
 
-AnyIO is the one concurrency interface here, and Ruff refuses `asyncio` and `concurrent.futures`. A task group owns its tasks: it waits for all of them, and one that raises cancels its siblings.
+AnyIO is the one concurrency interface of code in an event loop, and Ruff refuses `asyncio` and `concurrent.futures`. A task group owns its tasks: it waits for all of them, and one that raises cancels its siblings.
 
 `deliver` fetches ahead and commits in source order. A credit covers one item from the moment it is pulled until it is committed, so at most `window` items are held whatever finishes first:
 
@@ -224,11 +232,42 @@ Closing `send` ends the loop once the queued tasks are read. Wrap the call in `f
 - AnyIO cancels a whole scope, and raises again at each `await` until the scope ends. Shield cleanup that has to await
 - `to_thread.run_sync` waits for its function even when cancelled. `abandon_on_cancel=True` returns at once and leaves the function running
 - Tasks copy the context variables of their parent. Setting one in a child changes nothing outside it
-- `anyio.to_thread` copies context into the thread. `threading.Thread` starts with an empty one
+- `anyio.to_thread` copies context into the thread. `threading.Thread` and `ThreadPoolExecutor` start with an empty one
 - Members run with the GIL on, so threads help while native code or I/O releases it. Python code gains from `to_interpreter` or `to_process`
 - Subinterpreters refuse msgspec and NumPy on import. Send that work to a process
 - `multiprocessing` starts by `fork` on Linux under 3.13 and by `forkserver` or `spawn` elsewhere. State the context in code Blender loads
 - Call `bpy` from the main thread. Other threads hand their results to a timer
+
+### [08.1]-[RESULTS_AS_THEY_FINISH]
+
+Async generators must not yield inside a task group or timeout of their own. A task that raises cancels the caller's code, and the program ends with a bare cancellation in place of the error. A caller that stops early leaves the group open. Open the group in an `@asynccontextmanager` that hands out its stream:
+
+```python
+@asynccontextmanager
+async def finished[T](steps: Iterable[Callable[[], Awaitable[T]]], /) -> AsyncGenerator[MemoryObjectReceiveStream[T]]:
+    send, receive = create_memory_object_stream[T]()
+
+    async def run(step: Callable[[], Awaitable[T]], results: MemoryObjectSendStream[T], /) -> None:
+        async with results:
+            await results.send(await step())
+
+    async with create_task_group() as group, receive:
+        async with send:
+            for step in steps:
+                group.start_soon(run, step, send.clone())
+        yield receive
+        group.cancel()
+```
+
+`async with finished(steps) as results` gives a stream `async for` reads in the order steps end. Leaving the block early cancels the rest. The generator a command returns can yield from inside that block, as `rasm.cli` closes the generator and awaits nothing between items.
+
+### [08.2]-[THREADS_WITHOUT_A_LOOP]
+
+Library functions Blender calls run in no event loop. A pure calculation there shares its rows among threads through a `ThreadPoolExecutor`, with a `banned-api` row for its file in the root `pyproject.toml`.
+
+- Submit `copy_context().run` with the function, one copy per call. Without it the threads lose `numpy.errstate` and bound log fields
+- Read `result()` of every future, as a failure no one reads stays silent
+- Nothing stops a running thread. Long work checks an `Event` between its parts, or `anyio.from_thread.check_cancelled()` under a task
 
 ## [09]-[IMPORTS]
 
@@ -274,11 +313,41 @@ def weighted(encoded: Buffer, weights: NDArray[float64], /) -> NDArray[float64]:
 
 `ctypes` passes what a function's `argtypes` say, and assumes an `int` result until `restype` says otherwise.
 
+```python
+class Surface(Structure):
+    """Object the library owns, its layout hidden."""
+
+
+def library(path: Path, /) -> CDLL:
+    image = CDLL(path)
+    handle, plane = POINTER(Surface), ndpointer(float32, ndim=2, flags=("C_CONTIGUOUS", "WRITEABLE"))
+    image.surface_open.argtypes, image.surface_open.restype = (c_char_p, POINTER(handle)), c_int
+    image.surface_read.argtypes, image.surface_read.restype = (handle, plane, c_size_t, c_size_t), c_int
+    image.surface_destroy.argtypes, image.surface_destroy.restype = (handle,), None
+    return image
+
+
+def opened(image: CDLL, path: Path, /) -> "Outcome[ctypes._Pointer[Surface]]":
+    handle = POINTER(Surface)()
+    match image.surface_open(bytes(path), byref(handle)):
+        case 0:
+            finalize(handle, image.surface_destroy, type(handle).from_buffer_copy(handle))
+            return Ok(handle)
+        case status:
+            return Error(Fault.of(Reason.FAILED, path, status))
+```
+
 - State `argtypes` and `restype` once, where the library is opened. A pointer returned as an `int` loses its upper half
-- Pass `<array>.ctypes` for an array a call fills, C-contiguous and of the exact `dtype`. Keep a name bound to it until the call returns
+- Give each opaque object an empty `Structure`. Its `POINTER` refuses a handle of another kind, and `c_void_p` accepts any
+- Type a record from the layout the library's build measured, and refuse a library of another digest. Fields copied by hand go wrong silently
+- `ndpointer` refuses an array of another type, order or access. With `c_void_p` the library reads or writes past it
+- Pass inputs through `numpy.require(<array>, float32, ("C", "A"))`, which copies what does not fit, and allocate outputs with `numpy.empty`
+- Records and native objects keep no array alive whose address they hold. Keep a name bound to it until the last call that reads it
 - Read a status code into a `Result` at the call. Release handles through a scope, or `weakref.finalize` on the object holding one
-- `finalize` keeps its arguments alive. Give it the handle, never the object it watches
-- `CDLL` releases the GIL during the call and `PyDLL` holds it
+- `finalize` keeps its arguments alive, so give it a copy of the pointer. Keep the pointer it watches while native code can reach the object
+- `c_char_p` results arrive as copied `bytes` and lose their address. Declare `c_void_p` for text the caller has to free
+- Hold a `CFUNCTYPE` object while the library can call it, and catch everything inside. A raise is printed, and the library reads a random result
+- `CDLL` releases the GIL during the call, so threads can use one handle at once. `PyDLL` holds it
 
 ## [12]-[MEASUREMENT]
 
