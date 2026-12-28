@@ -158,7 +158,7 @@ static inline auto covered(const float4 position) -> bool { return position.w > 
 
 template <typename Place, typename View, typename Radiance>
 static inline auto sky_view(
-    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View view, const Radiance radiance)
+    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View& view, const Radiance radiance)
     -> Sky_view {
     struct Searched {
         uint hidden;
@@ -254,7 +254,7 @@ static inline auto filtered_occlusion(const Place place, const uint2 position, c
 // --- [SHADOWS]
 
 template <typename Place, typename View>
-static inline auto position_blocker(const Place place, const View view) {
+[[gnu::always_inline]] static inline auto position_blocker(const Place place, const View& view) {
     return [=](const uint2 at) {
         const float4 hit = place(int2(at));
         return covered(hit) ? Blocker{camera_pixel(view, float4(hit.xyz, 1.0F)).depth, metal::saturate(hit.w)} : Blocker{};
@@ -263,7 +263,7 @@ static inline auto position_blocker(const Place place, const View view) {
 
 template <uint Most = shading_shadow_most_steps, typename View, typename Read>
 static inline auto contact_occlusion(
-    const View view, const uint2 extent, const uint2 origin, const shading_visibility_contact contact, const float offset, const float3 start, const float3 travel, const Read read) -> float {
+    const View& view, const uint2 extent, const uint2 origin, const shading_visibility_contact contact, const float offset, const float3 start, const float3 travel, const Read& read) -> float {
     struct Hit {
         uint2 texel;
         Blocker blocker;

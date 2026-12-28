@@ -119,28 +119,31 @@ struct View {
     float spread;
     shading_camera_depth depth;
 
-    [[gnu::always_inline]] static auto from(const shading_camera_view record) -> View {
-        const metal::float4x4 placed = transform(record.camera.view_to_world);
-        const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
-        const shading_camera_lens lens = record.camera.lens;
-        const shading_camera_depth coding = record.depth;
-        const bool perspective = lens.kind != shading_camera_projection_orthographic;
-        const float2 coded = perspective == (coding.reciprocal != 0U) ? float2(coding.scale, coding.offset) : float2(1.0F, 0.0F);
-        const float2 extent = extent_of(lens);
-        const float2 step = image_to_view_axis * float2(lens.size) / extent;
-        const float2 corner = float2(lens.center) - (0.5F * extent + float2(record.jitter)) * step;
-        const auto clipped = [&](const float4 world) {
-            const float3 seen = (world.xyz - world.w * placed[3].xyz) * axes;
-            const float2 weights = metal::select(float2(world.w, -seen.z), float2(-seen.z, world.w), perspective);
-            const float2 pixel = (seen.xy - corner * weights.x) / step;
-            return float4(image_to_view_axis * (2.0F * pixel / extent - weights.x), (weights.y - coded.y * weights.x) / coded.x, weights.x);
-        };
-        const metal::float4x4 projection(
-            clipped(float4(1.0F, 0.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 1.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 1.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 0.0F, 1.0F)));
-        const metal::float3x3 screen(axes[0] * step.x, axes[1] * step.y, axes[0] * corner.x + axes[1] * corner.y);
-        const float opposite = coding.offset + coding.scale;
-        const float nearest = coding.reciprocal != 0U ? 1.0F / metal::max(coding.offset, opposite) : metal::min(coding.offset, opposite);
-        return {projection, screen, axes[0], -axes[2], placed[3].xyz, extent, nearest, float(perspective), coding};
+    template <typename Camera>
+    [[gnu::always_inline]] static auto from(const Camera& record) -> View {
+        return by_reference([&]() __attribute__((always_inline)) -> View {
+            const metal::float4x4 placed = transform(record.camera.view_to_world);
+            const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
+            const shading_camera_lens lens = record.camera.lens;
+            const shading_camera_depth coding = record.depth;
+            const bool perspective = lens.kind != shading_camera_projection_orthographic;
+            const float2 coded = perspective == (coding.reciprocal != 0U) ? float2(coding.scale, coding.offset) : float2(1.0F, 0.0F);
+            const float2 extent = extent_of(lens);
+            const float2 step = image_to_view_axis * float2(lens.size) / extent;
+            const float2 corner = float2(lens.center) - (0.5F * extent + float2(record.jitter)) * step;
+            const auto clipped = [&](const float4 world) {
+                const float3 seen = (world.xyz - world.w * placed[3].xyz) * axes;
+                const float2 weights = metal::select(float2(world.w, -seen.z), float2(-seen.z, world.w), perspective);
+                const float2 pixel = (seen.xy - corner * weights.x) / step;
+                return float4(image_to_view_axis * (2.0F * pixel / extent - weights.x), (weights.y - coded.y * weights.x) / coded.x, weights.x);
+            };
+            const metal::float4x4 projection(
+                clipped(float4(1.0F, 0.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 1.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 1.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 0.0F, 1.0F)));
+            const metal::float3x3 screen(axes[0] * step.x, axes[1] * step.y, axes[0] * corner.x + axes[1] * corner.y);
+            const float opposite = coding.offset + coding.scale;
+            const float nearest = coding.reciprocal != 0U ? 1.0F / metal::max(coding.offset, opposite) : metal::min(coding.offset, opposite);
+            return {projection, screen, axes[0], -axes[2], placed[3].xyz, extent, nearest, float(perspective), coding};
+        });
     }
 
     auto distance(const float3 point) const thread -> float { return metal::dot(point - origin, forward); }
@@ -251,7 +254,10 @@ struct Surface_textures {
     metal::texture2d<uint, metal::access::read> identities [[texture(3)]];
     metal::texture2d<float, metal::access::read> depths [[texture(4)]];
 
-    [[gnu::always_inline]] auto surfaces(const shading_camera_view camera) const -> Surfaces<View> { return {View::from(camera), positions, normals, identities, depths}; }
+    template <typename Camera>
+    [[gnu::always_inline]] auto surfaces(const Camera& camera) const -> Surfaces<View> {
+        return {View::from(camera), positions, normals, identities, depths};
+    }
 };
 
 }

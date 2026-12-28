@@ -22,7 +22,7 @@ inline auto whole_power(const uint base, const uint exponent) -> uint {
 }
 
 template <typename Plate>
-[[gnu::always_inline]] inline auto held_apart(const float2 point, const metal::float2x2 step, const viewport_marks marks, const Plate plate) -> float4 {
+inline auto held_apart(const float2 point, const metal::float2x2 step, const viewport_marks& marks, const Plate plate) -> float4 {
     const float2 squares(metal::length_squared(step[0]) + metal::length_squared(step[1]), 2.0F * metal::abs(metal::determinant(step)));
     const float2 sides = metal::sqrt(metal::max(float2(squares.x + squares.y, squares.x - squares.y), 0.0F));
     const float wide = 0.5F * (sides.x + sides.y);
@@ -42,7 +42,7 @@ template <typename Plate>
     return share > 0.0F ? metal::mix(fine, drawn(finer + 1.0F), share) : fine;
 }
 
-[[gnu::always_inline]] inline auto marked(const viewport_marks marks,
+inline auto marked(const viewport_marks& marks,
     constant viewport_mark* const rows,
     constant viewport_plane* const cuts,
     constant shading_hatch_start* const starts,

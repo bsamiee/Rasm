@@ -173,7 +173,7 @@ struct Exposure_textures {
     metal::texture2d<float, metal::access::read> before [[texture(6)]];
 
     template <typename Visible>
-    [[gnu::always_inline]] auto expose(const viewport_exposure settings, constant viewport_sun* const suns, const Visible visible) const -> void {
+    auto expose(constant viewport_exposure& settings, constant viewport_sun* const suns, const Visible visible) const -> void {
         const uint2 pixel = grid_position();
         const Surface surface = Surfaces<shading_camera_view>{settings.camera, positions, normals, identities, depths}.at(pixel);
         const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
