@@ -199,14 +199,15 @@ auto stage_parts(const Library& library, const Node& node) -> Stage_parts {
 
 // --- [TEXTURES]
 
-auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
+auto pictured(std::vector<Node> nodes, std::vector<id<MTLTexture>>& images) -> std::vector<Node> {
     const auto form_of = [](MTLTextureType type) static {
         return type == MTLTextureType3D ? field_picture_form_volume : type == MTLTextureType2DArray ? field_picture_form_layers : field_picture_form_single;
     };
     std::ranges::for_each(nodes, [&](Node& node) {
         std::ranges::for_each(node.made.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(node.made.at(held.at));
-            const auto texture = texture_of(slot);
+            const auto texture = images.emplace_back(texture_of(slot));
+            slot.texture = (__bridge void*)texture;
             slot.form = texture != nil ? form_of(texture.textureType) : field_picture_form_single;
             put(node.made.at(held.at), slot);
         });

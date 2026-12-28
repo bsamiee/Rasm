@@ -138,7 +138,7 @@ inline auto stage_kernel(std::string name, bool varied, bool losing, Stage_parts
 
 auto stage_parts(const Library& library, const Node& node) -> Stage_parts;
 
-auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
+auto pictured(std::vector<Node> nodes, std::vector<id<MTLTexture>>& images) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
@@ -162,15 +162,16 @@ auto prepare(const Library& library, std::span<const Node> nodes, std::span<cons
 
 struct Program {
     Program(const Library& held, Built made, std::vector<float> stated, id<NSObject> _Nullable owner)
-        : library{held.shared_from_this()}, backing{std::move(owner)}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed, made.seed}, spans{std::move(stated)} {}
+        : library{held.shared_from_this()},
+          backing{std::move(owner)},
+          surfaces{pictured(std::move(made.nodes), images), pictured(std::move(made.fields), images), made.formed, made.seed},
+          spans{std::move(stated)} {}
 
     std::shared_ptr<const Library> library;
     id<NSObject> _Nullable backing;
+    std::vector<id<MTLTexture>> images{};
     Graph surfaces;
     std::vector<float> spans;
-    std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
-        return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return texture_of(got<field_picture_slot>(node.made.at(slot.at))); });
-    }) | std::views::join | std::ranges::to<std::vector>()};
     std::vector<Stage_parts> parts{surfaces.nodes | std::views::transform([this](const Node& node) { return stage_parts(*library, node); }) | std::ranges::to<std::vector>()};
     mutable std::mutex spacings_guard{};
     mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
