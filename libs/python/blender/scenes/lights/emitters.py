@@ -26,8 +26,8 @@ from rasm.lighting_design.rigs.placement import PlacedLight
 from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.links import SocketOccurrence, upstream
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.traversal import SocketOccurrence, upstream
 from rasm.records.faults import Outcome, typed
 from rasm.records.iterables import reachable
 

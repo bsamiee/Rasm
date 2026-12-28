@@ -10,11 +10,10 @@ from rasm.records.faults import Reason
 from rasm.records.progress import run_steps
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Listing, Plane, Transform
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
-from rasm.textures.synthesis.cuts import cut
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 from rasm.textures.synthesis.exemplars import Exemplar, Placement
 from rasm.textures.synthesis.plans import PatchPlan
-from rasm.textures.synthesis.solver import Guide, Synthesis
+from rasm.textures.synthesis.solver import cut, Guide, Synthesis
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -149,14 +148,6 @@ def test_a_painted_label_puts_that_label_where_it_was_painted(listing: Listing) 
     shown = settled(plan.raster().maps("element"))["element"][..., 0] == high[0]
     left, right = (half.mean() for half in numpy.array_split(shown, 2, axis=1))
     assert left > right + 0.3
-
-
-def test_a_window_shows_what_the_whole_target_shows_there(listing: Listing) -> None:
-    """Every property of a window is that part of the whole, where patches mix across its edge too."""
-    raster = settled(run_steps(Synthesis(size=(0.36, 0.36), effort=0.5, feather=0.01).solve((Exemplar(maps=surface(listing)),)))).raster()
-    whole, part = settled(raster.maps()), settled(raster.maps(window=Window(37, 51, 90, 70)))
-    for name in whole.varying:
-        numpy.testing.assert_array_equal(part[name], whole[name][51:121, 37:127], err_msg=name)
 
 
 def test_a_stopped_solve_is_taken_up_under_another_guide(listing: Listing) -> None:

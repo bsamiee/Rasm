@@ -20,7 +20,7 @@ from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, INPUTS, Node, OUTPUTS, RESULT
 from rasm.nodes.interfaces.controls import item_key, Part, parts
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.panels import Interface, shown
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import NodeInput, Socket, takes_expression

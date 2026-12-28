@@ -28,7 +28,6 @@ from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.geometry.fields import shader_attribute
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
@@ -36,29 +35,14 @@ from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
-from rasm.materials.interchange.trees import (
-    float_values,
-    is_unchanged,
-    Link,
-    LiveTree,
-    OUTPUT_VALUE,
-    Plain,
-    Record,
-    recorded,
-    remember,
-    remembered,
-    restored,
-    SOCKET_KINDS,
-    SOCKET_TYPES,
-    Term,
-    typed_value,
-)
+from rasm.materials.interchange.trees import float_values, is_unchanged, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.records.faults import Fault, Faults
@@ -113,28 +97,38 @@ class Counting(Struct, frozen=True, kw_only=True):
         return self.meters_per_unit, self.white_luminance
 
 
-class Frame(Counting, frozen=True, kw_only=True):
-    """Scene and object a written material is read on.
+class Receiver(Struct, frozen=True, kw_only=True):
+    """What wears a material, as far as one is written or read by it.
 
     Attributes:
-        world_scale: Size of the object in the world against its own coordinates.
         charts: Mesh property that holds each UV map, by the map's name.
         primary: Property of the UV map drawn by default, empty for the first one a renderer finds.
         densities: Repeats of each UV property along one Blender unit of the surface, by property name.
         bounds: Corner and size of the box that generated coordinates span.
-        image: Places an image beside the material and answers its reference.
+        world_scale: Size in the world against its own coordinates, `None` where several differ.
         tangents: Names the mesh properties holding a chart's tangent and bitangent.
-        baked: Samples a live output over the object and answers the image, absent where nothing can be baked.
     """
 
-    world_scale: float = 1.0
     charts: Mapping[str, str] = MappingProxyType({})
     primary: str = ""
     densities: Mapping[str, float] = MappingProxyType({})
     bounds: tuple[tuple[float, ...], tuple[float, ...]] | None = None
-    image: Callable[[bpy.types.Image], str | None] = lambda _: None
+    world_scale: float | None = 1.0
     tangents: Callable[[str], tuple[str, str] | None] = lambda _: None
-    baked: Callable[[bpy.types.NodeSocket, str], tuple[str, str] | None] = lambda _source, _kind: None
+
+
+class Frame(Counting, frozen=True, kw_only=True):
+    """Scene and object a written material is read on.
+
+    Attributes:
+        receiver: What wears the material.
+        image: Places an image beside the material and answers its reference.
+        baked: Samples a live output over the drawn UV map and answers the image, absent where nothing can be baked.
+    """
+
+    receiver: Receiver = Receiver()
+    image: Callable[[bpy.types.Image], str | None] = lambda _: None
+    baked: Callable[[bpy.types.NodeSocket, str], str | None] = lambda _source, _kind: None
 
 
 class InexpressibleError(MaterialXError):
@@ -153,6 +147,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
     """
     defined: dict[str, NodeDef] = {}
     written: dict[tuple[Expr, str], Term] = {}
+    worn = frame.receiver
 
     def refused(expr: Expr, cause: str, /) -> InexpressibleError:
         return InexpressibleError(live.place(expr), cause)
@@ -160,63 +155,53 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
     def named(expr: Expr, /) -> Term:
         return written.get((expr.occurrence, str(expr.socket)))
 
+    def chart_property(expr: Expr, /) -> str:
+        """Names the mesh property behind the UV map a node states, that of the drawn one where it states none."""
+        name = str(expr.members.get("uv_map") or "")
+        return worn.charts.get(name, name) or worn.primary
+
     def scoped(network: Network, parameters: Mapping[str, PyMaterialXCore.Input] | None = None, /) -> Callable[[Input, str], Operand | None]:
         """Writes into the document, or into the graph of a definition that reads its inputs."""
         node = network.node
 
         def value(term: Input, kind: str, /) -> Operand | None:
-            match term:
-                case None:
-                    return None
-                case Expr():
-                    try:
-                        held = placed(term.occurrence, str(term.socket), term.socket_type)
-                    except InexpressibleError as cause:
-                        if parameters is not None or term not in live.taps:
-                            raise
-                        held = replaced(term, kind, str(cause.args[-1]))
-                    else:
-                        if parameters is None and isinstance(held, Node):
-                            written[term.occurrence, str(term.socket)] = Link(held.getName())
-                    return converted(network, held, kind) if held is not None else None
-                case _:
-                    return constant_operand(term, kind)
-
-        @cache
-        def chart(name: str, /) -> Node:
-            return node("geompropvalue", "vector2", name, geomprop=name) if name else node("texcoord", "vector2")
+            if not isinstance(term, Expr):
+                return None if term is None else constant_operand(term, kind)
+            address = term.occurrence, str(term.socket)
+            try:
+                held = placed(*address, term.socket_type)
+            except InexpressibleError as cause:
+                if parameters is not None or term not in live.taps:
+                    raise
+                held = replaced(term, kind, str(cause.args[-1]))
+            else:
+                if parameters is None and isinstance(held, Node):
+                    written[address] = Link(held.getName())
+            return None if held is None else converted(network, held, kind)
 
         @cache
         def replaced(term: Expr, kind: str, cause: str, /) -> Operand | None:
             """Stands an image or the socket's own value in for a term, which a record keeps as the node it was unless that shows a file."""
             tap, place = live.taps[term], live.place(term)
-            if (sampled := frame.baked(tap.source, kind)) is None:
-                typed = None if tap.target.hide_value else typed_value(tap.target)
-                lost(Fault.of(TextureReason.OMITTED, place, cause, member=f"its link to {tap.target.name}"))
-                return standing(term, None if typed is None else constant_operand(typed, kind), typed)
-            file, name = sampled
-            held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=file, texcoord=chart(name), uaddressmode="clamp", vaddressmode="clamp")
-            if kind == "color3":
-                Network.stated(held, "file").setColorSpace("lin_rec709")
-            lost(Fault.of(TextureReason.BAKED, place, cause, member=tap.source.name))
-            return standing(term, held, Link(held.getName()))
-
-        def standing(term: Expr, held: Operand | None, stand: Link | Plain, /) -> Operand | None:
-            """Names what stands in for a node that shows a file, whose record would not bring it back."""
+            if (file := frame.baked(tap.source, kind)) is None:
+                stand = None if tap.target.hide_value else typed_value(tap.target)
+                held, loss = None if stand is None else constant_operand(stand, kind), (TextureReason.OMITTED, f"its link to {tap.target.name}")
+            else:
+                held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=file, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
+                stand, loss = Link(held.getName()), (TextureReason.BAKED, tap.source.name)
+                if kind == "color3":
+                    Network.stated(held, "file").setColorSpace("lin_rec709")
+            lost(Fault.of(loss[0], place, cause, member=loss[1]))
             if term.kind in _HOLDING:
                 written[term.occurrence, str(term.socket)] = stand
             return held
 
-        def direction(name: str, /) -> Node:
-            return node("transformvector", "vector3", name, **{"in": node("geompropvalue", "vector3", name, geomprop=name)}, fromspace="object", tospace="world")
-
         @cache
         def placed(source: Expr, socket: str, shape: type[bpy.types.NodeSocket], /) -> Operand | None:
             expr = source.at(int(socket) if socket.isdigit() else socket, shape)
-            label = live.label(expr)
+            label, settings = live.label(expr), expr.members
             terms = {str(address): term for address, term in expr.inputs}
             row = tuple(terms.values())
-            settings = expr.members
 
             match expr.kind:
                 case bpy.types.NodeGroupInput if parameters is not None:
@@ -237,23 +222,22 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                     return image(expr, terms.get("Vector"), label)
                 case bpy.types.ShaderNodeUVMap:
                     return chart(chart_property(expr))
-                case bpy.types.ShaderNodeTexCoord if expr.socket == "UV":
-                    return chart(frame.primary)
-                case bpy.types.ShaderNodeTexCoord if expr.socket == "Generated":
-                    if frame.bounds is None:
+                case bpy.types.ShaderNodeTexCoord if socket == "UV":
+                    return chart(worn.primary)
+                case bpy.types.ShaderNodeTexCoord if socket == "Generated":
+                    if worn.bounds is None:
                         raise refused(expr, "Generated coordinates need the object the material is on")
-                    corner, size = frame.bounds
                     position = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
-                    return value(vector_math("DIVIDE", vector_math("SUBTRACT", position, corner), size), "vector3")
+                    return value(vector_math("DIVIDE", vector_math("SUBTRACT", position, worn.bounds[0]), worn.bounds[1]), "vector3")
                 case bpy.types.ShaderNodeAttribute | bpy.types.ShaderNodeVertexColor if settings.get("attribute_type", "GEOMETRY") == "GEOMETRY" and (
                     name := str(settings.get("attribute_name") or settings.get("layer_name") or "")
                 ):
-                    held = node("geompropvalue", {"Alpha": "color4", "Fac": "float", "Factor": "float", "Vector": "vector3"}.get(str(expr.socket), "color3"), label, geomprop=name)
-                    return node("extract", "float", label, **{"in": held}, index=3) if expr.socket == "Alpha" else held
+                    held = node("geompropvalue", {"Alpha": "color4", "Fac": "float", "Factor": "float", "Vector": "vector3"}.get(socket, "color3"), label, geomprop=name)
+                    return node("extract", "float", label, **{"in": held}, index=3) if socket == "Alpha" else held
                 case bpy.types.ShaderNodeTangent if settings["direction_type"] == "UV_MAP":
-                    if (held := chart_property(expr)) == frame.primary:
+                    if (held := chart_property(expr)) == worn.primary:
                         return node("tangent", "vector3", label, space="world")
-                    if (names := frame.tangents(held)) is None:
+                    if (names := worn.tangents(held)) is None:
                         raise refused(expr, f"The receiving mesh holds no tangents of {held}")
                     return node("normalize", "vector3", label, **{"in": direction(names[0])})
                 case bpy.types.ShaderNodeVectorRotate if settings["rotation_type"] != "EULER_XYZ" and settings["invert"] is False and terms.get("Center") in {None, (0.0, 0.0, 0.0)}:
@@ -266,23 +250,27 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                     at = value(vector_math("SCALE", _GENERATED if point is None else point, scale), lanes)
                     return node(category, "float", label, octaves=octaves, lacunarity=value(lacunarity, "float"), diminish=value(roughness, "float"), **{where: at})
                 case bpy.types.ShaderNodeNormalMap if settings["space"] == "TANGENT" and settings["convention"] == "OPENGL" and row[0] == 1.0:
-                    return kept(node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label)), expr)
+                    return kept(node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label)), recorded(expr, named))
                 case bpy.types.ShaderNodeBump:
-                    return kept(bump(expr, terms, label), expr)
+                    return kept(sloped(terms, label, -1.0 if settings["invert"] is True else 1.0), recorded(expr, named))
                 case _:
                     pass
-            if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is not None:
-                result = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for name, term, kind in operation.read(row)})
-                return positioned(result) if operation.category == "position" and operation.fixed["space"] == "world" else result
-            return defined_node(expr, terms, label)
+            if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is None:
+                return defined_node(expr, terms, label)
+            made = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for name, term, kind in operation.read(row)})
+            gain = 1.0 if frame.scene_meters is None or (operation.category, operation.fixed.get("space")) != ("position", "world") else frame.scene_meters / frame.meters_per_unit
+            return made if gain == 1.0 else node("multiply", "vector3", "position_in_units", in1=made, in2=gain)
 
-        def positioned(position: Node, /) -> Operand | None:
-            """Restates a position in the world in Blender units."""
-            gain = 1.0 if frame.scene_meters is None else frame.scene_meters / frame.meters_per_unit
-            return position if gain == 1.0 else node("multiply", "vector3", "position_in_units", in1=position, in2=gain)
+        def kept(made: Node, record: Record | Link, /) -> Node:
+            """Records a Blender node on what stands for it, but for one inside a definition that has its own record."""
+            if parameters is None:
+                remember(made, record, frame.units)
+            return made
+
+        # --- [IMAGES]
 
         def image(expr: Expr, at: Input, label: str, /) -> Operand | None:
-            held = live.nodes[expr.occurrence]
+            held = live.behind(expr).node
             picture = held.image if isinstance(held, bpy.types.ShaderNodeTexImage) else None
             if picture is None:
                 return (0.0, 0.0, 0.0) if expr.socket == "Color" else 1.0
@@ -295,28 +283,34 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                 return node("extract", "float", f"{label} alpha", **{"in": sampled}, index=3)
             if picture.depth != (32 if picture.is_float else 8):
                 return sampled
-            gray = node("convert", "color3", label, **{"in": node("extract", "float", label, **{"in": sampled}, index=0)})
-            remember(gray, Link(sampled.getName()), frame.units)
-            return gray
+            return kept(node("convert", "color3", label, **{"in": node("extract", "float", label, **{"in": sampled}, index=0)}), Link(sampled.getName()))
 
         @cache
         def pixels(file: str, space: str, address: str, interpolation: str, at: Input, label: str, /) -> Node:
-            where = value(at, "vector2") if at is not None else chart(frame.primary) if frame.primary else None
+            where = drawn() if at is None else value(at, "vector2")
             made = node("image", "color4" if space else "vector4", label, file=file, texcoord=where, uaddressmode=address, vaddressmode=address, filtertype=interpolation)
             if space:
                 Network.stated(made, "file").setColorSpace(materialx_space(space))
             return made
 
-        def chart_property(expr: Expr, /) -> str:
-            """Names the mesh property behind the UV map a node states, that of the drawn one where it states none."""
-            name = str(expr.members.get("uv_map") or "")
-            return frame.charts.get(name, name) or frame.primary
+        # --- [CHARTS]
+
+        @cache
+        def chart(name: str, /) -> Node:
+            return node("geompropvalue", "vector2", name, geomprop=name) if name else node("texcoord", "vector2")
+
+        def drawn() -> Node | None:
+            """Reads the UV map drawn by default, which an input finds on its own where no name is known."""
+            return chart(worn.primary) if worn.primary else None
+
+        def direction(name: str, /) -> Node:
+            return node("transformvector", "vector3", name, **{"in": node("geompropvalue", "vector3", name, geomprop=name)}, fromspace="object", tospace="world")
 
         def normal_frame(expr: Expr, label: str, /) -> dict[str, Operand]:
             """Connects the tangents of a UV map that is not drawn by default."""
-            if (held := chart_property(expr)) == frame.primary:
+            if (held := chart_property(expr)) == worn.primary:
                 return {}
-            if (names := frame.tangents(held)) is None:
+            if (names := worn.tangents(held)) is None:
                 lost(Fault.of(TextureReason.APPROXIMATED, label, "It turns with the default UV map instead", member=f"the tangents of {held}"))
                 return {}
             along, across = map(direction, names)
@@ -325,20 +319,15 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             hand = node("sign", "float", label, **{"in": node("dotproduct", "float", label, in1=cross, in2=across)})
             return {"tangent": unit, "bitangent": node("multiply", "vector3", label, in1=cross, in2=hand)}
 
-        def kept(made: Node, expr: Expr, /) -> Node:
-            if parameters is None:
-                remember(made, recorded(expr, named), frame.units)
-            return made
-
-        def bump(expr: Expr, terms: Mapping[str, Input], label: str, /) -> Node:
+        def sloped(terms: Mapping[str, Input], label: str, side: float, /) -> Node:
             """Turns a height in Blender units into the slope of one texture repeat."""
-            density = frame.densities.get(frame.primary, 1.0)
-            if frame.primary not in frame.densities:
+            if worn.primary not in worn.densities:
                 lost(Fault.of(TextureReason.APPROXIMATED, label, "Its slope is right where the texture repeats once a unit", member="the depth of the relief"))
-            strength = value(product(terms["Strength"], SLOPE_GAIN * density), "float")
-            distance = value(product(terms["Distance"], -1.0 if expr.members["invert"] is True else 1.0), "float")
-            height = node("heighttonormal", "vector3", label, **{"in": value(terms["Height"], "float"), "scale": strength, "texcoord": chart(frame.primary) if frame.primary else None})
-            return node("normalmap", "vector3", label, **{"in": height, "scale": distance, "normal": value(terms.get("Normal"), "vector3")})
+            strength = value(product(terms["Strength"], SLOPE_GAIN * worn.densities.get(worn.primary, 1.0)), "float")
+            height = node("heighttonormal", "vector3", label, **{"in": value(terms["Height"], "float")}, scale=strength, texcoord=drawn())
+            return node("normalmap", "vector3", label, **{"in": height}, scale=value(product(terms["Distance"], side), "float"), normal=value(terms.get("Normal"), "vector3"))
+
+        # --- [DEFINITIONS]
 
         def defined_node(expr: Expr, terms: Mapping[str, Input], label: str, /) -> Node:
             """Places a definition of this document for a node MaterialX states as several, which reads back as the node it was."""
@@ -348,17 +337,16 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             given = {name: _GENERATED if term is None and name == "Vector" and "Tex" in expr.kind.__name__ else term for name, term in terms.items()}
             settled = {name: term for name, term in given.items() if name in composite.settled and isinstance(term, int | float)}
             linked = {name: term for name, term in given.items() if name not in settled and term is not None}
-            shapes = live.sockets.get(expr.occurrence, {})
-            entries = {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shapes.get(name) or socket_type_of(term)) for name, term in linked.items()}
-            body = composite.body({**settled, **entries}, expr)
+            shapes = {name: socket_type_of(term) for name, term in linked.items()} | {name: shape for name, shape in live.behind(expr).sockets.items() if name in linked}
+            body = composite.body(settled | {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shapes[name]) for name in linked}, expr)
             if body is None:
                 raise refused(expr, f"MaterialX states no {title} with these settings")
-            ports = {createValidName(name.lower()): name for name in entries}
+            ports = {createValidName(name.lower()): name for name in linked}
             record = recorded(expr, named, settled, ports)
-            identity = content_hash(NodeDef, record, sorted((name, SOCKET_KINDS[entry.socket_type]) for name, entry in entries.items())).hex()[:8]
+            identity = content_hash(NodeDef, record, sorted((name, SOCKET_KINDS[shape]) for name, shape in shapes.items())).hex()[:8]
             name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{identity}"
             if name not in defined:
-                defined[name] = definition(name, title, record, {port: SOCKET_KINDS[entries[held].socket_type] for port, held in ports.items()}, body)
+                defined[name] = definition(name, title, record, {held: SOCKET_KINDS[shapes[held]] for held in linked}, body)
             made = network.graph.addNode(name, network.graph.createValidChildName(label or name), record.shape)
             for port in defined[name].getActiveInputs():
                 if (stated := value(linked[ports[port.getName()]], port.getType())) is not None:
@@ -367,14 +355,13 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
 
         return value
 
-    def definition(name: str, title: str, record: Record, ports: Mapping[str, str], body: Input, /) -> NodeDef:
+    def definition(name: str, title: str, record: Record, kinds: Mapping[str, str], body: Input, /) -> NodeDef:
         made = document.addNodeDef(f"ND_{name}", record.shape, name)
         made.setAttribute("uiname", title)
-        entries: dict[str, PyMaterialXCore.Input] = {}
-        for port, kind in ports.items():
-            entry = entries[record.ports[port]] = made.addInput(port, kind)
-            entry.setValueString(", ".join(("0.0",) * component_count(kind)))
-            entry.setAttribute("uiname", record.ports[port])
+        entries = {held: made.addInput(port, kinds[held]) for port, held in record.ports.items()}
+        for held, entry in entries.items():
+            entry.setValueString(", ".join(("0.0",) * component_count(kinds[held])))
+            entry.setAttribute("uiname", held)
         graph = document.addNodeGraph(f"NG_{name}")
         graph.setNodeDefString(made.getName())
         inside = Network(graph)

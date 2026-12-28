@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import bpy
-from expression import Some
 import numpy
 import PyOpenColorIO
 import pytest
@@ -13,10 +12,10 @@ from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import assign, emission_plane, use_cycles
-from rasm.datablocks.ids.references import IdReference
 from rasm.rasters.files.images import ImageFile
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
+from rasm.review.exposure import Reading
 from rasm.review.frames import FrameSource
 from rasm.testing.outcomes import settled
 
@@ -52,7 +51,7 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         settled(chain.render.render(camera_scene, extension.vendored(RenderCall)(), namespace=addon.manifest.id, finished=renders.delivery(camera_scene)))
 
     def shown() -> FrameSource:
-        (source,) = settled(frames.sources(addon, bpy.context)).values()
+        _, source = settled(frames.source(addon, bpy.context)).value
         return source
 
     def holds(stops: float, clipped: float) -> None:
@@ -86,9 +85,11 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         rendered()
         holds(1.0, 100.0)
 
-        settled(history.browsed(addon, bpy.context)).baseline = "VIEW_LAYER"
-        before = settled(history.pictures.make(addon, (0, 0, 0), settled(history.earlier(addon, bpy.context, shown())))).rows
-        after = settled(settled(frames.decoded(addon, shown())).shown(settled(frames.view(bpy.context)))).pixels
+        settled(history.browsing.read(addon, bpy.context)).baseline = "VIEW_LAYER"
+        source = shown()
+        frame = settled(frames.decoded(addon, source))
+        before = settled(settled(history.earlier(addon, bpy.context, (source, frame))).formed(frame)).pixels
+        after = settled(frame.shown(settled(frames.view(bpy.context)))).pixels
         assert_pixels_close(before[..., :3], after[..., :3], atol=2e-2, label="before effects")
 
 
@@ -104,10 +105,9 @@ def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_a
     assert settled(color.gain(addon, camera_scene)) == pytest.approx(2.25, abs=1e-4)
 
     settings.use_follow, settings.follow.band, settings.follow.speed = True, 0.2, 0.5
-    handle = extension.vendored(IdReference).of(camera_scene)
 
     def read(stops: float) -> float:
-        settled(meter.record_reading(addon, handle, settings, Some(stops), lambda token: settled(meter.stepped(addon, handle, token)), None))
+        settled(meter.recorded(addon, camera_scene, settings, extension.vendored(Reading)(stops=stops, setup=(), state=(stops,))))
         gain: float = settled(color.gain(addon, camera_scene, enabled=extension.vendored(Enabled).PREVIEW))
         return gain
 

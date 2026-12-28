@@ -19,7 +19,7 @@ from rasm.datablocks.rna.structs import bpy_type
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.items import MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.settings.curves import EDITORS

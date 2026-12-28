@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 
 from rasm.nodes.expressions.values import broadcast, combine_color, elementwise, Expr, Input, math, socket_type_of
-from rasm.nodes.interfaces.menus import Choice, is_choice, MenuItem, MenuItems
+from rasm.nodes.interfaces.items import Choice, is_choice, MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 
 if TYPE_CHECKING:

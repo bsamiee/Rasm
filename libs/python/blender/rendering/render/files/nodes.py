@@ -21,8 +21,7 @@ from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import links_of, nested, set_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit, unwrap

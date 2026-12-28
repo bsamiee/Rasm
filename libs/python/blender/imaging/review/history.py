@@ -21,12 +21,10 @@ from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.screens.image_editor import image_editors, reveal_render, shown_image
+from rasm.addons.screens.image_editor import image_editors, show_image, shown_image
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
@@ -44,6 +42,7 @@ from rasm.render.capture.frames import CompletedRender, picture_hash, RenderOrig
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.delivery.deliverables import FinishedPicture
+from rasm.render.execution.replay import own_settings
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.feeds import PictureFeed, PreviewPriority
 from rasm.review.stored_renders import RenderFiles, StoredRender, StoredRenders
@@ -109,6 +108,17 @@ class RenderHistory:
         origin = RenderOrigin.of(scene)
         return option.of_optional(next((render for render in self.stored.latest(self._named(scene.session_uid), origin) if render.origin.camera_name == origin.camera_name), None))
 
+    def versions(self, scene: bpy.types.Scene, /) -> tuple[tuple[str, ContentHash | int], ...]:
+        """Names every render of a scene's frame through its camera: the stored ones by key, newest first, then those a slot alone holds by number."""
+        session, origin, held = self._named(scene.session_uid), RenderOrigin.of(scene), RENDERS[self.addon].held
+
+        def alike(made: RenderOrigin) -> bool:
+            return made.camera_name == origin.camera_name and made.sample in {None, origin.sample}
+
+        stored = ((render.title, render.key) for render in self.stored.renders if render.shares_scene(session, origin) and alike(render.origin))
+        slots = ((f"Render {number}", number) for number, made in held.items() if number not in self._keys and made.scene_name == origin.scene_name and alike(made))
+        return (*stored, *slots)
+
     def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
@@ -159,12 +169,7 @@ class RenderHistory:
             fill=lambda image: bpy_call(image, image.rename, render.title).map(lambda _: image),
             content=render.key,
         )
-
-        def shown(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
-            editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
-            return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
-
-        return opened.bind(shown)
+        return opened.bind(partial(show_image, context))
 
     def follow(self) -> Outcome[None]:
         """Shows each editor of renders the latest one of the scene in its window, nothing while that scene has none."""
@@ -218,13 +223,14 @@ class RenderHistory:
         return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
 
     def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
-        """Reads the settings a render is stored with while its scene still has them."""
-        moment = datetime.datetime.now(datetime.UTC)
+        """Reads the settings a render is stored with while its scene still has them, those the render itself works with left as someone set them."""
+        moment, own = datetime.datetime.now(datetime.UTC), own_settings(scene)
 
         def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[None]:
             return self.store(completed, settings, moment).map(lambda _: None)
 
-        return Snapshot.capture(scene, owned=self.addon.owns).map(lambda settings: partial(consumed, settings))
+        held = Snapshot.capture(scene, owned=self.addon.owns)
+        return held.map(lambda settings: partial(consumed, Snapshot(struct=settings.struct, values={path: own.get(path, value) for path, value in settings.values.items()})))
 
     # --- [SESSION]
 

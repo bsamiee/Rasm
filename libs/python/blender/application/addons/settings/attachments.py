@@ -16,7 +16,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup, Timer
-from rasm.addons.registration.declarations import Declarations
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.settings.definitions import hosted, property_definitions, PropertyCallbacks, scoped_form, Update
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason, bpy_call
@@ -35,6 +35,8 @@ from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
+    from rasm.addons.layout.items import Content
 
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -137,9 +139,11 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     # --- [HOSTS]
 
     def hosts(self) -> tuple[PropertyOwner, ...]:
-        """Returns file hosts of owner class, embedded IDs, nodes, and view layers included."""
+        """Returns every host of the owner class, embedded IDs, nodes, view layers and the extension's preferences included."""
         candidates: Iterable[PropertyOwner]
         match self.owner:
+            case owner if issubclass(owner, bpy.types.AddonPreferences):
+                candidates = context_member(bpy.context, owner).to_option().to_list()
             case owner if issubclass(owner, bpy.types.ViewLayer):
                 candidates = (layer for scene in bpy.data.scenes for layer in scene.view_layers)
             case owner if issubclass(owner, bpy.types.Node):
@@ -172,11 +176,12 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Settings of one form on every data-block, or other owner, of a Blender type.
 
-    `seed` supplies values for owners in a file that hold none, `update` runs when any setting changes, and `callbacks` gives named settings their own.
-    `text` keeps settings of the window manager, which hold for a whole file and which Blender saves apart from it, in a text block of the file.
+    `bpy.types.WindowManager` holds them for the session and `bpy.types.AddonPreferences` for every file, where `PreferencesPage` shows them with `items` after them.
+    `seed` supplies values for owners that hold none, `update` runs when any setting changes, and `callbacks` gives named settings their own.
+    `text` saves settings of the window manager in a text block of the file.
     """
 
-    __slots__ = ("_callbacks", "form", "key", "owner", "seed", "text", "update")
+    __slots__ = ("_callbacks", "form", "items", "key", "owner", "seed", "text", "update")
 
     def __init__(
         self,
@@ -188,6 +193,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         update: Callable[[Addon], AbstractContextManager[Update]] | None = None,
         callbacks: Mapping[str, PropertyCallbacks[G]] | Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] = MappingProxyType({}),
         text: bool = False,
+        items: "tuple[Content, ...]" = (),
     ) -> None:
         """Attach a form to its owner type under a key."""
         self.key: Final = key
@@ -196,56 +202,76 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.seed: Final = seed
         self.update: Final = update
         self.text: Final = text
+        self.items: Final = items
         self._callbacks: Final[Mapping[str, PropertyCallbacks[Never]] | Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]] = (
             callbacks
         )
 
     def bound(self, addon: Addon) -> Outcome[Attached[G]]:
-        """Resolve the registered property and its form."""
+        """Resolve the registered property, its form and its owner, the extension's own class for preferences."""
         name = addon.identifier(self.key)
 
-        def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[G]]:
+        def attached(owner: type[PropertyOwner], member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[G]]:
             match member.prop.fixed_type:
                 case None:
                     return Error(Fault.of(Reason.ABSENT, member.prop, member="fixed type"))
                 case target:
                     form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
                     return (
-                        Ok(Attached(name=name, owner=self.owner, form=form))
+                        Ok(Attached(name=name, owner=owner, form=form))
                         if isinstance(form, type) and issubclass(form, self.form)
                         else Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
                     )
 
-        return Descriptor.resolve(self.owner, name, bpy.types.PointerProperty).bind(attached)
+        stated: Outcome[type[PropertyOwner]] = (
+            addon.preferences(bpy.types.AddonPreferences).map(type).to_result_with(partial(Fault.of, Reason.ABSENT, addon.package, member=bpy.types.AddonPreferences))
+            if self._preferred
+            else Ok(self.owner)
+        )
+        return stated.bind(lambda owner: Descriptor.resolve(owner, name, bpy.types.PointerProperty).bind(partial(attached, owner)))
 
-    def read(self, addon: Addon, host: PropertyOwner | bpy.types.Context) -> Outcome[G]:
-        """Return the settings an owner holds, or the owner of the type in a context."""
+    def read(self, addon: Addon, host: PropertyOwner | bpy.types.Context | None = None) -> Outcome[G]:
+        """Return the settings an owner holds, or the owner of the type in a context, Blender's own unless stated."""
 
-        def read(attached: Attached[G], owner: PropertyOwner) -> Outcome[G]:
-            try:
-                return Ok(attached.struct(owner))
-            except (TypeError, ReferenceError) as error:
-                return Error(Fault.of(BlenderReason.REFUSED, owner, error, member=attached.name))
+        def read(attached: Attached[G]) -> Outcome[G]:
+            def held(owner: PropertyOwner) -> Outcome[G]:
+                try:
+                    return Ok(attached.struct(owner))
+                except (TypeError, ReferenceError) as error:
+                    return Error(Fault.of(BlenderReason.REFUSED, owner, error, member=attached.name))
 
-        return combined(self.bound(addon), context_member(host, self.owner) if isinstance(host, bpy.types.Context) else Ok(host)).bind(read)
+            return (context_member(bpy.context if host is None else host, attached.owner) if host is None or isinstance(host, bpy.types.Context) else Ok(host)).bind(held)
+
+        return self.bound(addon).bind(read)
+
+    @property
+    def _preferred(self) -> bool:
+        return issubclass(self.owner, bpy.types.AddonPreferences)
+
+    def scoped(self, addon: Addon, stack: ExitStack, notify: Update | None = None, /) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
+        """Derive the form and its nested groups for one registration, their callbacks held until the stack closes. `notify` runs after `update`."""
+        callbacks = self._callbacks(addon) if callable(self._callbacks) else self._callbacks
+        updates = tuple(update for update in (stack.enter_context(self.update(addon)) if self.update is not None else None, notify) if update is not None)
+
+        def updated(owner: BpyStruct, context: bpy.types.Context) -> None:
+            seq.iter(lambda update: update(owner, context))(updates)
+
+        return scoped_form(addon, self.form, stack.enter_context(callbacks) if _is_scope(callbacks) else callbacks, updated if updates else None, scope=f"{self.owner.__name__}_{self.key}")
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
-        """Register the form under the add-on's names and the property holding it, then seed the owners of each file."""
+        """Register the form under the add-on's names and the property holding it, which a preferences page does for preferences, then seed the owners of each file."""
+        seed = self.seed
+        after = (*((Startup(lambda: combined(self.bound(addon), seed(addon)).bind(lambda attached, values: attached.seeded(values))),) if seed is not None else ()), *declared_by(self.items))
         with ExitStack() as stack:
-            callbacks = self._callbacks(addon) if callable(self._callbacks) else self._callbacks
-            groups, form = scoped_form(
-                addon,
-                self.form,
-                stack.enter_context(callbacks) if _is_scope(callbacks) else callbacks,
-                stack.enter_context(self.update(addon)) if self.update is not None else None,
-                scope=f"{self.owner.__name__}_{self.key}",
-            )
-            overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
-            pointer = bpy.props.PointerProperty(type=form, override=overridable, description=inspect.getdoc(self.form) or "")
-            attached, seed = Attached(name=addon.identifier(self.key), owner=self.owner, form=form), self.seed
-            seeding = (Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()
-            yield (*groups, attached_property(self.owner, attached.name, pointer), *seeding, *(self._kept(addon, attached) if self.text else ()))
+            if self._preferred:
+                yield after
+            else:
+                groups, form = self.scoped(addon, stack)
+                overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
+                pointer = bpy.props.PointerProperty(type=form, override=overridable, description=inspect.getdoc(self.form) or "")
+                attached = Attached(name=addon.identifier(self.key), owner=self.owner, form=form)
+                yield (*groups, attached_property(self.owner, attached.name, pointer), *after, *(self._kept(addon, attached) if self.text else ()))
 
     def _kept(self, addon: Addon, attached: Attached, /) -> Declarations:
         """Saves the settings into a text block with the file, and reads them back when one opens."""

@@ -26,7 +26,7 @@ from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

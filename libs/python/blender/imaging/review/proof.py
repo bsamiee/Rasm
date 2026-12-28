@@ -5,7 +5,7 @@ from functools import cached_property, partial
 from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import gpu
 import msgspec
 import numpy
@@ -32,8 +32,7 @@ from rasm.rasters.files.buffers import Depth, premultiplied, rgba, unassociated
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Outcome
 from rasm.render.previews.feeds import PictureFeed
-from rasm.review.frames import Frame, Frames, FrameSource, Place, Plane
-from rasm.review.readings import PICTURE
+from rasm.review.frames import Frame, Frames, FrameSource, PICTURE, Place, Plane
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -73,7 +72,6 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, frame: Frame, view: DisplayView, display: str, depth: Depth, /, *, visible: float = 3.0 / 255.0) -> Outcome[Self]:
         """Encodes the picture a view shows for a display, stores it at a depth, and brings it back to the viewing display. A channel that moves by more than `visible` counts as changed."""
-        config = frame.config
 
         def delivered(formed: ImageFile, space: str) -> Outcome[Self]:
             def stored(plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
@@ -85,17 +83,14 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         return plane
 
             def compared(pixels: NDArray[numpy.float32]) -> Self:
-                changed = (numpy.abs(pixels[..., :3] - formed.pixels[..., :3]) > visible).any(axis=-1)
+                changed = numpy.asarray((numpy.abs(pixels[..., :3] - formed.pixels[..., :3]) > visible).any(axis=-1), dtype=numpy.bool)
                 return cls(picture=Plane(rgba(pixels)), changed=Plane(changed), share=100.0 * float(changed.mean()))
 
-            return (
-                converted(config, PyOpenColorIO.ColorSpaceTransform(src=formed.colorspace, dst=space), formed.pixels)
-                .map(stored)
-                .bind(lambda file: converted(config, PyOpenColorIO.ColorSpaceTransform(src=space, dst=formed.colorspace), file))
-                .map(compared)
-            )
+            convert = partial(converted, frame.config)
+            file = convert(PyOpenColorIO.ColorSpaceTransform(src=formed.colorspace, dst=space), formed.pixels).map(stored)
+            return file.bind(partial(convert, PyOpenColorIO.ColorSpaceTransform(src=space, dst=formed.colorspace))).map(compared)
 
-        return combined(frame.shown(view), DisplayView.encoding(config, display)).bind(delivered)
+        return combined(frame.shown(view), DisplayView.encoding(frame.config, display)).bind(delivered)
 
 
 type Delivery = tuple[FrameSource, DisplayView, str, Depth]
@@ -117,32 +112,29 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def proofs(self) -> PictureFeed[Place, Delivery, Proof]:
         """Proofs by the picture on screen, where its scene proofs."""
 
-        def delivered(addon: Addon, editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[Delivery]]:
-            def proofed(scene: bpy.types.Scene) -> Outcome[Option[Delivery]]:
-                def stated(held: Destination) -> Outcome[Option[Delivery]]:
-                    if not held.shown:
-                        return Ok(NOTHING)
-                    asked = Ok(Some((held.display, Depth[held.depth]))) if self.destination is None else self.destination(addon, scene)
+        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[Delivery | None]:
+            def stated(scene: bpy.types.Scene, held: Destination) -> Outcome[Delivery | None]:
+                if not held.shown:
+                    return Ok(None)
+                wanted = Ok(Some((held.display, Depth[held.depth]))) if self.destination is None else self.destination(addon, scene)
 
-                    def joined(view: DisplayView, found: Option[tuple[str, Depth]]) -> Option[Delivery]:
-                        display, depth = found.default_value(("", Depth.UINT8))
-                        return Some((source, view, display or scene.display_settings.display_device, depth))
+                def joined(view: DisplayView, found: Option[tuple[str, Depth]]) -> Delivery:
+                    display, depth = found.default_value(("", Depth.UINT8))
+                    return source, view, display or scene.display_settings.display_device, depth
 
-                    return combined(self.frames.view(editor), asked).map(joined)
+                return combined(self.frames.view(editor), wanted).map(joined)
 
-                return DESTINATION.read(addon, scene).bind(stated)
+            return combined(context_member(editor, bpy.types.Scene), DESTINATION.read(addon, editor)).bind(stated)
 
-            return context_member(editor, bpy.types.Scene).bind(proofed)
-
-        def made(addon: Addon, _place: Place, delivery: Delivery) -> Outcome[Proof]:
+        def proofed(addon: Addon, delivery: Delivery) -> Outcome[Proof]:
             source, view, display, depth = delivery
             return self.frames.read(addon, source).bind(lambda frame: Proof.of(frame, view, display, depth))
 
-        return PictureFeed(wanted=lambda addon, context: self.frames.each(addon, context, partial(delivered, addon)), make=made, follows=(self.frames.pictures.changed,))
+        return self.frames.feed(asked, proofed)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """The destination, the frames, and the proofs made from them."""
+        """The destination, the frames, and the proofs made of them."""
         return (DESTINATION, self.frames, self.proofs)
 
     def declarations(self, addon: Addon) -> Declarations:
@@ -157,39 +149,31 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Overlay(area=image_editors(PICTURE), read=self.read, draw=draw_proof, triggers=(self.proofs.changed(addon), (DESTINATION, "gamut")), draw_type="POST_VIEW"),
         )
 
-    def ready(self, addon: Addon, context: bpy.types.Context, /) -> Option[Outcome[Proof]]:
-        """Returns the proof of the context's editor, or why there is none, once either is known."""
-        return self.frames.place(addon, context).bind(partial(self.proofs.shown, addon))
-
     def read(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
-        """Returns the textures of the shown editor's proof once it is ready."""
+        """Returns the proof of the context's editor and its warning as textures, once it is ready."""
 
         def drawn(held: Destination, proof: Proof) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
             masks: Outcome[tuple[tuple[gpu.types.GPUTexture, Color], ...]] = proof.changed.texture.map(lambda texture: ((texture, self.warning),)) if held.gamut else Ok(())
             return combined(proof.picture.texture, masks).outcome.map(Some)
 
-        match self.ready(addon, context):
-            case Some(Ok(proof)):
-                return DESTINATION.read(addon, context).bind(lambda held: drawn(held, proof))
-            case _:
-                return Ok(NOTHING)
+        ready = self.frames.made(self.proofs, addon, context)
+        return ready.map(lambda proof: DESTINATION.read(addon, context).bind(lambda held: drawn(held, proof))).default_value(Ok(NOTHING))
 
     def state(self, addon: Addon, context: bpy.types.Context) -> Iterable["str | tuple[str, rna_enums.IconItems]"]:
         """States what the destination changes, that the proof is being made, or why it cannot be."""
-        pictures, place = self.frames.pictures, self.frames.place(addon, context)
-        scene, destination = option.of_optional(context.scene), self.destination
-        proofed = scene.bind(lambda found: DESTINATION.read(addon, found).to_option()).filter(lambda held: held.shown).is_some()
-        refused = NOTHING if destination is None else scene.bind(lambda found: destination(addon, found).swap().to_option())
-        unread = refused.or_else(place.bind(partial(pictures.shown, addon)).bind(lambda made: made.swap().to_option()))
-        match place.bind(partial(self.proofs.asked, addon)), self.ready(addon, context), unread:
-            case Some((_, _, display, _)), Some(Ok(proof)), _:
-                return (f"{proof.share:.1f}% of the picture changes in {display}",)
-            case (_, Some(Error(faults)), _) | (_, _, Some(faults)) if proofed:
+        scene, place = context_member(context, bpy.types.Scene), self.frames.place(addon, context)
+        if not DESTINATION.read(addon, context).map(lambda held: held.shown).default_value(value=False):
+            return ()
+        proof, frame = place.bind(partial(self.proofs.shown, addon)), place.bind(partial(self.frames.pictures.shown, addon))
+        refused = Ok(None) if self.destination is None else scene.bind(partial(self.destination, addon))
+        faults = next((held.error for held in (*proof.to_list(), refused, *frame.to_list()) if isinstance(held, Error)), None)
+        match place.bind(partial(self.proofs.asked, addon)), proof:
+            case Some((_, _, display, _)), Some(Ok(made)):
+                return (f"{made.share:.1f}% of the picture changes in {display}",)
+            case _ if faults is not None:
                 return tuple((fault.message, "ERROR") for fault in faults)
-            case _ if proofed and place.bind(partial(pictures.asked, addon)).is_some():
-                return ("Preparing proof",)
             case _:
-                return ()
+                return ("Preparing proof",) if place.bind(partial(self.frames.pictures.asked, addon)).is_some() else ()
 
     @property
     def panel(self) -> Panel:
@@ -215,4 +199,4 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Destination", "SoftProof"]
+__all__ = ["Destination", "Proof", "SoftProof"]

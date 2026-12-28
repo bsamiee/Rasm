@@ -11,8 +11,7 @@ import PyOpenColorIO
 from rasm.datablocks.rna.structs import owning_id
 from rasm.image_data.color import display_view
 from rasm.nodes.trees.editing import active_output
-from rasm.nodes.trees.links import interface_sockets, socket_at
-from rasm.nodes.trees.traversal import feeds
+from rasm.nodes.trees.links import feeds, interface_sockets, socket_at
 from rasm.rasters.color.processors import named_space
 from rasm.rasters.color.viewing import DisplayView
 

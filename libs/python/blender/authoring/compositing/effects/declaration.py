@@ -17,7 +17,7 @@ from rasm.addons.layout.items import Content
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.blending import Blend, BlendMask
-from rasm.datablocks.animation.curves import Keyframes
+from rasm.datablocks.animation.curves import Keyframes, numeric_value
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
@@ -27,9 +27,12 @@ from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, 
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket, value_types
 from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import runtime_properties
+from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.rasters.sampling.noise import Seed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name, Unit
 from rasm.records.names import label
 from rasm.records.structs import Case
@@ -77,7 +80,7 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
-    """Captured scene-linear picture, camera geometry and evaluated inputs of an effect in one view.
+    """Captured scene-linear picture and camera geometry of an effect in one view.
 
     `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
     `kept` holds what effects carry from one frame of the render to the next, each under keys of its own.
@@ -85,7 +88,6 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
 
     namespace: str
     name: str
-    values: Mapping[Identifier, Value | EditorSettings]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf
     rasters: tuple[Raster, Raster]
@@ -361,6 +363,24 @@ def controlled(record: CompositorRecord, /) -> Interface:
     taken = frozenset(name for base in type(record).__mro__[1:] if issubclass(base, CompositorRecord) for name in base.__struct_fields__)
     inputs, panels = sorted(held.inputs, key=lambda socket: socket.key in taken), sorted(held.panels, key=lambda panel: panel.key in taken)
     return msgspec.structs.replace(held, inputs=tuple(inputs), panels=tuple(panels))
+
+
+def numbered[R: CompositorRecord](record: R, scene: bpy.types.Scene, /) -> Outcome[R]:
+    """Returns a record whose seeds lie above every seed the effects of a scene hold, so that two of one effect draw different patterns."""
+    ((_, marks),) = value_types(Seed)
+    seeds = {key: part.socket.name for key, part in controls(record) if part.socket is not None and any(marks[0] in metadata for _, metadata in value_types(part.annotation))}
+    names = frozenset(seeds.values())
+    if not seeds:
+        return Ok(record)
+
+    held = accumulated(
+        runtime_properties(effect, f"inputs.{socket.identifier}").bind(lambda found: numeric_value(found, "value"))
+        for effect in scene.compositor_effects
+        if effect.node_group is not None
+        for socket in interface_sockets(effect.node_group)
+        if isinstance(socket, bpy.types.NodeTreeInterfaceSocketInt) and socket.name in names
+    )
+    return held.map(lambda values: replace_controls(record, dict.fromkeys(seeds, int(max(values, default=-1.0)) + 1)))
 
 
 def stated[T](control: T | Expr, /) -> T:

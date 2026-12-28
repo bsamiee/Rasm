@@ -35,6 +35,7 @@ from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
 from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
 from rasm.render.execution.render import private_scenes, rendering
+from rasm.render.execution.replay import own_settings
 from rasm.render.files.written import frame_files, Written
 from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
@@ -263,8 +264,8 @@ class Renders:
 
         def numbered(copied: Option[str]) -> Outcome[FrameCapture]:
             self._numbers[slot] = number = next(self._fresh)
-            source, version = copied.default_value(bpy.data.filepath), path_version(self.addon, scene)
-            return FrameCapture.of(scene, config, number=number, blend_file=source, version=version, effects=effects, layer=request.layer)
+            origin = RenderOrigin.of(scene, blend_file=copied.to_optional(), engine=str(own_settings(scene).get("render.engine", scene.render.engine)), version=path_version(self.addon, scene))
+            return FrameCapture.of(scene, config, number=number, origin=origin, effects=effects, layer=request.layer)
 
         settings = scene.render.image_settings
         wants_codes = any(codes and reader.is_ok() for codes, reader in prepared) and OutputFormat.stored(settings).depth in {Depth.UINT8, Depth.UINT16}

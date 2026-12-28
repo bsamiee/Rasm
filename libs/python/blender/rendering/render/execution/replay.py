@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from functools import partial
 from itertools import accumulate, groupby, starmap
 from types import MappingProxyType
@@ -18,10 +19,12 @@ import OpenImageIO
 
 from rasm.addons.registration.classes import registered
 from rasm.datablocks.errors import report
+from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.render.capture.frames import COMBINED, combined_channels
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -140,6 +143,8 @@ class _StoredPass(msgspec.Struct, frozen=True, kw_only=True):
     engine_pass: EnginePass
 
 
+_OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", default=MappingProxyType({}))
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [SOURCES]
@@ -159,12 +164,31 @@ def stored_layers(names: Iterable[str], tiles: tuple[StoredTile, ...], /) -> Sce
     })
 
 
+# --- [SETTINGS]
+
+
+def own_settings(scene: bpy.types.Scene, /) -> Mapping[str, Value]:
+    """Returns the settings by data path that a render has a scene hold otherwise for its own work, with the values someone gave them."""
+    return _OWN.get().get(scene.session_uid, {})
+
+
+def hold_settings(scope: ExitStack, scene: bpy.types.Scene, values: Mapping[str, Value], /) -> Outcome[None]:
+    """Has a scene hold settings a render works with until the scope unwinds, while `own_settings` answers for those before."""
+
+    def kept(prior: Mapping[str, Value | BpyStruct]) -> None:
+        before = {path: value for path, value in prior.items() if not isinstance(value, bpy.types.bpy_struct)}
+        token = _OWN.set({**_OWN.get(), scene.session_uid: {**before, **own_settings(scene)}})
+        scope.callback(_OWN.reset, token)
+
+    return write(scene, values, scope=scope).map(kept)
+
+
 # --- [ENGINE]
 
 
 @contextmanager
-def replaying(namespace: str, passes: Callable[[bpy.types.Scene, str], Outcome[LayerPasses | None]], /) -> Generator[Outcome[str]]:
-    """Registers an engine for the scope that answers a render with finished passes, `None` for a view layer that has none, and yields its identifier."""
+def replaying(namespace: str, scenes: tuple[bpy.types.Scene, ...], passes: Callable[[bpy.types.Scene, str], Outcome[LayerPasses | None]], /) -> Generator[Outcome[None]]:
+    """Has scenes render finished passes for the scope, `None` for a view layer that has none, and gives each its own engine back."""
 
     def held(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[LayerPasses]:
         return passes(scene, layer.name).map(lambda found: found or LayerPasses(passes=(), tiles=lambda _: ()))
@@ -182,18 +206,8 @@ def replaying(namespace: str, passes: Callable[[bpy.types.Scene, str], Outcome[L
 
     identifier = f"{namespace}_stored_passes"
     kind = type(identifier, (bpy.types.RenderEngine,), {"bl_idname": identifier, "bl_label": "Stored Passes", "update_render_passes": update_render_passes, "render": render})
-    with registered(kind) as entered:
-        yield entered.map(lambda _: identifier)
-
-
-def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable[[], Outcome[T]]) -> Outcome[T]:
-    """Runs body with every source rendering through `engine`, each source's own engine restored after on every path."""
-    held = tuple((source.render, source.render.engine) for source in sources)
-    try:
-        answer = accumulated(write(render, {"engine": engine}) for render, _ in held).bind(lambda _: body())
-    finally:
-        restored = accumulated(write(render, {"engine": prior}) for render, prior in held)
-    return combined(answer, restored).map(lambda first, _: first)
+    with registered(kind) as entered, ExitStack() as scope:
+        yield entered.bind(lambda _: accumulated(hold_settings(scope, scene, {"render.engine": identifier}) for scene in scenes)).map(lambda _: None)
 
 
 # --- [RESULTS]
@@ -268,4 +282,4 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_PASS", "MOTION_PASS", "UV_PASS", "EnginePass", "LayerPasses", "PassSource", "ScenePasses", "Tile", "engined", "replaying"]
+__all__ = ["COLOR_PASS", "MOTION_PASS", "UV_PASS", "EnginePass", "LayerPasses", "PassSource", "ScenePasses", "Tile", "own_settings", "replaying"]

@@ -106,12 +106,20 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
         """Whether a number breaks the limits."""
         return (self.least is not None and value < self.least) or (self.most is not None and value > self.most)
 
+    @property
+    def start(self) -> float:
+        """Number it starts from where nothing states one, 0 or, where it refuses that, the nearest to 0 in its usual range."""
+        if not self.outside(0.0):
+            return 0.0
+        nearest, ends = (max, (self.least, self.usual_least)) if (self.least or 0.0) > 0.0 else (min, (self.most, self.usual_most))
+        return nearest(end for end in ends if end is not None)
+
 
 class Preset(msgspec.Struct, frozen=True, kw_only=True):
-    """A named setting of a record, by path in the record, those at 0 left out. `follows` holds the numbers a field answers, each with its field."""
+    """A named setting of a record, by path in the record, those at 0 left out and `None` for one without end. `follows` holds the numbers a field answers, each with its field."""
 
     name: str
-    values: Mapping[str, tuple[float, ...]] = msgspec.field(default_factory=dict)
+    values: Mapping[str, tuple[float | None, ...]] = msgspec.field(default_factory=dict)
     follows: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
 
 

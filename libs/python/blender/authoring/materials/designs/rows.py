@@ -39,7 +39,7 @@ from rasm.materials.designs.commands import (
 from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
 from rasm.materials.designs.live import LIVE, live_updates
 from rasm.materials.designs.materials import MaterialDesign
-from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode, TREE
+from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
 from rasm.records.names import label
@@ -156,8 +156,8 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     if design is not None:
         layout.template_ID(design, "tree", text="Design")
     row = layout.row(align=True)
-    press(row, add_design_step, "Add Step")
     if tree is not None:
+        press(row, add_design_step, "Add Step")
         press(row, edit_material_design, "Edit Nodes")
         if tree.library is not None or tree.users > 1:
             press(layout, vary_material_design, "Vary on This Object")
@@ -197,9 +197,9 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
     """Lists every stage and field under its role, and every design of the file, in the menus that add a node and swap one for another."""
 
     def placed(menu: type[NodeMenu], layout: bpy.types.UILayout, kind: str, title: str, settings: dict[str, str], /) -> None:
-        operator = menu.node_operator(layout, kind, label=title, translate=False)
-        for name, value in settings.items() if operator is not None else ():
-            setting = operator.settings.add()
+        held = getattr(menu.node_operator(layout, kind, label=title, translate=False), "settings", None)
+        for name, value in settings.items() if held is not None else ():
+            setting = held.add()
             setting.name, setting.value = name, value
 
     def entry(menu: type[NodeMenu], stage: Stage, /) -> Draw[BpyStruct]:
@@ -229,7 +229,7 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
 
         def shown(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             space = context.space_data
-            if isinstance(space, bpy.types.SpaceNodeEditor) and space.tree_type == TREE:
+            if isinstance(space, bpy.types.SpaceNodeEditor) and isinstance(space.edit_tree, DesignTree):
                 layout.menu(addon.name(bpy.types.Menu, key))
                 menu.node_operator(layout, OutputNode.bl_idname)
 

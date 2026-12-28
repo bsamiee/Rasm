@@ -22,7 +22,7 @@ from rasm.compositing.panels.fields import FilePath
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, color_space
 from rasm.rasters.files.luts import LutFormat

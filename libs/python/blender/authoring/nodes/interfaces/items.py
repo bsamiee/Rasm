@@ -1,29 +1,32 @@
 """Items a node makes sockets of: zone states, bundles, captures, lists and menu choices, matched to the native items they declare."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import ExitStack
 from enum import Enum
 from functools import partial
+import inspect
 import re
 from types import MappingProxyType
-from typing import Final, get_args, override, Protocol, Self, TYPE_CHECKING, TypeIs
+from typing import Final, get_args, override, Protocol, Self, TYPE_CHECKING, TypeAliasType, TypeIs
 
 import bpy
-from expression import Error, try_downcast
+from expression import Error, Option, option, try_downcast
 from expression.collections import seq
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, StructureType
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
-from rasm.nodes.trees.declarations import recalled, remembered, writable_members
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.nodes.trees.declarations import matched_items, recalled, remembered, writable_members
+from rasm.nodes.trees.links import socket_at
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.iterables import grouped
+from rasm.records.names import label
 from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
@@ -321,13 +324,102 @@ class SocketItems(DeclaredItems, frozen=True, kw_only=True):
         return self.sections
 
 
+# --- [MENUS]
+
+type Choice = Enum | type[msgspec.Struct]
+
+
+class MenuItem(Item, frozen=True, kw_only=True):
+    """Menu Switch item."""
+
+    description: str = ""
+
+    @classmethod
+    def of(cls, choice: "MenuItem | Choice", /) -> "MenuItem":
+        """Builds the item a choice selects, an item standing for itself.
+
+        Returns:
+            A case class under its class name in words and its docstring. An enum member that holds one
+            goes by that class, and any other by its own name in words, with the description a
+            `DescribedEnum` states beside its value.
+        """
+        match choice:
+            case MenuItem():
+                return choice
+            case Enum(value=type() as case) if issubclass(case, msgspec.Struct):
+                return cls.of(case)
+            case DescribedEnum(name=name, description=description):
+                return cls(name=bpy.path.display_name(name.lower()), description=description)
+            case Enum(name=name):
+                return cls(name=bpy.path.display_name(name.lower()))
+            case _:
+                return cls(name=label(choice.__name__), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
+
+    @override
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
+        return {"description": self.description}
+
+    @staticmethod
+    def member[C: Choice](choices: Iterable[C], name: str, /) -> Option[C]:
+        """Returns the enum member or case class whose item `of` names `name`, the inverse of `of` over an enum class or a union alias's `get_args(alias.__value__)`."""
+        return option.of_optional(next((choice for choice in choices if MenuItem.of(choice).name == name), None))
+
+
+class MenuItems(DeclaredItems, frozen=True, kw_only=True):
+    """Ordered Menu Switch items, the content a Menu Switch node holds, an absent selection keeping a native one that names an item and taking the first item otherwise."""
+
+    items: tuple[MenuItem, ...]
+    selected: MenuItem | None = None
+
+    @classmethod
+    def of(cls, source: bpy.types.EnumProperty | Iterable[Choice] | TypeAliasType, /) -> Self:
+        """Builds items from the RNA enum the menu matches, from enum members or case classes, or from a union alias's cases, each item named and described as `MenuItem.of` states it."""
+        match source:
+            case bpy.types.EnumProperty(enum_items=items):
+                return cls(items=tuple(MenuItem(name=item.name, description=item.description) for item in items))
+            case TypeAliasType():
+                return cls.of(get_args(source.__value__))
+            case _:
+                return cls(items=tuple(map(MenuItem.of, source)))
+
+    @property
+    @override
+    def declared(self) -> tuple[tuple[ItemCollection, tuple[MenuItem, ...]], ...]:
+        return ((ItemCollection.MENU, self.items),)
+
+    @property
+    @override
+    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
+        gate: tuple[type[bpy.types.NodeSocket], StructureType] = (bpy.types.NodeSocketBool, "AUTO")
+        return {address: gate for index, item in enumerate(self.items, 1) for address in (index, item.name, ItemCollection.MENU.address(item))}
+
+    def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:
+        """Reads the menu socket beside the native item name it should hold."""
+
+        def named(menu: bpy.types.NodeSocketMenu, collections: tuple[tuple[NodeItems, tuple[Item, ...]], ...], /) -> tuple[bpy.types.NodeSocketMenu, Value]:
+            names = tuple(name for native, _ in collections for name in native.names)
+            match self.selected:
+                case None:
+                    return menu, menu.default_value if menu.default_value in names else next(iter(names), menu.default_value)
+                case MenuItem(name=name):
+                    return menu, {item.name: native for native, item in zip(names, self.items)}.get(name, name)
+
+        return combined(socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace)).map(named)
+
+    @override
+    def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
+        entries = super().holds(live, namespace)
+        return entries if self.selected is None else combined(entries, self._choice(live, namespace)).map(lambda held, choice: held and not differing(choice[0], {"default_value": choice[1]}))
+
+    @override
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
+        def chosen(choice: tuple[bpy.types.NodeSocketMenu, Value], /) -> Outcome[bool]:
+            return socket_at(live.inputs, "Menu").bind(lambda menu: write(menu, {"default_value": choice[1]}, scope=rollback)).map(bool)
+
+        return super().apply(live, namespace, scope, rollback).bind(lambda _: self._choice(live, namespace)).bind(chosen).map(lambda _: None)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
-    """Matches each request to the next live item with that key in native order."""
-    available = {key: iter(items) for key, items in grouped(live).items()}
-    return tuple(next(available.get(request, iter(())), None) for request in requests)
 
 
 def ordered_items[K](live: Iterable[K], desired: Iterable[K], moved: Callable[[int, int], None]) -> None:
@@ -347,6 +439,11 @@ def is_zone(node: bpy.types.Node, /) -> TypeIs[ZoneInput]:
     return isinstance(node, ZONE_INPUTS)
 
 
+def is_choice(value: object, /) -> TypeIs[MenuItem | Choice]:
+    """Whether a value names one menu item, as an item, an enum member or a case class."""
+    return isinstance(value, MenuItem | Enum) or (isinstance(value, type) and issubclass(value, msgspec.Struct))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ordered_items"]
+__all__ = ["Choice", "MenuItem", "MenuItems", "ordered_items"]
