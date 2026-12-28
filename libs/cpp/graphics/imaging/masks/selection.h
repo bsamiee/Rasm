@@ -76,7 +76,8 @@ static_assert(sizeof(imaging_canvas) == 16U && alignof(imaging_canvas) == 4U && 
 
 #pragma clang assume_nonnull begin
 
-typedef enum imaging_selection_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_selection_role : uint32_t {
+    imaging_selection_role_picture MEANING("Picture the selection is made on. A field without a picture of its own reads its color at each pixel, as it does in a grade and a layer"),
     imaging_selection_role_matte MEANING("What is selected, from 0 to 1 in one lane. A grade, a blur, a sort and any number of layers read it"),
     imaging_selection_role_followed MEANING("First picture its fields read. The others take the roles after it, by their number in the chain")
 } imaging_selection_role;

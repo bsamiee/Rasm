@@ -123,7 +123,8 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             role += chain.pictures;
         });
         const scheduling_target target{
-            .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plane(scheduling_format_any, request.width, request.height))), .access = scheduling_access_written
+            .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plane(scheduling_format_any, request.width, request.height))),
+            .access = stack.onto != 0U ? scheduling_access_updated : scheduling_access_written
         };
         const scheduling_draw draw{.vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
         const scheduling_constant follow{.index = imaging_layer_constant_follow, .value = chains.bytes.empty() ? 0U : 1U, .type = scheduling_constant_type_bool};

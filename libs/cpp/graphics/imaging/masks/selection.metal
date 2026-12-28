@@ -8,10 +8,13 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_selection_matte(metal::texture2d<float, metal::access::write> matte [[texture(0)]], const device uchar* chain [[buffer(0)]], constant imaging_canvas& settings [[buffer(1)]]) {
+[[kernel]] void imaging_selection_matte(metal::texture2d<float, metal::access::write> matte [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const device uchar* chain [[buffer(0)]],
+    constant imaging_canvas& settings [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 pixels = float2(texture_extent(matte));
     const imaging_canvas canvas = settings;
-    const float level = selected(chain, canvas.site(shading::sample_position(position), pixels), Field_textures::behind(chain, canvas.lengths(pixels)));
-    matte.write(float4(float3(level), 1.0F), position);
+    const Selection_host host{Field_textures::behind(chain, canvas.lengths(pixels)), read_or(picture, position, float4(0.0F))};
+    matte.write(float4(float3(selected(chain, canvas.site(shading::sample_position(position), pixels), host)), 1.0F), position);
 }

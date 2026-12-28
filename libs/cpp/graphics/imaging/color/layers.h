@@ -57,7 +57,7 @@ static_assert(sizeof(Color_fill) == 52U && alignof(Color_fill) == 4U);
 
 #pragma clang assume_nonnull begin
 
-typedef enum imaging_layers_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_layers_role : uint32_t {
     imaging_layers_role_ground MEANING("Picture beneath the layers, none for a clear one"),
     imaging_layers_role_picture MEANING("The finished stack"),
     imaging_layers_role_laid MEANING("First picture its layers name. The others take the roles after it, then come those its chains read, chain by chain")
@@ -72,6 +72,7 @@ typedef struct imaging_layers {
                                                          "layer, and the frame of a piece counts pixels of the layer from the middle of its crop");
     size_t field_count;
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
+    uint32_t onto MEANING("1 lays them over what the finished picture already holds. 0 starts from the ground, or from a clear picture");
 } imaging_layers;
 
 [[gnu::nothrow]] MEANING("Pass that lays every layer of a stack in one draw") size_t

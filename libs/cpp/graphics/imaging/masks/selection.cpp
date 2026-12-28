@@ -52,9 +52,10 @@ auto planned(const imaging_selection& selection, const scheduling_request& reque
         .transform([&] {
             Plan plan{request, imaging_selection_role_matte};
             auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
+            const auto picture = plan.supplied(imaging_selection_role_picture, plane(scheduling_format_any, request.width, request.height));
             plan.output({.function = "imaging_selection_matte"},
                 as_role(imaging_selection_role_matte, plane(scheduling_format_r16_unorm, request.width, request.height)),
-                {.records = {Record{chain.bytes}, Record{selection.canvas}}, .handles = std::move(handles)});
+                {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .handles = std::move(handles)});
             return plan;
         });
 }
