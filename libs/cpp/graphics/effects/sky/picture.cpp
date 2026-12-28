@@ -460,7 +460,7 @@ auto droplets_of(Plan& plan, float diameter, float spread, float source, std::ui
     constexpr auto widest = 2.5e-3F;
     const auto table = standing_whole(plane(scheduling_format_rgba32_float, angles, 2U));
     return plan.prepared(role, table, [&](Plan& made) {
-        const effect_halo_droplets water{.diameter = std::min(diameter, widest), .spread = spread, .sizes = 16U, .index = {1.3323F, 1.3344F, 1.3384F}};
+        const effect_halo_droplets water{.diameter = std::min(diameter, widest), .spread = spread, .sizes = 16U, .index = {.x = 1.3323F, .y = 1.3344F, .z = 1.3384F}};
         const auto raw = made.run({.function = "effect_droplet_scattering"}, plane(scheduling_format_rgba32_float, angles, 1U), {.records = {Record{water}}});
         return made.run({.function = "effect_phase_table"}, as_role(role, table), {.resources = {raw}, .records = {Record{source}}});
     });
@@ -479,9 +479,9 @@ auto crystals_of(Plan& plan, const effect_cloud_deck& deck, const effect_sky_sou
                     {.share = matter.plates, .aspect = 0.1F, .tilt = matter.tilt, .roll = tumbling},
                     {.share = matter.columns, .aspect = 3.0F, .axis = 0.5F * tumbling, .tilt = matter.tilt, .roll = tumbling}},
             .count = 3U,
-            .elevation = snapped(std::asin(std::clamp(body.direction.y, -1.0F, 1.0F)), turn),
+            .elevation = snapped(std::asin(std::clamp(body.direction.y, -1.0F, 1.0F)), finest_turn),
             .source = body.angular_radius,
-            .index = {1.3090F, 1.3110F, 1.3150F},
+            .index = {.x = 1.3090F, .y = 1.3110F, .z = 1.3150F},
             .seed = deck.seed
         };
         const auto bins = made.scratch(buffer(((std::uint64_t{3U} * cells * cells) + 3U) * sizeof(std::uint32_t), true));
