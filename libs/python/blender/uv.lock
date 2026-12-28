@@ -1548,7 +1548,7 @@ dependencies = [
     { name = "rasm-addons" },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-host" },
+    { name = "rasm-blender-host", extra = ["addons", "bench"] },
     { name = "rasm-blender-nodes" },
     { name = "rasm-editors" },
     { name = "rasm-testing", extra = ["arrays"] },
@@ -1565,7 +1565,7 @@ dependencies = [
     { name = "opencolorio" },
     { name = "pytest" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-host" },
+    { name = "rasm-blender-host", extra = ["addons", "bench"] },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
@@ -1640,18 +1640,34 @@ dependencies = [
     { name = "greenlet" },
     { name = "msgspec" },
     { name = "numpy" },
-    { name = "openexr" },
     { name = "openimageio" },
     { name = "opentelemetry-api" },
-    { name = "psutil" },
     { name = "pytest" },
+    { name = "pytest-timeout" },
+]
+
+[package.optional-dependencies]
+addons = [
+    { name = "rasm-addons", extra = ["telemetry"] },
+    { name = "rasm-testing" },
+]
+bench = [
+    { name = "psutil" },
+    { name = "rasm-testing", extra = ["bench"] },
+]
+compositing = [
     { name = "rasm-addons", extra = ["telemetry"] },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
+    { name = "rasm-testing" },
+]
+
+[package.dev-dependencies]
+test = [
+    { name = "defusedxml" },
+    { name = "openexr" },
 ]
 
 [[package]]
@@ -1874,7 +1890,7 @@ dependencies = [
     { name = "rasm-addons" },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-host" },
+    { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
@@ -1916,7 +1932,7 @@ dependencies = [
     { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-host" },
+    { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-lights" },
     { name = "rasm-blender-materials" },
@@ -1924,6 +1940,7 @@ dependencies = [
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
     { name = "rasm-editors" },
+    { name = "rasm-lighting-design" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },

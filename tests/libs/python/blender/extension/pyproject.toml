@@ -16,7 +16,7 @@ dependencies = [
     "rasm-blender-blend-files[addon]",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
-    "rasm-blender-host",               # Host lifecycle, registration, and pixel matchers inside Blender
+    "rasm-blender-host[compositing]",  # Host lifecycle, registration, and pixel matchers inside Blender
     "rasm-blender-image-data",
     "rasm-blender-lights",
     "rasm-blender-materials",
@@ -24,6 +24,7 @@ dependencies = [
     "rasm-blender-render",
     "rasm-blender-review",
     "rasm-editors",
+    "rasm-lighting-design",
     "rasm-rasters",
     "rasm-records",                    # Faults and outcomes of refused operations
     "rasm-render-jobs",

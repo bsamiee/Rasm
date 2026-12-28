@@ -11,7 +11,7 @@ dependencies = [
     "opencolorio",
     "pytest",
     "rasm-blender-datablocks",
-    "rasm-blender-host",
+    "rasm-blender-host[addons,bench]",
     "rasm-blender-image-data",
     "rasm-blender-render",
     "rasm-blender-review",
