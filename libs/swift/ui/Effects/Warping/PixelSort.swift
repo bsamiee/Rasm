@@ -63,7 +63,7 @@ internal import simd
     public var share: Float = 1
     public var margin: Float = 0
     public var hold: Double = 0
-    public var seed: Int32 = 0
+    public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { hold > 0 ? .clock : [] }

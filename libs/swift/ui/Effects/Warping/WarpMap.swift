@@ -140,11 +140,10 @@ extension WarpMap {
     internal func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border, controls)]) }
 
     fileprivate func driven(by control: FieldControl, of record: String) -> Self {
+        let isNamed = self.record == record
         var map = self
-        switch self.record == record {
-        case true: map.controls.append(control)
-        case false: map.refusal = .refused(.init(.unknown, at: record, stating: "This warp moves a picture by \(self.record) in place of the record named"))
-        }
+        map.controls += isNamed ? [control] : []
+        map.refusal = isNamed ? refusal : .refused(.init(.unknown, at: record, stating: "This warp moves a picture by \(self.record) in place of the record named"))
         return map
     }
 }

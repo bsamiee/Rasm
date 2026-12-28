@@ -74,7 +74,7 @@ internal import simd
 
     @Test func theLastNumberOfTheWidestRecordFollowsAField() async throws {
         let half = Following(.ramp(from: SIMD3(0.5, 0, 0), to: SIMD3(1, 0, 0)), at: [.init(0, 0), .init(1, 0.4)], lane: .y)
-        let still = Warp.Turbulence(amount: SIMD2(repeating: 0.4), cell: CGSize(width: 0.2, height: 0.2), rise: 0, evolution: 0, seed: 1)
+        let still = Warp.Turbulence(amount: SIMD2(repeating: 0.4), cell: CGSize(width: 0.2, height: 0.2), noise: Noise(), seed: 1)
         let places = try await Self.places(still.varying(\Warp_turbulence.amount, following: half))
         #expect(try places.farthest { place in place.x < 31 } < 0.1)
         #expect(try places.farthest { place in place.x > 48 } > 1)
