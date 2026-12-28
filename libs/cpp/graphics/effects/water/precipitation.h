@@ -137,15 +137,15 @@ static_assert(sizeof(effect_precipitation_air) == 196U && alignof(effect_precipi
 #ifndef __METAL_VERSION__
 
 typedef struct effect_precipitation_scene {
-    effect_precipitation weather;
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment at the middle of the exposure. The same moment gives the same drops");
+    const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
+    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    effect_precipitation weather;
+    uint32_t lamp_count;
     packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
     shading_camera_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
     shading_camera_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
-    const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
-    uint32_t lamp_count;
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 

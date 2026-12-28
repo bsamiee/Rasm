@@ -21,7 +21,7 @@ extern "C" {
 
 enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops_most_strokes = 64, effect_drops_most_neighbors = 288 };
 
-typedef enum effect_drops_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),
     effect_drops_role_scene MEANING("Light of the scene behind the pane, premultiplied, which the caller gives"),
     effect_drops_role_form MEANING("Height of the water in millimeters, its slope to the right and down, and micrometers of fog"),

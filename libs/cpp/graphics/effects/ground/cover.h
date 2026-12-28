@@ -17,7 +17,7 @@ extern "C" {
 
 enum { effect_ground_cover_group = 32, effect_ground_cover_most_patches = 1U << 16U, effect_ground_cover_most_plants = 64 };
 
-typedef enum effect_ground_cover_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_ground_cover_role : uint32_t {
     effect_ground_cover_role_picture MEANING("Linear light of the scene, which plants are drawn over"),
     effect_ground_cover_role_depth MEANING("Depth buffer of the scene in the clip space it states, which the caller gives and plants write into"),
     effect_ground_cover_role_terrain MEANING("Height of the ground across the field in meters, in red. Without it the ground lies at 0"),
@@ -85,10 +85,10 @@ static_assert(sizeof(effect_ground_cover_frame) == 380U && alignof(effect_ground
 #ifndef __METAL_VERSION__
 
 typedef struct effect_ground_cover_scene {
-    effect_ground_cover cover;
-    const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
-    uint32_t plant_count;
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, by which gusts pass");
+    const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
+    effect_ground_cover cover;
+    uint32_t plant_count;
     metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
     packed_float3 eye MEANING("Place of the eye in the world, in meters");
     effect_ground_light light;

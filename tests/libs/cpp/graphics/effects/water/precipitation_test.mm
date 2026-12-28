@@ -31,6 +31,9 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
     const float level = std::cos(rise);
     const float upward = std::sin(rise);
     return {
+        .time = 100'000.25,
+        .lamps = nullptr,
+        .surroundings = {},
         .weather =
             {.wind = {.velocity = {4, 0, 2}, .roughness = 0.03F, .gustiness = 0, .gust_length = 20, .gust_life = 10, .seed = 1},
                 .fall = {.rate = 25, .frozen = 0, .temperature = 270, .mist = 0, .seed = 3},
@@ -49,7 +52,7 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
                 .aperture = 0,
                 .focus = 10,
                 .sheets = 3},
-        .time = 100'000.25,
+        .lamp_count = 0,
         .travel = {},
         .view =
             {.camera =
@@ -59,9 +62,6 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
                 .jitter = {}},
         .part = {},
         .shelter = {},
-        .surroundings = {},
-        .lamps = nullptr,
-        .lamp_count = 0,
         .encoding = {}
     };
 }

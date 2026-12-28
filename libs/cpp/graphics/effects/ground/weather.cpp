@@ -50,7 +50,7 @@ auto frame_of(const effect_ground_weather_scene& scene, const scheduling_request
 }
 
 auto drawable(const effect_ground_weather_scene& scene) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     const auto& [wind, fall, duration, since, drying, turbidity, soil, snow] = scene.weather;
     return within("weather.duration", duration, 0.0, unbounded)
         .and_then([&] { return within("weather.since", since, 0.0, unbounded); })
@@ -79,7 +79,8 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
             drawn ? as_role(effect_ground_weather_role_picture, plane(scheduling_format_any, request.width, request.height)) : scheduling_resource{},
             plan.wants(effect_ground_weather_role_settled) ? as_role(effect_ground_weather_role_settled, light) : scheduling_resource{}
         };
-        plan.output({.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
+        plan.output(
+            {.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
             outputs,
             {.resources =
                     {picture,

@@ -124,7 +124,7 @@ auto frame_of(const effect_drops_scene& scene, const scheduling_request& request
 
 auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_cells = 1024.0;
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     const auto& drops = scene.drops;
     return within("drops.size.x", drops.size.x, 0.001, most_cells * 0.002)
         .and_then([&] { return within("drops.size.y", drops.size.y, 0.001, most_cells * 0.002); })
