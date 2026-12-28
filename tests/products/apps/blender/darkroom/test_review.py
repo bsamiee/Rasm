@@ -32,7 +32,7 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
     render_output_directory: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A stop more in a second slot clips blue there and nothing in the first, with the history off as well. Before its effects the picture is as bright as with them."""
+    """A stop more in a second slot clips blue there and nothing in the first, with the history off as well. A changed exposure of the view brightens a frame already read and asks for no other. Before its effects the picture is as bright as with them."""
     review, chain = extension.module("review"), extension.module("catalog").effect_chain
     frames, history = review.frames, review.history
     renders = extension.module("rasm.render.capture.results").RENDERS[addon]
@@ -73,6 +73,14 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         holds(1.0, 100.0)
         slots.active_index = first
         holds(0.0, 0.0)
+
+        source = shown()
+        frame = settled(frames.decoded(addon, source))
+        plain = settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3]
+        camera_scene.view_settings.exposure = 1.0
+        assert shown() == source
+        assert (settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3] > plain).all()
+        camera_scene.view_settings.exposure = 0.0
 
         monkeypatch.setattr(settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon)), "capacity", 0)
         rendered()
