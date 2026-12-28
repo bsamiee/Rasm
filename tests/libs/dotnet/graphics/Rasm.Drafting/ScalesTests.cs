@@ -1,9 +1,8 @@
-using Rasm.Drafting.Scales;
 using System.Globalization;
 using System.Numerics;
-using UnitsNet.Units;
 using CsCheck;
 using Rasm.Testing;
+using UnitsNet.Units;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;

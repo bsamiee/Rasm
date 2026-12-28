@@ -1,9 +1,8 @@
+using CsCheck;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
-using Rasm.Drafting.Scales;
 using Rasm.Drafting.Sheets;
-using CsCheck;
 using Rasm.Testing;
 using UnitsNet;
 using Xunit;

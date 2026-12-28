@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

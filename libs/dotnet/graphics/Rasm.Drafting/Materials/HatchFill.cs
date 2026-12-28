@@ -1,8 +1,7 @@
-using Rasm.Drafting.Linework;
-using Rasm.Drafting.Scales;
-using Rasm.Drafting.Sheets;
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Sheets;
 using UnitsNet;
 
 namespace Rasm.Drafting.Materials;

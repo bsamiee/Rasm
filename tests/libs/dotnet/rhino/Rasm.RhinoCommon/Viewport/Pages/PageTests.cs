@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
@@ -8,9 +8,9 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;

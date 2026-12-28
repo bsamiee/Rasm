@@ -1,4 +1,3 @@
-using Rasm.Drafting.Scales;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
 

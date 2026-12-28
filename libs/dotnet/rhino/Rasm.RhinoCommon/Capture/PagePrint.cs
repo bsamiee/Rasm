@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;

@@ -1,7 +1,6 @@
+using System.Globalization;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
-using Rasm.Drafting.Scales;
-using System.Globalization;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;

@@ -1,6 +1,5 @@
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
-using Rasm.Drafting.Scales;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;

@@ -1,4 +1,4 @@
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;

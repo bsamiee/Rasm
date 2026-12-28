@@ -2,7 +2,6 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Naming;
-using Rasm.Drafting.Scales;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
 

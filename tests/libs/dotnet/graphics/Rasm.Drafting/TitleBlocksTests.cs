@@ -1,7 +1,6 @@
-using Rasm.Drafting.Annotation;
-using Rasm.Drafting.Scales;
-using Rasm.Drafting.Sheets;
 using NodaTime;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Sheets;
 using Rasm.Testing;
 using Xunit;
 

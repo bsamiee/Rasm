@@ -1,4 +1,4 @@
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
