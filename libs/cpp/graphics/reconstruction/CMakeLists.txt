@@ -1,7 +1,7 @@
 if(APPLE)
-    project(rasm-viewport-shaders VERSION 0.1.0 DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
+    project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Kernels and MetalFX bindings that rebuild a clean view from noisy frames and their history" LANGUAGES C)
 else()
-    project(rasm-viewport-shaders DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
+    project(rasm-reconstruction DESCRIPTION "Kernels that rebuild a clean view from noisy frames and their history" LANGUAGES C)
 endif()
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
@@ -10,17 +10,17 @@ set(package_dependencies rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-viewport-shaders INTERFACE)
+add_library(${PROJECT_NAME} INTERFACE)
 target_sources(
-    rasm-viewport-shaders
+    ${PROJECT_NAME}
     INTERFACE
-        FILE_SET HEADERS BASE_DIRS ../.. FILES reconstruction/history.h
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES reconstruction/history.metal
+        FILE_SET HEADERS BASE_DIRS ../.. FILES accumulation.h history.h
+        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES history.metal
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap
 )
-target_link_libraries(rasm-viewport-shaders INTERFACE ${package_dependencies})
+target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})
 if(APPLE)
-    target_sources(rasm-viewport-shaders INTERFACE FILE_SET metalfx_headers TYPE HEADERS BASE_DIRS ../.. FILES reconstruction/denoised_scaling.hpp)
-    set_source_files_properties(reconstruction/denoised_scaling.hpp PROPERTIES LANGUAGE OBJCXX)
-    target_frameworks(rasm-viewport-shaders INTERFACE MetalFX)
+    target_sources(${PROJECT_NAME} INTERFACE FILE_SET metalfx_headers TYPE HEADERS BASE_DIRS ../.. FILES denoised_scaling.hpp)
+    set_source_files_properties(denoised_scaling.hpp PROPERTIES LANGUAGE OBJCXX)
+    target_frameworks(${PROJECT_NAME} INTERFACE MetalFX)
 endif()

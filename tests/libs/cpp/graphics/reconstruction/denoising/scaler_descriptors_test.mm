@@ -12,7 +12,7 @@
 #include <memory>
 #include <utility>
 
-#include "graphics/denoising/denoiser.h"
+#include "graphics/reconstruction/denoising/denoiser.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

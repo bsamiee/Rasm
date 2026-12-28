@@ -17,7 +17,7 @@
 
 #pragma clang assume_nonnull begin
 
-namespace graphics::viewport {
+namespace graphics::reconstruction {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

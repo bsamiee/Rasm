@@ -1,5 +1,5 @@
 #include "graphics/effects/environment/clouds.h"
-#include "graphics/shading/accumulation.h"
+#include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/random/sequences.h"

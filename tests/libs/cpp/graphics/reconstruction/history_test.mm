@@ -12,7 +12,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/viewport/reconstruction/history.h"
+#include "graphics/reconstruction/history.h"
 }
 
 namespace imaging {
@@ -69,7 +69,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Accumulation without a half life is the mean of every frame", "[gpu][viewport]") {
+TEST_CASE("Accumulation without a half life is the mean of every frame", "[gpu][reconstruction]") {
     with_image(side, side, [](const Image& image) static {
         const std::vector<Frame> frames{
             {.color = {0, 1, 0.5F, 1}, .depth = 2}, {.color = {1, 0, 0.5F, 1}, .depth = 2}, {.color = {0.5F, 0.5F, 0, 1}, .depth = 2}, {.color = {0.5F, 1, 1, 1}, .depth = 2}
@@ -83,7 +83,7 @@ TEST_CASE("Accumulation without a half life is the mean of every frame", "[gpu][
     });
 }
 
-TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[gpu][viewport]") {
+TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[gpu][reconstruction]") {
     const auto rate = GENERATE(4U, 16U, 60U);
     CAPTURE(rate);
     with_image(side, side, [rate](const Image& image) {
@@ -97,7 +97,7 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
     });
 }
 
-TEST_CASE("A surface that comes into view starts from its own light", "[gpu][viewport]") {
+TEST_CASE("A surface that comes into view starts from its own light", "[gpu][reconstruction]") {
     with_image(side, side, [](const Image& image) static {
         std::vector<Frame> frames(20UZ, Frame{.color = {1, 1, 1, 1}, .depth = 2});
         frames.push_back({.color = {0.25F, 0.5F, 0.75F, 1}, .depth = 5});

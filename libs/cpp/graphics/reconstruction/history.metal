@@ -3,7 +3,7 @@
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/transport.h"
-#include "graphics/viewport/reconstruction/history.h"
+#include "graphics/reconstruction/history.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

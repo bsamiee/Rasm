@@ -12,7 +12,7 @@
 
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "graphics/viewport/reconstruction/denoised_scaling.hpp"
+#include "graphics/reconstruction/denoised_scaling.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -136,7 +136,7 @@ constexpr auto plastic_number = 1.324717957244746;
 constexpr auto depth_span = 100.0F;
 constexpr auto steepest_sine = 0.999F;
 constexpr auto macro_margin = 1.5F;
-constexpr std::array<MTLPixelFormat, std::to_underlying(graphics::viewport::Guide::reactive) + 1UZ> guide_formats{
+constexpr std::array<MTLPixelFormat, std::to_underlying(graphics::reconstruction::Guide::reactive) + 1UZ> guide_formats{
     MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatR32Float, MTLPixelFormatRG16Float, MTLPixelFormatR16Float
 };
 
@@ -654,11 +654,11 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
 }
 
 auto make_temporal_scaler(const Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
-    const auto scaler = [graphics::viewport::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
+    const auto scaler = [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
                                                                                                                               compiler:library.machine->pipelines().compiler()];
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
         const auto guide = [&](std::size_t index) {
-            const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::viewport::guide_bindings[index].usage(made);
+            const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::reconstruction::guide_bindings[index].usage(made);
             return Transient{.content = Shape{.format = guide_formats[index], .extent = size, .usage = usage}};
         };
         const auto guides = std::views::indices(sizeof(material_picture) / sizeof(void*)) | std::views::transform(guide) | std::ranges::to<std::vector>();
@@ -682,9 +682,9 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
         const auto& [scaler, guides] = screen;
         std::array<id<MTLTexture> _Nullable, sizeof(material_picture) / sizeof(void*)> targets{};
         std::ranges::transform(std::views::indices(targets.size()), targets.begin(), [&](std::size_t at) { return guides.texture(at); });
-        graphics::viewport::Temporal_frame frame{.world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds};
+        graphics::reconstruction::Temporal_frame frame{.world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds};
         std::ranges::copy(targets, frame.textures.begin());
-        graphics::viewport::bind_scaler_frame(scaler, frame, output);
+        graphics::reconstruction::bind_scaler_frame(scaler, frame, output);
         const graphics::scheduling::Framework denoise{.touched = touching(targets, {{.resource = output, .written = true}}), .encode = [denoiser = scaler](id<MTL4CommandBuffer> commands) {
                                                           [denoiser encodeToCommandBuffer:commands];
                                                       }};

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "parameter.h"
+#include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
-#include "color.h"
-#include "primitives.h"
-#include "projections.h"
-#include "sampling.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
+#include "graphics/shading/sampling.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -32,8 +32,8 @@
 
 #include "catch2/string_makers.hpp"
 #include "catch2/tolerance.hpp"
-#include "graphics/denoising/denoiser.h"
-#include "graphics/denoising/interface_digest.h"
+#include "graphics/reconstruction/denoising/denoiser.h"
+#include "graphics/reconstruction/denoising/interface_digest.h"
 #include "metal/compute_harness.hpp"
 
 namespace {

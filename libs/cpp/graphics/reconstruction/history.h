@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/accumulation.h"
+#include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/projections.h"
 

@@ -24,8 +24,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/denoising/denoiser.h"
-#include "graphics/denoising/status.hpp"
+#include "graphics/reconstruction/denoising/denoiser.h"
+#include "graphics/reconstruction/denoising/status.hpp"
 
 namespace {
 

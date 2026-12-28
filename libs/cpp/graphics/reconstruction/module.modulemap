@@ -1,5 +1,6 @@
-module ViewportLayout {
+module ReconstructionLayout {
     use ShadingLayout
-    header "reconstruction/history.h"
+    header "accumulation.h"
+    header "history.h"
     export *
 }

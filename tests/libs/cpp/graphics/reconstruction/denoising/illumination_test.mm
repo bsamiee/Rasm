@@ -16,7 +16,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/denoising/denoiser.h"
+#include "graphics/reconstruction/denoising/denoiser.h"
 #include "metal/compute_harness.hpp"
 
 namespace {

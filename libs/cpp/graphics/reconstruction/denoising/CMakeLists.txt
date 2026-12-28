@@ -25,12 +25,12 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm metalfx.mm)
+add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm scaler_descriptors.mm)
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
-    INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES status.hpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES denoiser.h
+    INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../../.. FILES module.modulemap Denoising.apinotes
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES status.hpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api} rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_metal_*")

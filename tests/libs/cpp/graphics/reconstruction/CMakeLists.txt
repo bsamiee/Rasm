@@ -1,8 +1,8 @@
-project(rasm-viewport-shader-tests LANGUAGES CXX OBJCXX)
+project(rasm-reconstruction-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(rasm-viewport-shader-tests reconstruction/history_test.mm)
-target_link_libraries(rasm-viewport-shader-tests PRIVATE rasm-test-metal rasm-viewport-shaders rasm-imaging-shaders rasm-shading)
-target_metallib(rasm-viewport-shader-tests INCLUDE_TARGETS rasm-viewport-shaders)
-catch2_suite(rasm-viewport-shader-tests GPU TIMEOUT 60)
+add_executable(${PROJECT_NAME} history_test.mm)
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-test-metal rasm-reconstruction rasm-imaging-shaders rasm-shading)
+target_metallib(${PROJECT_NAME} INCLUDE_TARGETS rasm-reconstruction)
+catch2_suite(${PROJECT_NAME} GPU TIMEOUT 60)

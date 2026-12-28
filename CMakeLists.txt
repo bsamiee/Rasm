@@ -62,7 +62,7 @@ add_subdirectory(libs/cpp/geometry/meshes)
 add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/graphics/pacing)
 add_subdirectory(libs/cpp/graphics/imaging)
-add_subdirectory(libs/cpp/graphics/viewport)
+add_subdirectory(libs/cpp/graphics/reconstruction)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/support/cpp/catch2)
@@ -87,7 +87,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     # --- [LIBRARIES]
 
     add_subdirectory(libs/cpp/graphics/scheduling)
-    add_subdirectory(libs/cpp/graphics/denoising)
+    add_subdirectory(libs/cpp/graphics/reconstruction/denoising)
     add_subdirectory(libs/cpp/graphics/effects/simulation)
     add_subdirectory(libs/cpp/graphics/vector/pictures)
     add_subdirectory(libs/cpp/graphics/materials)
@@ -110,16 +110,16 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
 
         # --- [SUITES]
 
-        add_subdirectory(tests/libs/cpp/graphics/denoising)
-        add_subdirectory(tests/libs/cpp/graphics/denoising/package)
         add_subdirectory(tests/libs/cpp/graphics/effects)
         add_subdirectory(tests/libs/cpp/graphics/effects/simulation)
         add_subdirectory(tests/libs/cpp/graphics/imaging)
         add_subdirectory(tests/libs/cpp/graphics/materials)
+        add_subdirectory(tests/libs/cpp/graphics/reconstruction)
+        add_subdirectory(tests/libs/cpp/graphics/reconstruction/denoising)
+        add_subdirectory(tests/libs/cpp/graphics/reconstruction/denoising/package)
         add_subdirectory(tests/libs/cpp/graphics/scheduling)
         add_subdirectory(tests/libs/cpp/graphics/shading)
         add_subdirectory(tests/libs/cpp/graphics/vector)
-        add_subdirectory(tests/libs/cpp/graphics/viewport)
         add_subdirectory(tests/libs/cpp/rhino/document)
         add_subdirectory(tests/libs/cpp/rhino/events)
         add_subdirectory(tests/libs/cpp/rhino/interactive)
@@ -133,9 +133,9 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
 
         # --- [BENCHMARKS]
 
-        add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
         add_subdirectory(tests/benchmarks/cpp/graphics/imaging)
         add_subdirectory(tests/benchmarks/cpp/graphics/materials)
+        add_subdirectory(tests/benchmarks/cpp/graphics/reconstruction/denoising)
         add_subdirectory(tests/benchmarks/cpp/graphics/vector)
         add_subdirectory(tests/benchmarks/cpp/rhino/events)
         add_subdirectory(tests/benchmarks/cpp/rhino/interactive)
