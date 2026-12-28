@@ -157,6 +157,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
                 Behavior = Behavior.None with {
                     Interaction = new Interaction.Trace((points, phase) => Value.Edited(new Edit<CellGrid<T>>(phase, held => pen.Drawn(held, Passed(points), Ground, Alone)))),
                 },
+                Spoken = Accessible.Derived with { Label = Value.Name, Help = Value.Help },
             };
 
     private static Seq<CellPlace> Passed(Seq<StrokePoint> points) {

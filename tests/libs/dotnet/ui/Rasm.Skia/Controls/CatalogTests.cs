@@ -92,6 +92,9 @@ public sealed class CatalogTests(RasterFixture raster) {
                 ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
             .. Kinds(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = true },
                 ControlKind.Text, ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
+            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit($"Cells {index}", new CellEditor<bool>(
+                Held("Threading", CellGrid.Marked(CellLine.Column, items.Count, items.Map(static (_, at) => Some(at)))),
+                Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Seq(true, false), Alone = CellLine.Column })),
             new("Collapsed search", new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }),
             new("Disclosure", new Disclosure("Grain", Held("Grain", value: true), static () => new View.Text("Rings"))),
             new("Accordion", new Accordion(pages, Held("Sections", HashSet(keys[0])))),
