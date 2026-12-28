@@ -3,37 +3,14 @@
         "name": "polyhaven-linoleum-brown",
         "reference": "Linoleum Brown_Poly Haven",
         "width": 2.0,
-        "missing": "Vinyl carries the mottled granules here. Linoleum needs a binder of oxidized linseed oil with cork and wood flour",
-        "formed": [
-            { "stage": "material_compound", "base": "vinyl", "body": { "color": [0.319, 0.195, 0.099], "roughness": 0.5 }, "haze": 0.5, "haze_spread": 0.35 },
-            {
-                "stage": "material_mix",
-                "base": "shredded_bottles",
-                "aggregate": {
-                    "parts": [
-                        { "kind": { "variety": 0.06 }, "share": 0.34 },
-                        { "name": "tan", "kind": { "body": { "color": [0.36, 0.23, 0.12] }, "variety": 0.06 }, "share": 0.3 },
-                        { "name": "brown", "kind": { "body": { "color": [0.27, 0.16, 0.08] }, "variety": 0.06 }, "share": 0.3 },
-                        { "name": "dark", "kind": { "body": { "color": [0.2, 0.115, 0.055] }, "variety": 0.06 }, "share": 0.06 }
-                    ]
-                }
-            },
-            { "stage": "material_marks", "base": "vdi_24" },
-            { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0.0, 0.0, 1.0] }
-        ]
+        "source": "Jute-backed sheet with wood flour and cork in oxidized linseed oil and resin. Light household dust after about eleven days.",
+        "formed": [{ "chain": "linoleum_sheet" }, { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0, 0, 1] }]
     },
     {
         "name": "polyhaven-old-linoleum-flooring-01",
         "reference": "Old Linoleum Flooring 01_Poly Haven",
         "width": 1.9900001287460327,
-        "missing": "The tile layout and wear fit, but the vinyl lacks the cork and linseed oil body of linoleum",
-        "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.166, 0.166], "joint": [0.0015, 0.0015], "depth": 0.0002, "bond": "octagon", "tolerance": { "thickness": 0.0 } },
-            { "stage": "material_compound", "base": "vinyl", "body": { "color": [0.434, 0.228, 0.078], "roughness": 0.25 } },
-            { "stage": "material_marks", "base": "vdi_18" },
-            { "stage": "material_scratches", "base": "nicks" },
-            { "stage": "material_scratches", "base": "hairlines" },
-            { "stage": "material_bloom", "color": [0.62, 0.42, 0.2], "hiding": 0.45, "roughness": 0.3, "cover": 0.45, "patch": 0.05, "contrast": 0.9 }
-        ]
+        "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.",
+        "formed": [{ "chain": "linoleum_tiles" }]
     }
 ]
