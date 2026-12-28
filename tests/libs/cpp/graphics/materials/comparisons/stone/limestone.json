@@ -114,7 +114,7 @@
                 "veils": { "size": 0.0087, "stretch": 2, "contrast": 1.04, "hurst": 0.41 },
                 "variety": 0.41
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.204, 0.198, 0.187] } } },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.31, 0.29, 0.25], "stain": [0.75, 0.69, 0.63] } }, "reach": 0.042 },
             {
                 "stage": "material_dressing",
                 "base": "drafted",
@@ -125,7 +125,7 @@
                 "breaking": { "amplitude": 0.0029, "wavelength": 0.12, "hurst": 0.71, "stretch": 3.3, "direction": 0 },
                 "depth": 0.0058
             },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.447, 0.353, 0.265] } } }, "joint": { "recess": 0.002 }, "smear": 0.43, "reach": 0.03 }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.343, 0.252, 0.167] } } }, "joint": { "recess": 0.002 }, "smear": 0.24, "reach": 0.03 }
         ]
     }
 ]
