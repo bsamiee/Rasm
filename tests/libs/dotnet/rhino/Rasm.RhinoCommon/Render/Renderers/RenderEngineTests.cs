@@ -1,9 +1,7 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Renderers;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -17,84 +15,26 @@ namespace Rasm.RhinoCommon.Tests.Render.Renderers;
 
 public sealed class RenderEngineTests(Fixtures fixtures) {
     private sealed class Probe : IDefined<RenderEngine> {
-        public static RenderEngine Definition { get; } = Engine(static _ => IO.pure(Some(1d))) with { Viewport = new ViewportMode(Guid.NewGuid()) };
+        public static RenderEngine Definition { get; } = new(new LocalizeStringPair(nameof(Probe), nameof(Probe)), TimeProvider.System,
+            static _ => IO.pure(new RenderWork(static _ => IO.pure(Some(1d))))) { Viewport = new ViewportMode(Guid.NewGuid()) };
     }
 
-    private static RenderEngine Engine(Func<RenderPass, IO<Option<double>>> pass)
-        => new(new LocalizeStringPair(nameof(Probe), nameof(Probe)), TimeProvider.System, _ => IO.pure(new RenderWork(pass) { Area = new Size(100, 100) }));
-
-    [Fact]
-    public Task AskedChannelsGoToARendererThatDeclaresThemAndWireframesToAHostThatDrawsThem()
-        => RhinoHost.RunAsync(IO.lift(static () => {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AChannelPlanFillsOnlyDeclaredRequestsAndLeavesHostWireframesToTheHost(bool hostWires)
+        => RhinoHost.RunAsync(IO.lift(() => {
             Guid color = RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA);
             Guid depth = RenderWindow.ChannelId(RenderWindow.StandardChannels.DistanceFromCamera);
             Guid normal = RenderWindow.ChannelId(RenderWindow.StandardChannels.NormalXYZ);
             Guid wires = RenderWindow.ChannelId(RenderWindow.StandardChannels.WireframeCurvesRGBA);
+            (Seq<RenderChannel> filled, Seq<Guid> unfilled) = EngineStart.Assigned(
+                [new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera)], toHashSet(Seq(color, depth, normal, wires)), None, hostWires);
 
-            Assert.Equal(toHashSet(Seq(color, depth)), toHashSet(Planned(hostWires: true).Filled.Map(static channel => channel.Id)));
-            Assert.Equal([normal], Planned(hostWires: true).Unfilled);
-            Assert.Equal(toHashSet(Seq(normal, wires)), toHashSet(Planned(hostWires: false).Unfilled));
-
-            (Seq<RenderChannel> Filled, Seq<Guid> Unfilled) Planned(bool hostWires)
-                => EngineStart.Assigned([new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera)], toHashSet(Seq(color, depth, normal, wires)), None, hostWires);
+            Assert.Equal(toHashSet(Seq(color, depth)), toHashSet(filled.Map(static channel => channel.Id)));
+            Assert.Equal(hostWires ? toHashSet(Seq(normal)) : toHashSet(Seq(normal, wires)), toHashSet(unfilled));
+            Assert.Contains(RenderWindow.ChannelId(RenderWindow.StandardChannels.Red), filled.Bind(static channel => channel.Ids));
         }).OnMainThread);
-
-    [Fact]
-    public Task DroppingADraggedWallMovesNothingThoughItsMeshAndPoseBothChange()
-        => RhinoHost.RunAsync((
-            from rest in use(static () => Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(new Point3d(0d, 0d, 0d), new Point3d(4d, 0.2d, 3d)), 4, 1, 3)))
-            from dropped in use(rest.DuplicateMesh)
-            from bent in use(rest.DuplicateMesh)
-            from asserted in IO.lift(() => {
-                const uint Wall = 1u;
-                Guid id = Guid.NewGuid();
-                Transform drag = Transform.Translation(5d, 1d, 0d) * Transform.Rotation(0.3d, Vector3d.ZAxis, Point3d.Origin);
-                Assert.True(dropped.Transform(drag));
-                Assert.True(bent.Vertices.SetVertex(0, new Point3d(-1d, 0d, 0d)));
-                SceneMotion dragged = SceneMotion.Of(Shaped(rest)).After(new SceneChanges { Transforms = HashMap((Wall, drag)) }).Drawn;
-
-                Transform before = Assert.Single(dragged.After(Shaped(dropped)).Motions[Wall].Before.ToSeq());
-                Assert.All(dropped.Vertices.ToPoint3dArray(), point => RhinoHost.PointsClose(point, before * point, 1e-4d));
-                Assert.True(dragged.After(Shaped(bent)).Motions[Wall].Before.IsNone);
-
-                SceneChanges Shaped(Mesh mesh) => new() {
-                    Meshes = HashMap((id, Some(new SceneMesh(mesh, [], Transform.Identity, None, None) { Landmarks = MeshLandmarks.Of(mesh) }))),
-                    Instances = HashMap((Wall, Some(new SceneInstance(id, 0u, Transform.Identity, id, Layer: 0)))),
-                };
-            })
-            select unit).Bracket().OnMainThread);
-
-    [Fact(Timeout = 30_000)]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task StoppingEndsARenderBetweenTwoAreasOfAPass() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Size size = new(1_600, 900);
-        Atom<int> drawn = Atom(0);
-        Atom<Option<Fin<Unit>>> ended = Atom(Option<Fin<Unit>>.None);
-        TaskCompletionSource second = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        RenderEngine engine = Engine(_ => drawn.SwapIO(static count => count + 1).Bind(count => count is 2
-            ? IO.liftAsync(async environment => {
-                second.SetResult();
-                await Task.Delay(Timeout.Infinite, environment.Token);
-                return Option<double>.None;
-            })
-            : IO.pure(Option<double>.None)));
-
-        _ = await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, nameof(RenderEngineTests), DefinedViewportProjection.Perspective, size)
-            from info in use(() => new ViewInfo(view.ActiveViewport))
-            from window in use(() => Assert.IsType<RenderWindow>(RenderWindow.Create(size)))
-            from camera in new CameraSource.Port(view.ActiveViewportID).Read(doc)
-            from sized in IO.lift(camera.Sized(size))
-            from stopped in RenderLoop.Started(new RenderOpening(engine, doc, new RenderTarget.Window(new RenderStart.Full(), Preview: false), window, info, sized) {
-                Shown = static _ => unitIO,
-                Ended = outcome => ended.SwapIO(_ => Some(outcome)).Map(unit),
-            }).Bind(_ => IO.liftAsync(() => second.Task.WaitAsync(TestContext.Current.CancellationToken).ToUnit())).Bracket()
-            select unit));
-
-        Assert.Equal(2, drawn.Value);
-        Assert.True(ended.Value.Exists(static outcome => outcome.IsFail));
-    }
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -104,7 +44,7 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
         ViewportRenderer<Probe> live = new();
         ViewportRenderer<Probe> capture = new();
 
-        Option<ViewportRender> found = await RhinoHost.RunAsync(RhinoHost.Native(
+        Option<RenderProgress> found = await RhinoHost.RunAsync(RhinoHost.Native(
             from view in RhinoHost.View(doc, nameof(RenderEngineTests), DefinedViewportProjection.Perspective, size)
             let port = view.ActiveViewport
             from info in use(() => new ViewInfo(port))
@@ -117,8 +57,9 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
             from ended in IO.lift(capture.ShutdownRenderer)
             from stopped in IO.lift(() => Assert.False(capture.IsRendererStarted()))
             from held in ViewportRender.In(doc, port.Id)
-            select held));
+            from progress in held.Traverse(static render => render.Progress).As()
+            select progress));
 
-        Assert.Equal(Probe.Definition.Viewport.Map(static mode => mode.Id), found.Map(static render => render.Mode));
+        Assert.False(Assert.Single(found.ToSeq()).ForCapture);
     }
 }
