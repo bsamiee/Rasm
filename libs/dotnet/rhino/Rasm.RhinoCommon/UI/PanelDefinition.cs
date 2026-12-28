@@ -19,7 +19,7 @@ namespace Rasm.RhinoCommon.UI;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
     public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
@@ -29,17 +29,22 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }
 
+    public CommandPresentation Presentation {
+        get => field ?? new(Named) { Caption = Interface.Messages.Write(LocalText.Culture, Named) };
+        init;
+    }
+
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
             Placement = Placement,
-            Presentation = new CommandPresentation(Named) {
-                Caption = Interface.Messages.Write(LocalText.Culture, Named),
-                Icon = IconResource.PlugIn(Identity.Assembly),
-            },
+            Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
             Closing = (doc, close) => when(close == PanelClose.Panel, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
+
+    public CommandDefinition Open
+        => new(Presentation.Name, new CommandInput.Document(run => Show(run.Document, expand: true).Map(unit))) { Presentation = Panel.Presentation };
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,

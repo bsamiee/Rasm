@@ -38,7 +38,7 @@ public sealed class PanelTests(Fixtures fixtures) {
     [Fact]
     public async Task TheDarkroomCommandReselectsTheSameSessionAfterChangingTabs() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        IO<Unit> open = Macro.Of(FinishingPanel.Open).Run(doc);
+        IO<Unit> open = Macro.Of(FinishingPanel.Interface.Open).Run(doc);
         IO<bool> visible = FinishingPanel.Definition.Host.Visible(doc, isSelectedTab: true);
         (bool same, PanelState inactive, bool hidden, PanelState reopened, bool selected) = await RhinoHost.RunAsync((
             from opened in FinishingPanel.Interface.Show(doc, expand: true)
