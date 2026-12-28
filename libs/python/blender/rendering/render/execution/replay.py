@@ -268,4 +268,4 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_PASS", "MOTION_PASS", "UV_PASS", "EnginePass", "LayerPasses", "PassSource", "ScenePasses", "Tile", "engined", "register_passes", "replaying", "report_faults", "write_tiles"]
+__all__ = ["COLOR_PASS", "MOTION_PASS", "UV_PASS", "EnginePass", "LayerPasses", "PassSource", "ScenePasses", "Tile", "engined", "replaying"]

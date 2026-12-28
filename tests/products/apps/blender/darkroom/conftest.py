@@ -93,7 +93,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
-            assert settled(call_operator(addon.name(bpy.types.Operator, row.dispatching.key), {"scope": scope.name})) == {"FINISHED"}
+            assert settled(call_operator(addon.name(bpy.types.Operator, row.send.key), {"scope": scope.name})) == {"FINISHED"}
             preparing = state.preparing
             assert preparing is not None
             _, process = preparing

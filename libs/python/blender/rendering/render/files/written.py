@@ -144,4 +144,4 @@ def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Written", "movie_files", "native_files", "node_files"]
+__all__ = ["Written"]

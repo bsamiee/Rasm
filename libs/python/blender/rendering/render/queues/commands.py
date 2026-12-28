@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option, Some
 from expression.collections import seq
 import msgspec
 
@@ -42,10 +42,10 @@ from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.jobs import prepared
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
-from rasm.render.queues.preferences import Queued, QueuePreferences
+from rasm.render.queues.preferences import QueuePreferences, SentPlan
 from rasm.render.queues.progress import no_trailing, Observed, PrepareArguments, QUEUES
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.temporal import Temporal
+from rasm.render.queues.temporal import FollowUp
 from rasm.render.queues.worker import commanded, worked
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.sets.controls import RenderSet
@@ -66,21 +66,29 @@ if TYPE_CHECKING:
 
 
 class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Render queue commands, status timer, panel with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
+    """Render queue of an extension: the commands that send and follow one, a panel with its progress, and preferences for its machines.
+
+    Attributes:
+        sets: Scenes and layers a queue can render together.
+        render: Renderer of each frame.
+        temporal: Second delivery of each job, made from its frames and those beside them.
+        planning: Changes a plan before the dialog counts its frames and before it is sent.
+        preparing: Takes the place of `planning` for the plan that is sent, for work too slow to do while a dialog opens.
+    """
 
     sets: RenderSet[C]
     render: Renderer = NativeRenderer()
-    planning: Option[Callable[[Addon, Plan], Outcome[Plan]]] = NOTHING
-    preparing: Option[Callable[[Addon, Plan], Outcome[Plan]]] = NOTHING
-    temporal: Option[Temporal] = NOTHING
-    record: ClassVar[TextRecord[Queued]] = TextRecord(key="queue", form=Queued)
+    temporal: FollowUp | None = None
+    planning: Callable[[Addon, Plan], Outcome[Plan]] | None = None
+    preparing: Callable[[Addon, Plan], Outcome[Plan]] | None = None
+    record: ClassVar[TextRecord[SentPlan]] = TextRecord(key="queue", form=SentPlan)
     key: ClassVar[Identifier] = "render_queue"
 
     # --- [COMMANDS]
 
     @cached_property
-    def dispatching(self) -> Operator[Dispatch]:
-        """Dispatch command binding its dispatcher on call, its dialog summarizing the plan above the scope."""
+    def send(self) -> Operator[Dispatch]:
+        """Command that plans and sends a queue, its dialog counting what the choices render."""
 
         def summary(call: Call[Dispatch]) -> Outcome[str]:
             def counts(scope: JobScope) -> Outcome[tuple[int, int]]:
@@ -93,7 +101,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 return "\n".join((type(preferences.target).__name__, rendered, *((f"{extra} additional temporal source renders",) if extra else ())))
 
             def planned(dispatcher: Dispatcher) -> Outcome[tuple[tuple[int, int], ...]]:
-                plan = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning)
+                plan = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), sending=False)
                 return plan.bind(lambda held: accumulated(map(counts, held.scopes)))
 
             return self.bound(call.addon).bind(lambda dispatcher: combined(dispatcher.preference.read(call.addon), planned(dispatcher)).map(described))
@@ -107,32 +115,53 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             seed=lambda _properties, _event, _addon: option.of_optional(bpy.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
         )(with_service(self.bound, dispatch))
 
-    @cached_property
-    def controls(self) -> tuple[Operator, ...]:
-        """Run control and packing commands in panel order."""
-        steps: tuple[tuple[Callable[[Dispatcher, Call], Outcome[Finished]], rna_enums.IconItems], ...] = (
-            (resume, "PLAY"),
-            (stop, "CANCEL"),
-            (open_log, "TEXT"),
-            (cancel_shutdown, "QUIT"),
-            (pack_blend, "PACKAGE"),
-        )
-        return tuple(Operator.of(icon=icon, options=frozenset())(with_service(self.bound, step)) for step, icon in steps)
+    def _command(self, step: "Callable[[Dispatcher, Call], Outcome[Finished]]", icon: "rna_enums.IconItems") -> Operator:
+        return Operator.of(icon=icon, options=frozenset())(with_service(self.bound, step))
 
     @cached_property
-    def notice_test(self) -> Operator:
-        """Notice delivery test in preferences."""
-        return Operator.of(icon="INFO", options=frozenset())(with_service(self.bound, post_test_notice))
+    def resume(self) -> Operator:
+        """Command that renders what is left of the last queue."""
+        return self._command(resume, "PLAY")
+
+    @cached_property
+    def stop(self) -> Operator:
+        """Command that stops the last queue on every machine."""
+        return self._command(stop, "CANCEL")
+
+    @cached_property
+    def open_log(self) -> Operator:
+        """Command that opens the log of the last queue."""
+        return self._command(open_log, "TEXT")
+
+    @cached_property
+    def keep_on(self) -> Operator:
+        """Command that calls off the shutdown after a queue."""
+        return self._command(cancel_shutdown, "QUIT")
+
+    @cached_property
+    def pack(self) -> Operator:
+        """Command that packs the file with all it reads beside the outputs."""
+        return self._command(pack_blend, "PACKAGE")
+
+    @cached_property
+    def test_notice(self) -> Operator:
+        """Command that posts a test notice."""
+        return self._command(post_test_notice, "INFO")
 
     # --- [BINDING]
 
     def bound(self, addon: Addon) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
         return combined(self.sets.bound(addon), FileOutputs.bound(addon), QueueRun.record.attachment.bound(addon)).map(
-            lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
+            lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing, self.preference, self.temporal)
         )
 
-    def submitted(self, addon: Addon, plan: Plan, /) -> Outcome[None]:
+    @staticmethod
+    def runs(addon: Addon, /) -> tuple[Watched, ...]:
+        """Returns the last queue sent from the open file as its machines left it, none before one of them has written something."""
+        return tuple(run for held in QUEUES[addon].observed.to_list() for run in held.run.to_list())
+
+    def submit(self, addon: Addon, plan: Plan, /) -> Outcome[None]:
         """Sends a plan a script built, as the dialog sends its own."""
         return self.bound(addon).bind(lambda dispatcher: submit_plan(dispatcher, plan)).map(lambda _: None)
 
@@ -186,14 +215,18 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Queue panel: dispatch, run progress read from session state at draw, and run controls, the queue registering what the progress reads."""
         return Panel(
             key=self.key,
-            items=(Button(self.dispatching), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in self.controls), align=True)),
+            items=(
+                Button(self.send),
+                Layout(self.draw_progress, prerequisites=(self,)),
+                Layout.row(*(Button(command, text="") for command in (self.resume, self.stop, self.open_log, self.keep_on, self.pack)), align=True),
+            ),
             default_closed=True,
         )
 
     @cached_property
     def preference(self) -> Preference[QueuePreferences]:
         """Queue preferences with a notice test after the fields."""
-        return Preference(key=self.key, form=QueuePreferences, items=(Button(self.notice_test),))
+        return Preference(key=self.key, form=QueuePreferences, items=(Button(self.test_notice),))
 
     # --- [REGISTRATION]
 
@@ -208,9 +241,13 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             lambda dispatcher: (
                 QUEUES,
                 *self.cli(dispatcher),
-                self.dispatching,
-                *self.controls,
-                self.notice_test,
+                self.send,
+                self.resume,
+                self.stop,
+                self.open_log,
+                self.keep_on,
+                self.pack,
+                self.test_notice,
                 self.preference,
                 Startup(dispatcher.watched),
                 Handler(bpy.app.handlers.exit_pre, lambda _save: dispatcher.state.close()),
@@ -223,7 +260,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
 def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Finished]:
     """Plan render jobs and prepare their files in a background process before submission."""
-    planned = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.preparing)
+    planned = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), sending=True)
     return planned.bind(partial(submit_plan, dispatcher))
 
 

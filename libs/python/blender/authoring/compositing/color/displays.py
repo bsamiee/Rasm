@@ -21,7 +21,7 @@ from rasm.rasters.color.processors import hdr, named_space, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
-from rasm.render.capture.color_origins import ColorOrigin, flow, linear_space
+from rasm.render.capture.color_origins import output_origin
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -74,9 +74,8 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 
         def preview(scene: bpy.types.Scene) -> Option[PyOpenColorIO.ColorSpace]:
             config = PyOpenColorIO.GetCurrentConfig()
-            source: Option[ColorOrigin] = linear_space(config)
             entries = (entry for entry in scene.compositor_effects if entry.enable_for_preview)
-            match flow(config, entries, source).default_value(source):
+            match output_origin(config, entries):
                 case Some(DisplayView() as view):
                     return view.colorspace(config)
                 case Some(str(name)):

@@ -155,4 +155,4 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Engine", "samples"]
+__all__ = ["Engine"]

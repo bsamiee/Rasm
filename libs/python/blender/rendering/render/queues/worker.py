@@ -84,7 +84,9 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
 
 def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
     """Renders the tasks a supervisor sends on standard input."""
-    opened = partial(open_batch, dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), temporal=dispatcher.temporal.map(lambda blend: partial(blend, dispatcher.addon)).to_optional())
+    opened = partial(
+        open_batch, dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), temporal=None if dispatcher.temporal is None else partial(dispatcher.temporal.blended_frame, dispatcher.addon)
+    )
     return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(opened)).map(lambda _: 0)
 
 
@@ -229,4 +231,4 @@ def bring_in(paths: Iterable[str], folder: str, /) -> Outcome[tuple[Path, ...]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bring_in", "work", "write_aside"]
+__all__ = ["work"]

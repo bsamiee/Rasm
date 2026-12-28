@@ -36,7 +36,6 @@ from rasm.render_jobs.queues.inventory import Frames, JobCamera
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Blend = Callable[[bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
-type Temporal = Callable[[Addon, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
 
 class FollowUpSettings(bpy.types.PropertyGroup):
@@ -233,4 +232,4 @@ temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FollowUp", "FollowUpSettings", "Temporal", "reconstructed", "temporal_denoise"]
+__all__ = ["FollowUp", "FollowUpSettings", "temporal_denoise"]

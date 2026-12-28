@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 import datetime
-from functools import partial
+from functools import partial, reduce
 from pathlib import Path
 
 import bpy
@@ -21,9 +21,9 @@ from rasm.records.files import RecordFile
 from rasm.render.execution.renderers import Renderer
 from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
-from rasm.render.queues.preferences import Queued, QueuePreferences
+from rasm.render.queues.preferences import QueuePreferences, SentPlan
 from rasm.render.queues.progress import Observed, QueueState, Refused, REFUSED_DECODER
-from rasm.render.queues.temporal import Temporal
+from rasm.render.queues.temporal import FollowUp
 from rasm.render.sets.members import Members
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile, Watched
 from rasm.render_jobs.queues.notices import Listener, Notice, publish
@@ -39,12 +39,12 @@ class Dispatcher(msgspec.Struct, frozen=True):
     state: QueueState
     members: Members
     routing: PassRouting
-    queued: Attached[Queued]
+    queued: Attached[SentPlan]
     render: Renderer
-    planning: Option[Callable[[Addon, Plan], Outcome[Plan]]]
-    preparing: Option[Callable[[Addon, Plan], Outcome[Plan]]]
+    planning: Callable[[Addon, Plan], Outcome[Plan]] | None
+    preparing: Callable[[Addon, Plan], Outcome[Plan]] | None
     preference: Preference[QueuePreferences]
-    temporal: Option[Temporal] = NOTHING
+    temporal: FollowUp | None = None
 
     # --- [REQUESTS]
 
@@ -59,9 +59,11 @@ class Dispatcher(msgspec.Struct, frozen=True):
         """Posts notice to the listener the preferences hold, requiring online access for an enabled topic."""
         return listener.bind(lambda held: (Dispatcher.connected() if held.topic is not None else Ok(None)).bind(lambda _: publish(held, notice)))
 
-    def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, revising: Option[Callable[[Addon, Plan], Outcome[Plan]]]) -> Outcome[Plan]:
-        """Plans native scenes and applies the selected queue phase."""
-        return plan_scenes(context, dispatch, moment, self.members).bind(lambda plan: revising.map(lambda revise: revise(self.addon, plan)).default_value(Ok(plan)))
+    def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, sending: bool) -> Outcome[Plan]:
+        """Plans what the dialog asks for, with the second deliveries and what the extension changes about a plan it counts or sends."""
+        revise = self.preparing if sending and self.preparing is not None else self.planning
+        steps = (*(() if self.temporal is None else (self.temporal.planned,)), *(() if revise is None else (revise,)))
+        return reduce(lambda plan, step: plan.bind(partial(step, self.addon)), steps, plan_scenes(context, dispatch, moment, self.members))
 
     # --- [OBSERVATION]
 
@@ -147,4 +149,4 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dispatcher"]
+__all__ = ()
