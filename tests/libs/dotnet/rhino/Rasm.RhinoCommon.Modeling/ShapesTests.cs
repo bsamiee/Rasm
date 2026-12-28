@@ -17,4 +17,12 @@ public sealed class ShapesTests {
         Assert.Collection(joined.Values, static piece => Assert.True(piece.Disposed), static piece => Assert.True(piece.Disposed));
         Assert.Equal(10d, first.GetLength() + second.GetLength(), ModelGrid.Model.Absolute);
     }
+
+    [Fact]
+    public async Task AskingForTheWholeOfAPartialResultReleasesWhatWasMadeAndNamesTheRefusedInput() {
+        LineCurve made = new(Point3d.Origin, new Point3d(3, 4, 0));
+        using Partial<Shapes<Curve>> tried = new(new Shapes<Curve>(made), [(3, Fault.Of(RhinoReason.Declined, nameof(made)))]);
+        Assert.Equal(Some(3), (await Expect.FailReasonAsync(tried.Whole, RhinoReason.Declined)).Index);
+        Assert.True(made.Disposed);
+    }
 }

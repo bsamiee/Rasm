@@ -61,6 +61,20 @@ public sealed class BrepEditTests {
         });
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(-2)]
+    public async Task AnEndBetweenCurvedFacesMovesAlongItsOwnProfile(int distance) {
+        using Brep drum = new Cylinder(new Circle(Plane.WorldXY, 3d), 10d).ToBrep(capBottom: true, capTop: true);
+        Assert.NotNull(drum);
+        int top = Assert.Single(drum.Faces, static face => face.GetBoundingBox(accurate: true).Min.Z > 9d).FaceIndex;
+        BrepEdit.PushPull push = new(top, (double)distance);
+        _ = await Expect.FailReasonAsync(push.Run(ModelGrid.Model, drum), RhinoReason.Mismatched);
+        using Brep pushed = await RhinoHost.RunAsync((push with { Extend = false }).Single(ModelGrid.Model, drum));
+        Assert.True(pushed.IsSolid);
+        Assert.Equal(9d * double.Pi * (10d + distance), pushed.GetVolume(), pushed.GetArea() * ModelGrid.Model.Absolute);
+    }
+
     // --- [EDGES]
 
     [Fact]
