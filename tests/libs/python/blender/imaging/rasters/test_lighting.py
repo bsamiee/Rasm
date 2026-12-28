@@ -5,10 +5,10 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+from rasm.rasters.frames import Rectangle
 
 from rasm.rasters.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
 from rasm.rasters.color.processors import WorkingSpace
-from rasm.rasters.geometry.frames import Rectangle
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

@@ -9,6 +9,8 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.rasters.arithmetic import smoothstep
+from rasm.rasters.frames import Raster, Rectangle, resampled
 
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
@@ -16,8 +18,6 @@ from rasm.nodes.expressions.textures import Noise, Voronoi
 from rasm.nodes.geometry.fields import column, POSITION
 from rasm.nodes.geometry.sampling import sampled
 from rasm.rasters.files.buffers import located, pixels
-from rasm.rasters.geometry.arithmetic import smoothstep
-from rasm.rasters.geometry.frames import Raster, Rectangle, resampled
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.rasters.sampling.stripes import Stripes

@@ -11,6 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -25,7 +26,6 @@ from rasm.compositing.preparation.images import PreparedStages
 from rasm.compositing.preparation.stacks import stack_stages
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.render.capture.passes import capture_passes

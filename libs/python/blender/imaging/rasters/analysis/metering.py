@@ -9,12 +9,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.frames import Rectangle
 
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, unassociated
-from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Percent, Unit
 from rasm.records.structs import ArrayRecord

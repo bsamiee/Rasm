@@ -10,12 +10,12 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.rasters.frames import Raster, Rectangle
 
 from rasm.compositing.effects.records import EffectScale
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 

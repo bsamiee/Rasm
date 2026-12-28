@@ -7,6 +7,7 @@ import itertools
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
+from rasm.rasters.frames import Raster
 
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import added_entry
@@ -22,7 +23,6 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit

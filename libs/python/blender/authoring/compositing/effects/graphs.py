@@ -6,6 +6,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
@@ -27,7 +28,6 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, item_key
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.files.render_layers import output_ports, render_layer, render_layers

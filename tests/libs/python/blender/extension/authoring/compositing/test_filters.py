@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.rasters.frames import Homography, Quad
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
@@ -22,7 +23,6 @@ from rasm.compositing.operations.shapes import Join
 from rasm.nodes.expressions.terms import Expr, rgba, vector, xyz
 from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.sampling import sampled
-from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 

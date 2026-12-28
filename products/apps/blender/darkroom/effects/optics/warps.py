@@ -8,6 +8,7 @@ from typing import Final, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
+from rasm.rasters.frames import Homography, Quad
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -28,7 +29,6 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, item_key
-from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

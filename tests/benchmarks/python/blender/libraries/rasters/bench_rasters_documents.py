@@ -9,11 +9,11 @@ from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
 import pytest
+from rasm.rasters.camera.lenses import Optics
 import tifffile
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ
 from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.rasters.geometry.lenses import Optics
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, written
 from rasm.testing.outcomes import settled

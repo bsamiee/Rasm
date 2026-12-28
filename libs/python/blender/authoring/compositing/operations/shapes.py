@@ -10,6 +10,7 @@ from typing import Final, get_args, Self, TYPE_CHECKING
 import bpy
 from expression import Option, option
 import msgspec
+from rasm.rasters.arithmetic import periodic, WaveProfile
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -19,7 +20,6 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vec
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.arithmetic import periodic, WaveProfile
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

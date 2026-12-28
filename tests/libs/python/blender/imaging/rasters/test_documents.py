@@ -7,10 +7,10 @@ import numpy
 import psdtags
 import PyOpenColorIO
 import pytest
+from rasm.rasters.camera.lenses import Optics
 import tifffile
 
 from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

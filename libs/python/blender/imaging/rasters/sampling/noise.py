@@ -9,12 +9,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.rasters.arithmetic import ARRAYS, gaussian
 from scipy import fft, ndimage
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
 from rasm.rasters.files.buffers import by_rows, Depth, native_blue_noise, pixels
-from rasm.rasters.geometry.arithmetic import ARRAYS, gaussian
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash, ContentHash
 

@@ -3,9 +3,9 @@
 import math
 
 import msgspec
+from rasm.rasters.arithmetic import Elementwise, Namespace
+from rasm.rasters.camera.panoramas import ImagePoint, shares
 
-from rasm.rasters.geometry.arithmetic import Elementwise, Namespace
-from rasm.rasters.geometry.panoramas import ImagePoint, shares
 from rasm.records.fields import Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------

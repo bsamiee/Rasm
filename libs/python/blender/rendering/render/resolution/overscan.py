@@ -12,6 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Vector
 import msgspec
 import numpy
+from rasm.rasters.frames import Raster, Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -29,7 +30,6 @@ from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.text import Label
-from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import widened

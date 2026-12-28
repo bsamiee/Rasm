@@ -11,6 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import PyOpenColorIO
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
@@ -40,7 +41,6 @@ from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.rasters.color.processors import called
-from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import label

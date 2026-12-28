@@ -9,6 +9,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
@@ -20,7 +21,6 @@ from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import unwrap
 from rasm.records.traversal import reachable

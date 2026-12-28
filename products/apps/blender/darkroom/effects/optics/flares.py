@@ -10,6 +10,8 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
+from rasm.rasters.camera.apertures import Aperture
+from rasm.rasters.camera.lenses import fringed
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -35,8 +37,6 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier

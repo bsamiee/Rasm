@@ -10,6 +10,7 @@ from expression import Ok, Option
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -18,7 +19,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import decoded
-from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier, Name

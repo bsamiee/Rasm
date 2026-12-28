@@ -11,6 +11,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.rasters.arithmetic import gaussian
 
 from rasm.compositing.color.transforms import from_ycc, ycc
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -28,7 +29,6 @@ from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
-from rasm.rasters.geometry.arithmetic import gaussian
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit

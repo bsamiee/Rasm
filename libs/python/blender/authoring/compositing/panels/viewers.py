@@ -10,6 +10,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
+from rasm.rasters.frames import Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -40,7 +41,6 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space

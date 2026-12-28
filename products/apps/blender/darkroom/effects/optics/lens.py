@@ -12,6 +12,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.arithmetic import ARRAYS
+from rasm.rasters.camera.lenses import Radial
+from rasm.rasters.frames import Raster, StMap
 
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -39,9 +42,6 @@ from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Fixed
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.arithmetic import ARRAYS
-from rasm.rasters.geometry.frames import Raster, StMap
-from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.overscan import FrameSize

@@ -6,6 +6,8 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Some
 import msgspec
+from rasm.rasters.camera.apertures import Aperture
+from rasm.rasters.camera.panoramas import ImagePoint
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.nodes.expressions.array_api import ExpressionNamespace, EXPRESSIONS
@@ -16,8 +18,6 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.panoramas import ImagePoint
 from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------

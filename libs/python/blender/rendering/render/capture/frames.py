@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.camera.lenses import Optics
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -20,7 +21,6 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.files.written import Written

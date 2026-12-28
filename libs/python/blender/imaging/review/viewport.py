@@ -10,13 +10,13 @@ import gpu
 from mathutils import Vector
 import numpy
 from numpy.typing import NDArray
+from rasm.rasters.frames import Rectangle
 
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool, render_viewport
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import EditorArea
-from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome
 from rasm.review.projection import CameraProjection
 

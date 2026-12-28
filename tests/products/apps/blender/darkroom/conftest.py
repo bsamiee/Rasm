@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
@@ -19,7 +20,6 @@ from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Value
-from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.fields import Identifier
 from rasm.render.queues.commands import QueueRun

@@ -8,6 +8,7 @@ import bpy
 from expression import NOTHING, Option
 import msgspec
 import PyOpenColorIO
+from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
@@ -19,7 +20,6 @@ from rasm.nodes.expressions.terms import Expr, math, Term, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.render.files.render_layers import OutputPorts

@@ -8,8 +8,8 @@ from typing import Protocol
 
 import numpy
 from numpy.typing import NDArray
+from rasm.rasters.frames import Raster
 
-from rasm.rasters.geometry.frames import Raster
 from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Indices, Phase, Placement
 
 # --- [TYPES] ----------------------------------------------------------------------------

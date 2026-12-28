@@ -13,13 +13,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.rasters.camera.panoramas import PanoramaView
+from rasm.rasters.frames import Homography, Quad, StMap
 
 from rasm.rasters.color.calibration import Colors, validated_colors
 from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
-from rasm.rasters.geometry.frames import Homography, Quad, StMap
-from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import Outcome
 from rasm.records.structs import ArrayRecord, Case
 

@@ -8,6 +8,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
+from rasm.rasters.frames import Raster, Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -25,7 +26,6 @@ from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import combined, Faults, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume
