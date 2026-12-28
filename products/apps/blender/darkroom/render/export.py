@@ -1,9 +1,8 @@
-"""Deliverables and single exports of a finished render, and what Darkroom adds to Blender's output settings."""
+"""Files Darkroom writes from a finished render, and what it adds to Blender's output settings."""
 
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final
 
 from bl_ui.properties_freestyle import VIEWLAYER_PT_freestyle
@@ -23,14 +22,11 @@ from rasm.addons.layout.items import Layout
 from rasm.addons.layout.text import Label, Line
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.panels import Panel, Subpanel
+from rasm.addons.panels import Subpanel
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
-from rasm.rasters.files.formats import Quality
 from rasm.records.faults import Outcome
 from rasm.render.capture.results import Finishing, rewrite
-from rasm.render.delivery.deliverables import Delivery
 from rasm.render.delivery.exports import Export
 from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
@@ -45,7 +41,6 @@ from rasm.review.history import HISTORY
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
 from ..review.proof import destined
-from ..views import of_views, on_screen
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -83,35 +78,18 @@ passes: Final = RoutingRow()
 layers: Final = LayerControls()
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
-delivery: Final = Delivery(
-    shown=on_screen,
-    latest=of_views,
-    offered=MappingProxyType({
-        "Print": {"format": "tiff", "depth": Depth.UINT16.name},
-        "Web": {"format": "jpeg", "depth": Depth.UINT8.name, "display": "sRGB", "longest_side": 2560, "use_compression": True, "compression": Quality.__name__},
-    }),
-)
+still: Final = Layout(_still, prerequisites=(exports,))
 layered: Final = tuple(
     Button(command, text=text) for command, text in zip((*exports.layered, exports.linear), ("Export Layers as TIFF...", "Export Cryptomattes as TIFF...", "Export DNG..."), strict=True)
 )
-single: Final = Panel(
-    key="export",
-    items=(
-        Layout(_still, prerequisites=(exports,)),
-        *layered,
-        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=RENDER_SHOWN),
-        Label(_tiff_layers),
-    ),
-    use_property_split=False,
-    default_closed=True,
-)
+copied: Final = Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=RENDER_SHOWN)
+tiff_layers: Final = Label(_tiff_layers)
 declarations: Final = (
     FrameSize(),
     ScenePaths(),
     passes,
     Finishing(rows=(rewrite, diffuse, ids_export), files=passes.written),
     exports,
-    delivery,
     slots,
     Append(target=RENDER_PT_output, items=(Button(format_listing.menu()),)),
     Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
