@@ -402,27 +402,33 @@ stone-1/
 
 ### [06.2]-[MANIFESTS]
 
-Print designs list what a print shop is given, in the order it is set up. Lengths are in meters, and values left out stay as their preset has them.
+Print designs hold the picture and the print it becomes. Lengths are in meters.
 
 ```json
 {
   "medium": "print",
   "formed": [
     {"stage": "picture", "file": "portrait.tif", "width": 0.16, "corner": [0.025, 0.03]},
-    {"stage": "print_process", "base": "newsprint", "stock": {"weight": 0.06}, "registration": {"draw": 2}},
-    {"stage": "print_plates", "base": "newsprint", "0": {"ink": "ink_prussian_blue", "screen": {"ruling": 65, "angle": 0.26}}, "1": {"offset": [0.0003, 0]}},
-    {"stage": "paper_sheet", "base": "folded", "size": [0.21, 0.297]},
-    {"stage": "paper_folds", "base": "quarter"}
+    {
+      "stage": "print",
+      "base": "newsprint",
+      "process": {"stock": {"weight": 0.06}, "registration": {"draw": 2}},
+      "plates": {"black": {"ink": "prussian_blue", "screen": {"ruling": 65, "angle": 0.26}}, "cyan": {"offset": [0.0003, 0]}},
+      "sheet": {"base": "folded", "paper": {"size": [0.21, 0.297]}}
+    }
   ]
 }
 ```
 
 - `picture` names a file beside the design, or `title/file` in the `--library`. `width` is its printed width and `corner` its top left on the sheet, which cover the sheet and center when left out. `"role": "artwork"` gives plates drawn by hand
-- Every other stage is a record of the print library with a `base` among its presets: `print_process`, `print_plates`, `print_head`, `viewing_lamp`, `paper_sheet` with its size, `paper_folds`, `paper_curls`, `paper_rips`, `paper_points` and `paper_fasteners`
-- Number keys name the rows of a list from 0, plates in print order with the first ink lowest. A list without a `base` holds its stated rows alone
-- Inside a record, words are full names of the library, a preset (`print_press_risograph`), a spectrum (`reflectance_cream_paper`) or a choice (`screen_layout_form`)
-- `draw` under `registration`, `press`, `paper` or `screen` gives another impression of the same plates
-- `"contact": 0` hangs the sheet free, so light behind it passes through
+- `print` takes the words of the print library's own documents, `graphics/imaging/print/*.json` under `--source`. `base` names a print it holds, such as `offset`, `engraving` or `woodblock`
+- Parts are `process` with its stock, `plates`, `head` for an inkjet, `lamp` and `sheet`. Values stated change what the print has, and a `base` inside a part starts that part anew. `sheet.paper.size` is always stated
+- Plates go by name (`black`) or by place (`[0]`), in print order with the first ink lowest. `null` takes one out, and a list in place of the names states all of them
+- `impression` numbers a sheet of the edition. Each lands off register, takes the ink and shows its fibers in its own way, while folds, tears and pins stay where they were made
+- `on` holds the design of the sheet this one lies on, which shows wherever it is torn or cut away
+- `back` holds the design of what is printed on the other side, on the same paper. It shows through thin paper, in light from behind and on a corner turned up
+- `"contact": 0` in `sheet.paper` hangs the sheet free, so light behind it passes through
+- Misspelled names and values outside their limits are refused before anything is drawn
 
 A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. Pictures of one view and light without a `place` count up in their order. A missing width stays missing.
 

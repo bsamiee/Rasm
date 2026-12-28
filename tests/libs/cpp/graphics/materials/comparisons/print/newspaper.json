@@ -5,9 +5,25 @@
         "families": ["newsprint", "halftone"],
         "formed": [
             { "stage": "picture", "file": "pictures/market.jpg", "width": 0.2 },
-            { "stage": "print_process", "base": "newsprint" },
-            { "stage": "paper_sheet", "base": "folded", "size": [0.21, 0.297] },
-            { "stage": "paper_folds", "base": "quarter" }
+            { "stage": "print", "base": "newsprint", "sheet": { "base": "folded", "paper": { "size": [0.21, 0.297] } } }
+        ]
+    },
+    {
+        "name": "market-over-mountain",
+        "medium": "print",
+        "families": ["newsprint", "halftone"],
+        "source": "One leaf held up to a window, so the picture on its back shows through",
+        "formed": [
+            { "stage": "picture", "file": "pictures/market.jpg", "width": 0.2 },
+            {
+                "stage": "print",
+                "base": "newsprint",
+                "sheet": { "paper": { "size": [0.21, 0.297], "contact": 0 } },
+                "back": [
+                    { "stage": "picture", "file": "pictures/mountain.jpg", "width": 0.19 },
+                    { "stage": "print", "base": "newsprint" }
+                ]
+            }
         ]
     }
 ]

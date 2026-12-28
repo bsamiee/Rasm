@@ -41,7 +41,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
     @property
     def printed(self) -> bool:
         """Whether a press forms it, from plates, ink and paper."""
-        return any(stage.get("stage") == "print_process" for stage in self.stages)
+        return any(stage.get("stage") == "print" for stage in self.stages)
 
     @classmethod
     def chain(cls, word: str, /) -> "Document | None":
