@@ -96,7 +96,7 @@ class Received(Stored, frozen=True, kw_only=True):
     received_solute: Expr = ZERO
 
 
-class Stock(Received, frozen=True, kw_only=True):
+class Contents(Received, frozen=True, kw_only=True):
     """What a face holds: depths in meters, loadings in kilograms per square meter, seconds of contact, flow in meters per second and water dried in meters."""
 
     film: Expr
@@ -110,8 +110,8 @@ class Stock(Received, frozen=True, kw_only=True):
     evaporated_water: Expr = ZERO
 
 
-class Exposed(Stock, frozen=True, kw_only=True):
-    """Stock that transport leaves on a face, with its area in square meters, the immobile part of its film and the filled share of its pores."""
+class Exposed(Contents, frozen=True, kw_only=True):
+    """Contents that transport leaves on a face, with its area in square meters, the immobile part of its film and the filled share of its pores."""
 
     area: Expr
     pinned: Expr
@@ -163,4 +163,4 @@ def prefixed(prefix: Term, suffix: str, /) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Crossing", "Exposed", "Fate", "Load", "Packet", "Received", "Stock", "Stored"]
+__all__ = ()

@@ -8,12 +8,12 @@ from typing import Annotated, ClassVar
 import bpy
 import msgspec
 
+from rasm.materials.patterns.fields import marked_sites, MarkedSite, metric_noise, profile, resolved
 from rasm.materials.surfaces.anisotropy import Orientation
 from rasm.materials.surfaces.closures import ThinFilm
 from rasm.materials.surfaces.fields import Coat, SurfaceFields
 from rasm.materials.surfaces.inputs import Color, Factor, Ior, unit_factor
 from rasm.materials.surfaces.normals import shading_vector
-from rasm.materials.weathering.fields import marked_sites, MarkedSite, metric_noise, profile, resolved
 from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.graphs.groups import grouped
