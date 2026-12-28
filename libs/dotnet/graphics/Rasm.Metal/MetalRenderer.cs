@@ -95,7 +95,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values).Filter(static entry => entry.IsValueCreated).Map(static entry => entry.Value) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
+            _ = (toSeq(_opened.Values).Choose(static entry => entry.IsValueCreated ? Some(entry.Value) : None) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
