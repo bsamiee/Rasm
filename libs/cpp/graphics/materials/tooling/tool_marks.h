@@ -1090,7 +1090,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 metal::mix(cut.renewed, 1.0F, depth.value),
                 metal::mix(cut.scattered, 1.0F, depth.value));
         };
-        return width * share > 0.0F && met.edge.value > -FLT_MAX ? torn() : cut;
+        return width * splintered > 0.0F && met.edge.value > -FLT_MAX ? torn() : cut;
     });
 }
 
