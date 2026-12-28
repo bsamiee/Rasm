@@ -56,7 +56,7 @@ public static class EditorOperations {
                     .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal))
                     .Choose(static group => group.Take(2).ToArray() is [var single] ? Some((group.Key, single.Item)) : None));
                 return items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find) || Conversions.Present(entry.Item.Text).Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find))
-                        .Map(shortcut => Scopes.Changed(() => entry.Item.Shortcut, value => entry.Item.Shortcut = value, shortcut)))
+                        .Map(shortcut => Scopes.Changed(entry.Item, static item => item.Shortcut, _ => shortcut)))
                     .IterM(identity);
             }).OnMainThread;
     }
