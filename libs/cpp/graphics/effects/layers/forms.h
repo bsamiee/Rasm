@@ -29,7 +29,8 @@ typedef struct effect_layer_bend {
 } effect_layer_bend;
 
 typedef struct effect_layer_swell {
-    packed_float2 pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from crest to crest across the folds and along them. 0 along them for long folds, 0 across for none") USUAL(0.0F, 256.0F);
+    packed_float2 pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from crest to crest across the folds and along them. 0 along them for long folds, 0 across for none")
+        USUAL(0.0F, 256.0F);
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from trough to crest") USUAL(0.0F, 32.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the folds") USUAL(-1.5707963F, 1.5707963F);
     packed_float2 phase MEANING("Shift across the folds and along them, in folds");
