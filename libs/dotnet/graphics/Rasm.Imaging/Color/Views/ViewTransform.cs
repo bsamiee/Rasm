@@ -129,16 +129,16 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     internal static Fin<LutSpace> AgXLog() => ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(LutSpace.AgX);
 
     internal static Fin<ViewTransform> AgX(DisplayDevice device, Option<AgXLook> look) {
-        (string name, ColorEncoding signal) = (device.Encoding.Transfer is Transfer.Pq or Transfer.Hlg, device.Encoding.Gamut) switch {
-            (true, _) when device.Peak > DisplayDevice.Srgb.Peak => ("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
-                Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail())),
+        Fin<(string Name, ColorEncoding Signal)> output = (device.Encoding.Transfer is Transfer.Pq or Transfer.Hlg, device.Encoding.Gamut) switch {
+            (true, _) when device.Peak > DisplayDevice.Srgb.Peak => Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance))
+                .Map(static transfer => (Name: "AgX_Rec2100-HLG_p3_lim.cube", Signal: new ColorEncoding(Gamut.Rec2020, transfer))),
             (false, var gamut) when gamut == Gamut.Rec2020 => ("AgX_Base_Rec2020.cube", DisplayDevice.Rec2020.Encoding),
             (var absolute, var gamut) when absolute || gamut == Gamut.DisplayP3 => ("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886)),
             _ => ("AgX_Base_sRGB.cube", DisplayDevice.Rec1886.Encoding),
         };
         ColorEncoding scene = ColorEncoding.Linear(Gamut.EGamut);
-        return (AgXLog(), ViewTables.Table((name, LutFormat.Cube))).Apply((space, table) => new ViewTransform(
-            scene, [.. look.Map(held => space.Around(scene, ColorTransform.Of(held.Steps))).ToSeq(), LutSpace.Filmic.Into, table], Some(signal))).As();
+        return output.Bind(display => (AgXLog(), ViewTables.Table((display.Name, LutFormat.Cube))).Apply((space, table) => new ViewTransform(
+            scene, [.. look.Map(held => space.Around(scene, ColorTransform.Of(held.Steps))).ToSeq(), LutSpace.Filmic.Into, table], Some(display.Signal))).As());
     }
 
     internal static Fin<ViewTransform> AgXFalseColor(Option<AgXLook> look)
