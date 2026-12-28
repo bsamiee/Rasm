@@ -43,12 +43,12 @@
     {
         "name": "polyhaven-marble-mosaic-tiles",
         "title": "Marble Mosaic Tiles_Poly Haven",
-        "width": 1.6,
+        "width": 2.0,
         "formed": [
             {
                 "stage": "material_terrazzo",
                 "base": "palladiana",
-                "panels": { "size": [0.194, 0.194], "joint": [0.006, 0.006], "depth": 0.003, "cell": "checker" },
+                "panels": { "size": [0.2425, 0.2425], "joint": [0.0075, 0.0075], "depth": 0.003, "cell": "checker" },
                 "mixes": [
                     { "name": "dark", "base": "palladiana_mix", "kind": "dark", "matrix": { "body": { "color": [0.11, 0.055, 0.045] } } },
                     { "name": "floor", "matrix": { "body": { "color": [0.36, 0.22, 0.12] } } }
