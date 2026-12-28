@@ -12,10 +12,7 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectVariation {
-    private sealed record Slots(Property<Effect> Value) {
-        internal Option<Property<Effect, Option<Coverage>>> Follows { get; init; }
-        internal Option<Property<Effect, float>> Least { get; init; }
-    }
+    private sealed record Slots(Property<Effect> Value, Property<Effect, Option<Coverage>> Follows, Property<Effect, float> Least);
 
     private static class Settings<T> where T : class, IEffect<T> {
         internal static readonly Func<(Type State, Key Setting), Option<Slots>> s_slots =
@@ -36,11 +33,9 @@ public sealed record EffectVariation {
                 .Find(path => Setting == Parent(path) || Setting == s_value.Under(Parent(path)));
             return parent.Bind(path => {
                 Key value = s_value.Under(new Key.Path(path));
-                return members.Find(property => property.Key == value)
-                    .Map(property => new Slots(property.Under<Effect>(State<TCase>, Written)) {
-                        Follows = Some(Property.Of<TCase, Option<Coverage>>(path.Add(s_follows)).Under<Effect>(State<TCase>, Written)),
-                        Least = Some(Property.Of<TCase, float>(path.Add(s_least)).Under<Effect>(State<TCase>, Written)),
-                    });
+                return members.Find(property => property.Key == value).Map(property => new Slots(property.Under<Effect>(State<TCase>, Written),
+                    Property.Of<TCase, Option<Coverage>>(path.Add(s_follows)).Under<Effect>(State<TCase>, Written),
+                    Property.Of<TCase, float>(path.Add(s_least)).Under<Effect>(State<TCase>, Written)));
             }) || members.Find(property => property.Key == Setting || s_value.Under(property.Key) == Setting).Bind(property => property switch {
                 Property<TCase, Option<Varying<float>>> number => Some(Optional(number)),
                 Property<TCase, Option<Varying<ShortSideLength>>> length => Some(Optional(length)),
@@ -49,10 +44,9 @@ public sealed record EffectVariation {
         }
 
         private static Slots Optional<TCase, TValue>(Property<TCase, Option<Varying<TValue>>> selected) where TCase : notnull where TValue : notnull
-            => new(Focused(selected, Property.Of(static (Varying<TValue> value) => value.Value))) {
-                Follows = Some(Focused(selected, Property.Of(static (Varying<TValue> value) => value.Follows))),
-                Least = Some(Focused(selected, Property.Of(static (Varying<TValue> value) => value.Least))),
-            };
+            => new(Focused(selected, Property.Of(static (Varying<TValue> value) => value.Value)),
+                Focused(selected, Property.Of(static (Varying<TValue> value) => value.Follows)),
+                Focused(selected, Property.Of(static (Varying<TValue> value) => value.Least)));
 
         private static Property<Effect, TMember> Focused<TCase, TValue, TMember>(
             Property<TCase, Option<Varying<TValue>>> selected, Property<Varying<TValue>, TMember> member)
@@ -97,7 +91,8 @@ public sealed record EffectVariation {
     // --- [READINGS]
 
     public static Option<EffectVariation> Of(Effect effect, Key setting)
-        => (effect.Read(new SlotReader(setting)) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main)))
+        => (effect.Read(new SlotReader(setting)) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main,
+                Property.Of(static (Effect held) => held.Mix.Follows), Property.Of(static (Effect held) => held.Mix.Least))))
             .Map(slots => new EffectVariation(effect, slots));
 
     public static Property<Effect, (double First, double Second)> EndsOf(Property<Effect> setting)
@@ -117,10 +112,7 @@ public sealed record EffectVariation {
         => Effect.Motions.Find(motion => motion.Setting == Setting.Key && motion.Curve is MotionCurve.Keys { Points.Count: >= 2 })
             .Bind(static motion => motion.Curve is MotionCurve.Keys keys ? Some(keys) : None);
 
-    public Seq<CoverageLayer> Layers
-        => _slots.Follows.Match(
-            Some: follows => follows.Read(Effect).Flatten().Map(static value => value.Layers).IfNone([]),
-            None: () => Effect.Modulation.Layers);
+    public Seq<CoverageLayer> Layers => _slots.Follows.Read(Effect).Flatten().Map(static value => value.Layers).IfNone([]);
 
     public Option<(double First, double Second)> Ends
         => Keys.Map(static keys => (First: keys.Points[0].Value, Second: keys.Points[keys.Points.Count - 1].Value))
@@ -134,7 +126,7 @@ public sealed record EffectVariation {
 
     public bool Differs => !Moves && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
 
-    private float Least => _slots.Least.Bind(least => least.Read(Effect)).IfNone(0f);
+    private float Least => _slots.Least.Read(Effect).IfNone(0f);
 
     private EffectVariation Still => this with { Effect = Effect with { Motions = Effect.Motions.Filter(motion => motion.Setting != Setting.Key).Strict() } };
 
@@ -154,7 +146,7 @@ public sealed record EffectVariation {
             .Bind(next => (Moves && keepsEnds ? Ends : None).Map(pair => (this with { Effect = next }).WithEnds(pair)).IfNone(next));
 
     public Fin<Effect> Flattened()
-        => Still.WithLayers(Coverage.Whole.Layers).Bind(clear => _slots.Least.Map(least => least.Written(clear, 0f)).IfNone(clear))
+        => Still.WithLayers(Coverage.Whole.Layers).Bind(clear => _slots.Least.Written(clear, 0f))
             .Bind(clear => Differs ? (this with { Effect = clear }).Evened() : clear);
 
     public Fin<Effect> Swapped()
@@ -163,9 +155,7 @@ public sealed record EffectVariation {
             : Leading(static layer => layer.Response.Reversed().Map(response => layer with { Response = response }));
 
     public Fin<Effect> WithLayers(Seq<CoverageLayer> layers)
-        => _slots.Follows.Match(
-            Some: follows => follows.Written(Effect, layers.IsEmpty ? None : Some(new Coverage(layers))),
-            None: () => Effect with { Modulation = new Coverage(layers) });
+        => _slots.Follows.Written(Effect, layers.IsEmpty ? None : Some(new Coverage(layers)));
 
     public Fin<Effect> WithEnds((double First, double Second) ends)
         => Keys.Match(
@@ -183,9 +173,7 @@ public sealed record EffectVariation {
 
     private Fin<Effect> Timed(Effect still, NodaTime.Duration length)
         => Setting.Number(Effect).ToFin(Fault.Of(ImagingReason.Mismatch, Setting.Key)).Map(value => {
-            double least = _slots.Least.Bind(held => held.Read(Effect)).IfNone(() =>
-                Layers.Head.Map(static layer => float.Min((float)layer.At(Fraction.MinValue), (float)layer.At(Fraction.MaxValue))).IfNone(0f));
-            (double first, double second) = Ends.IfNone((Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * least).At, value));
+            (double first, double second) = Ends.IfNone((Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * Least).At, value));
             return still with {
                 Motions = still.Motions.Add(new Motion(Setting.Key, new MotionCurve.Keys([
                     new MotionKey(NodaTime.Duration.Zero, first, Easing.Linear), new MotionKey(length, second, Easing.Linear),
@@ -202,23 +190,20 @@ public sealed record EffectVariation {
         bool reversed = double.Abs(start) > double.Abs(end);
         double high = reversed ? start : end;
         float share = high is 0d ? 0f : (float)((reversed ? end : start) / high);
-        return Setting.Changed(Effect, _ => high).ToFin(Fault.Of(ImagingReason.Mismatch, Setting.Key)).Bind(identity).Bind(changed => _slots.Least.Match(
-            Some: least => least.Written(changed, share).Bind(next => Ranged(next, 0f)),
-            None: () => Fault.Unless(share >= 0f, ImagingReason.Range, share).Bind(_ => Ranged(changed, share))));
-
-        Fin<Effect> Ranged(Effect effect, float low)
-            => (this with { Effect = effect }).Leading(layer => Rescaled(layer, reversed ? 1f : low, reversed ? low : 1f));
+        return Setting.Changed(Effect, _ => high).ToFin(Fault.Of(ImagingReason.Mismatch, Setting.Key)).Bind(identity)
+            .Bind(changed => _slots.Least.Written(changed, share)).Bind(static changed => changed.Supported)
+            .Bind(changed => (this with { Effect = changed }).Leading(layer => Whole(layer, reversed)));
     }
 
     // --- [RESPONSES]
 
-    private static Fin<CoverageLayer> Rescaled(CoverageLayer layer, float start, float end) {
+    private static Fin<CoverageLayer> Whole(CoverageLayer layer, bool reversed) {
         float before = (float)layer.At(Fraction.MinValue);
         float after = (float)layer.At(Fraction.MaxValue);
         return layer.Response.With(layer.Response.Knots.Map(knot => {
             float current = (float)(layer.Inverted ? knot.Y.Complement : knot.Y);
             float progress = before.Equals(after) ? (float)knot.X : (current - before) / (after - before);
-            Fraction next = Fraction.Clamped(float.Lerp(start, end, progress));
+            Fraction next = Fraction.Clamped(reversed ? 1f - progress : progress);
             return knot with { Y = layer.Inverted ? next.Complement : next };
         })).Map(response => layer with { Response = response });
     }

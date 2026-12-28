@@ -119,7 +119,7 @@ internal static class Wording {
     public static string FilmCaption(Effect effect, Option<DifferenceReach> reach, bool hovered, CultureInfo culture)
         => (effect.On, reach, FilmGain(hovered)) switch {
             (false, _, _) => Write(culture, "Picture.FilmOff"),
-            (_, _, _) when effect.Mix is 0f => Write(culture, "Picture.FilmMild"),
+            (_, _, _) when effect.Mix.Value is 0f => Write(culture, "Picture.FilmMild"),
             (true, { IsSome: true } measured, _) when measured.Exists(static value => value.Quantile < 3f / byte.MaxValue) => Write(culture, "Picture.FilmMild"),
             (true, _, DifferenceGain.Fixed { Gain: var gain }) => Write(culture, "Picture.FilmShown", ("gain", gain)),
             (true, var measured, DifferenceGain.Scaled gain) => measured

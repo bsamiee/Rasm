@@ -385,7 +385,7 @@ internal static class Filmstrip {
                     Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, source)),
                 ],
             }.Styled(picture: band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(workspace, stack, crop, layout.Rendered(workspace),
-                effect.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad)), band.Current))),
+                effect.Exists(static held => held.Kind.Fine)), band.Current))),
             band => IO.lift(band.Pick(workspace)).Bind(static run => run).Ensuring(Preview(workspace, None)),
             band => Preview(workspace, band.Filter(static held => !held.Current).Bind(static held => held.Chain).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack))));
     }
@@ -416,5 +416,5 @@ internal static class Filmstrip {
     internal static Option<UnitRect> StrengthCrop(Workspace workspace, StripLayout layout, Effect effect)
         => from frame in workspace.Picture.Frame
            from size in layout.Rendered(workspace)
-           select RenderPicture.PatchArea(frame.Extent, effect.Kind.Scale, EffectRows.Spot(workspace, effect), size, share: 0.62f);
+           select RenderPicture.PatchArea(frame.Extent, effect.Kind.Fine, EffectRows.Spot(workspace, effect), size, share: 0.62f);
 }

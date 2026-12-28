@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record StoredEffect(Guid Id, int At, bool On, float Mix, JsonElement Entry, Error Reason);
+public sealed record StoredEffect(Guid Id, int At, bool Runs, JsonElement Entry, Error Reason);
 
 public closed record EffectEdit {
     public sealed record Insert(Effect Effect, Option<int> At = default) : EffectEdit;
@@ -173,7 +173,7 @@ public sealed record EffectChain {
             .Strict();
 
     public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
-        => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
+        => (from unread in Unread.Find(static stored => stored.Runs).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
                 Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
@@ -248,7 +248,6 @@ file sealed record EffectSubstitution(EffectPair Pair) : Difference<EffectChain>
                 Exposure = held.Exposure,
                 Blend = held.Blend,
                 Where = held.Where,
-                Modulation = held.Modulation,
                 Motions = held.Motions,
             })),
             None: () => chain);
@@ -284,11 +283,11 @@ file sealed record EffectPresence : Difference<EffectChain> {
 
     internal EffectPresence(Effect placed, bool adds, Func<EffectChain, Option<int>> place) : base(new Key.Named(placed.Id.ToString("D")), [placed.Kind.Name]) {
         (_placed, _adds, _place) = (placed, adds, place);
-        Divides = placed.Kind.Mixes && placed.Mix is not 0f;
+        Divides = placed.Kind.Mixes && placed.Mix.Value is not 0f;
     }
 
     public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
-        Option<string> mix = format.Write(Scale.Percent.Notation, _placed.Mix);
+        Option<string> mix = format.Write(Scale.Percent.Notation, _placed.Mix.Value);
         return _adds ? (None, mix) : (mix, None);
     }
 
@@ -296,16 +295,16 @@ file sealed record EffectPresence : Difference<EffectChain> {
 
     protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
         double present = double.Round(Present(state) + (_adds ? by : -by), 6, MidpointRounding.ToEven);
-        bool kept = _adds && Divides && state.Find(_placed.Id).Exists(held => (held with { Mix = _placed.Mix }) != _placed);
-        float mix = Divides ? float.Clamp((float)(_placed.Mix * present), 0f, 1f) : _placed.Mix;
+        bool kept = _adds && Divides && state.Find(_placed.Id).Exists(held => (held with { Mix = held.Mix.Map(_ => _placed.Mix.Value) }) != _placed);
+        float mix = Divides ? float.Clamp((float)(_placed.Mix.Value * present), 0f, 1f) : _placed.Mix.Value;
         return chain => (chain.Find(_placed.Id), present > 0d || kept) switch {
-            ( { IsSome: true } held, true) => Divides ? held.Filter(effect => effect.Mix != mix).Match<Fin<EffectChain>>(
-                Some: effect => chain.Applied(new EffectEdit.Replace(effect with { Mix = mix })), None: () => chain) : chain,
+            ( { IsSome: true } held, true) => Divides ? held.Filter(effect => effect.Mix.Value != mix).Match<Fin<EffectChain>>(
+                Some: effect => chain.Applied(new EffectEdit.Replace(effect with { Mix = effect.Mix.Map(_ => mix) })), None: () => chain) : chain,
             ( { IsSome: true }, false) => chain.Applied(new EffectEdit.Remove(_placed.Id)),
-            (_, true) => chain.Applied(new EffectEdit.Insert(_placed with { Mix = mix }, _place(chain))),
+            (_, true) => chain.Applied(new EffectEdit.Insert(_placed with { Mix = _placed.Mix.Map(_ => mix) }, _place(chain))),
             (_, false) => chain,
         };
     }
 
-    private double Present(EffectChain chain) => chain.Find(_placed.Id).Map(held => Divides ? (double)held.Mix / _placed.Mix : 1d).IfNone(0d);
+    private double Present(EffectChain chain) => chain.Find(_placed.Id).Map(held => Divides ? (double)held.Mix.Value / _placed.Mix.Value : 1d).IfNone(0d);
 }

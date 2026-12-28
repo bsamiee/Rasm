@@ -122,10 +122,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 },
                 CoverageLayers(Property.Of(static (Effect held) => held.Where)),
             ]) { Name = Wording.Write(LocalText.Culture, "Picture.Where"), Folded = true },
-            new Group<Effect>(CoverageLayers(Property.Of(static (Effect held) => held.Modulation))) {
+            new Group<Effect>(CoverageLayers(Property.Of(static (Effect held) => held.Mix.Follows)
+                .Mapped(static followed => followed.IfNone(Coverage.Whole), static next => Some(next).Filter(static layered => !layered.Layers.IsEmpty)))) {
                 Name = Wording.Write(LocalText.Culture, "Picture.Modulation"),
                 Folded = true,
-                Shown = static held => !held.Modulation.Layers.IsEmpty,
+                Shown = static held => held.Mix.Follows.IsSome,
             },
             new(Row.Each(static (Effect held) => held.Motions) with {
                 Ordered = false,

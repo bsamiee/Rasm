@@ -30,6 +30,6 @@ public static class EffectGuides {
     extension(EffectChain stack) {
         public Seq<RenderGuide> Guides => stack.Needs.RequestedGuides.Choose(RenderGuide.For).Strict();
         public Seq<RenderChannel> Channels => stack.Guides.Map<RenderChannel>(static guide => guide.Channel);
-        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.On && effect.Mix is not 0f);
+        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.Runs);
     }
 }

@@ -25,7 +25,7 @@ namespace Darkroom.Pictures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
-    public EffectScale Scale { get; init; } = EffectScale.Broad;
+    public bool Fine { get; init; }
     public int Moment { get; init; }
     internal Option<KeptGeneration> Kept { get; init; }
     internal Option<ComparisonPage> Comparison { get; init; }

@@ -115,9 +115,9 @@ internal static class StandardLooks {
                     ? bloom with { State = bloom.State with { Tint = new Unicolour("#FFBD7D"), Strength = 0.42f } } : effect)],
             "Film 500T" => [Variation(basis, "Soft Print", static effect => effect is Effect<FilmGrain> grain
                 ? grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } }
-                : effect is Effect<Halation> halation ? halation with { Mix = halation.Mix * 0.55f } : effect)],
-            "Mist" => [Variation(basis, "Clear Mist", static effect => effect is Effect<Fog> fog ? fog with { Mix = fog.Mix * 0.35f }
-                : effect is Effect<Bloom> bloom ? bloom with { Mix = bloom.Mix * 0.7f } : effect)],
+                : effect is Effect<Halation> halation ? halation with { Mix = halation.Mix.Value * 0.55f } : effect)],
+            "Mist" => [Variation(basis, "Clear Mist", static effect => effect is Effect<Fog> fog ? fog with { Mix = fog.Mix.Value * 0.35f }
+                : effect is Effect<Bloom> bloom ? bloom with { Mix = bloom.Mix.Value * 0.7f } : effect)],
             _ => Seq<Look.Stack>(),
         }).Strict();
 

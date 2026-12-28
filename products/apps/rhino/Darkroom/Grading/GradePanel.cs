@@ -123,7 +123,7 @@ internal static class GradePanel {
             Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !workspace.Walking;
-            bool emphasized = near || effect.Kind.Scale == EffectScale.Fine;
+            bool emphasized = near || effect.Kind.Fine;
             Option<string> formation = EffectLayers.Formation(effect, culture);
             string note = Wording.FilmCaption(effect, reach, emphasized, culture);
             Seq<View> plate = workspace.Picture.Frame.Filter(_ => available && formation.IsNone).Map<View>(frame => new EffectPlate(

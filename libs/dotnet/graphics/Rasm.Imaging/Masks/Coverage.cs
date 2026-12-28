@@ -50,16 +50,16 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public Fin<Seq<Mask>> Masks(Picture input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
 
-    internal Fin<Seq<Mask>> Masks(Picture input, EffectContext context, Coverage modulation)
-        => modulation.Layers.IsEmpty ? Masks(input, context)
-            : Layers.IsEmpty ? modulation.Masks(input, context)
-            : from placement in Masks(input, context)
-              from strength in modulation.Masks(input, context)
-              from combined in placement.IsEmpty ? strength
-                  : strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply) ? placement + strength
-                  : Plane(strength, context.Extent).Map(plane => placement +
-                      plane.Map(matte => new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working), Some(matte), Inverted: false)).ToSeq())
-              select combined;
+    internal Fin<Seq<Mask>> Masks(Picture input, EffectContext context, Varying<float> share)
+        => from placement in Masks(input, context)
+           from followed in share.Follows.Traverse(coverage => coverage.Masks(input, context)).As()
+           let strength = followed.IfNone([])
+           from combined in share.Least is 0f && (placement.IsEmpty || strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply))
+               ? placement + strength
+               : Plane(strength, context.Extent).Map(plane => placement + plane.Map(matte => new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working),
+                   Some(share.Least is 0f ? matte : new Picture.Point(matte, new ColorTransform.Affine(
+                       Matrix4x4.CreateScale(1f - share.Least) * Matrix4x4.CreateTranslation(new Vector3(share.Least))))), Inverted: false)).ToSeq())
+           select combined;
 
     public Fin<Option<Picture>> Plane(Picture input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
 

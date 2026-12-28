@@ -54,5 +54,5 @@ internal static class GradeTrack {
 
     internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull
         => new Field<Workspace, T>(property).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
-            EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))));
+            EffectRows.Patch(stepped, stepped.Stack, fine: false, stepped.View.Spot))));
 }

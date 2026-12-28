@@ -173,13 +173,13 @@ internal closed record OutputExport {
 
     internal static bool HasLensMap(CameraView view, EffectChain stack)
         => view.Pose.Lens is CameraLens.Perspective or CameraLens.TwoPoint
-            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix is 1f);
+            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix.Value is 1f);
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(Projection.Rectilinear)))))
            let lenses = Lenses(stack)
-           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
+           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix.Value is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
            from inside in IO.lift(view.Cropped(region))
            from native in IO.lift(PixelExtent.Validated(region.Width, region.Height))

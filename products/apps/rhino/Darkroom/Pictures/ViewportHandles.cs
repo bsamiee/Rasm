@@ -378,9 +378,9 @@ internal static class ViewportHandles {
                                      from layout in workspace.Session.Bind(StripLayout.Of)
                                      from crop in Filmstrip.StrengthCrop(workspace.Value, layout, effect)
                                      select crop;
-            Option<UnitRect> detail = (film.Map(effect => (Spot: EffectRows.Spot(workspace.Value, effect), effect.Kind.Scale))
-                || Conversions.Present(track, (workspace.Value.View.Spot, Scale: EffectScale.Broad)))
-                .Map(held => RenderPicture.PatchArea(frame.Extent, held.Scale, held.Spot, EffectRows.PatchSize));
+            Option<UnitRect> detail = (film.Map(effect => (Spot: EffectRows.Spot(workspace.Value, effect), effect.Kind.Fine))
+                || Conversions.Present(track, (workspace.Value.View.Spot, Fine: false)))
+                .Map(held => RenderPicture.PatchArea(frame.Extent, held.Fine, held.Spot, EffectRows.PatchSize));
             return (strip || detail).Map(crop => frame.Camera.Sheet.Cropped(crop).Brackets(9d, s_brackets));
         }).IfNone(Widget.Empty);
 

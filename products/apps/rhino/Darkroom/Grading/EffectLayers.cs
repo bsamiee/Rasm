@@ -103,7 +103,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 Option<PicturePreview> proof = Some<PicturePreview>(new PicturePreview.Layer(effect.Id,
                     formation.IsSome ? LayerProof.Enabled : LayerProof.Difference));
                 bool chosen = Room.View.Preview == proof;
-                bool emphasized = chosen || effect.Kind.Scale == EffectScale.Fine;
+                bool emphasized = chosen || effect.Kind.Fine;
                 Option<ItemPicture> image = Room.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(_ => formation.IsSome
                     ? RenderPicture.Thumbnail(Room, stack.Through(effect.Id).Bind(prefix => prefix.Applied(new EffectEdit.Replace(effect with { On = true }))))
                     : Film.Pictured(Room, effect, emphasized, light));

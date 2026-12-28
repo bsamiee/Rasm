@@ -21,11 +21,10 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
     public static EffectEntry Plain { get; } = new(Guid.Empty, "", new JsonObject());
 
     public bool On { get; init; } = true;
-    public float Mix { get; init; } = 1f;
+    public Varying<float> Mix { get; init; } = 1f;
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
-    public Coverage Modulation { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
     public static EffectEntry Of(Effect effect, JsonSerializerOptions options)
@@ -35,7 +34,6 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
             Exposure = effect.Kind.Exposure.Map(_ => effect.Exposure),
             Blend = effect.Blend,
             Where = effect.Where,
-            Modulation = effect.Modulation,
             Motions = effect.Motions,
         };
 
@@ -49,7 +47,6 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
                Blend = Blend,
                Motions = Motions,
                Where = Where,
-               Modulation = Modulation,
            }).Supported
            select supported;
 }
@@ -71,10 +68,8 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
     private (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) ReadRow(
         (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) stack, JsonElement row, JsonSerializerOptions options) {
         int at = stack.Effects.Count + stack.Unread.Count;
-        Option<Guid> id = row.ValueKind is JsonValueKind.Object && row.TryGetProperty(nameof(EffectEntry.Id), out JsonElement key)
-            && key.ValueKind is JsonValueKind.String && key.TryGetGuid(out Guid stored) && stored != Guid.Empty
-                ? Some(stored)
-                : None;
+        Option<Guid> id = Member(row, nameof(EffectEntry.Id)).Bind(static key
+            => key.ValueKind is JsonValueKind.String && key.TryGetGuid(out Guid stored) && stored != Guid.Empty ? Some(stored) : None);
         bool repeated = id.Exists(stack.Seen.Contains);
         Guid identity = id.Filter(_ => !repeated).IfNone(Guid.CreateVersion7);
         ImmutableHashSet<Guid> seen = stack.Seen.Add(identity);
@@ -88,15 +83,16 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
             None: () => Fault.Of(ImagingReason.Malformed, at));
         return read.Match(
             Succ: effect => (seen, stack.Effects.Add(effect), stack.Unread),
-            Fail: error => (seen, stack.Effects, stack.Unread.Add(Unread(row, identity, at, error))));
+            Fail: error => (seen, stack.Effects, stack.Unread.Add(new StoredEffect(identity, at, Runs(row), row, error))));
     }
 
-    private static StoredEffect Unread(JsonElement row, Guid identity, int at, Error error) {
-        bool on = row.ValueKind is not JsonValueKind.Object || !row.TryGetProperty(nameof(Effect.On), out JsonElement enabled) || enabled.ValueKind is not JsonValueKind.False;
-        float mix = row.ValueKind is JsonValueKind.Object && row.TryGetProperty(nameof(Effect.Mix), out JsonElement share)
-            && share.ValueKind is JsonValueKind.Number && share.TryGetSingle(out float amount) ? amount : 1f;
-        return new StoredEffect(identity, at, on, mix, row, error);
-    }
+    private static bool Runs(JsonElement row)
+        => Member(row, nameof(Effect.On)).ForAll(static on => on.ValueKind is not JsonValueKind.False)
+            && Member(row, nameof(Effect.Mix)).Map(static mix => Member(mix, nameof(Varying<>.Value)).IfNone(mix))
+                .ForAll(static share => share.ValueKind is not JsonValueKind.Number || !share.TryGetSingle(out float amount) || amount is not 0f);
+
+    private static Option<JsonElement> Member(JsonElement held, string name)
+        => held.ValueKind is JsonValueKind.Object && held.TryGetProperty(name, out JsonElement member) ? Some(member) : None;
 
     public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, value.Unread.Fold(

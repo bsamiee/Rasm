@@ -60,7 +60,7 @@ internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectCh
                     Wording.Write(culture, next.State.White.Cct > prior.State.White.Cct ? "Look.Cooler" : "Look.Warmer")),
                 (Effect<SceneExposure> next, Effect<SceneExposure> prior) => (double.Abs(next.State.Stops - prior.State.Stops),
                     Wording.Write(culture, next.State.Stops > prior.State.Stops ? "Look.Lighter" : "Look.Darker")),
-                _ => (double.Abs(effect.Mix - previous.Mix), effect.Kind.Name),
+                _ => (double.Abs(effect.Mix.Value - previous.Mix.Value), effect.Kind.Name),
             };
 
         return workspace.BaseLook.Match(

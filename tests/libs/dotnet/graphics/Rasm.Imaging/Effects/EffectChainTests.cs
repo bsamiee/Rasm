@@ -439,7 +439,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         Assert.Equal<EffectStage>([EffectStage.SceneLight, EffectStage.SceneLight, EffectStage.Formation, EffectStage.Display],
             graph.Steps.Map(static step => step.Effect.Kind.Stage));
-        Assert.Equal<float>([0.75f, 0.25f, 1f, 1f], graph.Steps.Map(static step => step.Effect.Mix));
+        Assert.Equal<float>([0.75f, 0.25f, 1f, 1f], graph.Steps.Map(static step => step.Effect.Mix.Value));
         Assert.Equal(double.Log2(1.625d), graph.Steps[0].Context.Exposure, 10);
         Assert.Equal(double.Log2(2.84375d), graph.Steps[2].Context.Exposure, 10);
         Assert.Equal(double.Log2(2.84375d), graph.Context.Exposure, 10);
@@ -659,7 +659,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Effect<Vignette> moved = Assert.IsType<Effect<Vignette>>(Assert.Single(from.Differences(to).Over(third, 0.5d).ThrowIfFail().Effects));
 
         Assert.Equal(new Vignette.Natural { Reach = 3.5f }, moved.State);
-        Assert.Equal((0.5f, BlendingMode.Multiply), (moved.Mix, moved.Blend));
+        Assert.Equal((0.5f, BlendingMode.Multiply), (moved.Mix.Value, moved.Blend));
     }
 
     [Fact]
@@ -681,7 +681,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectChain faded = look.Moved(look.Over(EffectChain.Empty).ThrowIfFail(), 1d, 0.25d).ThrowIfFail();
         EffectChain changed = EffectChain.Validated([added with { State = new SceneExposure(5f) }]).ThrowIfFail();
 
-        Assert.Equal(0.2f, Assert.Single(faded.Effects).Mix);
+        Assert.Equal(0.2f, Assert.Single(faded.Effects).Mix.Value);
         Assert.Empty(look.Moved(faded, 0.25d, 0d).ThrowIfFail().Effects);
         Assert.Equal<Effect>([added with { State = new SceneExposure(5f), Mix = 0f }], look.Moved(changed, 1d, 0d).ThrowIfFail().Effects);
     }

@@ -128,38 +128,38 @@ internal static class RenderPicture {
                static (texture, reach) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held, s_srgb)).Map(image => (image, reach))))
            select film;
 
-    public static IO<Rasm.Skia.Media.ImageSource> Patch(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, EffectScale scale, UnitPoint spot, SKSizeI size)
-        => Printed(cache, workspace.Picture, stack, size, scale, frame => Some(PatchArea(frame.Extent, scale, spot, size)));
+    public static IO<Rasm.Skia.Media.ImageSource> Patch(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, bool fine, UnitPoint spot, SKSizeI size)
+        => Printed(cache, workspace.Picture, stack, size, fine, frame => Some(PatchArea(frame.Extent, fine, spot, size)));
 
     internal static IO<Rasm.Skia.Media.ImageSource> Proof(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, Effect effect, SKSizeI size,
         Option<PixelExtent> analysis = default)
         => from frame in IO.lift(workspace.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from chain in IO.lift(stack)
-           from place in effect.Kind.Scale == EffectScale.Broad && chain.Supplied(frame.Source.Roles).Find(effect.Id).Exists(static ready => ready.Runs)
+           from place in !effect.Kind.Fine && chain.Supplied(frame.Source.Roles).Find(effect.Id).Exists(static ready => ready.Runs)
                ? Differenced(cache, workspace.Picture, frame, new PictureKind.Film(chain, effect.Id, Wording.FilmGain(hovered: false), LightTheme: false) {
                    Analysis = analysis,
                }, frame.Extent.Fitted(s_proxy),
                    (_, reach) => IO.pure(reach.Peak > 0f ? reach.Place : workspace.View.Spot))
                : IO.pure(workspace.View.Spot)
-           from picture in Patch(cache, workspace, chain, effect.Kind.Scale, place, size)
+           from picture in Patch(cache, workspace, chain, effect.Kind.Fine, place, size)
            select picture;
 
     public static IO<Rasm.Skia.Media.ImageSource> Frame(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
-        => Printed(cache, workspace.Picture, stack, size, EffectScale.Broad, _ => crop);
+        => Printed(cache, workspace.Picture, stack, size, fine: false, _ => crop);
 
     internal static ItemPicture.Live Thumbnail(Workspace workspace, Fin<EffectChain> stack, Option<UnitRect> crop = default, Option<SKSizeI> pixels = default,
-        EffectScale? scale = null)
-        => new((workspace.Picture.Frame, workspace.Picture.Revision, stack, crop, pixels, scale),
-            size => Printed(PictureCache.Of(workspace.Document), workspace.Picture, stack, pixels.IfNone(size), scale ?? EffectScale.Broad, _ => crop));
+        bool fine = false)
+        => new((workspace.Picture.Frame, workspace.Picture.Revision, stack, crop, pixels, fine),
+            size => Printed(PictureCache.Of(workspace.Document), workspace.Picture, stack, pixels.IfNone(size), fine, _ => crop));
 
     private static IO<Rasm.Skia.Media.ImageSource> Printed(PictureCache cache, PictureReading picture, Fin<EffectChain> stack, SKSizeI size,
-        EffectScale scale, Func<GradedFrame, Option<UnitRect>> selectCrop)
+        bool fine, Func<GradedFrame, Option<UnitRect>> selectCrop)
         => from frame in IO.lift(picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(stack)
            let crop = selectCrop(frame)
-           let key = new PictureKey(picture.SourceId, picture.Revision, new PictureKind.Graded(chain), crop.IfNone(s_whole), extent) { Scale = scale }
-           from image in Backed(cache.GetOrRender(key, () => scale == EffectScale.Fine ? Native(frame, chain, crop.IfNone(s_whole), extent) : Proxy(frame, chain, crop, extent)))
+           let key = new PictureKey(picture.SourceId, picture.Revision, new PictureKind.Graded(chain), crop.IfNone(s_whole), extent) { Fine = fine }
+           from image in Backed(cache.GetOrRender(key, () => fine ? Native(frame, chain, crop.IfNone(s_whole), extent) : Proxy(frame, chain, crop, extent)))
            select image;
 
     internal static IO<Rasm.Skia.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
@@ -270,8 +270,8 @@ internal static class RenderPicture {
 
     internal static Factor Aspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 
-    internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size, Option<float> share = default) {
-        (PixelExtent source, float patch) = scale == EffectScale.Fine ? (extent, 22f) : (extent.Fitted(s_proxy), 72f);
+    internal static UnitRect PatchArea(PixelExtent extent, bool fine, UnitPoint spot, SKSizeI size, Option<float> share = default) {
+        (PixelExtent source, float patch) = fine ? (extent, 22f) : (extent.Fitted(s_proxy), 72f);
         float width = share.Map(part => source.Width * part).IfNone(patch);
         return source.Area(source.Around(spot, new Vector2(width, width * size.Height / size.Width)));
     }

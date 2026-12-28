@@ -23,7 +23,7 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface IEffect {
-    public Option<Effect> Placed(EffectCatalog catalog, Guid id);
+    internal Option<Effect> Placed(EffectCatalog catalog, Guid id);
 }
 
 public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
@@ -66,7 +66,7 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
-    public Coverage Modulation { get; init; } = Coverage.Whole;
+    public Varying<float> Mix { get; init; } = 1f;
     public Seq<Motion> Motions { get; init; }
 }
 
@@ -87,7 +87,7 @@ public closed record EffectResult {
     public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Point(input, grade)));
 
     internal Fin<Picture> Joined(Picture input, Effect effect, EffectContext context)
-        => effect.Where.Masks(input, context, effect.Modulation).Bind(masks => this switch {
+        => effect.Where.Masks(input, context, effect.Mix).Bind(masks => this switch {
             Replacement { Pass: Picture.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
@@ -107,17 +107,11 @@ public closed record EffectResult {
     [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
     internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
         => this is Movement { Warp: var warp, Finish: var finish } && (effect.Blend == BlendingMode.Normal || finish.IsSome)
-            ? effect.Where.Masks(input, context, effect.Modulation).Bind(masks => Placed(warp, masks, effect, context)).Map(Some)
+            ? effect.Where.Masks(input, context, effect.Mix).Bind(masks => Placed(warp, masks, effect, context)).Map(Some)
             : Option<Warp>.None;
 
     private static Fin<Warp> Placed(Warp warp, Seq<Mask> masks, Effect effect, EffectContext context)
         => Coverage.Plane(masks, context.Extent).Map(plane => warp.Shared(new VaryingNumber(effect.Mixed, Coverage: plane)));
-}
-
-[SmartEnum<string>]
-public sealed partial class EffectScale {
-    public static readonly EffectScale Broad = new("broad");
-    public static readonly EffectScale Fine = new("fine");
 }
 
 [SmartEnum<int>]
@@ -148,7 +142,7 @@ public sealed partial class EffectFamily {
 public abstract record EffectKind([property: Description("Name of the kind in a saved chain, which also sets its random patterns")] string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
 
-    public EffectScale Scale { get; init; } = EffectScale.Broad;
+    [Description("Works on single pixels, so only a picture at its full size shows it")] public bool Fine { get; init; }
     public Seq<string> Synonyms { get; init; }
     public bool Mixes { get; init; } = true;
     public bool Initial { get; init; }
@@ -174,7 +168,7 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
     private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
 
     public virtual Seq<Effect> Around(Effect effect, int count)
-        => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix, static (held, mix) => held with { Mix = mix })).Across(effect, count);
+        => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix.Value)).Across(effect, count);
 
     public static EffectKind<T> Of<T>(string key, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
         => new(key, stage, family, T.Default) { Main = main };
@@ -201,7 +195,7 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,
-            Modulation = look.Modulation,
+            Mix = look.Mix,
             Motions = look.Motions,
         }));
 
@@ -231,37 +225,35 @@ public abstract record Effect(Guid Id) {
     }
 
     public bool On { get; init; } = true;
-    [Unit(RatioUnit.DecimalFraction)] public float Mix { get; init; } = 1f;
+    [Unit(RatioUnit.DecimalFraction)] public Varying<float> Mix { get; init; } = 1f;
     [Description("Stops of light a drawn layer gains before it joins the picture")][Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
-    [Description("Spatial variation of the contribution within the placement")]
-    public Coverage Modulation { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
     public Effect Replacing(Effect held)
         => this with {
             Id = held.Id,
             On = held.On,
-            Mix = held.Mix,
+            Mix = held.Mix.Follows.IsNone ? Mix.Map(_ => held.Mix.Value) : held.Mix,
             Blend = held.Blend == BlendingMode.Normal ? Blend : held.Blend,
             Where = held.Where.Layers.IsEmpty ? Where : held.Where,
-            Modulation = held.Modulation.Layers.IsEmpty ? Modulation : held.Modulation,
         };
 
     public bool Plain => Blend == BlendingMode.Normal && !Spatial && Motions.IsEmpty;
-    private protected bool Spatial => !Where.Layers.IsEmpty || !Modulation.Layers.IsEmpty;
-    public bool Runs => On && Mix is not 0f;
-    internal float Mixed => Kind.Mixes ? Mix : 1f;
-    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Key).Map(_ => this);
+    private protected bool Spatial => !Where.Layers.IsEmpty || Mix.Follows.IsSome;
+    public bool Runs => On && Mix.Value is not 0f;
+    internal float Mixed => Kind.Mixes ? Mix.Value : 1f;
+    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f) && Mix.Least is >= 0f, ImagingReason.Unsupported, Kind.Key).Map(_ => this);
 
     private static readonly Seq<Property<Effect>> s_settings = [
         Property.Of(static (Effect state) => state.On),
-        Property.Of(static (Effect state) => state.Mix),
+        Property.Of(static (Effect state) => state.Mix.Value),
+        Property.Of(static (Effect state) => state.Mix.Follows),
+        Property.Of(static (Effect state) => state.Mix.Least),
         Property.Of(static (Effect state) => state.Exposure),
         Property.Of(static (Effect state) => state.Blend),
         Property.Of(static (Effect state) => state.Where),
-        Property.Of(static (Effect state) => state.Modulation),
         Property.Of(static (Effect state) => state.Motions),
     ];
 
@@ -305,7 +297,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => Runs
             ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
                     .Choose(time => Motions.FoldM(State, (held, motion) => motion.Moved(held, time)).As().ToOption()))
-                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => state.Idle ? needs : needs + state.Needs)
+                .Fold(Where.Needs + Mix.Needs, static (needs, state) => state.Idle ? needs : needs + state.Needs)
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 
