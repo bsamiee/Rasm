@@ -10,7 +10,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.compositing.color.luts import curved, latticed
-from rasm.compositing.color.transforms import AXES, cdl, gamut_compression, logged
+from rasm.compositing.color.transforms import AXES, gamut_compressed, logged, slope_offset_power
 from rasm.nodes.expressions.conditions import where
 from rasm.nodes.expressions.matrices import combine_matrix
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
@@ -72,10 +72,10 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
         case PyOpenColorIO.ExponentWithLinearTransform() if operation.getNegativeStyle() == PyOpenColorIO.NEGATIVE_LINEAR:
             return lambda color: Ok(raised_from_line(operation, color, forward=forward))
         case PyOpenColorIO.CDLTransform() if forward and operation.getStyle() == PyOpenColorIO.CDL_NO_CLAMP:
-            return lambda color: Ok(cdl(color, combine_xyz(*operation.getSlope()), combine_xyz(*operation.getOffset()), combine_xyz(*operation.getPower()), operation.getSat()))
+            return lambda color: Ok(slope_offset_power(color, combine_xyz(*operation.getSlope()), combine_xyz(*operation.getOffset()), combine_xyz(*operation.getPower()), operation.getSat()))
         case PyOpenColorIO.FixedFunctionTransform() if forward and operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
             cyan, magenta, yellow, cyan_threshold, magenta_threshold, yellow_threshold, power = operation.getParams()
-            return lambda color: Ok(gamut_compression(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
+            return lambda color: Ok(gamut_compressed(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
         case PyOpenColorIO.Lut1DTransform() if forward and not operation.getInputHalfDomain() and operation.getHueAdjust() == PyOpenColorIO.HUE_NONE:
             return lambda color: curved(config, operation, (0.0, 1.0)).map(partial(table_curves, color))
         case _:

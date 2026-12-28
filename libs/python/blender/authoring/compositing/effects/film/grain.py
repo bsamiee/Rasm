@@ -24,6 +24,7 @@ from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, vector_math
 from rasm.nodes.settings.images import image_texture
+from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.files.images import read_file
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
@@ -54,8 +55,7 @@ class Tones(msgspec.Struct, frozen=True, kw_only=True):
         stops = math("LOGARITHM", math("MAXIMUM", level, 1e-6) / GRAY, 2.0)
 
         def past(distance: Expr) -> Expr:
-            step = clamp(distance / self.softness + 0.5)
-            return step * step * (3.0 - step * 2.0)
+            return smoothstep(clamp(distance / self.softness + 0.5))
 
         toned = mix(past(math("SUBTRACT", self.dark, stops)), self.midtones, self.shadows)
         return mix(past(stops - self.bright), toned, self.highlights)
@@ -65,7 +65,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
     """Adds the grain of film, which varies the density of the negative and so scales with the light."""
 
     strength: Annotated[Input[NonNegative], msgspec.Meta(description="Deviation of the density, 0.1 for about a tenth more or less light", extra={"usual": (0.0, 0.12)})] = 0.04
-    size: Annotated[Input[Positive], msgspec.Meta(description="Grain diameter over greater frame side", extra={"usual": (0.0005, 0.003)})] = 0.00104
+    width: Annotated[Input[Positive], msgspec.Meta(description="Grain diameter over greater frame side", extra={"usual": (0.0005, 0.003)})] = 0.00104
     color: Annotated[Input[Unit], msgspec.Meta(description="Grain of its own in each channel as in color film, none as in black and white")] = 0.0
     scan: Annotated[FilePath | None, msgspec.Meta(description="Scan of real grain to tile over the frame in place of the synthetic field")] = None
     scan_width: Annotated[Input[Positive], msgspec.Meta(description="Width of one scan over greater frame side")] = 1.0
@@ -103,7 +103,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
         match self.scan:
             case None:
                 plane, key = synthetic_field()
-                return Ok((plane, key, "Film Grain", math("MULTIPLY", self.size, plane.shape[1] / 2.0)))
+                return Ok((plane, key, "Film Grain", math("MULTIPLY", self.width, plane.shape[1] / 2.0)))
             case path:
                 key = content_hash(FilmGrain, path.encode())
                 scores = (

@@ -89,7 +89,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         edges = (self.cyan, self.magenta, self.yellow)
         cyan, magenta, yellow = (edge.limit for edge in edges)
         cyan_threshold, magenta_threshold, yellow_threshold = (edge.threshold for edge in edges)
-        custom = transforms.gamut_compression(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
+        custom = transforms.gamut_compressed(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
         return (
             reference(inputs.config, self.space)
             .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.config, transform, inputs.color))

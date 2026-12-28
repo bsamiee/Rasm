@@ -13,7 +13,7 @@ from rasm.compositing.effects.color.colorspace import convert_colorspace, gamut_
 from rasm.compositing.effects.color.curves import curves, hue_curves
 from rasm.compositing.effects.color.display import formed_view, peak_mapping, view_transform
 from rasm.compositing.effects.color.dither import dither
-from rasm.compositing.effects.color.exposure import exposure, flicker, levels, local_exposure
+from rasm.compositing.effects.color.exposure import exposure, flicker, local_exposure
 from rasm.compositing.effects.color.posterize import gradient_map, posterize
 from rasm.compositing.effects.color.primary import channel_mixer, primary_grade, saturation, tonal_zones, white_balance
 from rasm.compositing.effects.color.tone import neutral, photoreceptor, tone_curve, tony
@@ -90,7 +90,6 @@ effect_chain: Final = EffectChain(
                 exposure,
                 flicker,
                 white_balance,
-                levels,
                 primary_grade,
                 cdl,
                 tonal_zones,

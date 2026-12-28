@@ -6,13 +6,13 @@ from math import pi, radians, tau
 from typing import Annotated, Final
 
 import bpy
+from expression import Some
 import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.color.transforms import converted_color, hsy, logarithmic, straight
-from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shorter, uv_mapped
-from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.shapes import turned
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace, uv_mapped
+from rasm.compositing.operations.shapes import Bounded, box, coverage, ellipse
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, vector_math
@@ -20,6 +20,7 @@ from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle, Socket
+from rasm.rasters.arithmetic import smoothstep
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import COLOR_INPUT
@@ -58,10 +59,22 @@ class MaskShape(msgspec.Struct, frozen=True, kw_only=True):
     """Box or ellipse with a soft edge."""
 
     outline: Annotated[Input[MaskOutline], msgspec.Meta(description="Box or ellipse")] = MaskOutline.ELLIPSE
-    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Center in frame fractions")] = (0.5, 0.5)
+    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Center in frame fractions")] = (0.5, 0.5)
     size: Annotated[Input[tuple[NonNegative, NonNegative]], msgspec.Meta(description="Half width and half height over greater frame side")] = (0.1, 0.05)
     rotation: Annotated[Input[float], msgspec.Meta(description="Turn about the center", extra={"unit": "rad"})] = 0.0
-    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the edge over greater frame side")] = 0.0
+    roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius of a box over its shorter half side")] = 0.0
+    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the fade across the outline over greater frame side", extra={"usual": (0.0, 0.5)})] = 0.0
+
+    def region(self, frame: FrameSpace, /) -> Bounded:
+        """Area over the frame, inside a graph."""
+        local, sides = frame.about(self.center, self.rotation), vector_math("SCALE", self.size, 2.0)
+        areas = {MaskOutline.BOX: box(local, sides["X"], sides["Y"], self.roundness), MaskOutline.ELLIPSE: ellipse(local, sides["X"], sides["Y"])}
+        return Bounded.of(menu_switch(self.outline, {outline: area.packed for outline, area in areas.items()}))
+
+    def coverage(self, frame: FrameSpace, /) -> Expr:
+        """Coverage from 1 inside to 0 outside, one half on the outline, inside a graph. A shape narrower than its fade is weaker, as under a blur."""
+        area = self.region(frame)
+        return smoothstep(coverage(area.distance, Some(area.width), self.feather, 1.0 / frame.greater)) * (area.width > 0.0)
 
 
 class HueRange(msgspec.Struct, frozen=True, kw_only=True):
@@ -94,7 +107,7 @@ class Transition(msgspec.Struct, frozen=True, kw_only=True):
     """Wipe that opens as it completes."""
 
     completion: Annotated[Input[Unit], msgspec.Meta(description="Share of the way across, hidden at 0 and shown at 1")] = 0.5
-    angle: Annotated[Input[float], msgspec.Meta(description="Direction of travel, left to right at zero", extra={"unit": "rad"})] = 0.0
+    direction: Annotated[Input[float], msgspec.Meta(description="Way the wipe travels, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
     softness: Annotated[Input[Unit], msgspec.Meta(description="Width of the edge over the way across")] = 0.1
 
 
@@ -213,18 +226,14 @@ def band(value: Expr, low: Input[float], high: Input[float], softness: Input[flo
 @node_group(bpy.types.CompositorNodeTree)
 def shape_mask(image: Annotated[Expr, bpy.types.NodeSocketColor], aspect: Input[float], scale: Input[float], shape: MaskShape) -> Expr:
     """Coverage of a box or an ellipse over the displayed frame of an image."""
-    frame, half = FrameSpace.of(image, aspect, scale), vector_math("MAXIMUM", shape.size, (0.0, 0.0, 0.0))
-    plane = turned(frame, shape.position, shape.rotation) / half
-    across = abs(plane)
-    inside = menu_switch(shape.outline, {MaskOutline.BOX: math("MAXIMUM", across["X"], across["Y"]) < 1.0, MaskOutline.ELLIPSE: vector_math("DOT_PRODUCT", plane, plane) < 1.0})
-    return blurred(inside * (shorter(half) > 0.0), frame.pixel_size(shape.feather), socket_type=bpy.types.NodeSocketFloat)
+    return shape.coverage(FrameSpace.of(image, aspect, scale))
 
 
 @node_group(bpy.types.CompositorNodeTree)
 def transition_mask(image: Annotated[Expr, bpy.types.NodeSocketColor], aspect: Input[float], scale: Input[float], transition: Transition) -> Expr:
     """Coverage of a wipe over the displayed frame of an image, exactly empty at 0 and full at 1 whatever its angle."""
     frame, completion, softness = FrameSpace.of(image, aspect, scale), transition.completion, transition.softness
-    direction = combine_xyz(math("COSINE", transition.angle), math("SINE", transition.angle))
+    direction = combine_xyz(math("COSINE", transition.direction), math("SINE", transition.direction))
     corner = frame.extent * direction
     low, high = (math(operation, corner["X"], 0.0) + math(operation, corner["Y"], 0.0) for operation in ("MINIMUM", "MAXIMUM"))
     travel = (vector_math("DOT_PRODUCT", frame.point, direction) - low) / (high - low)

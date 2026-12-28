@@ -13,11 +13,12 @@ from numpy.typing import NDArray
 from rasm.compositing.color.working_space import DisplayColor, SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.graphs import GraphInputs
+from rasm.compositing.operations.filters import add_light
 from rasm.compositing.operations.motion import Clock, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.geometry.attributes import named_attribute, POSITION
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.interfaces.sockets import PanelToggle
@@ -224,7 +225,7 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     """
 
     intensity: Annotated[Input[Stops], msgspec.Meta(description="Brightness at the edge of the frame in stops over white", extra={"usual": (-2.0, 4.0)})] = 1.5
-    angle: Annotated[Input[float], msgspec.Meta(description="Side the light comes from, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
+    direction: Annotated[Input[float], msgspec.Meta(description="Side the light comes from, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
     reach: Annotated[Input[NonNegative], msgspec.Meta(description="How far the light spills in, over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.35
     color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear exposure of each layer")] = (1.0, 0.22, 0.03, 1.0)
     unevenness: Annotated[Input[Unit], msgspec.Meta(description="Share of the light the texture holds back")] = 0.8
@@ -238,14 +239,14 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds light falling from the farthest edge along the angle, broken up by the texture."""
         frame, time = inputs.space, self.clock.time()
-        toward = combine_xyz(math("COSINE", self.angle), math("SINE", self.angle))
+        toward = combine_xyz(math("COSINE", self.direction), math("SINE", self.direction))
         edge = vector_math("DOT_PRODUCT", abs(toward), frame.extent) * 0.5
-        inward = edge - vector_math("DOT_PRODUCT", frame.point - frame.extent * 0.5, toward)
+        inward = edge - vector_math("DOT_PRODUCT", frame.about(), toward)
         falling = smoothstep(math("SUBTRACT", 1.0, inward / self.reach, clamp=True))
         point = frame.point - vector_math("SCALE", self.drift, time)
         density, _ = self.texture.sampled(point, time * self.evolution, self.seed, stream=stream(LightLeak))
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
-        return Ok(mix(1.0, inputs.color, vector_math("SCALE", self.color, light), blend="ADD"))
+        return Ok(add_light(inputs.color, vector_math("SCALE", self.color, light)))
 
     requested = PassRequest(precise=True)
 

@@ -257,7 +257,7 @@ def color_balance(image: Input, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def cdl(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
+def slope_offset_power(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
     sloped = vector_math("MULTIPLY_ADD", color, slope, offset)
     return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, 0.0), power) + vector_math("MINIMUM", sloped, 0.0), saturation)
@@ -272,7 +272,7 @@ def saturated(color: Expr, saturation: Input) -> Expr:
 # --- [GAMUT]
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
+def gamut_compressed(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
@@ -363,4 +363,19 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["cdl", "color_balance", "convert_to_display", "converted_color", "eetf", "extreme", "from_ycc", "gamut_compression", "hsy", "logarithmic", "matrixed", "st2084", "straight", "ycc"]
+__all__ = [
+    "color_balance",
+    "convert_to_display",
+    "converted_color",
+    "eetf",
+    "extreme",
+    "from_ycc",
+    "gamut_compressed",
+    "hsy",
+    "logarithmic",
+    "matrixed",
+    "slope_offset_power",
+    "st2084",
+    "straight",
+    "ycc",
+]
