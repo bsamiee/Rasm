@@ -216,8 +216,7 @@ internal sealed record LaidObject {
                    from raster in Raster(program, atlas, finer, part, known, pitch)
                    from prior in IO.lift(() => !Joins && s_charts.TryGet(slot, out Chart? earlier) && earlier.File != next.File ? Some(earlier) : None)
                    from held in prior.Traverse(chart => files.Find(chart.File)).As()
-                   from changed in (from chart in prior from saved in held.Bind(identity) select (chart, saved)).Traverse(pair => Changed(pair.chart, next, program, points, finer, pitch)
-                       .Bind(area => area.IsEmpty ? IO.pure(pair.saved) : raster.Maps(properties, Some(area)).Bind(patch => IO.lift(() => pair.saved.With(patch))))).As()
+                   from changed in (from chart in prior from saved in held.Bind(identity) select (chart, saved)).Traverse(pair => Patched(raster, pair.chart, pair.saved)).As()
                        | @catch(RhinoResults.Refused, static _ => IO.pure(Option<MaterialMaps>.None))
                    from written in changed.Match(
                        Some: maps => files.Format.Write(stream, maps.Placement, maps.Values, maps.Properties.Map(property => (property, maps.Stream(property), Some(maps.Range(property)))).Strict()),
@@ -225,6 +224,10 @@ internal sealed record LaidObject {
                    select written).Bracket())
                from kept in IO.lift(() => { s_charts.AddOrUpdate(slot, next); })
                select maps;
+
+        IO<MaterialMaps> Patched(MaterialRaster raster, Chart chart, MaterialMaps saved)
+            => Changed(chart, next, program, points, finer, pitch).Bind(area => area.IsEmpty ? IO.pure(saved)
+                : raster.Maps(properties, Some(area)).Bind(patch => IO.lift(() => saved.With(patch))));
     }
 
     [Description("Bounds of the old and new marks in material space, projected back through every texel of this chart. Convexity, sky and the atlas margin widen the window")]
@@ -258,7 +261,9 @@ internal sealed record LaidObject {
                     && string.Equals(held.Outline.To(), row.piece.Outline.To(), StringComparison.Ordinal))).Choose(static row => row.piece.Outline.Bounds.Map(Box))
                 + toSeq(source.Part.Strokes.AsIterable()).Bind(row => {
                     Seq<field_waypoint> prior = other.Part.Strokes.Find(row.Key).IfNone([]);
-                    return row.Value.Map((point, index) => (point, index)).Filter(at => !prior.At(at.index).Exists(held => held.Equals(at.point)))
+                    return row.Value.Map((point, index) => (point, index)).Filter(at => !prior.At(at.index).Exists(held =>
+                            held.position == at.point.position && held.facing == at.point.facing && held.from == at.point.from
+                            && held.width.Equals(at.point.width) && held.pressure.Equals(at.point.pressure) && held.smoothness.Equals(at.point.smoothness)))
                         .Bind(at => row.Value.Skip(int.Max(0, at.index - 2)).Take(5)).Map(static point => new BoundingBox(
                             new Point3d(point.position.X - point.width, point.position.Y - point.width, 0d),
                             new Point3d(point.position.X + point.width, point.position.Y + point.width, 0d)));
@@ -281,7 +286,7 @@ internal sealed record LaidObject {
     private Fin<Seq<Part>> Parts(Seq<Rectangle> windows, PixelExtent extent) {
         Rectangle whole = new(0, 0, extent.Width, extent.Height);
         Seq<int[]> faces = windows.Map(window => Faces(window, extent)).Strict();
-        return Calls.Each(faces, (chart, index) => chart.Length is 0 ? Fin.Fail<Seq<LayoutZone>>(Fault.Of(RhinoReason.Missing, windows[index], index)) : Zoned(chart)).Map(zones => windows.Zip(faces).Zip(Drawn(faces).Zip(zones),
+        return Calls.Each(faces, (chart, index) => chart.Length is 0 ? Fault.Of(RhinoReason.Missing, windows[index], index) : Zoned(chart)).Map(zones => windows.Zip(faces).Zip(Drawn(faces).Zip(zones),
                 (piece, laid) => new Part(Joins ? whole : piece.First, piece.First, Stroked(piece.Second), laid.First, laid.Second)).Strict())
             .Map(charts => Joins ? new Part(whole, whole, [], [], []).Cons(charts.Filter(static part => !part.IsBare)).Strict() : charts);
     }
@@ -350,7 +355,7 @@ internal sealed record LaidObject {
             if (laid.IsEmpty) return held;
             double nearest = laid.Map(static row => row.Away).Min(double.MaxValue);
             return held.Zip(laid, (pieces, row) => !double.IsFinite(row.Away) || row.Away > nearest + Flush ? pieces
-                : pieces + drawing.Value.Pieces.Map(piece => (piece.Outline.Transformed(row.X, row.Y, row.Origin), piece.Words)).Strict()).Strict();
+                : pieces + drawing.Value.Pieces.Map(piece => (Outline: piece.Outline.Transformed(row.X, row.Y, row.Origin), piece.Words)).Strict()).Strict();
         });
     }
 
@@ -472,11 +477,11 @@ internal sealed record LaidSheet {
 
         Fin<LaidSheet> Stacked() {
             int width = int.Max(sized.Map(static row => row.Extent.Width).Max(1), (int)double.Ceiling(double.Sqrt(sized.Sum(static row => (double)row.Extent.Width * row.Extent.Height))));
-            (Point next, int shelf, Seq<(int Index, LaidObject Object, Rectangle Place)> laid) = toSeq(sized.Map(static (row, index) => (Index: index, row.Object, row.Extent)).OrderByDescending(static row => row.Extent.Height))
-                .Fold((Next: Point.Empty, Shelf: 0, Laid: Seq<(int Index, LaidObject Object, Rectangle Place)>()), (held, row) => {
+            (System.Drawing.Point next, int shelf, Seq<(int Index, LaidObject Object, Rectangle Place)> laid) = toSeq(sized.Map(static (row, index) => (Index: index, row.Object, row.Extent)).OrderByDescending(static row => row.Extent.Height))
+                .Fold((Next: System.Drawing.Point.Empty, Shelf: 0, Laid: Seq<(int Index, LaidObject Object, Rectangle Place)>()), (held, row) => {
                     bool fits = held.Next.X + row.Extent.Width <= width;
-                    Point at = fits ? held.Next : new Point(0, held.Next.Y + held.Shelf);
-                    return (new Point(at.X + row.Extent.Width, at.Y), int.Max(fits ? held.Shelf : 0, row.Extent.Height), held.Laid.Add((row.Index, row.Object, new Rectangle(at.X, at.Y, row.Extent.Width, row.Extent.Height))));
+                    System.Drawing.Point at = fits ? held.Next : new System.Drawing.Point(0, held.Next.Y + held.Shelf);
+                    return (new System.Drawing.Point(at.X + row.Extent.Width, at.Y), int.Max(fits ? held.Shelf : 0, row.Extent.Height), held.Laid.Add((row.Index, row.Object, new Rectangle(at.X, at.Y, row.Extent.Width, row.Extent.Height))));
                 });
             return PixelExtent.Validated(width, next.Y + shelf).Map(extent => new LaidSheet(toSeq(laid.OrderBy(static row => row.Index)).Map(static row => (row.Object, row.Place)).Strict(), extent));
         }
