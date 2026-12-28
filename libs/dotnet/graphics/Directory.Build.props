@@ -21,7 +21,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordHeader Include="$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/sensors.h" Namespace="Rasm.Imaging.Cameras" />
+        <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

@@ -58,14 +58,14 @@ public sealed class CameraTests {
         Camera camera = new(Matrix4x4.Identity, new Projection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
         UnitsNet.Length lensFocus = UnitsNet.Length.FromMeters(2d);
         Option<UnitsNet.Length> distance = focus is double millimeters ? Some(UnitsNet.Length.FromMillimeters(millimeters)) : None;
-        Fin<Option<Picture>> adjusted = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
-            .Bind(optics => Bokeh.Depth(new Picture.Frame(), new Picture.Frame(), new BokehShape(Iris.Create(6, 0d, 1d, 0d, 1d)), camera, new VaryingNumber(8f),
+        Fin<Option<Picture>> adjusted = new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = lensFocus, FNumber = (float)aperture }.Focusing
+            .Bind(optics => Bokeh.Depth(new Picture.Frame(), new Picture.Frame(), new BokehShape(Iris.Round), camera, new VaryingNumber(8f),
                 distance, Some(optics)));
 
         double? focused = adjusted.Match<double?>(
             Succ: picture => {
                 ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<Picture.Filtered>(Assert.Single(picture.ToSeq())).Filter);
-                return (double)Assert.IsType<PositionalOperation.BokehDepth> (Assert.IsType<Picture.Positional>(gather.Radius).Operation).Focus.FocusDistance.Meters;
+                return (double)Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<Picture.Positional>(gather.Radius).Operation).Focus.Distance.Meters;
             },
             Fail: _ => {
                 Expect.FailedReason(adjusted, ImagingReason.Range);

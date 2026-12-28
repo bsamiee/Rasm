@@ -238,7 +238,7 @@ public sealed class LightTests {
     public void FocusKeepsTheSignedBlurOnOppositeSidesOfTheFocalPlaneAndScalesItLocally() {
         PixelExtent extent = PixelExtent.Validated(200, 100).ThrowIfFail();
         Projection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
-        LensFocus focus = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50), UnitsNet.Length.FromMillimeters(550), 2d).ThrowIfFail();
+        LensFocus focus = new() { FocalLength = UnitsNet.Length.FromMillimeters(50), Distance = UnitsNet.Length.FromMillimeters(550), FNumber = 2f };
         Picture coverage = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 60 => 1.1f, < 140 => 0.55f, < 170 => 0.275f, < 190 => 1.1f, _ => 0.05f })), extent);
@@ -259,7 +259,7 @@ public sealed class LightTests {
         Picture subject = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
         AxialAberration lens = new() {
-            Aperture = Iris.Create(16, 0d, 1d, 0d, 1d),
+            Aperture = Iris.Round with { Blades = 16 },
             Radius = new Varying<ShortSideLength>(ShortSideLength.Of(8d, extent).ThrowIfFail()) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
         };
         Effect<AxialAberration> effect = EffectSamples.Entry(lens);

@@ -1,6 +1,6 @@
 using CsCheck;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Cameras;
@@ -8,15 +8,14 @@ namespace Rasm.Imaging.Tests.Cameras;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class IrisTests {
-    private static Fin<Iris> Pupil(int sides, double roundness, double squeeze = 1d)
-        => Iris.TryCreate(sides, 0d, roundness, 0d, squeeze, out Iris? iris, out Fault<ImagingReason>? fault) ? iris : fault;
+    private static Iris Pupil(int sides, double roundness, double squeeze = 1d) => new() { Blades = sides, Roundness = (float)roundness, Squeeze = (float)squeeze };
 
     [Fact]
     public void ABladedIrisWithSharpCornersEnclosesTheAreaOfTheUnitCircle()
         => Gen.Int[3, 64].Sample(static sides => {
-            double corner = Pupil(sides, 0d).ThrowIfFail().Circumradius;
+            double corner = Pupil(sides, 0d).Circumradius;
 
-            Assert.Equal(double.Pi, sides * corner * corner * double.SinPi(2d / sides) / 2d, 1e-10d);
+            Assert.Equal(double.Pi, sides * corner * corner * double.SinPi(2d / sides) / 2d, 2e-6d);
         });
 
     [Fact]
@@ -24,7 +23,7 @@ public sealed class IrisTests {
         => Gen.Int[3, 64].Select(Gen.Int[1, 9]).Sample(static sample => {
             (int sides, int tenths) = sample;
             double roundness = tenths / 10d;
-            double corner = Pupil(sides, roundness).ThrowIfFail().Circumradius;
+            double corner = Pupil(sides, roundness).Circumradius;
             double half = double.Pi / sides;
             double bulge = corner / roundness;
             double center = corner * double.Cos(half) - bulge * double.Sqrt(1d - double.Pow(roundness * double.Sin(half), 2d));
@@ -35,7 +34,7 @@ public sealed class IrisTests {
                 return edge * edge * half / Steps;
             });
 
-            Assert.Equal(double.Pi, area, 1e-6d);
+            Assert.Equal(double.Pi, area, 2e-6d);
         });
 
     [Theory]
@@ -43,18 +42,18 @@ public sealed class IrisTests {
     [InlineData(1d, 1d)]
     [InlineData(2d, 1d)]
     public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach)
-        => Assert.Equal(reach, Pupil(6, 1d, squeeze).ThrowIfFail().Reach, 1e-10d);
+        => Assert.Equal(reach, Pupil(6, 1d, squeeze).Reach, 1e-6d);
 
     [Fact]
     public void ACompletelyRoundedPupilHasNoBladeCorners()
-        => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Pupil(sides, 1d).ThrowIfFail().Circumradius, 1e-10d));
+        => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Pupil(sides, 1d).Circumradius, 1e-6d));
 
     [Theory]
     [InlineData(2, 0d, 0d, 1d)]
     [InlineData(6, 1.5d, 0d, 1d)]
     [InlineData(6, 0.5d, 1.01d, 1d)]
-    [InlineData(6, 0.5d, 0d, 0.49d)]
-    [InlineData(6, 0.5d, 0d, 2.01d)]
+    [InlineData(6, 0.5d, 0d, 0.1d)]
+    [InlineData(6, 0.5d, 0d, 8.1d)]
     public void AnImpossibleApertureIsRefusedBeforeSampling(int blades, double roundness, double obstruction, double squeeze)
-        => Expect.FailedReason(Iris.TryCreate(blades, 0d, roundness, obstruction, squeeze, out _, out Fault<ImagingReason>? fault), fault, ImagingReason.Range);
+        => Assert.True(StateLimits.Admitted(Pupil(blades, roundness, squeeze) with { Obstruction = (float)obstruction }).IsFail);
 }

@@ -98,7 +98,7 @@ internal static class PixelKernels {
             }),
             PositionalOperation.BokehDepth depth => KernelRecord.Of(bind => new Defocus_radius {
                 scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
-                lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Focus.Optics(depth.Lens) },
+                lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Focus.On(depth.Lens).Parameters() },
                 zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
             }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),

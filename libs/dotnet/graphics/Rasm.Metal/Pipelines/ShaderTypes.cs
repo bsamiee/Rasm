@@ -77,10 +77,7 @@ public static partial class ShaderTypes {
 
     // --- [RECORDS]
 
-    public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with {
-        blades = int.Min(iris.Blades, CameraTypes.iris_most_blades),
-        rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau),
-    };
+    public static metal_iris_parameters Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
         metal_noise_source_parameters basis = source.Basis.Parameters();
@@ -210,11 +207,6 @@ public static partial class ShaderTypes {
 
     [MapNestedProperties(nameof(Octaves.Slope))]
     public static partial metal_octaves_parameters Parameters(this Octaves source);
-
-    [MapValue(nameof(metal_iris_parameters.skew), 0f)]
-    [MapValue(nameof(metal_iris_parameters.play), 0f)]
-    [MapValue(nameof(metal_iris_parameters.seed), 0u)]
-    private static partial metal_iris_parameters Map(Iris source);
 
     private static shading_camera_distortion Parameters(this LensDistortion lens)
         => new() { k1 = (float)lens.K1, k2 = (float)lens.K2, p1 = (float)lens.P1, p2 = (float)lens.P2, k3 = (float)lens.K3 };

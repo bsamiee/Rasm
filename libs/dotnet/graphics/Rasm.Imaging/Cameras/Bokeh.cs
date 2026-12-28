@@ -31,7 +31,7 @@ internal static class Bokeh {
         return from valid in shape.Valid
                from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in lens.Traverse(Optical).As()
-               from stated in (focusDistance || camera.Focus.Map(static held => held.FocusDistance)).Filter(_ => optical.IsNone && reach is not 0d)
+               from stated in (focusDistance || camera.Focus.Map(static held => held.Distance)).Filter(_ => optical.IsNone && reach is not 0d)
                    .Traverse(focus => LensFocus.Blurring(camera.Lens, focus, reach / camera.Lens.Extent.Height)).As()
                let scale = radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }
                from pass in (optical.Map(focus => (Focus: focus, Cap: reach)) || stated.Map(focus => (Focus: focus, Cap: 1.5d * reach)))
@@ -43,9 +43,7 @@ internal static class Bokeh {
 
         Fin<LensFocus> Optical(LensFocus optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
-               from focus in focusDistance.Match(
-                   Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber, optical.Tilt, optical.Swing, optical.Curvature),
-                   None: () => optical)
+               from focus in focusDistance.Fold(optical, static (held, distance) => held with { Distance = distance }).Focusing
                select focus;
     }
 
@@ -62,6 +60,6 @@ internal static class Bokeh {
 
     private static Fin<Picture> Gathered(Picture input, BokehShape shape, Picture radii, double cap, Func<ImageFilter.BokehGather, ImageFilter.BokehGather> varied) {
         ImageFilter.BokehGather gather = varied(new(shape, radii, 0d, cap));
-        return gather.Taps.Map(Picture (span) => span is 1 || shape.Iris.Obstruction is 1d ? input : new Picture.Filtered(input, gather));
+        return gather.Taps.Map(Picture (span) => span is 1 || shape.Iris.Obstruction is 1f ? input : new Picture.Filtered(input, gather));
     }
 }

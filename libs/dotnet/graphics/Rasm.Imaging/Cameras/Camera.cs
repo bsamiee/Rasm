@@ -27,67 +27,58 @@ public sealed partial class ViewWindow {
             .Map(_ => new ViewWindow(center, size));
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class LensFocus {
-    public UnitsNet.Length FocalLength { get; }
-    public UnitsNet.Length FocusDistance { get; }
-    public double FNumber { get; }
-
-    [Description("Turn of the lens toward the top of the picture, which leans the plane that is sharp")]
-    public Angle Tilt { get; }
-
-    [Description("Turn of the lens toward the right of the picture")]
-    public Angle Swing { get; }
-
-    [Description("One over the meters by which the sharp surface comes closer toward a corner")]
-    public double Curvature { get; }
-
-    [MethodShape]
-    public static Fin<LensFocus> Validated(
-        UnitsNet.Length focalLength, UnitsNet.Length focusDistance, double fNumber, Angle tilt = default, Angle swing = default, double curvature = 0d)
+public sealed partial record LensFocus {
+    [Description("The same lens, or a fault where it cannot focus there")]
+    public Fin<LensFocus> Focusing
         => Fault.Unless(
-                focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber is > 0d and < double.PositiveInfinity
-                && (double)tilt.Radians is >= -1.5d and <= 1.5d && (double)swing.Radians is >= -1.5d and <= 1.5d && double.IsFinite(curvature),
-                ImagingReason.Range, (focalLength, focusDistance, fNumber, tilt, swing, curvature))
-            .Map(_ => new LensFocus(focalLength, focusDistance, fNumber, tilt, swing, curvature));
+                FocalLength > UnitsNet.Length.Zero && Distance > FocalLength && QuantityValue.IsFinite(Distance.Value) && FNumber is > 0f and < float.PositiveInfinity,
+                ImagingReason.Range, this)
+            .Map(_ => this);
 
-    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length focusDistance, double blur)
-        => Validated(UnitsNet.Length.FromMeters(double.Min(0.05d, (double)focusDistance.Meters / 8d)), focusDistance, 1d)
-            .Bind(focus => Validated(focus.FocalLength, focusDistance, CameraTypes.lens_f_number(focus.Optics(view), (float)blur)));
+    private Lens_focus Optics => new() {
+        focal_length = (float)FocalLength.Meters, f_number = FNumber, sensor_height = (float)SensorHeight.Meters, distance = (float)Distance.Meters,
+        tilt = new Vector2((float)TiltAcross.Radians, (float)TiltUp.Radians), curvature = (float)Curvature.InverseMeters,
+    };
+
+    [Description("Lens that blurs what is far away by this share of the picture's height")]
+    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length distance, double blur) {
+        LensFocus open = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(double.Min(0.05d, (double)distance.Meters / 8d)), Distance = distance, FNumber = 1f }.On(view);
+        return (open with { FNumber = CameraTypes.lens_f_number(open.Optics, (float)blur) }).Focusing;
+    }
+
+    [Description("The same focus over the sensor a view looks through")]
+    public LensFocus On(Projection view)
+        => this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1d)) };
 
     [Description("The same focus with the lens turned until a plane is sharp, its normal toward the right, the top and the camera")]
-    public LensFocus Facing(Vector3 normal) {
-        Lens_focus optics = Optics(1f);
-        return new(FocalLength, FocusDistance, FNumber,
-            Angle.FromRadians(CameraTypes.lens_tilt(optics, normal.Y, normal.Z)), Angle.FromRadians(CameraTypes.lens_tilt(optics, normal.X, normal.Z)), Curvature);
-    }
+    public LensFocus Facing(Vector3 normal)
+        => this with {
+            TiltAcross = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.X, normal.Z)),
+            TiltUp = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.Y, normal.Z)),
+        };
 
     [Description("Lens a share of the way through a pull, its distance even with the turn of the ring and its opening even in stops")]
     public LensFocus Pulled(LensFocus to, double share) {
-        Lens_focus pulled = CameraTypes.lens_pulled(Optics(1f), to.Optics(1f), (float)share);
-        return new(UnitsNet.Length.FromMeters(pulled.focal_length), UnitsNet.Length.FromMeters(pulled.distance), pulled.f_number,
-            Angle.FromRadians(pulled.tilt.Y), Angle.FromRadians(pulled.tilt.X), pulled.curvature);
+        Lens_focus pulled = CameraTypes.lens_pulled(Optics, to.Optics, (float)share);
+        return new() {
+            FocalLength = UnitsNet.Length.FromMeters(pulled.focal_length), FNumber = pulled.f_number, SensorHeight = UnitsNet.Length.FromMeters(pulled.sensor_height),
+            Distance = UnitsNet.Length.FromMeters(pulled.distance), TiltAcross = Angle.FromRadians(pulled.tilt.X), TiltUp = Angle.FromRadians(pulled.tilt.Y),
+            Curvature = ReciprocalLength.FromInverseMeters(pulled.curvature),
+        };
     }
 
     [Description("Width and height of the view at this focus over those at infinity. An anamorphic lens breathes less across")]
-    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics(1f), (float)squeeze);
+    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics, (float)squeeze);
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
         => CameraTypes.lens_exposed(new Lens {
-            focus = Optics(1f), pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
+            focus = Optics, pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
             exposure = new imaging_exposure {
                 shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },
                 sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,
             },
         });
-
-    public Lens_focus Optics(Projection view) => Optics((float)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1f));
-
-    private Lens_focus Optics(float sensorHeight) => new() {
-        focal_length = (float)FocalLength.Meters, f_number = (float)FNumber, distance = (float)FocusDistance.Meters, sensor_height = sensorHeight,
-        tilt = new Vector2((float)Swing.Radians, (float)Tilt.Radians), curvature = (float)Curvature,
-    };
 }
 
 [ComplexValueObject]

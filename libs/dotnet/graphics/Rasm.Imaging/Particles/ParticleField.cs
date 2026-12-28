@@ -32,7 +32,6 @@ public sealed record ParticleField(
     private static readonly Speed s_rainfall = Speed.FromMillimetersPerHour(8);
     private static readonly double s_diameter = MeanDiameter(s_rainfall);
     private static readonly UnitsNet.Length s_framing = UnitsNet.Length.FromMeters(0.75d);
-    private static readonly Iris s_round = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d);
 
     public static ParticleField Default { get; } = new();
 
@@ -94,7 +93,7 @@ public sealed record ParticleField(
         Fade = 1f,
         Covering = true,
         Incandescence = 1f,
-        Aperture = Iris.Create(6, double.Pi / 3d, 0.5d, 0d, 1d),
+        Aperture = new Iris { Blades = 6, Roundness = 0.5f },
         Twinkle = 0.3f,
         TwinkleRate = 6f,
         Softness = 0.55f,
@@ -153,7 +152,7 @@ public sealed record ParticleField(
         Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f)),
         Eddy = ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 1.6f)),
         Defocus = None,
-        Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
+        Aperture = new Iris { Blades = 4, Rotation = Angle.FromDegrees(45), Roundness = 0f },
     }) { Exposure = 2f, Blend = BlendingMode.Add };
 
     public static ParticleField Starfield { get; } = Default with {
@@ -168,7 +167,7 @@ public sealed record ParticleField(
         ScreenSpeed = 0f,
         Turbulence = None,
         Defocus = None,
-        Aperture = s_round,
+        Aperture = Iris.Round,
         Radiance = 2.6f,
         Emission = new(UnitsNet.Temperature.FromKelvins(3000d), UnitsNet.Temperature.FromKelvins(12_000d)),
     };
@@ -248,7 +247,7 @@ public sealed record ParticleField(
     [Range(0d, 1d)] public float CatEye { get; init; }
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
     public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
-    public Iris Aperture { get; init; } = s_round;
+    public Iris Aperture { get; init; } = Iris.Round;
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(0.5d / 24d);
     public ColorRamp Colors { get; init; } = s_dustColors;
     public ColorRamp Coating { get; init; } = s_dustCoating;
@@ -275,7 +274,7 @@ public sealed record ParticleField(
     [Description("Distance of the farthest particles. An unset distance uses the depth ratio")]
     public Option<UnitsNet.Length> Farthest { get; init; }
 
-    private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1d && (Covering || Radiance.IsSome) && Rainfall.ForAll(static rate => rate != Speed.Zero);
+    private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1f && (Covering || Radiance.IsSome) && Rainfall.ForAll(static rate => rate != Speed.Zero);
 
     private static double MeanDiameter(Speed rainfall) => double.Pow(rainfall.MillimetersPerHour.ToDouble(), 0.21d) / 4.1d;
 

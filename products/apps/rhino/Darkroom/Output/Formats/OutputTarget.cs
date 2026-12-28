@@ -303,7 +303,7 @@ internal closed record OutputTarget {
             Targa targa => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Targa(pixels, targa.Alpha, targa.RunLength))),
             Tiff tiff => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
             Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
-                camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))))),
+                camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => focus.FNumber))))),
             GainMap map => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.GainMap(pixels, map.Container, map.Quality))),
             Heic heic => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Heic(pixels, heic.Depth, heic.Quality))),
         };

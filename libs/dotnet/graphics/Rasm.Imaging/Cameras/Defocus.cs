@@ -50,7 +50,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public static Defocus Swirling { get; } = new Curvature { CatEye = 0.55f, Swirl = Angle.FromDegrees(45), Highlights = 2f };
 
     public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f));
-    public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d);
+    public Iris Aperture { get; init; } = Iris.Round;
     public float Fringe { get; init; }
     [Description("Fraction of the pupil clipped at a corner")]
     [Range(0d, 1d)] public float CatEye { get; init; }
@@ -58,7 +58,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     [Description("Extra weight of white highlights in stops")]
     [Range(0d, 16d)] public float Highlights { get; init; }
 
-    public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
+    public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1f;
 
     public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
 

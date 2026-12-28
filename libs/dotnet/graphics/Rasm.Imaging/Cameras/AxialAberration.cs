@@ -23,7 +23,7 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
     [Range(0d, 1d)] public float Green { get; init; }
     [Range(0d, 1d)] public float Blue { get; init; } = 1f;
 
-    bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
+    bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Varied(input, Radius)
