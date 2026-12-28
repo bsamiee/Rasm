@@ -88,6 +88,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -176,6 +177,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -291,6 +293,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         }

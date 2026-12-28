@@ -217,10 +217,20 @@ struct Surface_wall {
     float roughness MEANING("Perceptual roughness of it, 0 for a clean break") = 0.0F;
     float depth MEANING("Meters it reaches below the face, infinite where it goes through the body") = INFINITY;
     float share MEANING("Part of it that stands open and mirrors, 1 for a free face and less where a crack closed again") = 1.0F;
+    float from MEANING("Meters below the face it begins at, as a crack in the second ply of a laminate") = 0.0F;
 
     auto nearer(const Surface_wall other) const -> Surface_wall { return other.distance.value < distance.value ? other : *this; }
 
-    auto lowered(const float loss) const -> Surface_wall { return loss < depth ? with<&Surface_wall::depth>(*this, depth - metal::max(loss, 0.0F)) : Surface_wall{}; }
+    MEANING("The same wall once the face stands that much higher, as under a pane laid in front, or lower below 0. Its plane meets the new face at another place where it leans") auto raised(
+        const float rise) const -> Surface_wall {
+        const float met = distance.value - rise * metal::tan(lean);
+        const float side = met < 0.0F ? -1.0F : 1.0F;
+        const auto moved = [&] {
+            return with<&Surface_wall::distance, &Surface_wall::lean, &Surface_wall::depth, &Surface_wall::from>(
+                *this, Differential(Dual<2>(side * met, side * float2(distance.slope))), side * lean, depth + rise, metal::max(from + rise, 0.0F));
+        };
+        return depth + rise > 0.0F ? moved() : Surface_wall{};
+    }
 };
 
 struct Surface_piece {
@@ -237,8 +247,8 @@ struct Surface_piece {
         return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(with<&Surface_wall::depth>(piece.wall, piece.depth > 0.0F ? piece.depth : INFINITY))};
     }
 
-    auto lowered(const float loss) const -> Surface_piece {
-        return loss < depth ? with<&Surface_piece::depth, &Surface_piece::wall>(*this, depth - metal::max(loss, 0.0F), wall.lowered(loss)) : Surface_piece{};
+    auto raised(const float rise) const -> Surface_piece {
+        return metal::min(depth, depth + rise) > 0.0F ? with<&Surface_piece::depth, &Surface_piece::wall>(*this, depth + rise, wall.raised(rise)) : Surface_piece{};
     }
 };
 
@@ -266,7 +276,9 @@ struct Surface_pieces {
 
     auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack); }
 
-    auto lowered(const float loss) const -> Surface_pieces { return with<&Surface_pieces::within, &Surface_pieces::crack>(*this, within.lowered(loss), crack.lowered(loss)); }
+    MEANING("The same pieces once the face stands that much higher, or lower below 0") auto raised(const float rise) const -> Surface_pieces {
+        return {with<&Surface_piece::wall>(through, through.wall.raised(rise)), within.raised(rise), crack.raised(rise)};
+    }
 };
 
 struct Surface_object {

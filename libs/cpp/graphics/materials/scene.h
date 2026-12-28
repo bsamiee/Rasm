@@ -291,6 +291,7 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION)
         .wall = float4(float2(texel.wall), texel.wall_lean, texel.wall_roughness),
         .wall_depth = texel.wall_depth,
         .wall_share = texel.wall_share,
+        .wall_from = texel.wall_from,
     };
     return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
 }
