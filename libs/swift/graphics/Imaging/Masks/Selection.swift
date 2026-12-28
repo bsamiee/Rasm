@@ -9,7 +9,7 @@ public import ShadingLayout
 
 extension imaging_canvas { public static let pixels = Self(extent: .zero, time: 0, shutter: 0) }
 
-extension FieldTypes { package static let keys = unsafe Self(added: imaging_key_type(), count: 1) }
+extension FieldTypes { package static let keys = unsafe Self(count: 1) { unsafe imaging_key_type() } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
