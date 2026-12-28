@@ -222,6 +222,11 @@ auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<st
     return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
 }
 
+template <std::derived_from<ON_Object> Derived>
+auto as(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
+    return present(lent, Rhino_error::invalid).and_then([](const ON_Object& object) static { return as<Derived>(object); });
+}
+
 template <std::derived_from<ON_Geometry> Geometry>
 auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
     return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};

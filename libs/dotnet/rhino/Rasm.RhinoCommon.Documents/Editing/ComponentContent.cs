@@ -42,7 +42,7 @@ internal static unsafe class ComponentContent {
 
         static Option<bool> Compared(T left, T right)
             => Native.Available && left is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle
-                ? Native.Value<bool>(left.GetType(), same => DocumentNative.rhino_component_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right).ToOption()
+                ? Native.Value<bool>(left.GetType(), same => DocumentNative.rhino_component_same((ON_Object*)Native.ConstPointer(left), (ON_Object*)Native.ConstPointer(right), same), left, right).ToOption()
                 : None;
 
         static bool DimensionStyleSame(DimensionStyle left, DimensionStyle right)
@@ -225,7 +225,7 @@ internal static unsafe class ComponentContent {
 
         static Option<UInt128> Digest(T component)
             => Native.Available && component is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle
-                ? Native.Value<rhino_sha1>(component.GetType(), hash => DocumentNative.rhino_component_hash_read((void*)Native.ConstPointer(component), hash), component)
+                ? Native.Value<rhino_sha1>(component.GetType(), hash => DocumentNative.rhino_component_hash_read((ON_Object*)Native.ConstPointer(component), hash), component)
                     .Map(hash => ContentKeys.Of(component.GetType().Name, new ReadOnlySpan<byte>(&hash, sizeof(rhino_sha1)))).ToOption()
                 : None;
 

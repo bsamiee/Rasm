@@ -228,13 +228,13 @@ extern "C" rhino_status rhino_snapshot_thumbnail_read(uint32_t document, rhino_t
         values::receiver_of(pixels));
 }
 
-extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view) noexcept {
+extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view) noexcept {
     return values::boundary(
         [document, &name](ON_3dmView& target) {
             return with_snapshot(
                 document, name, [&target](const CRhinoDocProperties& held, const ON_wString& title) { return values::require(held.SnapshotsGetView(title, target), values::Rhino_error::missing); });
         },
-        borrowed(static_cast<ON_3dmView*>(view)));
+        borrowed(view));
 }
 
 }

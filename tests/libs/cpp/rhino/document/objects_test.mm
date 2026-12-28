@@ -61,17 +61,7 @@ TEST_CASE("Clearing the default display mode keeps the mode of every viewport an
 
     constexpr auto row = [](const rhino_display_mode_override& held) static { return std::tuple{held.attributes, std::bit_cast<ON_UUID>(held.viewport), std::bit_cast<ON_UUID>(held.mode)}; };
     std::vector<std::tuple<std::uint32_t, ON_UUID, ON_UUID>> read;
-    const std::array<const void*, 2> selection{&plain, &attributes};
+    const std::array<const ON_3dmObjectAttributes*, 2> selection{&plain, &attributes};
     REQUIRE(rhino_attributes_display_modes_read(selection.data(), selection.size(), test::collecting_rows<rhino_display_mode_override, row>(read)) == rhino_status_done);
     CHECK(read == std::vector{std::tuple{1U, stated[0].m_viewport_id, stated[0].m_display_material_id}, std::tuple{1U, stated[3].m_viewport_id, stated[3].m_display_material_id}});
-}
-
-TEST_CASE("A display mode is refused on anything but attributes", "[rhino][document]") {
-    ON::Begin();
-    ON_Point point{ON_3dPoint::Origin};
-    unsigned publications{};
-    const std::array<const void*, 1> selection{&point};
-    CHECK(rhino_attributes_display_mode_set(&point, {}, {}) == rhino_status_mismatched);
-    CHECK(rhino_attributes_display_modes_read(selection.data(), selection.size(), test::counting_rows(publications)) == rhino_status_mismatched);
-    CHECK(publications == 0U);
 }

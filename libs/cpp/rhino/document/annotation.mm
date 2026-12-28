@@ -112,7 +112,7 @@ auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_
     return values::build_from(
         [&stated](const ON_wString& family, const ON_wString& postscript) {
             const auto found = borrowed(stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial))
-                                   .or_else([&stated] { return borrowed(static_cast<const ON_Font*>(stated.font)); })
+                                   .or_else([&stated] { return borrowed(stated.font); })
                                    .or_else([&postscript] { return borrowed(postscript.IsEmpty() ? nullptr : ON_Font::GetManagedFontFromPostScriptName(postscript.Array())); })
                                    .or_else([&stated, &family] {
                                        return borrowed(family.IsEmpty() ? nullptr
@@ -723,7 +723,7 @@ auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_c
 
 }
 
-extern "C" rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs) noexcept {
+extern "C" rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs) noexcept {
     return values::boundary(
         [annotation](const rhino_rows& receiver) {
             return values::as<ON_Annotation>(annotation).and_then([&receiver](const ON_Annotation& held) {
@@ -736,11 +736,11 @@ extern "C" rhino_status rhino_annotation_runs_read(const void* annotation, rhino
         values::receiver_of(runs));
 }
 
-extern "C" rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
+extern "C" rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
     return values::boundary([annotation, runs, count] { return values::build_from(write_runs, as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); });
 }
 
-extern "C" rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners) noexcept {
+extern "C" rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners) noexcept {
     return values::boundary(borrowed(corners), [annotation] { return values::as<ON_Annotation>(annotation).and_then(text_corners); });
 }
 
@@ -896,9 +896,10 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid 
     });
 }
 
-extern "C" rhino_status rhino_dimension_display_read(const void* dimension, const void* style, double scale, rhino_dimension_display* display) noexcept {
-    return values::boundary(
-        borrowed(display), [dimension, style, scale] { return values::build_from(dimension_display, values::as<ON_Dimension>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
+extern "C" rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display) noexcept {
+    return values::boundary(borrowed(display), [dimension, style, scale] {
+        return values::build_from(dimension_display, values::as<ON_Dimension>(dimension), values::present(style, values::Rhino_error::invalid), values::positive(scale));
+    });
 }
 
 // --- [HATCHES]

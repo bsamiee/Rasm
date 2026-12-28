@@ -6,6 +6,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,7 +73,8 @@ typedef struct rhino_undo_records {
 
 // --- [FILES]
 
-[[gnu::nothrow]] rhino_status rhino_document_file_write(uint32_t document, const void* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write);
+[[gnu::nothrow]] rhino_status rhino_document_file_write(
+    uint32_t document, const CRhinoFileWriteOptions* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write);
 
 [[gnu::nothrow]] rhino_status rhino_document_file_write_read(uint32_t document, rhino_rows write);
 

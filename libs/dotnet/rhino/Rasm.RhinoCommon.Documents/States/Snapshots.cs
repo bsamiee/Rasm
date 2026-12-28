@@ -267,7 +267,7 @@ public sealed unsafe class Snapshots : NamedTable {
 
     public static IO<ViewInfo> View(RhinoDoc doc, StateName name)
         => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(name, title => Native.Value<byte>(
-                name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (void*)ViewNonConstPointer(view)), view)))
+                name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)ViewNonConstPointer(view)), view)))
             .Map(_ => view))
             .OnMainThread;
 

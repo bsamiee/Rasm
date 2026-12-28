@@ -11,9 +11,9 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CaptiveChange {
-    Capture = (int)rhino_captive_change_kind.capture,
-    Release = (int)rhino_captive_change_kind.release,
-    ShowGrips = (int)rhino_captive_change_kind.show_grips,
+    Capture = (int)rhino_captive_change.capture,
+    Release = (int)rhino_captive_change.release,
+    ShowGrips = (int)rhino_captive_change.show_grips,
 }
 
 public closed record CagePlace {
@@ -44,8 +44,8 @@ public static unsafe class Cages {
         }).OnMainThread;
 
     private static Fin<Guid> Placed(RhinoDoc doc, MorphControl control, CagePlace place, Guid replaced, Option<ObjectAttributes> attributes)
-        => Native.Value<Guid>(place, id => DocumentNative.rhino_control_set(Address(doc, replaced), (void*)Interop.NativeGeometryConstPointer(control),
-            (void*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), id), control, attributes.ValueUnsafe());
+        => Native.Value<Guid>(place, id => DocumentNative.rhino_cage_object_set(Address(doc, replaced), (ON_Geometry*)Interop.NativeGeometryConstPointer(control),
+            (ON_3dmObjectAttributes*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), id), control, attributes.ValueUnsafe());
 
     // --- [CAPTIVES]
 
@@ -69,15 +69,8 @@ public static unsafe class Cages {
             select edited).OnMainThread;
 
     private static Fin<Seq<Guid>> Apply(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => Native.Pinned(objects, captives => Native.Rows<Guid, Guid>((change, control, objects), static changed => changed, rows => {
-            rhino_captive_change request = new() {
-                control = Address(doc, control),
-                captives = captives,
-                count = (nuint)objects.Count,
-                kind = (rhino_captive_change_kind)change,
-            };
-            return DocumentNative.rhino_captive_change_apply(&request, *rows);
-        }));
+        => Native.Pinned(objects, captives => Native.Rows<Guid, Guid>((change, control, objects), static changed => changed,
+            rows => DocumentNative.rhino_captives_change(Address(doc, control), (rhino_captive_change)change, captives, (nuint)objects.Count, *rows)));
 
     public static IO<Seq<Guid>> Capture(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Capture);
 

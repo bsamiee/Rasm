@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,7 +19,7 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_typeface {
-    const void* _Nullable font;
+    const ON_Font* _Nullable font;
     rhino_text family;
     rhino_text postscript_name;
     uint32_t managed_font_serial;
@@ -111,13 +112,13 @@ typedef struct rhino_dimension_display {
 
 [[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid layer);
 
-[[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs);
+[[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs);
 
-[[gnu::nothrow]] rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count);
+[[gnu::nothrow]] rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_dimension_display_read(const void* dimension, const void* style, double scale, rhino_dimension_display* display);
+[[gnu::nothrow]] rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display);
 
-[[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners);
+[[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners);
 
 [[gnu::nothrow]] rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count);
 

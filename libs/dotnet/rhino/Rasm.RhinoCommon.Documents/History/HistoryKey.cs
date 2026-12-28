@@ -285,7 +285,7 @@ public static unsafe class HistoryKey {
 
     private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
         => Native.Pinned(rows, pinned => Native.Value<byte>(
-                (kind, slot), _ => DocumentNative.rhino_history_values_write((void*)record.Handle, kind, slot, pinned, (nuint)rows.Count), record, owner))
+                (kind, slot), _ => DocumentNative.rhino_history_values_write((CRhinoHistory*)record.Handle, kind, slot, pinned, (nuint)rows.Count), record, owner))
             .Map(static _ => unit);
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)

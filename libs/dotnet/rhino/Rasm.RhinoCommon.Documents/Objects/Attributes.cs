@@ -110,7 +110,7 @@ public static unsafe class Attributes {
         => Native.Pinned(attributes.Map(static held => Native.ConstPointer(held)).Strict(), pointers =>
                 Native.Rows<rhino_display_mode_override, (int Attributes, Option<Guid> Viewport, Guid Mode)>(
                     nameof(DisplayModeOverrides), static row => (checked((int)row.attributes), Conversions.Present(row.viewport), row.mode),
-                    rows => DocumentNative.rhino_attributes_display_modes_read((void**)pointers, (nuint)attributes.Count, *rows), attributes))
+                    rows => DocumentNative.rhino_attributes_display_modes_read((ON_3dmObjectAttributes**)pointers, (nuint)attributes.Count, *rows), attributes))
             .Map(static rows => toHashMap(rows.GroupBy(static row => row.Attributes)
                 .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))));
 
@@ -118,7 +118,7 @@ public static unsafe class Attributes {
         IO<uint> Apply(Func<rhino_decal_edit> change)
             => IO.lift(() => Native.Value<uint>(edit, crc => {
                 rhino_decal_edit description = change();
-                return DocumentNative.rhino_attributes_decal_edit((void*)Native.NonConstPointer(staged), &description, crc);
+                return DocumentNative.rhino_attributes_decal_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), &description, crc);
             }, staged, edit));
 
         return (edit switch {
@@ -138,7 +138,7 @@ public static unsafe class Attributes {
                 .Bracket()
                 .Map(static _ => 0u),
             DecalEdit.Update update => Apply(() => new() {
-                kind = rhino_decal_edit_kind.update, crc = update.Crc, data = new() { decal = (void*)update.Value.ConstPointer() },
+                kind = rhino_decal_edit_kind.update, crc = update.Crc, data = new() { decal = (ON_Decal*)update.Value.ConstPointer() },
             }),
             DecalEdit.Move move => Apply(() => new() { kind = rhino_decal_edit_kind.transform, crc = move.Crc, data = new() { transform = move.By } }),
             DecalEdit.Show show => Apply(() => new() { kind = rhino_decal_edit_kind.show, crc = show.Crc, data = new() { visible = show.Visible } }),
@@ -281,7 +281,7 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> MarkupId(Option<Guid> id) {
         Guid wanted = Conversions.Unset(id);
         return Step.Write<ObjectAttributes>(staged => Native.Available
-            ? IO.lift(() => Native.Value<byte>(wanted, _ => DocumentNative.rhino_attributes_markup_id_set((void*)Native.NonConstPointer(staged), wanted), staged)).Map(unit)
+            ? IO.lift(() => Native.Value<byte>(wanted, _ => DocumentNative.rhino_attributes_markup_set((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), wanted), staged)).Map(unit)
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with {
             Holds = Some<Func<ObjectAttributes, bool>>(row => row.MarkupId == wanted),
         };
@@ -319,7 +319,7 @@ public static unsafe class AttributeSteps {
                 : use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(wanted)))).As()
             .Bind(description => Native.Available
                 ? IO.lift(() => Native.Value<byte>((mode, id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                    (void*)Native.NonConstPointer(staged), id, Conversions.Unset(mode)), staged)).Map(unit)
+                    (ON_3dmObjectAttributes*)Native.NonConstPointer(staged), id, Conversions.Unset(mode)), staged)).Map(unit)
                 : description.Match(
                     Some: value => IO.lift(() => {
                         _ = staged.SetDisplayModeOverride(value, id);

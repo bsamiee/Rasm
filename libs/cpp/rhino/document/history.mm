@@ -372,14 +372,14 @@ extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid 
         values::receiver_of(values));
 }
 
-extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count) noexcept {
+extern "C" rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count) noexcept {
     return values::boundary(
-        [=](CRhinoHistory& history) {
+        [=](CRhinoHistory& target) {
             return values::bounded_count<int>(count).and_then([kind](int) { return value_kinds.decode(kind); }).and_then([&](const Value_kind& found) {
-                return (found.on_main_thread ? values::require_main_thread() : std::expected<void, values::Rhino_error>{}).and_then([&] { return found.write(history, value_id, values, count); });
+                return (found.on_main_thread ? values::require_main_thread() : std::expected<void, values::Rhino_error>{}).and_then([&] { return found.write(target, value_id, values, count); });
             });
         },
-        borrowed(static_cast<CRhinoHistory*>(record)));
+        borrowed(history));
 }
 
 extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation) noexcept {
@@ -508,19 +508,15 @@ extern "C" rhino_status rhino_history_replay(uint32_t document) noexcept {
     });
 }
 
-extern "C" rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes) noexcept {
+extern "C" rhino_status rhino_history_result_update(void* results, int32_t index, const ON_Geometry* geometry, const ON_3dmObjectAttributes* _Nullable attributes) noexcept {
     return values::boundary(
-        [index, geometry, attributes](ON_SimpleArray<CRhinoObjectPair>& pairs) {
+        [index, stated = borrowed(attributes)](ON_SimpleArray<CRhinoObjectPair>& pairs, const ON_Geometry& held) {
             return values::require_main_thread().and_then([&] { return values::require(index >= 0 && index < pairs.Count(), values::Rhino_error::out_of_range); }).and_then([&] {
-                return values::build_from(
-                    [&](const ON_Geometry& held, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) {
-                        return replace_result(pairs[index], held, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
-                    },
-                    values::as<ON_Geometry>(geometry),
-                    values::decode_optional(borrowed(static_cast<const ON_Object*>(attributes)), [](const ON_Object& held) static { return values::as<ON_3dmObjectAttributes>(held); }));
+                return replace_result(pairs[index], held, stated);
             });
         },
-        borrowed(static_cast<ON_SimpleArray<CRhinoObjectPair>*>(results)));
+        borrowed(static_cast<ON_SimpleArray<CRhinoObjectPair>*>(results)),
+        borrowed(geometry));
 }
 
 }

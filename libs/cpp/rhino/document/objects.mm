@@ -131,21 +131,21 @@ auto with_grip_status(const CRhinoObject& original, bool keep, std::invocable au
 
 }
 
-extern "C" rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino_uuid id, const void* geometry, bool ignore_modes, bool keep_grips) noexcept {
-    return values::boundary([=] {
-        return object_at({.document = document, .id = id}).and_then([&](const CRhinoObject& original) {
-            const auto replace = [&](const ON_Geometry& shape) {
-                return values::all(with_grip_status(original, keep_grips, [&] {
+extern "C" rhino_status rhino_object_replace(rhino_object object, const ON_Geometry* geometry, bool ignore_modes, bool keep_grips) noexcept {
+    return values::boundary(
+        [object, ignore_modes, keep_grips](const ON_Geometry& shape) {
+            return object_at(object).and_then([&](const CRhinoObject& original) {
+                const auto replace = [&] {
                     const auto* const installed = original.Document()->ReplaceObject(CRhinoObjRef{&original}, shape, ignore_modes);
-                    const auto live = live_object(document, std::bit_cast<ON_UUID>(id));
+                    const auto live = live_object(object.document, std::bit_cast<ON_UUID>(object.id));
                     return live.and_then([installed](const CRhinoObject& found) { return borrowed(&found == installed ? &found : nullptr); });
-                }));
-            };
-            return values::all(values::require(!original.IsReference(), values::Rhino_error::declined), values::require(!keep_grips || is_grip_replaceable(original), values::Rhino_error::unsupported))
-                .and_then([&] { return values::as<ON_Geometry>(geometry); })
-                .and_then(replace);
-        });
-    });
+                };
+                return values::all(
+                    values::require(!original.IsReference(), values::Rhino_error::declined), values::require(!keep_grips || is_grip_replaceable(original), values::Rhino_error::unsupported))
+                    .and_then([&] { return values::all(with_grip_status(original, keep_grips, replace)); });
+            });
+        },
+        borrowed(geometry));
 }
 
 // --- [CAGES]
@@ -251,15 +251,8 @@ auto set_cage(const rhino_object& object, const ON_Geometry& shape, std::optiona
 
 }
 
-extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id) noexcept {
-    return values::boundary(borrowed(id), [&object, control, attributes] {
-        return values::build_from(
-            [&object](const ON_Geometry& shape, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) {
-                return set_cage(object, shape, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
-            },
-            values::as<ON_Geometry>(control),
-            values::decode_optional(borrowed(static_cast<const ON_Object*>(attributes)), [](const ON_Object& row) static { return values::as<ON_3dmObjectAttributes>(row); }));
-    });
+extern "C" rhino_status rhino_cage_object_set(rhino_object object, const ON_Geometry* cage, const ON_3dmObjectAttributes* _Nullable attributes, rhino_uuid* id) noexcept {
+    return values::boundary(borrowed(id), [&object, stated = borrowed(attributes)](const ON_Geometry& shape) { return set_cage(object, shape, stated); }, borrowed(cage));
 }
 
 // --- [CAPTIVES]
@@ -510,21 +503,21 @@ auto distinct_ids(std::span<const rhino_uuid> captives) -> std::expected<std::ve
     return values::require(unrepeated, values::Rhino_error::invalid).transform([&ids] { return std::move(ids); });
 }
 
-auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids, rhino_captive_change_kind kind) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
+auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids, rhino_captive_change kind) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
     return values::visit_enumerator(kind,
         Overloaded{
-            [&](magic_enum::enum_constant<rhino_captive_change_kind_capture>) {
+            [&](magic_enum::enum_constant<rhino_captive_change_capture>) {
                 return values::present(control.Control(), values::Rhino_error::invalid).and_then([&](const ON_MorphControl& current) {
                     std::erase_if(ids, [&current](const ON_UUID& id) { return current.m_captive_id.FindUuid(id); });
                     return ids.empty() ? std::expected<void, values::Rhino_error>{} : capture(control, current, ids);
                 });
             },
-            [&](magic_enum::enum_constant<rhino_captive_change_kind_release>) {
+            [&](magic_enum::enum_constant<rhino_captive_change_release>) {
                 return release_document(control.DocumentRuntimeSerialNumber()).and_then([&](CRhinoDoc& doc) {
                     return ids.empty() ? std::expected<void, values::Rhino_error>{} : release_selected(doc, control, ids);
                 });
             },
-            [&](magic_enum::enum_constant<rhino_captive_change_kind_show_grips>) { return show_captive_grips(control, ids); }
+            [&](magic_enum::enum_constant<rhino_captive_change_show_grips>) { return show_captive_grips(control, ids); }
         })
         .transform([&ids] { return std::move(ids); });
 }
@@ -548,14 +541,13 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
         values::receiver_of(captives));
 }
 
-extern "C" rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed) noexcept {
+extern "C" rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed) noexcept {
     return values::boundary(
-        [](const rhino_rows& receiver, const rhino_captive_change& stated) static {
-            return values::build_from(std::bind_back(change_captives, stated.kind), control_of(stated.control), values::elements_of(stated.captives, stated.count).and_then(distinct_ids))
+        [=](const rhino_rows& receiver) {
+            return values::build_from(std::bind_back(change_captives, change), control_of(control), values::elements_of(captives, count).and_then(distinct_ids))
                 .transform([&receiver](const std::vector<ON_UUID>& acted) { values::deliver(receiver, acted); });
         },
-        values::receiver_of(changed),
-        borrowed(change));
+        values::receiver_of(changed));
 }
 
 }

@@ -143,8 +143,8 @@ public static unsafe class ObjectEdits {
             from written in geometry switch {
                 Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
                 _ => (preserveGrips && Native.Available
-                        ? IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace_keep_grips(
-                            doc.RuntimeSerialNumber, id, (void*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
+                        ? IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace(
+                            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
                         : Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)))
                     .Map(_ => id)
                     | @catch(static error => error.Only(RhinoReason.Declined), _ => Calls.Accepted(() => geometry switch {

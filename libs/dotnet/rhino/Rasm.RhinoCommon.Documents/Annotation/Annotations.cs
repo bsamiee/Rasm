@@ -220,7 +220,7 @@ public static class Annotations {
                 row.list_depth,
                 row.list_ordered,
                 row.list_item_number),
-            rows => DocumentNative.rhino_annotation_runs_read((void*)Interop.NativeGeometryConstPointer(annotation), *rows),
+            rows => DocumentNative.rhino_annotation_runs_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), *rows),
             annotation)).OnMainThread;
 
     public static unsafe IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
@@ -233,7 +233,7 @@ public static class Annotations {
             return Native.Sent(string.Concat(texts), joined => {
                 return Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
                     annotation.AnnotationType,
-                    _ => DocumentNative.rhino_annotation_runs_write((void*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count),
+                    _ => DocumentNative.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count),
                     annotation)).Map(static _ => unit);
 
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
@@ -299,7 +299,7 @@ public static class Annotations {
                     row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
                 rows => {
-                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font) };
+                    rhino_typeface typeface = new() { font = (ON_Font*)ConstPointer(font) };
                     return DocumentNative.rhino_font_metrics_read(&typeface, *rows);
                 },
                 font)
@@ -332,7 +332,7 @@ public static class Annotations {
                 (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
                     .Map(mesh => (mesh, row.boundary_area, row.triangle_area, row.errors, row.warnings)),
                 rows => {
-                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font), managed_font_serial = Conversions.Unset(managedFontSerial) };
+                    rhino_typeface typeface = new() { font = (ON_Font*)ConstPointer(font), managed_font_serial = Conversions.Unset(managedFontSerial) };
                     rhino_text_mesh_parameters parameters = new() {
                         height = height,
                         tolerance = tolerances.Absolute,
@@ -370,7 +370,7 @@ public static class Annotations {
         => Native.Value<rhino_dimension_display>(
                 dimension.AnnotationType,
                 display => DocumentNative.rhino_dimension_display_read(
-                    (void*)Interop.NativeGeometryConstPointer(dimension), (void*)Native.ConstPointer(style), scale, display),
+                    (ON_Geometry*)Interop.NativeGeometryConstPointer(dimension), (ON_DimStyle*)Native.ConstPointer(style), scale, display),
                 dimension, style)
             .Map(static display => (
                 Lines: LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)display.lines)[..checked((int)display.line_count)]),
@@ -400,7 +400,7 @@ public static class Annotations {
     private static unsafe Option<Seq<Point3d>> TextCorners(AnnotationBase annotation)
         => Native.Value<rhino_text_corners>(
                 annotation.AnnotationType,
-                corners => DocumentNative.rhino_annotation_text_corners_read((void*)Interop.NativeGeometryConstPointer(annotation), corners),
+                corners => DocumentNative.rhino_annotation_text_corners_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), corners),
                 annotation)
             .ToOption()
             .Map(static held => Corners(held).Filter(static point => point.IsValid).Strict())

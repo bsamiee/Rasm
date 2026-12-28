@@ -382,8 +382,8 @@ struct Component {
         std::reference_wrapper<const ON_SectionStyle>>
         held;
 
-    static auto of(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<Component, values::Rhino_error> {
-        return values::present(static_cast<const ON_Object*>(lent), values::Rhino_error::invalid).and_then([](const ON_Object& object) static {
+    static auto of(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<Component, values::Rhino_error> {
+        return values::present(lent, values::Rhino_error::invalid).and_then([](const ON_Object& object) static {
             const auto found = as<ON_3dmObjectAttributes>(object)
                                    .or_else([&object] { return as<ON_DimStyle>(object); })
                                    .or_else([&object] { return as<ON_HatchPattern>(object); })
@@ -421,11 +421,11 @@ private:
 
 }
 
-extern "C" rhino_status rhino_component_same(const void* first, const void* second, bool* same) noexcept {
+extern "C" rhino_status rhino_component_same(const ON_Object* first, const ON_Object* second, bool* same) noexcept {
     return values::boundary(borrowed(same), [first, second] { return values::build_from(&Component::same, Component::of(first), Component::of(second)); });
 }
 
-extern "C" rhino_status rhino_component_hash_read(const void* component, rhino_sha1* hash) noexcept {
+extern "C" rhino_status rhino_component_hash_read(const ON_Object* component, rhino_sha1* hash) noexcept {
     return values::boundary(borrowed(hash), [component] { return Component::of(component).transform(&Component::hash); });
 }
 
@@ -495,9 +495,7 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edi
     const auto edited = values::visit_enumerator(edit.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_update>) {
-                return values::present(static_cast<const ON_Decal*>(edit.data.decal), values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) {
-                    return store_decal(decals, edit.crc, decal);
-                });
+                return values::present(edit.data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
             },
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_transform>) {
                 return values::check(std::bit_cast<ON_Xform>(edit.data.transform)).and_then([&](const ON_Xform& by) {
@@ -518,47 +516,47 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edi
 
 }
 
-extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
-    return values::boundary(
-        borrowed(crc),
-        [attributes](
-            const rhino_decal_edit& change) { return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([&change](ON_3dmObjectAttributes& target) { return edit_decals(target, change); }); },
-        borrowed(edit));
+extern "C" rhino_status rhino_attributes_decal_edit_apply(ON_3dmObjectAttributes* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
+    return values::boundary(borrowed(crc), edit_decals, borrowed(attributes), borrowed(edit));
 }
 
-extern "C" rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
+extern "C" rhino_status rhino_attributes_display_modes_read(const ON_3dmObjectAttributes* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
     return values::boundary(
         [attributes, count](const rhino_rows& receiver) {
             return values::bounded_count<std::uint32_t>(count)
                 .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
-                .and_then([](std::span<const void* const> held) static { return traverse(held, [](const void* lent) static { return values::as<ON_3dmObjectAttributes>(lent); }); })
+                .and_then([](std::span<const ON_3dmObjectAttributes* const> held) static {
+                    return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return values::present(lent, values::Rhino_error::invalid); });
+                })
                 .transform([&receiver](const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& read) { values::deliver(receiver, display_modes_of(read)); });
         },
         values::receiver_of(overrides));
 }
 
-extern "C" rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode) noexcept {
-    return values::boundary([=] {
-        return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([view = std::bit_cast<ON_UUID>(viewport), wanted = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& target) {
-            return ON_UuidIsNil(wanted) ? erase_display_modes(target, view) : add_display_mode(target, view, wanted);
-        });
-    });
+extern "C" rhino_status rhino_attributes_display_mode_set(ON_3dmObjectAttributes* attributes, rhino_uuid viewport, rhino_uuid mode) noexcept {
+    return values::boundary([view = std::bit_cast<ON_UUID>(viewport), wanted = std::bit_cast<ON_UUID>(mode)](
+                                ON_3dmObjectAttributes& target) { return ON_UuidIsNil(wanted) ? erase_display_modes(target, view) : add_display_mode(target, view, wanted); },
+        borrowed(attributes));
 }
 
-extern "C" rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits) noexcept {
-    return values::boundary([=] {
-        return values::build_from(
-            [control_limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& parent, const ON_Layer& layer) { target.ApplyParentalControl(parent, layer, control_limits); },
-            as_mutable<ON_3dmObjectAttributes>(attributes),
-            values::as<ON_3dmObjectAttributes>(parent_attributes),
-            values::as<ON_Layer>(parent_layer));
-    });
+extern "C" rhino_status rhino_attributes_parental_control_apply(ON_3dmObjectAttributes* attributes, const ON_3dmObjectAttributes* parent, const ON_Layer* parent_layer, uint32_t limits) noexcept {
+    return values::boundary(
+        [limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& above, const ON_Layer& layer) -> std::expected<void, values::Rhino_error> {
+            target.ApplyParentalControl(above, layer, limits);
+            return {};
+        },
+        borrowed(attributes),
+        borrowed(parent),
+        borrowed(parent_layer));
 }
 
-extern "C" rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id) noexcept {
-    return values::boundary([attributes, markup_id] {
-        return as_mutable<ON_3dmObjectAttributes>(attributes).transform([markup_id](ON_3dmObjectAttributes& target) { target.SetMarkupId(std::bit_cast<ON_UUID>(markup_id)); });
-    });
+extern "C" rhino_status rhino_attributes_markup_set(ON_3dmObjectAttributes* attributes, rhino_uuid markup) noexcept {
+    return values::boundary(
+        [markup](ON_3dmObjectAttributes& target) -> std::expected<void, values::Rhino_error> {
+            target.SetMarkupId(std::bit_cast<ON_UUID>(markup));
+            return {};
+        },
+        borrowed(attributes));
 }
 
 // --- [LINETYPES]
@@ -602,7 +600,8 @@ auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver)
 }
 
 extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
-    return values::boundary([linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(linetype), values::elements_of(points, count)); });
+    return values::boundary(
+        [linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(static_cast<ON_Object*>(linetype)), values::elements_of(points, count)); });
 }
 
 extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept {

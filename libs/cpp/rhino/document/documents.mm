@@ -224,7 +224,8 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
 
 }
 
-extern "C" rhino_status rhino_document_file_write(uint32_t document, const void* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write) noexcept {
+extern "C" rhino_status rhino_document_file_write(
+    uint32_t document, const CRhinoFileWriteOptions* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write) noexcept {
     return values::boundary(
         [=](const CRhinoFileWriteOptions& asked, const rhino_rows& receiver) {
             values::Text_rows texts;
@@ -236,7 +237,7 @@ extern "C" rhino_status rhino_document_file_write(uint32_t document, const void*
                 document_at(document))
                 .transform([&receiver](const rhino_file_write& written) { values::deliver(receiver, std::views::single(written)); });
         },
-        borrowed(static_cast<const CRhinoFileWriteOptions*>(options)),
+        borrowed(options),
         values::receiver_of(write));
 }
 

@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,7 +36,7 @@ typedef enum rhino_decal_edit_kind : uint32_t {
 } rhino_decal_edit_kind;
 
 typedef union rhino_decal_edit_data {
-    const void* _Nullable decal;
+    const ON_Decal* _Nullable decal;
     rhino_xform transform;
     bool visible;
     int32_t position;
@@ -55,21 +56,21 @@ typedef struct rhino_linetype_shape {
 
 // --- [CONTENT]
 
-[[gnu::nothrow]] rhino_status rhino_component_same(const void* first, const void* second, bool* same);
+[[gnu::nothrow]] rhino_status rhino_component_same(const ON_Object* first, const ON_Object* second, bool* same);
 
-[[gnu::nothrow]] rhino_status rhino_component_hash_read(const void* component, rhino_sha1* hash);
+[[gnu::nothrow]] rhino_status rhino_component_hash_read(const ON_Object* component, rhino_sha1* hash);
 
 // --- [ATTRIBUTES]
 
-[[gnu::nothrow]] rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc);
+[[gnu::nothrow]] rhino_status rhino_attributes_decal_edit_apply(ON_3dmObjectAttributes* attributes, const rhino_decal_edit* edit, uint32_t* crc);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides);
+[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const ON_3dmObjectAttributes* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode);
+[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(ON_3dmObjectAttributes* attributes, rhino_uuid viewport, rhino_uuid mode);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits);
+[[gnu::nothrow]] rhino_status rhino_attributes_parental_control_apply(ON_3dmObjectAttributes* attributes, const ON_3dmObjectAttributes* parent, const ON_Layer* parent_layer, uint32_t limits);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id);
+[[gnu::nothrow]] rhino_status rhino_attributes_markup_set(ON_3dmObjectAttributes* attributes, rhino_uuid markup);
 
 // --- [LINETYPES]
 

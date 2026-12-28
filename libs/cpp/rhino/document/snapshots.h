@@ -6,6 +6,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,7 +64,7 @@ typedef struct rhino_snapshot_client {
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_thumbnail_read(uint32_t document, rhino_text name, int32_t width, int32_t height, rhino_rows pixels);
 
-[[gnu::nothrow]] rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view);
+[[gnu::nothrow]] rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view);
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_edit_apply(uint32_t document, rhino_text name, const rhino_snapshot_edit* edit);
 

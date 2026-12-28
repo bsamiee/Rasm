@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,14 +17,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
-
-typedef struct rhino_captive_change {
-    rhino_object control;
-    rhino_captive_change_kind kind;
-    const rhino_uuid* _Nullable captives;
-    size_t count;
-} rhino_captive_change;
+typedef enum rhino_captive_change : uint32_t { rhino_captive_change_capture, rhino_captive_change_release, rhino_captive_change_show_grips } rhino_captive_change;
 
 typedef struct rhino_captive {
     rhino_uuid id;
@@ -43,15 +37,15 @@ typedef struct rhino_captive {
 
 // --- [TABLE]
 
-[[gnu::nothrow]] rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino_uuid id, const void* geometry, bool ignore_modes, bool keep_grips);
+[[gnu::nothrow]] rhino_status rhino_object_replace(rhino_object object, const ON_Geometry* geometry, bool ignore_modes, bool keep_grips);
 
 // --- [CAGES]
 
-[[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id);
+[[gnu::nothrow]] rhino_status rhino_cage_object_set(rhino_object object, const ON_Geometry* cage, const ON_3dmObjectAttributes* _Nullable attributes, rhino_uuid* id);
 
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
 
-[[gnu::nothrow]] rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed);
+[[gnu::nothrow]] rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed);
 
 #pragma clang assume_nonnull end
 

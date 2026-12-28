@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,7 +77,7 @@ typedef struct rhino_history_record {
 
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t value_id, rhino_rows values);
 
-[[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count);
+[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 
@@ -92,7 +93,7 @@ typedef struct rhino_history_record {
 
 [[gnu::nothrow]] rhino_status rhino_history_replay(uint32_t document);
 
-[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes);
+[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const ON_Geometry* geometry, const ON_3dmObjectAttributes* _Nullable attributes);
 
 // --- [RECORDING]
 

@@ -99,7 +99,7 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
                     ? Errors.Cancelled
                     : Fault.Unless(row.state is rhino_write_state.succeeded, RhinoReason.Unwritable, save).Map(_ => save)),
                 rows => DocumentNative.rhino_document_file_write(
-                    doc.RuntimeSerialNumber, (void*)Interop.FileWriteOptionsConstPointer(options), text, flags.Stated, flags.Values, *rows),
+                    doc.RuntimeSerialNumber, (CRhinoFileWriteOptions*)Interop.FileWriteOptionsConstPointer(options), text, flags.Stated, flags.Values, *rows),
                 options)
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, path)))
             .Bind(static written => written));
