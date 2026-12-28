@@ -72,10 +72,21 @@ def active_rig(view_layer: bpy.types.ViewLayer, addon: Addon) -> Outcome[bpy.typ
     )
 
 
+def rig_store(addon: Addon) -> RecordProperty[RigState]:
+    """Returns the property a rig keeps its settings in."""
+    return RecordProperty.of(addon.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
+
+
 def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[tuple[RecordProperty[RigState], RigState]]:
     """Read the rig's settings or initialize its defaults."""
-    store = RecordProperty.of(addon.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
+    store = rig_store(addon)
     return store.read(holder).map(lambda found: (store, found.default_with(RigState)))
+
+
+def keep_or_reset(addon: Addon, holder: bpy.types.Object) -> Outcome[bool]:
+    """Gives a rig the default settings where its own can't be read, and returns whether it kept its own."""
+    store = rig_store(addon)
+    return store.read(holder).map(lambda _: True).or_else_with(lambda _: store.write(holder, RigState()).map(lambda _: False))
 
 
 def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Rig]:
@@ -146,4 +157,4 @@ RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RIG_SETTINGS", "RigSetup", "RigState", "active_rig", "place_from_settings", "refresh_rig", "rig_state", "rig_target", "stated_rig"]
+__all__ = ["RIG_SETTINGS", "RigSetup", "RigState", "active_rig", "keep_or_reset", "place_from_settings", "refresh_rig", "rig_state", "rig_target", "stated_rig"]

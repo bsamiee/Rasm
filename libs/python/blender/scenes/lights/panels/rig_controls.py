@@ -42,7 +42,7 @@ from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_se
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.presets import RIGS
 from rasm.lights.linking import LINK_SETS, RECEIVERS
-from rasm.lights.panels.rig_settings import active_rig, place_from_settings, refresh_rig, RIG_SETTINGS, rig_state, rig_target, RigSetup, RigState, stated_rig
+from rasm.lights.panels.rig_settings import active_rig, keep_or_reset, place_from_settings, refresh_rig, RIG_SETTINGS, rig_state, rig_target, RigSetup, RigState, stated_rig
 from rasm.lights.placement import CARD_MATERIAL, CARD_MESH, LIGHT_DATA, remove_rig, RIG_CARDS, RIG_COLLECTION, RIG_EMPTY, RIG_LIGHTS, RIG_WORLD
 from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
 from rasm.rasters.sampling.noise import SEED_BOUND
@@ -204,14 +204,15 @@ def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[Refere
 
 @Operator.of()
 def rig_place(call: Call) -> Outcome[Finished]:
-    """Places the rig about the active object, or about the target of the active rig empty."""
-    return (
-        context_member(call.context, bpy.types.ViewLayer)
-        .bind(active_object)
-        .bind(lambda item: rig_target(call.addon, item))
-        .bind(lambda target: place_from_settings(target, RIG_EMPTY.find(call.addon.manifest.id, source=Some(target)), call.context, call.addon))
-        .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"),)))
-    )
+    """Places the rig about the active object, or about the target of the active rig empty. A rig whose settings can't be read starts from the default ones."""
+
+    def placed(target: bpy.types.Object) -> Outcome[Finished]:
+        existing = RIG_EMPTY.find(call.addon.manifest.id, source=Some(target))
+        kept = keep_or_reset(call.addon, existing.default_value(target))
+        lost = kept.map(lambda held: () if held else (("WARNING", "The settings of the rig could not be read, so it starts from the default ones"),))
+        return lost.bind(lambda notes: place_from_settings(target, existing, call.context, call.addon).map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes))))
+
+    return context_member(call.context, bpy.types.ViewLayer).bind(active_object).bind(lambda item: rig_target(call.addon, item)).bind(placed)
 
 
 @Operator.of(RigPick, invoke=Popup.search(), primary="name")
@@ -281,4 +282,4 @@ REFERENCE_SETUPS: Final = PresetList(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LightRig"]
+__all__ = ["REFERENCE_IMAGE", "REFERENCE_SETUPS", "LightRig"]
