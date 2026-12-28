@@ -24,8 +24,7 @@ from rasm.addons.layout.items import Label, Layout, separator
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.gestures import Travel
-from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.modal import Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.panels import Panel

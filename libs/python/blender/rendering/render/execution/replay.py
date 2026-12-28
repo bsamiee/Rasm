@@ -16,7 +16,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.addons.registration.classes import registered_class
+from rasm.addons.registration.classes import registered
 from rasm.datablocks.errors import report
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import rgba
@@ -182,8 +182,8 @@ def replaying(namespace: str, passes: Callable[[bpy.types.Scene, str], Outcome[L
 
     identifier = f"{namespace}_stored_passes"
     kind = type(identifier, (bpy.types.RenderEngine,), {"bl_idname": identifier, "bl_label": "Stored Passes", "update_render_passes": update_render_passes, "render": render})
-    with ExitStack() as scope:
-        yield registered_class(scope, kind).map(lambda _: identifier)
+    with registered(kind) as entered:
+        yield entered.map(lambda _: identifier)
 
 
 def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable[[], Outcome[T]]) -> Outcome[T]:

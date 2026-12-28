@@ -1,5 +1,6 @@
 """Registration of an extension's declarations and their release in reverse order."""
 
+from collections import defaultdict
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import auto, Enum
@@ -17,11 +18,12 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
 from rasm.addons.lifecycle.logs import Log
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.classes import entered, Groups, Interface
-from rasm.addons.registration.imports import merged_imports
 from rasm.addons.registration.lifetimes import RELEASED
 from rasm.datablocks.errors import BlenderReason, report
-from rasm.datablocks.ids.ownership import OwnedIds
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import OwnedIds, OwnershipTag, Persistence
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -197,7 +199,7 @@ class Registration:
                 case Handler() | Subscription() | Timer():
                     waiting[_Stage.CALLBACKS][item.held(addon)] = None
                 case OwnedIds():
-                    answer = merged_imports(item, addon)
+                    answer = _merged_imports(item, addon)
                 case Gathering():
                     answer = item.gathered(addon, tuple(declared))
                 case Registrable():
@@ -244,9 +246,60 @@ def declared_by(items: Iterable[object], /) -> Declarations:
     return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
 
 
+# --- [IMPORTS]
+
+
+@contextmanager
+def _merging(addon: Addon, /) -> Generator[defaultdict[type[bpy.types.ID], list[Identifier]]]:
+    """Watches imports for data-blocks the file has already, and gives their users the one it had. Yields the keys watched by type."""
+    rows: defaultdict[type[bpy.types.ID], list[Identifier]] = defaultdict(list)
+
+    def merged(context: bpy.types.BlendImportContext) -> Outcome[None]:
+        database = bpy.data
+        imported = frozenset(item.id for item in context.import_items if item.id is not None and item.id.library is None)
+        kinds = frozenset(kind for block in imported for kind in type(block).__mro__)
+        duplicates = tuple(
+            (block, keeper)
+            for kind, keys in rows.items()
+            if kind in kinds
+            for local in (tuple((block, mark) for block, mark in OwnershipTag.local(database, addon.manifest.id, kind) if mark.key in keys),)
+            for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
+            for block, mark in local
+            if block in imported and block != (keeper := keepers[mark])
+        )
+
+        for block, keeper in duplicates:
+            block.user_remap(keeper)
+        return remove_ids(tuple(dict.fromkeys(block for block, _ in duplicates)), data=database).map(lambda _: None)
+
+    with Handler(bpy.app.handlers.blend_import_post, merged).held(addon):
+        yield rows
+
+
+def _merged_imports(ownership: OwnedIds, addon: Addon, /) -> Declarations:
+    """Keeps one local data-block per mark after a link or an append brings another, for blocks saved with the file and held once."""
+    if not ownership.single or ownership.persistence is Persistence.RUNTIME:
+        return ()
+
+    @contextmanager
+    def held() -> Generator[Outcome[None]]:
+        rows = _IMPORTS[addon]
+        keys = rows[ownership.kind]
+        keys.append(ownership.key)
+        try:
+            yield Ok(None)
+        finally:
+            keys.remove(ownership.key)
+            if not keys:
+                del rows[ownership.kind]
+
+    return _IMPORTS, held()
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _ENABLED: Final[dict[str, ExitStack]] = {}
+_IMPORTS: Final = Resource(made=_merging)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

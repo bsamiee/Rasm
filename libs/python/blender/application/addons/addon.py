@@ -129,4 +129,4 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Addon", "Manifest"]
+__all__ = ["Addon"]

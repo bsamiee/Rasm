@@ -20,7 +20,7 @@ from rasm.addons.keymaps import Location, nesting
 from rasm.addons.layout.properties import DataPath, Finder
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.gestures import Press, Travel
+from rasm.addons.operators.modal import Press, Travel
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by, Keyed
 from rasm.addons.theme import display_color, Metrics, Shade, Theme

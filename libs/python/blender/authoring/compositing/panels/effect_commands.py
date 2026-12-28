@@ -16,7 +16,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Content
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
@@ -24,7 +24,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import FileHandler, OpenFiles
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
@@ -321,7 +321,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.coloring,
                 *(effect.ownership for effect in self.catalog.effects),
                 OWNERSHIP,
-                *(held for effect in self.catalog.effects for held in (*effect.registers, *declared_by(effect.rows))),
+                *(held for effect in self.catalog.effects for held in (*effect.registers, Layout(*effect.rows))),
                 self.moving,
                 self.duplicating,
                 self.removing,

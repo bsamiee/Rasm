@@ -24,8 +24,7 @@ from rasm.addons.drawing.canvas import Canvas, RoundedRect, Widget
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger, triggered
 from rasm.addons.drawing.textures import uploaded
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.operators.gestures import Travel
-from rasm.addons.operators.modal import Modal, Tick
+from rasm.addons.operators.modal import Modal, Tick, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.rectangles import HitMap, Rect

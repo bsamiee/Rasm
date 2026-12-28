@@ -9,8 +9,7 @@ import bpy
 from expression import NOTHING, Ok, Option
 
 from rasm.addons.lifecycle.telemetry import Telemetry
-from rasm.addons.operators.gestures import Gesture, Travel
-from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.modal import Gesture, Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.plugin import Extension
