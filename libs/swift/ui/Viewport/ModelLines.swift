@@ -39,7 +39,9 @@ internal import simd
         public var halo: Halo? = nil
 
         fileprivate func reach(across pixel: Float) -> Float {
-            let own = width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max) + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
+            let own =
+                width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max)
+                + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
             return style.space == .pixels ? own / pixel : 0
         }
     }
@@ -340,8 +342,7 @@ final class ModelInk: Sendable {
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(surface.points.role): .texture(surface.points.texture), SurfaceRole(viewport_surface_role.identities): surface.identities.map { texture in .texture(texture) },
-            SurfaceRole(viewport_drawing_role.bodies): .buffer(outlined.placed, accesses: reached),
-            SurfaceRole(viewport_drawing_role.topologies): .buffer(outlined.topologies, accesses: [])
+            SurfaceRole(viewport_drawing_role.bodies): .buffer(outlined.placed, accesses: reached), SurfaceRole(viewport_drawing_role.topologies): .buffer(outlined.topologies, accesses: [])
         ]
         let written: [SurfaceRole: Pass.Plan.Resource] = [
             SurfaceRole(viewport_drawing_role.joints): .buffer(rows.joints), SurfaceRole(viewport_drawing_role.distances): .buffer(rows.distances),
