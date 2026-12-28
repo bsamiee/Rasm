@@ -40,7 +40,7 @@ typedef struct ROLE(finish, 0.2F) material_heat_tint {
     float order PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power of the time the thickness follows, a half where a film slows its own growth and less where it seals the metal") USUAL(0.1F, 0.5F);
     float activation PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Fall of the logarithm of the thickness per rise of the inverse temperature") USUAL(2000.0F, 12000.0F);
 #ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const float relief, const metal_conductor& substrate = {}) const -> Surface_state;
+    auto over(const Surface_state held, const float relief) const -> Surface_state;
 #endif
     STAGE
 } material_heat_tint;
@@ -49,7 +49,7 @@ typedef struct ROLE(substance, 0.2F) material_treated_metal {
     material_coating coating MEANING("What was grown, fired or sprayed on it: oxide with its dye, enamel, lacquer or mill scale");
     material_metal metal;
     material_heat_tint tint MEANING("Color that heat left on the bare metal");
-    material_pass rework MEANING("Tool taken to it after that, through the coat to the metal where it goes deep enough");
+    material_metal_finish rework MEANING("Tool taken to it after that, through the coat to the metal where it goes deep enough");
     material_glow glow MEANING("Heat it still holds");
     STAGE
 } material_treated_metal;
@@ -93,30 +93,30 @@ inline auto material_glow::over(const Surface_state held, const metal_conductor&
 
 inline auto material_glow::operator()(const Surface_state held) const -> Surface_state { return over(held, {}); }
 
-inline auto material_heat_tint::over(const Surface_state held, const float relief, const metal_conductor& substrate) const -> Surface_state {
+inline auto material_heat_tint::over(const Surface_state held, const float relief) const -> Surface_state {
     constexpr float thickest = 1.0e-5F;
     const auto grown = [&] {
         const float growth = order * metal::log(hold / period) + activation * (1.0F / reference - 1.0F / metal::max(heat(held.site), 1.0F));
         const material_tarnish oxide = with<&material_tarnish::thickness>(film, metal::min(film.thickness * metal::exp(growth), thickest));
-        return oxide.over(held, relief, substrate);
+        return oxide.over(held, relief);
     };
     return hold * film.thickness > 0.0F ? grown() : held;
 }
 
-inline auto material_heat_tint::operator()(const Surface_state held) const -> Surface_state { return over(held, held.height.value); }
+inline auto material_heat_tint::operator()(const Surface_state held) const -> Surface_state { return over(held, -held.recess.value); }
 
 // --- [TREATMENTS]
 
 inline auto material_treated_metal::operator()(const Surface_state held) const -> Surface_state {
-    const auto tinted = [&](const Surface_state made, const Surface_state from) { return tint.over(made, made.height.value - from.height.value, metal.alloy.metal); };
-    const auto formed = [&](const Surface_state at) { return tinted(metal(at), at); };
+    const auto tinted = [&](const Surface_state made) { return tint.over(made, -made.recess.value); };
+    const auto formed = [&](const Surface_state at) { return tinted(metal(at)); };
     const Surface_state bare = metal(held);
-    const Leveled_substrate under = leveled(held, coating.film.thickness > 0.0F ? coating.film.leveling : 0.0F, tinted(bare, held), formed);
+    const Leveled_substrate under = leveled(held, coating.film.thickness > 0.0F ? coating.film.leveling : 0.0F, tinted(bare), formed);
     const Surface_state coated = coating.over(under.substrate, under.smoothed_height, under.substrate.wear);
     const auto reworked = [&] {
         const float oxide = under.substrate.surface.film_weight > 0.0F ? under.substrate.surface.film_thickness * 1.0e-6F : 0.0F;
         const float cover = metal::max(coated.coat.value - under.substrate.coat.value, 0.0F);
-        return rework.through(coated, bare, cover + oxide, branch(metal.finish.seed, 32U));
+        return rework.through(coated, bare, cover + oxide);
     };
     return glow.over(rework.tool.share > 0.0F ? reworked() : coated, metal.alloy.metal);
 }
