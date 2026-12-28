@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clangdExecutor } from '@rasm/nx-cpp/executors/clangd/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
+import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/cmake-workspace';
 
@@ -33,6 +35,40 @@ const it = test.extend('reading', ({ workspace, graphed }) => {
 it('reads again only the files whose content or includes changed', async ({ reading }) => {
     await expect(reading()).resolves.toContain('4 files covered: 4 read, 0 unchanged');
     await expect(reading({ 'core/count.h': '#pragma once\nstatic inline int count(void) { return 3; }\n' })).resolves.toContain('4 files covered: 2 read, 2 unchanged');
+});
+
+test('shares one scan for equivalent commands and arguments relative to the database', async ({ workspace, graphed }) => {
+    vi.stubEnv('XDG_CACHE_HOME', join(workspace.root, '.cache', 'store'));
+    const graph = await graphed({ ...TREE, 'core/options.rsp': '-Wall\n' }, LINT);
+    workspace.committed();
+    workspace.commands({
+        'clang-scan-deps': `
+printf '%s\\n' "$@" >> scan.log
+printf '%s\\n' '{"modules":[],"translation-units":[{"commands":[{"file-deps":["reader.cpp","count.h"]}]}]}'
+`,
+    });
+    const database = 'build/compile_commands.json';
+    const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const read = (entry: { readonly command: string; readonly arguments?: readonly string[] }) => {
+        workspace.write({ [database]: Formatter.formatJson([{ directory: '../core', file: 'reader.cpp', ...entry }]) });
+        return workspace.execute(clangdExecutor, { graph, project: 'kit', target: 'check--cpp-clangd' }, { database, __unparsed__: ['core/reader.cpp'] });
+    };
+    const command = 'clang++ -DNAME="left && right" @options.rsp -c reader.cpp';
+    await read({ command });
+    await read({ command: 'clang++ -DOTHER -c reader.cpp', arguments: ['clang++', '-DNAME=left && right', '@options.rsp', '-c', 'reader.cpp'] });
+    await read({ command: `${command} && echo done` });
+
+    const scans = () => readFileSync(join(workspace.root, 'core/scan.log'), 'utf-8');
+    const first = scans();
+
+    expect(first).toBe('-j\n1\n-format=experimental-full\n--\nclang++\n-DNAME=left && right\n@options.rsp\n-c\nreader.cpp\n');
+    expect(logged.mock.calls.flat()).toContain('1 files covered: 0 read, 1 unchanged');
+    expect(logged.mock.calls.at(-1)).toContain('1 files covered: 1 read, 0 unchanged');
+
+    workspace.write({ 'core/options.rsp': '-Wall\n-DMORE\n' });
+    await read({ command });
+
+    expect(scans()).toBe(first.repeat(2));
 });
 
 it('refuses a file clangd shows a finding in', async ({ reading }) => {

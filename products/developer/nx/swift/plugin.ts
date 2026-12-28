@@ -171,9 +171,10 @@ const plugin = Plugin({
             const releaseProducts = SwiftPackage.binPath(scratch, 'Release');
             const closure = Traversal.from([local], ({ localDependencies }) => localDependencies.flatMap(({ path }) => Array.fromNullishOr(byFolder.get(path))));
             const remote = closure.some(Struct.get('hasRemoteDependencies'));
+            const dynamicManifest = closure.some(Struct.get('dynamicManifest'));
             const localOwners = Array.dedupe(closure.map(Struct.get('name'))).filter((owner) => owner !== name);
             const resolvedLock = remote ? [NxWorkspace.fileset(folder, 'Package.resolved')] : [];
-            const packageInputs = (members: readonly PackageTarget[], from: readonly PackageNode[] = [local]) => [...inputsOf(reachable([...from, ...members])), ...resolvedLock];
+            const packageInputs = (members: readonly PackageTarget[]) => [...inputsOf(reachable([...closure, ...members])), ...resolvedLock];
             const buildInputs = packageInputs(targets.filter(({ type }) => type !== 'test'));
             const testInputs = packageInputs(targets);
             const releasing = products.some(({ isPublished, dynamic }) => isPublished || dynamic);
@@ -183,7 +184,7 @@ const plugin = Plugin({
                 const bin = SwiftPackage.binPath(scratch, configuration);
                 return cacheable ? [...products.flatMap(({ binaries }) => binaries.flatMap((binary) => [binary, `${binary}.dSYM`])).map((artifact) => NxWorkspace.fileset(posix.join(bin, artifact))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
             };
-            const swiftFlags = ['--package-path', folder, '--scratch-path', scratch, ...deploymentArguments, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.buildCaching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+            const swiftFlags = ['--package-path', folder, '--scratch-path', scratch, ...deploymentArguments, ...(remote ? ['--force-resolved-versions'] : []), ...SwiftPackage.buildCaching(dynamicManifest), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
             const debugBuild = ['swift', 'build', ...swiftFlags] as const;
             const releaseBuild = [...debugBuild, '--configuration', 'release'] as const;
             const builds = { debug: { commands: [debugBuild], outputs: outputsOf('Debug') }, release: { commands: [releaseBuild], outputs: outputsOf('Release') } };
@@ -239,8 +240,8 @@ const plugin = Plugin({
             };
             const suites = (hasScheme ? [] : targets).flatMap((target): readonly ProjectPart[] => {
                 const { suite } = target;
-                const inputs = Array.dedupe(packageInputs([target], []));
-                const output = options.outputPath === undefined ? {} : { outputPath: resolveOutput(options.outputPath, target.path, target.name) };
+                const inputs = Array.dedupe(packageInputs([target]));
+                const bench = { packagePath: folder, ...(dynamicManifest && { dynamicManifest }), ...(options.outputPath !== undefined && { outputPath: resolveOutput(options.outputPath, target.path, target.name) }) };
                 const row = { technology, toolchain: SwiftPackage.home, ...compilation, inputs };
                 return suite === undefined
                     ? []
@@ -262,12 +263,12 @@ const plugin = Plugin({
                                   suite.gated
                                       ? Plugin.bench(context, {
                                             ...row,
-                                            options: { packagePath: folder, target: target.name, ...output },
+                                            options: { ...bench, target: target.name },
                                             configurations: { stacks: { mode: 'stacks' } },
                                             description: `Runs Release benchmark target ${target.name} of ${packageName} via ordo-one/benchmark, comparing it with the merge base`,
                                             help: 'swift package benchmark --help',
                                         })
-                                      : Plugin.bench(context, { ...row, options: { packagePath: folder, mode: 'executable', executable: target.name, ...output }, description: `Runs companion executable ${target.name} of ${packageName} in release`, help: 'swift run --help' }),
+                                      : Plugin.bench(context, { ...row, options: { ...bench, mode: 'executable', executable: target.name }, description: `Runs companion executable ${target.name} of ${packageName} in release`, help: 'swift run --help' }),
                               ],
                           },
                       ];
@@ -367,6 +368,7 @@ const plugin = Plugin({
                 ...suites,
             ];
         });
+
         // --- [CONTAINERS]
 
         const containerParts = containers
@@ -801,10 +803,10 @@ const plugin = Plugin({
         const missing = SwiftPackage.isSupported && !reader.available;
         const inference = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...reader.warnings, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
         const trackedPaths = {
-            sources: [PROJECT_MARKERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
+            sources: [PROJECT_MARKERS, '**/xcshareddata/xcschemes/*.xcscheme', ...reader.sources, ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [PROJECT_MARKERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
             installed: [...reader.installed, ...(missing ? ['/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : []), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed')), ...containers.flatMap(({ codegen }) => codegen.flatMap(Struct.get('installed')))],
-            environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
+            environment: [...reader.environment, 'XCODE_XCCONFIG_FILE'],
             executables: reader.executables,
         };
         const reportingFile = configFiles.find((file) => !failures.has(file));

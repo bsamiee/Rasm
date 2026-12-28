@@ -1,9 +1,8 @@
-import { constants } from 'node:fs';
-import { cp } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import { hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
+import { cloneFile } from '@rasm/files/clone-file';
 import { NxError } from '@rasm/nx/errors';
 import { runProcess } from '@rasm/process/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
@@ -69,11 +68,13 @@ const requireLeaf = (loaded: Effect.Success<Session['graph']>, subject: string) 
 
 const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.realPath(workspace);
     const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
-    const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
-    const clonedPaths = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => (path === dirname(workspace) ? Option.none() : Option.some([path, dirname(path)] as const)))));
-    yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => clonedPaths.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
-    yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(workspace, folder), join(destination, folder)), fs.exists(join(workspace, folder))), { discard: true });
+    const files = yield* (yield* fs.exists(join(root, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root });
+    const parent = dirname(root);
+    const clonedPaths = new Set(files.values().flatMap((file) => Array.unfold(join(root, file), (path) => (path === parent ? Option.none() : Option.some([path, dirname(path)] as const)))));
+    yield* Effect.mapError(cloneFile(root, destination, { recursive: true, filter: (source) => clonedPaths.has(source) }), ({ cause }) => NxError.of({ _tag: 'Unavailable' }, workspace, cause));
+    yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(root, folder), join(destination, folder)), fs.exists(join(root, folder))), { discard: true });
     yield* runProcess(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
     yield* Effect.forEach(
         [

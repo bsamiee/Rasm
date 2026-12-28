@@ -32,14 +32,21 @@ const ContentStore = Effect.fnUntraced(function* (root: string, sharedPlaces?: s
     const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
     const temporary = Effect.map(Ref.getAndUpdate(Ref.makeUnsafe(0), Number.increment), (index) => join(scratch, `${index}`));
 
-    const permits = Array.makeBy(capacity, (index) => join(places, `${index}`));
-    const available = Effect.sync(() =>
-        permits
-            .values()
-            .map((path) => new FileLock(path))
-            .find((lock) => lock.tryLock()),
-    ).pipe(
-        Effect.tap((lock) => (lock === undefined ? Effect.void : Effect.addFinalizer(() => Effect.sync(() => lock.unlock())))),
+    const idle = yield* Ref.make<readonly FileLock[]>(Array.makeBy(capacity, (index) => new FileLock(join(places, `${index}`))));
+    const available = Ref.modify(idle, (permits) => {
+        const permit = permits.find((lock) => lock.tryLock());
+        return [permit, permits.filter((lock) => lock !== permit)] as const;
+    }).pipe(
+        Effect.tap((permit) =>
+            permit === undefined
+                ? Effect.void
+                : Effect.addFinalizer(() =>
+                      Effect.andThen(
+                          Effect.sync(() => permit.unlock()),
+                          Ref.update(idle, Array.append(permit)),
+                      ),
+                  ),
+        ),
         Effect.uninterruptible,
     );
     const acquire = Effect.scopedWith((line) => Effect.andThen(Scope.provide(NxRuntime.lock(join(places, 'line')), line), Effect.repeat(available, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));

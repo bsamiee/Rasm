@@ -60,6 +60,17 @@ it.layer(layer, { excludeTestServices: true })('ProcessTable', (suite) => {
     // --- [PROCFS]
 
     suite.effect(
+        'lists zombies alongside stopped processes but returns only live owner identities',
+        Effect.fnUntraced(function* () {
+            const readFileString = proc({ '/proc/41/stat': PROC_STAT.replace(' R ', ' Z '), '/proc/42/stat': PROC_STAT.replace('41 (job) R', '42 (job) T') });
+            const table = yield* host(clock, { readDirectory: () => Effect.succeed(['41', '42']), readFileString });
+            assert.deepStrictEqual((yield* table.processes).map(Struct.get('pid')), [41, 42]);
+            assertNone(yield* table.instance(41));
+            assertSome(yield* table.instance(42), 'boot:1234');
+        }),
+    );
+
+    suite.effect(
         'keeps the boot ID and start ticks across clock changes and drops earlier boots from sampling and signals',
         Effect.fnUntraced(function* () {
             const boot = yield* Ref.make({ id: 'boot', seconds: 1000 });
@@ -147,11 +158,11 @@ it.layer(layer, { excludeTestServices: true })('ProcessTable', (suite) => {
     // --- [PROCESS_LIST]
 
     suite.effect(
-        'reads UTC starts and full commands from ps when procfs denies its own record',
+        'reads complete ps listings and keeps UTC identities for stopped processes while excluding zombies',
         Effect.fnUntraced(function* () {
             const start = 'Fri Dec 18 04:39:00 2026';
             const table = yield* host(
-                { ps: (words) => ({ stdout: words.includes('lstart=') ? start : `  ${ps(41).stdout}  42   41 Mon Jan  5 08:07:06 2026 /bin/child  --title a:b\n43 41 Mon Jan  5 XX:07:06 2026 /bin/malformed\n` }) },
+                { ps: (words) => ({ stdout: words.includes('stat=,lstart=') ? `${words.includes('41') ? 'T+' : 'Z+'} ${start}` : `  ${ps(41).stdout}  42   41 Mon Jan  5 08:07:06 2026 /bin/child  --title a:b\n43 41 Mon Jan  5 XX:07:06 2026 /bin/malformed\n` }) },
                 { readFileString: proc({ '/proc/self/stat': unavailable('readFileString', '/proc/self/stat', 'PermissionDenied') }) },
             );
             assert.deepStrictEqual(yield* table.processes, [
@@ -159,6 +170,7 @@ it.layer(layer, { excludeTestServices: true })('ProcessTable', (suite) => {
                 { pid: 42, instance: '1767600426', parentPid: 41, started: DateTime.makeUnsafe('2026-01-05T08:07:06.000Z'), commandLine: '/bin/child  --title a:b' },
             ]);
             assertSome(yield* table.instance(41), instance(41).instance);
+            assertNone(yield* table.instance(42));
         }),
     );
 

@@ -14,6 +14,19 @@ const test = Workspace.it;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+test('keeps an empty include operand and the following definition separate', async ({ workspace }) => {
+    const output = join(workspace.root, 'shader.air');
+    workspace.write({ 'shader.metal': '' }).commands({
+        xcrun: `
+shift 3
+printf '%s\\n' "$@" > "$(printf '%s\\n' "$@" | tail -n 1)"
+`,
+    });
+    await workspace.run(execPath, [COMPILER, 'test-toolchain', workspace.root, join(workspace.root, 'shader.metal'), output, '', '-I', '', '-DDEBUG'], { env: { XDG_CACHE_HOME: join(workspace.root, '.cache') } });
+
+    expect(readFileSync(output, 'utf-8').split('\n').slice(0, 3)).toStrictEqual(['-I', '', '-DDEBUG']);
+});
+
 test('relinks for changed AIR, configuration or flags and retries a failed link without replacing the last output', async ({ workspace }) => {
     workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n', 'link.cfg': '-O1\n' }).commands({
         xcrun: `

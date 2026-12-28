@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { execPath, pid } from 'node:process';
@@ -117,8 +116,9 @@ describe('install', () => {
         expect([matchError(reason)(failure), read('dest'), readdirSync(pathOf('dest'))]).toStrictEqual([true, { 'app/kept.txt': 'old' }, ['app']]);
     });
 
-    test('restores what it replaced and removed where a later destination refuses its install', async ({ workspace, installed: { pathOf, read, run }, onTestFinished }) => {
+    test('restores replaced files, removed files and relative links when a later destination refuses its install', async ({ workspace, installed: { pathOf, read, run }, onTestFinished }) => {
         workspace.write({ 'src/app/kept.txt': 'new', 'src/added.txt': 'new', 'src/last.txt': 'new', 'dest/app/kept.txt': 'old', 'dest/retired.txt': 'old', 'sealed/last.txt': 'old' });
+        symlinkSync('app/kept.txt', pathOf('dest/current'));
         onTestFinished(() => chmodSync(pathOf('sealed'), 0o755));
 
         const failure = await run(
@@ -126,17 +126,18 @@ describe('install', () => {
                 [pathOf('src/app'), pathOf('dest/app')],
                 [pathOf('src/added.txt'), pathOf('dest/added.txt')],
                 [undefined, pathOf('dest/retired.txt')],
+                [undefined, pathOf('dest/current')],
                 [pathOf('src/last.txt'), pathOf('sealed/last.txt')],
             ],
             (_, to) => Effect.sync(() => (to === pathOf('sealed/last.txt') ? chmodSync(pathOf('sealed'), 0o555) : undefined)),
         );
 
-        expect([matchError(/sealed/v)(failure), read('dest'), readFileSync(pathOf('sealed/last.txt'), 'utf-8')]).toStrictEqual([true, { 'app/kept.txt': 'old', 'retired.txt': 'old' }, 'old']);
+        expect([matchError(/sealed/v)(failure), read('dest'), readlinkSync(pathOf('dest/current')), readFileSync(pathOf('sealed/last.txt'), 'utf-8')]).toStrictEqual([true, { 'app/kept.txt': 'old', 'retired.txt': 'old' }, 'app/kept.txt', 'old']);
     });
 
     test('removes the staging folders of ended installs, leaving those of running ones and one holding what could not be restored', async ({ workspace, installed: { pathOf, run } }) => {
-        const ended = execFileSync(execPath, ['--print', 'process.pid'], { encoding: 'utf-8' }).trim();
-        const [abandoned, running, foreign, retained] = [`${ended}-a`, `${pid}-b`, '1-c', `${ended}-d`].map((name) => `.nx-install-${name}`);
+        const { text } = await workspace.run(execPath, ['--print', 'process.pid']);
+        const [abandoned, running, foreign, retained] = [`${text}-a`, `${pid}-b`, '1-c', `${text}-d`].map((name) => `.nx-install-${name}`);
         workspace.write({ 'src/tool.txt': 'new', [`dest/${abandoned}/next/tool.txt`]: 'new', [`dest/${running}/next/tool.txt`]: 'new', [`dest/${foreign}/next/tool.txt`]: 'new', [`dest/${retained}/previous`]: 'old' });
 
         const failure = await run([[pathOf('src/tool.txt'), pathOf('dest/tool.txt')]]);

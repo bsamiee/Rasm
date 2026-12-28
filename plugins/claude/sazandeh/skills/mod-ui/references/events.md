@@ -124,12 +124,17 @@ Services a mod adds to its `layer`, each from `@rasm/claude-mods/session/<file>`
   - `records` holds each call's tool, agent, Bash command, `outcome`, times, commit, and file changes
   - `outcome` is `running`, `refused`, `failed`, or `ended`, and `opaque` marks a call whose changes nothing states
   - Bash calls moved to the background keep `end` empty and hold `background` (`task`, `byUser`) until their notice arrives
-- `Bash.layer` (`bash`) runs commands as an agent's shell does: `shell(agentId)` offers `parse`, `command`, and `exec`
-  - Beside `ToolCalls.layer` it adds the programs and file changes of each Bash command to its record
-  - `Bash.Programs` describes the flags and subcommands of programs the shell library does not know
-  - Plugins using it hold the parser at `hooks/main.wasm`, which the library's Vite plugin copies in
+- `Bash.layer()` (`bash`) runs commands in the agent's shell
+  - Pass `Bash.layer({ programs })` to describe flags and subcommands for additional programs
+  - `shell(agentId)` selects the working directory. Each `parse` reads the current session's startup file list and reuses the dialect while the files stay unchanged
+  - `command` and `exec` use the working directory and startup files selected for that script. The shell reads their contents at launch
+  - `command(script)` inserts `exec` before the program and returns `{ script, command }`. Use `exec(script)` to start it
+  - With `ToolCalls.layer`, the record lists the programs and file changes from the original Bash command
+  - The library's Vite plugin copies the parser to `hooks/main.wasm`
 - `DetachedProcesses.layer` (`detached-processes`) runs programs that survive a reload
   - `start` reserves a session key. Use `list` or `find` to discover a running program and `claim` to take ownership after a reload
-  - `wait` returns the exit status. `kill` sends a signal. `stop` ends the program and its workers. `release` leaves the program running independently
-  - Session end cancels pending launches and stops owned programs. `stopSession` can select programs by key. `reconcile` finishes pending cleanup and stops orphaned programs
+  - `wait` returns `Some({ code, end })` or `None` when the exit status is lost. `kill` sends a signal
+  - `stop` ends the program and its workers. `release` waits for them to exit on their own. Both remove the output files
+  - Session end cancels pending launches and stops owned programs. `stopSession` can select programs by key
+  - `reconcile` finishes pending cleanup and stops orphaned programs
 - `EngineLanguageModel.layer(options)` (`engine-language-model`) is Effect's `LanguageModel` over the session: a named `model`, or a fork of the conversation

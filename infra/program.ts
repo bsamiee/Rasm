@@ -18,8 +18,7 @@ const decodeHead = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyStrin
 
 const readPackageManifest = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodePackageManifest));
 const environment = Effect.gen(function* () {
-    const { stdout } = yield* runProcess(['git', 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { cwd: workspaceRoot });
-    const [revision, head] = yield* decodeHead(stdout.trim().split('\n'));
+    const [revision, head] = yield* Effect.flatMap(runProcess(['git', 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { cwd: workspaceRoot }), ({ lines }) => decodeHead(lines));
     const { sha, ref } = yield* Config.all(Record.map({ sha: 'GITHUB_SHA', ref: 'GITHUB_REF' }, (name) => Config.String(name).pipe(Config.withDefault(''))));
     const production = `refs/heads/${getBaseRef(readNxJson(workspaceRoot)).replace(/^origin\//v, '')}`;
     return (head === 'HEAD' && sha === revision ? ref : head) === production ? 'production' : 'preview';

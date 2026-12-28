@@ -49,6 +49,16 @@ console.log(JSON.stringify({ idle, running, after: listening(), reasons: ended.m
         expect({ added: Array.zipWith(running, idle, (now, before) => now - before), after, reasons }).toStrictEqual({ added: [1, 1, 1], after: idle, reasons: Array.replicate('task cancelled by SIGTERM', TASKS) });
     });
 
+    it('resolves the tool path and trace when the task runs', () => {
+        const { stdout, stderr } = run(`const command = [process.execPath, '--eval', "console.log(JSON.stringify({ current: process.env.PATH.endsWith('current'), trace: process.env.TRACEPARENT, baggage: process.env.BAGGAGE }))"];
+Object.assign(process.env, { PATH: 'previous', TRACEPARENT: 'ambient', BAGGAGE: 'source=parent' });
+const task = ExecutorCommand.run({ command }, { root: process.cwd(), __unparsed__: [] });
+process.env.PATH = 'current';
+await NxRuntime(task);`);
+
+        expect({ stdout, stderr }).toStrictEqual({ stdout: `${Formatter.formatJson({ current: true })}\n`, stderr: '' });
+    });
+
     it('lets the tool of a cancelled task finish what it does on the signal', () => {
         const { stdout, stderr } = run(`const command = ['sh', '-c', 'trap "sleep 0.5; echo finished; exit" TERM; kill -TERM "$PPID"; sleep 60 & wait'];
 await NxRuntime(ExecutorCommand.run({ command }, { root: process.cwd(), __unparsed__: [] })).catch(({ message }) => console.log(message));

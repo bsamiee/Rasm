@@ -1,5 +1,5 @@
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
+import { Context, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -7,7 +7,7 @@ const ENDED_TASK = /<task-id>(?<task>[^<]+)<\/task-id>(?:\n<[\-a-z]+>[^<]*<\/[\-
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ToolCallRecord extends Data.Class<{
+type ToolCallRecord = {
     readonly call: string;
     readonly agent: Option.Option<string>;
     readonly tool: string;
@@ -20,7 +20,8 @@ class ToolCallRecord extends Data.Class<{
     readonly programs: readonly { readonly program: string; readonly path: readonly string[]; readonly operands: readonly string[]; readonly cwd: Option.Option<string> }[];
     readonly changes: readonly { readonly path: string; readonly removed: boolean }[];
     readonly opaque: boolean;
-}> {}
+};
+
 const ToolAnswer = Schema.Union([
     Schema.Struct({ tool: Schema.Literals(['Write', 'Edit']), result: Schema.Struct({ filePath: Schema.String, staged: Schema.optional(Schema.Boolean) }) }),
     Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String, error: Schema.optional(Schema.String) }) }),
@@ -38,7 +39,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                 const start = yield* DateTime.now;
                 const { tool, tool_use_id: call, agentId } = e;
                 const command = e.tool === 'Bash' ? Option.some(e.command) : Option.none<string>();
-                const record = new ToolCallRecord({ call, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true });
+                const record: ToolCallRecord = { call, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true };
                 const isFirst = yield* SubscriptionRef.modify(records, (current) => (HashMap.has(current, call) ? [false, current] : [true, HashMap.set(current, call, record)]));
                 const recordEnd = Effect.fnUntraced(function* (exit: Exit.Exit<ToolCallResult, E>) {
                     const answer = Exit.getSuccess(exit);
@@ -50,7 +51,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                     const ending = Option.isSome(background) ? {} : { end: Option.some(end), outcome: Option.match(answer, { onNone: (): ToolCallRecord['outcome'] => 'failed', onSome: outcomeOf }) };
                     yield* SubscriptionRef.update(
                         records,
-                        HashMap.modify(call, (current) => new ToolCallRecord({ ...current, ...facts, ...ending, background, opaque: opaque && !isHarmless })),
+                        HashMap.modify(call, (current) => ({ ...current, ...facts, ...ending, background, opaque: opaque && !isHarmless })),
                     );
                 });
                 return yield* isFirst ? Effect.onExit(run, recordEnd) : run;
@@ -62,14 +63,13 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                     records,
                     HashMap.map((record) => {
                         const outcome = record.outcome === 'running' ? Option.flatMapNullishOr(record.background, ({ task }) => ended.get(task)) : Option.none();
-                        return Option.match(outcome, { onNone: () => record, onSome: (status) => new ToolCallRecord({ ...record, outcome: status, end: Option.some(end) }) });
+                        return Option.match(outcome, { onNone: () => record, onSome: (status) => ({ ...record, outcome: status, end: Option.some(end) }) });
                     }),
                 );
             }),
         };
     }),
 }) {
-    static readonly Record = ToolCallRecord;
     static readonly AnalyzeCommand = AnalyzeCommand;
     static readonly layer = Layer.effect(this, this.make);
 }

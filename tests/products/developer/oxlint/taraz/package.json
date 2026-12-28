@@ -7,7 +7,10 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "oxlint": "catalog:",
         "oxlint-plugin-taraz": "workspace:*",

@@ -1,9 +1,8 @@
-import { execFile, type ExecException } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, expect, makeMethods } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
 import { packExecutor } from '@rasm/nx-blender/executors/pack/executor';
@@ -38,11 +37,7 @@ const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
 const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
 const extension = (root: string, project?: string) => ({ ...Record.mapEntries(SOURCES, (content, path) => [join(root, path), content]), ...(project !== undefined && { [join(root, 'pyproject.toml')]: project }) });
 
-const lock = (workspace: Workspace, folder: string) =>
-    Effect.callback<void, ExecException>((resume, signal) => {
-        const [command, args, options] = workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) });
-        execFile(command, args, { ...options, signal }, (error) => resume(error === null ? Effect.void : Effect.fail(error)));
-    });
+const lock = (workspace: Workspace, folder: string) => workspace.runEffect('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }).pipe(Effect.provide(layer));
 
 const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string> = {}) {
     const links = yield* Effect.forEach([LINUX, MACOS, BUNDLED], (file) => {

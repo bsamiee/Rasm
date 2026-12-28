@@ -76,15 +76,19 @@ const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Chan
         ...(docker !== undefined && { DOCKER_CONFIG: docker }),
         ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
     };
-    const ambient = Record.filter(process.env, (_, name) => allowed(name));
     const withEnvironment = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
             ? withEnvironment(command.left).pipe(ChildProcess.pipeTo(withEnvironment(command.right), command.options))
             : ChildProcess.make(command.command, command.args, {
                   ...Struct.omit(command.options, ['env', 'extendEnv']),
-                  env: { ...((command.options.extendEnv === true || command.options.env === undefined) && ambient), ...environment, ...Record.filter(command.options.env ?? {}, (value, name) => (allowed(name) && !Object.hasOwn(environment, name)) || value !== process.env[name]), ...seeded },
+                  env: {
+                      ...((command.options.extendEnv === true || command.options.env === undefined) && Record.filter(process.env, (_, name) => allowed(name))),
+                      ...environment,
+                      ...Record.filter(command.options.env ?? {}, (value, name) => (allowed(name) && !Object.hasOwn(environment, name)) || value !== process.env[name]),
+                      ...seeded,
+                  },
               });
-    return ChildProcessSpawner.make((command) => inherited.spawn(withEnvironment(command)));
+    return ChildProcessSpawner.make((command) => Effect.suspend(() => inherited.spawn(withEnvironment(command))));
 });
 
 const Launch = {

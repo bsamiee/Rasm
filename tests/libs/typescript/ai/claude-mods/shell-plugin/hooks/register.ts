@@ -9,7 +9,7 @@ import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
 import { ProcessTable } from '@rasm/process/table';
 import { Tree } from '@rasm/shell/syntax/tree';
 import type { On, PluginOptions, ToolCallResult } from 'claude-code';
-import { Array, Config, ConfigProvider, Deferred, Effect, Fiber, HashMap, Layer, Number, Option, Record, Redacted, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Config, ConfigProvider, Deferred, Effect, Fiber, FileSystem, HashMap, Layer, Number, Option, Record, Redacted, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { runOperation } from '#/sample-plugin/hooks/run-operation';
 
@@ -19,15 +19,16 @@ const shell = Bash.use((bash) => bash.shell());
 const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Command, spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) => ReturnType<ChildProcessSpawner.ChildProcessSpawner['Service']['spawn']>) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const bash = yield* Effect.provideService(
-        Bash.make,
+        Bash.make(),
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((childCommand) => spawn(childCommand, spawner)),
     );
-    return yield* bash.shell();
+    return (source: string) => Effect.flatMap(bash.shell(), ({ parse, exec }) => Effect.flatMap(parse(source), exec));
 });
 const program = (key: string, script: string) => ({ key, name: 'build', command: ChildProcess.make('bash', ['-c', script]) });
 const reload = DetachedProcesses.make.pipe(Effect.provide(ProcessTable.layer));
 const isModError = Schema.is(ModError);
+const Reservation = Schema.Struct({ folder: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,6 +42,21 @@ const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({
             const child = yield* parse(source).pipe(Effect.flatMap(exec));
             return yield* Effect.all({ code: child.exitCode, stdout: child.stdout.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
         }),
+        acrossHooks: Effect.fnUntraced(function* (source: string, nextSession: string, hook: string, ...contents: readonly string[]) {
+            const engine = yield* Engine;
+            const session = yield* Ref.make(yield* engine.session.id());
+            const bash = yield* Effect.provideService(Bash.make(), Engine, { ...engine, session: { ...engine.session, id: () => Ref.get(session) } });
+            const { parse, exec } = yield* bash.shell();
+            const original = yield* parse(source);
+            const run = Effect.fnUntraced(function* (script: typeof original) {
+                const child = yield* exec(script);
+                const stdout = yield* child.stdout.pipe(Stream.decodeText, Stream.mkString);
+                return { dotglob: script.dialect.options.dotglob, stdout };
+            });
+            const changed = yield* Effect.forEach(contents, (text) => engine.fs.write(hook, text).pipe(Effect.andThen(parse(source)), Effect.flatMap(run)));
+            yield* Ref.set(session, nextSession);
+            return [yield* run(original), ...changed, yield* Effect.flatMap(parse(source), run)];
+        }),
         argumentsOf: Effect.fnUntraced(function* (source: string, secret: string) {
             const { command, parse } = yield* shell;
             const script = yield* parse(source);
@@ -50,32 +66,28 @@ const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({
                 script.edit((editor) => [editor.replace(target, [Redacted.make(secret)])]),
                 command,
             );
-            return { plain: (yield* command(script)).args, redacted: redacted.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
+            return { plain: (yield* command(script)).command.args, redacted: redacted.command.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
         }),
         runIn: Effect.fnUntraced(function* (...variables: readonly string[]) {
-            const { exec, parse } = yield* shellOver((childCommand, spawner) => spawner.spawn(ChildProcess.isStandardCommand(childCommand) && childCommand.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : childCommand));
-            return yield* parse('true').pipe(Effect.flatMap(exec), Effect.asVoid);
+            const run = yield* shellOver((childCommand, spawner) => spawner.spawn(ChildProcess.isStandardCommand(childCommand) && childCommand.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : childCommand));
+            return yield* Effect.asVoid(run('true'));
         }),
         spawnsOfSecond: Effect.fnUntraced(function* (source: string) {
             const spawned = yield* Ref.make(0);
-            const { exec, parse } = yield* shellOver((childCommand, spawner) => Effect.andThen(Ref.update(spawned, Number.increment), spawner.spawn(childCommand)));
-            const run = parse(source).pipe(
-                Effect.flatMap(exec),
-                Effect.flatMap(({ exitCode }) => exitCode),
-                Effect.andThen(Ref.get(spawned)),
-            );
-            const first = yield* run;
-            return (yield* run) - first;
+            const run = yield* shellOver((childCommand, spawner) => Effect.andThen(Ref.update(spawned, Number.increment), spawner.spawn(childCommand)));
+            const count = run(source).pipe(Effect.flatMap(Struct.get('exitCode')), Effect.andThen(Ref.get(spawned)));
+            const first = yield* count;
+            return (yield* count) - first;
         }),
         runUnnamed: Effect.fnUntraced(function* (source: string) {
             const last = yield* Ref.make(0);
-            const { exec, parse } = yield* shellOver((childCommand, spawner) =>
+            const run = yield* shellOver((childCommand, spawner) =>
                 spawner.spawn(childCommand).pipe(
                     Effect.tap(({ pid }) => Ref.set(last, pid)),
                     Effect.map((child) => ChildProcessSpawner.makeHandle({ ...child, pid: ChildProcessSpawner.ProcessId(0) })),
                 ),
             );
-            const { message } = yield* parse(source).pipe(Effect.flatMap(exec), Effect.flip);
+            const { message } = yield* Effect.flip(run(source));
             return { message, pid: yield* Ref.get(last) };
         }),
     }),
@@ -106,6 +118,19 @@ const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({
         });
         return {
             start: (key: string, script: string) => Effect.map(start(program(key, script)), details),
+            interruptLaunch: Effect.fnUntraced(function* (key: string) {
+                const [engine, store, fs, dispatch] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Deferred.make<void>()]);
+                const launcher = yield* Deferred.succeed(dispatch, undefined).pipe(Effect.andThen(Effect.never), beforeSpawn);
+                const launch = yield* Effect.forkChild(launcher.start(program(key, 'echo started > "$HOME/started"')));
+                yield* Effect.raceFirst(Deferred.await(dispatch), Fiber.join(launch));
+                const entry = `detached/${yield* engine.session.id()}/${key}`;
+                const { folder } = yield* store.get(entry, Reservation).pipe(Effect.flatMap(Effect.fromOption));
+                yield* fs.makeDirectory(folder);
+                const { exitCode } = yield* engine.process.run(['ln', `${folder}.pending`, `${folder}/reserved`]);
+                yield* launcher.stopSession();
+                yield* Fiber.interrupt(launch);
+                return { exitCode, pending: yield* fs.exists(`${folder}.pending`), record: yield* find(key) };
+            }),
             stopDuringLaunch: Effect.fnUntraced(function* (key: string) {
                 const launcher = yield* beforeSpawn(stopSession());
                 return yield* launcher.start(program(key, 'echo started > "$HOME/started"')).pipe(
@@ -167,8 +192,7 @@ const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({
             track({ tool: 'Bash', tool_use_id: source, command: source }, Effect.succeed(result)).pipe(Effect.andThen(SubscriptionRef.get(records)), Effect.map(HashMap.get(source)), Effect.flatMap(Effect.fromOption), Effect.map(Struct.pick(['outcome', 'programs', 'changes', 'opaque']))),
     })),
 });
-const programs = Layer.succeed(Bash.Programs, [{ name: 'paint', flags: '--out=', values: { '--out': { roles: ['write'] } } }]);
-const mod = new Mod({ layer: Layer.mergeAll(Layer.provide(Bash.layer, programs), DetachedProcesses.layer, ToolCalls.layer), commands: { evaluate: { description: 'Runs one operation', run: (e) => perform(e.args) } } });
+const mod = new Mod({ layer: Layer.mergeAll(Bash.layer({ programs: [{ name: 'paint', flags: '--out=', values: { '--out': { roles: ['write'] } } }] }), DetachedProcesses.layer, ToolCalls.layer), commands: { evaluate: { description: 'Runs one operation', run: (e) => perform(e.args) } } });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -18,8 +18,7 @@ class ProcessError extends ReasonError.tagged<ProcessError>()(
 
     static override format(reason: ProcessError['reason'], subject: string, { stdout, stderr }: Pick<ProcessError, 'stdout' | 'stderr'>) {
         const outcome = ProcessError.fields.reason.match(reason, { Exited: ({ code }) => `exited ${code}`, Signaled: ({ signal }) => `signaled ${signal}`, StartTimedOut: ({ after }) => `did not start within ${Duration.format(after)}`, TimedOut: ({ after }) => `timed out after ${Duration.format(after)}` });
-        const diagnostic = stderr.trim();
-        return [`${subject} ${outcome}`, String.isNonEmpty(diagnostic) ? diagnostic : stdout.trim()].filter(String.isNonEmpty).join(': ');
+        return [`${subject} ${outcome}`, stderr.trim() || stdout.trim()].filter(String.isNonEmpty).join(': ');
     }
 
     static attributes({ reason, subject, cwd }: Partial<Pick<ProcessError, 'reason' | 'subject' | 'cwd'>>) {

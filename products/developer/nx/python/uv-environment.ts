@@ -30,9 +30,7 @@ class UvEnvironment extends Schema.Opaque<UvEnvironment>()(
         UndefinedOr.match(UvEnvironment.path(selected, env), {
             onUndefined: () => Effect.void,
             onDefined: (folder) =>
-                Effect.asVoid(
-                    runProcess(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
-                ),
+                Effect.asVoid(runProcess(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, stdout: stdio, stderr: stdio })),
         });
     static readonly runCommand = (selected: UvEnvironment, cwd: string, env?: Record.ReadonlyRecord<string, string>): { readonly command: Array.NonEmptyReadonlyArray<string>; readonly env: Record.ReadonlyRecord<string, string> } => {
         const { project, selection, locked } = selected;

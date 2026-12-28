@@ -41,7 +41,7 @@ const CargoConfig = {
         const fromDirectory = (path: string) => resolve(directory, path);
         const cargoHome = Option.match(readEnv('CARGO_HOME'), { onNone: () => join(homedir(), '.cargo'), onSome: fromDirectory });
         const configCandidates = Array.dedupe([...NxWorkspace.ancestorsOrSelf(directory).map((folder) => join(folder, '.cargo')), cargoHome]).flatMap((folder) => ['config', 'config.toml'].map((name) => join(folder, name)));
-        const { stdout, subject } = yield* runProcess(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' }, extendEnv: true });
+        const { stdout, subject } = yield* runProcess(['cargo', '-Zunstable-options', 'config', 'get', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } });
         const { build, resolver, unstable, env = {}, registries, install } = yield* NxWorkspace.decode(Merged, subject, { parse: Toml.parse })(stdout);
         const lines = stdout.split('\n');
         const definingFiles = Array.dedupe(lines.flatMap((line) => Array.fromNullishOr(ORIGIN.exec(line)?.groups?.['file'])));

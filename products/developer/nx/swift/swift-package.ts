@@ -2,7 +2,7 @@ import { delimiter, extname, isAbsolute, join, posix, resolve } from 'node:path'
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
-import { isCI } from '@nx/devkit/internal';
+import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import type { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -119,23 +119,24 @@ const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback
     return [...flags.filter((flag, index) => index === standard || !STANDARD_FLAG.test(flag)), ...(standard === -1 ? Array.fromNullishOr(fallback).map((name) => `-std=${name}`) : [])];
 };
 const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
-const manifestGlobs = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
+const manifestCache = (dynamic: boolean) => (dynamic ? ['--manifest-cache', 'none'] : []);
 const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
 const SwiftPackage = {
-    environment: TOOLCHAIN_ENVIRONMENT,
     platforms: PLATFORMS,
     isSupported: IS_SUPPORTED,
     sdk: SDK,
     toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
-    buildCaching: BUILD_CACHING.flag,
+    buildCaching: (dynamicManifest: boolean) => [BUILD_CACHING.flag, ...manifestCache(dynamicManifest), ...(dynamicManifest ? ['--disable-build-manifest-caching'] : [])],
     clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS, compilerFlags },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
-    manifestGlobs,
     scratchPath,
-    readDeployment: Effect.fnUntraced(function* ({ cwd, scratch, environment }: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+    readDeployment: Effect.fnUntraced(function* ({ cwd, scratch, environment, dynamicManifest }: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly dynamicManifest: boolean }) {
         const options = { cwd, env: environment };
         const [manifest, { compilerVersion, target }] = yield* Effect.all(
-            [runDeveloperTool(['swift', 'package', '--scratch-path', scratch, 'dump-package'], options).pipe(Effect.flatMap(({ stdout }) => decodePlatforms(stdout))), runDeveloperTool(['swift', '-print-target-info'], options).pipe(Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)))],
+            [
+                runDeveloperTool(['swift', 'package', '--scratch-path', scratch, ...manifestCache(dynamicManifest), 'dump-package'], options).pipe(Effect.flatMap(({ stdout }) => decodePlatforms(stdout))),
+                runDeveloperTool(['swift', '-print-target-info'], options).pipe(Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout))),
+            ],
             UNBOUNDED,
         );
         return { toolchain: compilerVersion, args: deploymentArguments(Option.some(target.unversionedTriple), macOSVersion(manifest)) };
@@ -149,31 +150,47 @@ const SwiftPackage = {
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const { installed, executables, compiler, hostTriple } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
-        const texts = new Map(yield* Effect.forEach(installed.length === 0 ? [] : manifests, (file) => Effect.map(Effect.result(fs.readFileString(resolve(workspaceRoot, file))), (text) => [file, text] as const), UNBOUNDED));
-        const refusals = new Map(
-            texts.entries().map(([file, text]) => {
-                const requirements = [...Option.toArray(Option.flatMap(Result.getSuccess(text), parseRelease(TOOLS_RELEASE))).map((release) => ({ ...release, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
-                return [
-                    file,
-                    Option.toArray(compiler).flatMap((running) =>
-                        requirements.filter(({ rank }) => rank > running.rank).map(({ subject, text: requiredVersion }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${requiredVersion} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file)),
-                    ),
-                ] as const;
+        const parseManifest = (file: string, text = '') => {
+            const folder = posix.dirname(file);
+            const environment = Array.dedupe(text.matchAll(/\b(?:Context|ProcessInfo\.processInfo)\.environment\s*\[\s*"(?<name>[^"\\]+)"\s*\]/gv).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
+            const readsDirectories = /\bFileManager\s*(?:\.|\()/v.test(text);
+            const readsFiles = readsDirectories || /\b(?:Data|String)\s*\(\s*contentsOf:/v.test(text);
+            const maps = readsFiles && text.includes('module.modulemap') ? [posix.join(escapeGlob(folder), '**/module.modulemap')] : [];
+            const sources = [escapeGlob(file), posix.join(escapeGlob(folder), 'Package@swift-*.swift'), ...maps];
+            return { folder, readsDirectories, dynamicManifest: readsFiles || environment.length > 0, maps, environment, sources };
+        };
+        const entries = yield* Effect.forEach(
+            installed.length === 0 ? [] : manifests,
+            Effect.fnUntraced(function* (file) {
+                const result = yield* Effect.result(fs.readFileString(resolve(workspaceRoot, file)));
+                const text = Result.getOrUndefined(result) ?? '';
+                const requirements = [...Option.toArray(parseRelease(TOOLS_RELEASE)(text)).map((release) => ({ ...release, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
+                const refusals = Option.toArray(compiler).flatMap((running) =>
+                    requirements.filter(({ rank }) => rank > running.rank).map(({ subject, text: requiredVersion }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${requiredVersion} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file)),
+                );
+                return { file, result, refusals, inputs: parseManifest(file, text) };
             }),
+            UNBOUNDED,
         );
-        const supportedManifests = [...refusals].flatMap(([file, errors]) => (errors.length === 0 ? [file] : []));
+        const byFile = new Map(entries.map((entry) => [entry.file, entry]));
+        const manifestInputs = (file: string) => byFile.get(file)?.inputs ?? parseManifest(file);
+        const supported = entries.filter(({ refusals }) => refusals.length === 0);
         const dumps = yield* answers({
             name: NxWorkspace.readPackageManifest(import.meta.url).name,
             key: installed.join(delimiter),
             schema: Dumped,
-            files: supportedManifests.filter((file) => Option.exists(Option.fromUndefinedOr(texts.get(file)), Result.isSuccess)),
-            tracks: (_, file) => ({ sources: manifestGlobs(file), installed, environment: TOOLCHAIN_ENVIRONMENT, executables }),
+            files: supported.filter(({ result }) => Result.isSuccess(result)).map(Struct.get('file')),
+            tracks: ({ targets }, file) => {
+                const { folder, readsDirectories, sources, maps, environment } = manifestInputs(file);
+                const listings = readsDirectories ? targets.flatMap(({ path }) => Array.fromNullishOr(path)).map((path) => posix.join(escapeGlob(posix.join(folder, path)), '**/*')) : [];
+                return { sources, listings: [...maps, ...listings], installed, environment: [...TOOLCHAIN_ENVIRONMENT, ...environment], executables };
+            },
             answer: (stale) =>
                 Effect.forEach(
                     stale,
                     (file) => {
-                        const folder = posix.dirname(file);
-                        return runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratchPath(cacheRoot, folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(
+                        const { folder, dynamicManifest } = manifestInputs(file);
+                        return runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratchPath(cacheRoot, folder), '--experimental-skip-acquiring-lock', ...manifestCache(dynamicManifest), 'dump-package'], { cwd: workspaceRoot }).pipe(
                             Effect.flatMap(({ stdout }) => Schema.decodeEffect(Dumped)(stdout)),
                             withTimeLimit(file),
                             Effect.result,
@@ -192,12 +209,18 @@ const SwiftPackage = {
             available: installed.length > 0,
             installed: [...(IS_SUPPORTED ? [SELECTED_DEVELOPER_FOLDER] : []), ...installed],
             executables,
-            manifests: supportedManifests,
-            warnings: [...refusals.values()].flat().map(Struct.get('message')),
+            manifests: supported.map(Struct.get('file')),
+            sources: manifests.flatMap((file) => manifestInputs(file).sources),
+            environment: [...TOOLCHAIN_ENVIRONMENT, ...manifests.flatMap((file) => manifestInputs(file).environment)],
+            warnings: entries.flatMap(Struct.get('refusals')).map(Struct.get('message')),
             read: Effect.fnUntraced(function* (file: string) {
-                const folder = posix.dirname(file);
-                yield* Effect.forEach(refusals.get(file) ?? [], Effect.fail, { discard: true });
-                yield* Effect.flatMap(Effect.fromNullishOr(texts.get(file)), Effect.fromResult);
+                const {
+                    inputs: { folder, dynamicManifest, maps, environment, sources },
+                    refusals,
+                    result,
+                } = yield* Effect.fromNullishOr(byFile.get(file));
+                yield* Effect.forEach(refusals, Effect.fail, { discard: true });
+                yield* Effect.fromResult(result);
                 const dump = yield* Effect.flatMap(Effect.fromNullishOr(dumps.get(file)), Effect.fromResult);
                 const names = new Set(dump.targets.map(Struct.get('name')));
                 const plugins = new Set(dump.targets.filter(({ type }) => type === 'plugin').map(Struct.get('name')));
@@ -211,7 +234,7 @@ const SwiftPackage = {
                 const searchPathsOf = (flags: readonly string[]) => Array.dedupe(flags.filter((flag) => flag.startsWith('-I') && flag.length > 2).map((flag) => flag.slice(2)));
                 const headerInputs = (paths: readonly string[]) => paths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
                 const hasBenchmarks = dump.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
-                const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
+                const inputs = [...sources.map((pattern) => posix.join('{workspaceRoot}', pattern)), NxWorkspace.fileset(folder, '.swiftpm/configuration/*.json'), ...environment.map((env) => ({ env }))];
                 const targetFolders = yield* Effect.forEach(
                     dump.targets,
                     Effect.fnUntraced(function* (target) {
@@ -239,8 +262,8 @@ const SwiftPackage = {
                         const isUnder = (paths: readonly string[]) => (entry: string) => paths.some((path) => NxWorkspace.isContained(posix.relative(posix.join(targetPath, path), entry)));
                         const excludes = isUnder(target.exclude);
                         const resources = isUnder(target.resources.map(Struct.get('path')));
-                        const sources = files.filter((entry) => !excludes(entry));
-                        const selected = target.sources === undefined || target.sources === null ? sources : sources.filter(isUnder(target.sources));
+                        const included = files.filter((entry) => !excludes(entry));
+                        const selected = target.sources === undefined || target.sources === null ? included : included.filter(isUnder(target.sources));
                         const compiled = target.resources.length === 0 ? selected : selected.filter((entry) => !resources(entry));
                         const clang = !compiled.some((entry) => extname(entry) === '.swift') && compiled.some((entry) => CLANG_EXTENSIONS.has(extname(entry)));
                         const module = Record.get(FIXED_MODULE_TYPES, target.type).pipe(Option.getOrElse(() => (clang ? ('ClangTarget' as const) : ('SwiftTarget' as const))));
@@ -272,7 +295,7 @@ const SwiftPackage = {
                         ];
                         const frameworks = new Set(settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework?.value) : [])));
                         const literals = yield* Effect.forEach(
-                            target.type === 'plugin' ? sources.filter((entry) => extname(entry) === '.swift') : [],
+                            target.type === 'plugin' ? included.filter((entry) => extname(entry) === '.swift') : [],
                             (entry) =>
                                 Effect.map(fs.readFileString(resolve(workspaceRoot, entry)), (text) =>
                                     text
@@ -304,7 +327,7 @@ const SwiftPackage = {
                             pkgConfig,
                             searchPaths,
                             path: targetPath,
-                            sources: (module === 'ClangTarget' ? compiled : sources).map((entry) => posix.relative(targetPath, entry)),
+                            sources: (module === 'ClangTarget' ? compiled : included).map((entry) => posix.relative(targetPath, entry)),
                             headerRoot,
                             headers: headerRoot === undefined ? [] : files.filter((entry) => NxWorkspace.isContained(posix.relative(headerRoot, entry))),
                             compilerFlags: { c: [...compilerFlags('c', c, dump.cLanguageStandard), ...deployment], cxx: [...compilerFlags('cxx', [...c, ...cxx], dump.cxxLanguageStandard), ...deployment] },
@@ -329,7 +352,7 @@ const SwiftPackage = {
                                 ...headerInputs(searchPaths),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
                                 ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
-                                ...pkgConfig.map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
+                                ...pkgConfig.map(quoteShellArg).map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                             ],
                         };
                     }),
@@ -340,6 +363,7 @@ const SwiftPackage = {
                     file,
                     folder,
                     name: dump.name,
+                    dynamicManifest,
                     hasBenchmarks,
                     hasRemoteDependencies: remotes.length > 0,
                     deploymentArguments: deploymentArguments(hostTriple, version),
@@ -348,8 +372,8 @@ const SwiftPackage = {
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
                     localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
                     inputs,
-                    listings,
-                    sources: [...manifestGlobs(file), ...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ path }) => posix.join(escapeGlob(path), '**/*.swift'))],
+                    listings: [...maps, ...listings],
+                    sources: [...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ path }) => posix.join(escapeGlob(path), '**/*.swift'))],
                 };
             }),
         };

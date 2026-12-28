@@ -1,5 +1,6 @@
 import { globSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import metal from '@rasm/nx-metal';
 import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -114,14 +115,16 @@ struct StageOut { float4 position [[position]]; float4 a0; float4 a1; float4 a2;
 }
 `;
 
-const raisedThreshold = (unit: string, source: string) => ({
+const DRIVER = fileURLToPath(import.meta.resolve('@rasm/nx-metal/compile.node'));
+const native = (unit: string, source: string, command: string) => ({
     [unit]: source,
     'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'shaders', generator: 'Ninja', binaryDir: '${sourceDir}' }] }),
     'build.ninja': `rule CUSTOM_COMMAND
-  command = metal --config .config/metal.cfg -mllvm -inline-threshold=1000000
+  command = ${command}
 build ${unit}.air: CUSTOM_COMMAND ${unit}
 `,
 });
+const raisedThreshold = (unit: string, source: string) => native(unit, source, 'metal --config .config/metal.cfg -mllvm -inline-threshold=1000000');
 
 const swept = (rows: string, columns: string) => ({
     'shaders/swept.metal': `#include <metal_stdlib>
@@ -164,6 +167,18 @@ describe('analyze executor', () => {
 
         expect(success).toBe(true);
         expect(printed).toBe('Shaders 1/1, header contexts 0. Compiled 1, unchanged 0, refused 0\n');
+    });
+
+    it('reuses the group options when the Ninja command targets a different output', async ({ analyzing }) => {
+        const unit = 'shaders/kernel.metal';
+        const source = '#include <metal_stdlib>\n';
+        const files = native(unit, source, `node "${DRIVER}" toolchain . $in other.air --config missing.cfg`);
+        await analyzing({ [unit]: source });
+
+        const { success, printed } = await analyzing(files);
+
+        expect(success).toBe(true);
+        expect(printed).toContain('Compiled 0, unchanged 1');
     });
 
     it.for([
@@ -224,7 +239,11 @@ describe('analyze executor', () => {
         { case: 'an out-of-line helper passing large structs by thread reference', files: { 'shaders/reference.metal': REFERENCE_LARGE } },
         { case: 'an out-of-line helper at the 128-byte project limit and with vectors', files: { 'shaders/small.metal': SMALL_BOUND } },
         { case: 'a shader entry point returning a large stage-out struct', files: { 'shaders/entry.metal': ENTRY_LARGE } },
-        { case: 'a large helper inlined when the Ninja command raises the inline threshold', files: raisedThreshold('shaders/unlined.metal', OUT_OF_LINE_NATURAL) },
+        { case: 'a large helper inlined when Metal raises the inline threshold directly', files: raisedThreshold('shaders/unlined.metal', OUT_OF_LINE_NATURAL) },
+        {
+            case: 'a large helper inlined through the CMake driver with literal and empty includes',
+            files: native('shaders/unlined.metal', OUT_OF_LINE_NATURAL, `echo --config missing.cfg && node "${DRIVER}" "test compiler" . $in $out -strip-debug --config .config/metal.cfg -I '&&' -I "" -DDEBUG -mllvm -inline-threshold=1000000 && echo done`),
+        },
     ])('passes $case', async ({ files }, { analyzing }) => {
         await expect(analyzing(files)).resolves.toMatchObject({ success: true });
     });
