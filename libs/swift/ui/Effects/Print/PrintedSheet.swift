@@ -70,10 +70,9 @@ public import ShadingLayout
         case .print(let print, let held): return [.plan(dealt(print, in: run).plan(of: page.picture, reading: held, writing: planes, on: stream))]
         case .copy(var machine, let times, let sheet):
             (machine.texel_size, machine.seed.draw) = (run.texel, machine.seed.draw &+ run.draw &* UInt32(clamping: times))
-            return switch sheet {
-            case nil: [.plan(machine.plan(of: page.picture, copies: times, into: next.picture))]
-            case let sheet?: try fused(sheet, by: machine, times, from: page, writing: planes, in: run, into: &graph)
-            }
+            let copy = try sheet.map { _ throws(RenderingError) in try graph.effectTexture(like: page.picture, format: .rgba16Float, label: "Effects.Copy") } ?? next.picture
+            let printed = sheet.map { [Pass.plan(dealt($0, in: run).plan(reading: [.toner: copy], writing: planes))] } ?? []
+            return [.plan(machine.plan(of: page.picture, copies: times, into: copy))] + printed
         case .scan(var scan, let keys):
             (scan.texel_size, scan.size, scan.seed.draw) = (run.texel, run.size, scan.seed.draw &+ run.draw)
             return [.plan(scan.plan(of: page.picture, relief: page.relief, moved: keys, into: next.picture))]
@@ -81,16 +80,6 @@ public import ShadingLayout
             photograph.size = run.size
             return [.plan(photograph.plan(of: page.picture, relief: page.relief, into: next.picture))]
         }
-    }
-
-    private func fused(
-        _ sheet: ImagePrint, by machine: Photocopier, _ times: Int, from page: Page, writing planes: [print_role: any MTLTexture], in run: Run, into graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        let descriptor = MTLTextureDescriptor()
-        (descriptor.textureType, descriptor.pixelFormat, descriptor.arrayLength) = (.type2DArray, .rgba16Float, 2)
-        (descriptor.width, descriptor.height, descriptor.usage, descriptor.storageMode) = (page.picture.width, page.picture.height, [.shaderRead, .shaderWrite], .private)
-        let toner = try graph.texture(descriptor, label: "Effects.Toner")
-        return [.plan(machine.plan(of: page.picture, copies: times, toner: toner)), .plan(dealt(sheet, in: run).plan(reading: [.impressions: toner], writing: planes))]
     }
 
     private func dealt(_ print: ImagePrint, in run: Run) -> ImagePrint {
@@ -110,7 +99,7 @@ public import ShadingLayout
         let source = try textures.content()
         let gamut = frame.context.working(for: source).gamut
         let steps: [ImageColorStep] = [.init(Affine_parameters(from: gamut, to: .sRGB)), .halftone(screens, corner: corner), .init(Affine_parameters(from: .sRGB, to: gamut))]
-        let program = try ImageColorProgram(prepared: steps, using: Renderer.shared(for: textures.session.device))
+        let program = try ImageColorProgram(steps, on: textures.session.device)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in try program.passes(from: input, into: output)
         }

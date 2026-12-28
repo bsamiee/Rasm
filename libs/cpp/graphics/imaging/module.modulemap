@@ -16,5 +16,6 @@ module ImagingLayout {
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
     exclude header "filters/morphology.hpp"
+    exclude header "print/paper.hpp"
     export *
 }

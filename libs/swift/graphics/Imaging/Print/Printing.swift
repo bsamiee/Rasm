@@ -56,7 +56,7 @@ public import ShadingLayout
 
         func step(at corner: SIMD2<Float>?) -> ImageColorStep {
             ImageColorStep(
-                "halftone", Halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: Data(of: plates),
+                "imaging_halftone", Halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: Data(of: plates),
                 attaching: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
         }
     }
@@ -80,7 +80,7 @@ public import ShadingLayout
         on stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
-        let drawn = [print_role.picture, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
+        let drawn = [print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let shown = planes.first { role, _ in (print_role.bare_sheet.rawValue..<print_role.rows.rawValue).contains(role.rawValue) && role != .inks }?.value ?? drawn
         return Pass.Plan(
             size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging
@@ -159,10 +159,9 @@ extension Imaging_page_photograph {
 }
 
 extension Photocopier {
-    public func plan(of original: any MTLTexture, copies: Int = 1, into picture: (any MTLTexture)? = nil, toner: (any MTLTexture)? = nil) -> Pass.Plan {
-        let made: [Imaging_copy_role: (any MTLTexture)?] = [.imaging_copy_role_picture: picture, .imaging_copy_role_toner: toner]
+    public func plan(of original: any MTLTexture, copies: Int = 1, into picture: any MTLTexture) -> Pass.Plan {
         let run = Imaging_copy_run(machine: self, copies: UInt32(clamping: copies), columns: UInt32(clamping: original.width), rows: UInt32(clamping: original.height))
-        return Pass.Plan(imaging_copy_plan, run, reading: [.imaging_copy_role_original: .texture(original)], writing: made.compactMapValues(\.self).mapValues { .texture($0) }, library: .imaging)
+        return Pass.Plan(imaging_copy_plan, run, reading: [.imaging_copy_role_original: .texture(original)], writing: [.imaging_copy_role_picture: .texture(picture)], library: .imaging)
     }
 }
 

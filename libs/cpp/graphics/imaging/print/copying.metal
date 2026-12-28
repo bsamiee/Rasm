@@ -250,10 +250,8 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     charge.write(float4(metal::mix(covered, 1.0F - metal::sqrt(luminance(float3(copier.glass.color))), dirt)), position);
 }
 
-[[kernel]] void imaging_copy_toner(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::write> laid [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> charge [[texture(2)]],
-    constant Photocopier& copier [[buffer(0)]]) {
+[[kernel]] void imaging_copy_toner(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> charge [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(charge));
     const float texel = copier.texel_size;
@@ -280,8 +278,5 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float2 drum(point.x, turn - copier.drum_length * metal::floor(turn / copier.drum_length));
     const float scars = scattered(copier.scars, drum, texel, branch(machine_field(copier.seed), 2U)).covered;
     const float light = (1.0F - toner) * (1.0F - metal::max3(stray, gathered, scars));
-    const float bare = light * light;
-    const auto covered = [&](const uint plane) { laid.write(float4(1.0F - bare, 0.0F, 0.0F, 0.0F), position, plane); };
-    write_bound(output, float4(float3(bare), 1.0F), position);
-    metal::is_null_texture(laid) ? void() : (covered(0U), covered(1U));
+    output.write(float4(float3(light * light), 1.0F), position);
 }
