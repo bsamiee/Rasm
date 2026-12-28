@@ -25,7 +25,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hxx"
 #include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
 #include "graphics/materials/records.hxx"
@@ -78,12 +77,12 @@ struct Weaving_file {
     std::map<std::string, std::map<std::string, std::string>> sections{};
 
     auto stated(std::string_view section, std::string_view key) const [[clang::lifetimebound]] -> std::string_view {
-        const auto found = [](const auto& rows [[clang::lifetimebound]], std::string_view name) static {
-            const auto held = rows.find(std::string{name});
-            return data::outcomes::borrowed(held != rows.end() ? &held->second : nullptr);
+        const auto block = sections.find(std::string{section});
+        const auto read = [&] {
+            const auto row = block->second.find(std::string{key});
+            return row == block->second.end() ? std::string_view{} : std::string_view{row->second};
         };
-        const auto row = found(sections, section).and_then([&](const auto& rows [[clang::lifetimebound]]) { return found(rows, key); });
-        return row ? std::string_view{*row} : std::string_view{};
+        return block == sections.end() ? std::string_view{} : read();
     }
 
     auto numbers(std::string_view section, std::string_view key) const -> std::vector<double> {
