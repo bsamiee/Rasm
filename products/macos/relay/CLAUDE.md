@@ -198,7 +198,9 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Control shows the highest use of the active accounts, and a click opens the menu through App Intent Show Usage
 - App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
-- Card menus list Switch to This Account or Sign In, Check Usage Now, Move Up, Move Down, Remove Account, then status item commands
+- Connected cards offer Sign In Again alongside the active account or switch command. Disconnected cards offer Sign In
+- Renewing the same account and organization clears the previous login's failures and expiry and starts a fresh usage read
+- Card menus also offer Check Usage Now, Move Up, Move Down, Remove Account, then status item commands
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
 - Status item context menu holds Add Account, Check All Usage Now, Open at Login and Quit Relay
 

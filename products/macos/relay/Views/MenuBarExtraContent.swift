@@ -42,10 +42,12 @@ private struct AccountMenuItems: View {
 
     var body: some View {
         let store = menuBar.store
-        switch model.signInPresentation(at: menuBar.store.signInsCheckedAt).cause {
-        case .some: Button("Sign In") { store.signIn(model) }.disabled(!store.canSignIn(model))
-        case nil: Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(!store.canActivate(model))
+        let connected = model.isConnected(at: store.signInsCheckedAt)
+        switch connected {
+        case true: Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(!store.canActivate(model))
+        case false: EmptyView()
         }
+        Button(connected ? "Sign In Again" : "Sign In") { store.signIn(model) }.disabled(!store.canSignIn(model))
         Button("Check Usage Now") { store.checkUsage(model) }.disabled(!store.canCheckUsage(model))
         Divider()
         Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(store.neighbor(of: model, toward: .top) == nil)
