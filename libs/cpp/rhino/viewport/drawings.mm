@@ -435,11 +435,11 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
 }
 
 auto fill_fields(ON_TextContent& text, const CRhinoAnnotation& owner) -> void {
-    const auto lay = [&text] {
-        std::ignore = text.TextIsWrapped() && text.WrapText(text.FormattingRectangleWidth());
-        std::ignore = ON_TextContent::MeasureTextContent(&text, true, false);
-    };
-    text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true) ? lay() : void();
+    const bool filled = text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true);
+    std::ranges::for_each(borrowed(filled ? &text : nullptr), [](ON_TextContent& laid) static {
+        std::ignore = laid.TextIsWrapped() && laid.WrapText(laid.FormattingRectangleWidth());
+        std::ignore = ON_TextContent::MeasureTextContent(&laid, true, false);
+    });
 }
 
 auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, std::optional<const CRhinoAnnotation&> owner, const rhino_annotation_preview& settings, rhino_color color)
