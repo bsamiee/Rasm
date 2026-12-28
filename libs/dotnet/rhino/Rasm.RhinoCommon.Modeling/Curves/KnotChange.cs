@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -49,14 +50,15 @@ public closed record KnotChange {
 
     internal static bool Fits(int degree, int points, int limit = int.MaxValue) => degree is >= 1 and <= MaximumDegree && PointCounts(degree, limit).IncludesParameter(points);
 
-    private static IO<Unit> Removed(Interval span, IEnumerable<double> knots, Func<int, int, bool> remove)
+    private static IO<Unit> Removed(Interval span, IEnumerable<double> knots, Func<int, int, bool> remove, [CallerArgumentExpression(nameof(remove))] string expression = "")
         => IO.lift(() => toSeq(knots).Map((knot, index) => span.IncludesParameter(knot) ? Some(index) : None).Somes().Strict())
-            .Bind(inside => inside.IsEmpty ? IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, span)) : Calls.Accepted(() => remove(inside[0], inside[^1] + 1)));
+            .Bind(inside => inside.IsEmpty ? IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, span)) : Calls.Accepted(() => remove(inside[0], inside[^1] + 1), expression));
 
     // --- [CURVES]
 
     internal IO<Curve> Applied(Tolerances tolerances, Curve curve) {
-        IO<Curve> Changed(Func<NurbsCurve, bool> change) => curve.Nurbs.Bind(nurbs => Calls.Accepted(() => (change(nurbs), (Curve)nurbs))).BracketFail();
+        IO<Curve> Changed(Func<NurbsCurve, bool> change, [CallerArgumentExpression(nameof(change))] string expression = "")
+            => curve.Nurbs.Bind(nurbs => Calls.Accepted(() => (change(nurbs), (Curve)nurbs), expression)).BracketFail();
 
         return this switch {
             Like like => Calls.OnGeometry([like.Template], Calls.Of<Curve>(() => like.Template.MatchToCurve(

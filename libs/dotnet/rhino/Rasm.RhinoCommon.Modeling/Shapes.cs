@@ -19,8 +19,8 @@ public abstract record Shapes : IDisposable {
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
-    internal static Fin<Seq<Seq<int>>> Owners(IEnumerable<int[]>? map, int count, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => from groups in Conversions.Required(map, member: member, line: line)
+    internal static Fin<Seq<Seq<int>>> Owners(IEnumerable<int[]>? map, int count, [CallerArgumentExpression(nameof(map))] string expression = "")
+        => from groups in Conversions.Required(map, expression: expression)
            from inputs in Calls.Each(toSeq(groups), static (owners, index) => Conversions.Required(owners, index).Map(static ids => toSeq(ids)))
            from paired in Fault.Unless(inputs.Count == count, RhinoReason.Mismatched, (Inputs: inputs.Count, Rows: count))
            select inputs;
@@ -80,11 +80,11 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             from made in IO.lift(Calls.Validated<T>(answer.Value, nameof(Reported)))
             select (made, report)).BracketFail();
 
-    internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerArgumentExpression(nameof(call))] string expression = "")
         => (from token in cancelToken
             from made in Scopes.Captured(() => call(token), static value => [value])
             from complete in token.Active
-            from valid in Calls.Of(() => made, member, line)
+            from valid in Calls.Of(() => made, expression)
             select valid).BracketFail();
 
     internal static IO<Shapes<T>> Converted<TSource>(Seq<TSource> sources, Func<TSource, T?> create, int minimum = 1)
@@ -92,10 +92,10 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             .Bind(_ => Scopes.Transfer(sources.Map((source, index) => Calls.Of(() => create(source))
                 | @catch(error => IO.fail<T>(error.Indexed(index)))))).Map(Corresponding);
 
-    internal static IO<Shapes<T>> Mapped(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, int minimum = 0, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    internal static IO<Shapes<T>> Mapped(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, int minimum = 0, [CallerArgumentExpression(nameof(call))] string expression = "")
         => (from answered in Scopes.Captured(call, static result => result.Rows ?? [])
-            from rows in Calls.Many(() => answered.Rows, minimum, member, line)
-            from inputs in IO.lift(answered.Map is null ? Seq<Seq<int>>() : Owners(answered.Map, rows.Count, member, line))
+            from rows in Calls.Many(() => answered.Rows, minimum, expression)
+            from inputs in IO.lift(answered.Map is null ? Seq<Seq<int>>() : Owners(answered.Map, rows.Count, expression))
             select new Shapes<T>(rows) { Sources = inputs }).BracketFail();
 
     internal static IO<Shapes<T>> Mapped(int inputs, Func<(T[]? Rows, int[]? Keys)> call, int minimum = 0)

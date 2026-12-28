@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -25,9 +26,9 @@ public sealed partial class CurvePrimitive {
     [UseDelegateFromConstructor]
     internal partial IO<Curve> Fitted(Seq<Point3d> points);
 
-    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make)
+    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
         => points is [var start, var middle, var end]
-            ? Calls.Of(() => make(start, middle, end))
+            ? Calls.Of(() => make(start, middle, end), expression)
             : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
 }
 

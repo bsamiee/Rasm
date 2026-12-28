@@ -147,18 +147,18 @@ public static class Conversions {
     // --- [REQUIREMENTS]
 
     public static Fin<T> Required<T>(
-        T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Required(Optional(value), index, subject, member, line);
+        T? value, Option<int> index = default, object? subject = null, [CallerArgumentExpression(nameof(value))] string expression = "") where T : class
+        => Required(Optional(value), index, subject, expression);
 
     public static Fin<T> Required<T>(
-        T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct
-        => Required(Optional(value), index, subject, member, line);
+        T? value, Option<int> index = default, object? subject = null, [CallerArgumentExpression(nameof(value))] string expression = "") where T : struct
+        => Required(Optional(value), index, subject, expression);
 
-    public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => value.Match<Fin<T>>(static held => held, () => Fault.Of(RhinoReason.Missing, subject ?? (member, line), index));
+    public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerArgumentExpression(nameof(value))] string expression = "")
+        => value.Match<Fin<T>>(static held => held, () => Fault.Of(RhinoReason.Missing, subject ?? new HostCall(expression), index));
 
-    public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));
+    public static Fin<Unit> Unreported(string? report, [CallerArgumentExpression(nameof(report))] string expression = "")
+        => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, new HostCall(expression), inner: Error.New(report));
 
     public static bool Same<T>(T held, T wanted) => (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
 }

@@ -139,7 +139,7 @@ public static class Session {
             Some: static session => Conversions.Present(session.Registration.IsLive, session),
             None: static () => Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession));
 
-    internal static IO<Option<HostSession>> Owner
+    public static IO<Option<HostSession>> Owner
         => IO.lift(static () => {
             lock (s_gate) return Optional(s_ambient.Value) || LiveLocked(None);
         });

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -80,8 +81,8 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                         .Map(static brep => Seq(brep)).Bracket()),
             };
 
-        private static IO<Seq<Brep>> Faced(Func<Surface?> make)
-            => Scopes.Acquired(Calls.Of(make)).Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket();
+        private static IO<Seq<Brep>> Faced(Func<Surface?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
+            => Scopes.Acquired(Calls.Of(make, expression)).Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket();
     }
 
     public sealed record Straight(Vector3d Direction) : Profile {

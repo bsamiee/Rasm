@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -44,7 +45,8 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
     }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) {
-        IO<Shapes<Mesh>> Together(Func<Mesh?> create) => Calls.Of(create).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
+        IO<Shapes<Mesh>> Together(Func<Mesh?> create, [CallerArgumentExpression(nameof(create))] string expression = "")
+            => Calls.Of(create, expression).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
 
         Fin<Seq<Polyline>> Polylines()
             => Calls.Each(curves, (curve, index) => curve.TryGetPolyline(out Polyline outline) && (this is Delaunay || outline.IsClosed)

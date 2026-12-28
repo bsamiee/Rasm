@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -98,8 +99,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             InPlane => [curve],
         };
 
-        IO<OffsetCurves> Sides(Func<double, Curve[]?> offset)
-            => Scopes.Transfer(signs.Map(sign => Calls.Many(() => offset(sign))))
+        IO<OffsetCurves> Sides(Func<double, Curve[]?> offset, [CallerArgumentExpression(nameof(offset))] string expression = "")
+            => Scopes.Transfer(signs.Map(sign => Calls.Many(() => offset(sign), expression: expression)))
                 .Map(static sides => new OffsetCurves(sides[0]) { Opposite = sides.Tail.Flatten().Strict() });
 
         IO<Seq<(double Parameter, double Value)>> Heights((Law Height, Spacing Sampling) profile)

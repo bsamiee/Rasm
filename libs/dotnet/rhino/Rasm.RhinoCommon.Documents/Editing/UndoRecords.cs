@@ -165,7 +165,7 @@ public static class UndoRecords {
     public static IO<UndoStepResult> RedoTo(RhinoDoc doc, uint serial) => Stepped(doc, doc.Redo, doc.GetRedoRecords, Some(serial));
 
     private static IO<UndoStepResult> Stepped(
-        RhinoDoc doc, Func<bool> step, Func<UndoRecordEntry[]> pending, Option<uint> through, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        RhinoDoc doc, Func<bool> step, Func<UndoRecordEntry[]> pending, Option<uint> through, [CallerArgumentExpression(nameof(step))] string expression = "")
         => (IO.lift(() => Fault.Unless(doc.CurrentUndoRecordSerialNumber is 0, RhinoReason.Taken, doc.CurrentUndoRecordSerialNumber))
             >> IO.lift(() => through.Match(
                 Some: serial => Conversions.Present(System.Array.FindIndex(pending(), entry => entry.SerialNumber == serial))
@@ -174,7 +174,7 @@ public static class UndoRecords {
             .Bind(IO<UndoStepResult> (int last) => {
                 int requested = last + 1;
                 return toSeq(Enumerable.Range(0, requested)).FoldM(0, IO<int> (int completed, int index) =>
-                    IO.lift(() => Step(doc, step, (member, line), index)).Map(_ => completed + 1)).Map(completed => new UndoStepResult(completed, requested));
+                    IO.lift(() => Step(doc, step, new HostCall(expression), index)).Map(_ => completed + 1)).Map(completed => new UndoStepResult(completed, requested));
             })
             .Uninterrupted.OnMainThread;
 

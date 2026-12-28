@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -83,8 +84,8 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
             _ => IO.fail<Option<TexturePlacement>>(Fault.Of(RhinoReason.Unsupported, Shape)),
         };
 
-        static IO<Option<TexturePlacement>> Created(int at, Func<TextureMapping> create)
-            => Scopes.Acquired(Calls.Of(create)).Map(mapping => Some(new TexturePlacement(at, mapping)));
+        static IO<Option<TexturePlacement>> Created(int at, Func<TextureMapping> create, [CallerArgumentExpression(nameof(create))] string expression = "")
+            => Scopes.Acquired(Calls.Of(create, expression)).Map(mapping => Some(new TexturePlacement(at, mapping)));
     }
 
     public abstract IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes);
@@ -172,8 +173,8 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
 
         IO<Seq<TextureMapping>> Shared(IO<TextureMapping> made) => made.Map(mapping => shapes.Map(_ => mapping).Strict());
 
-        IO<TextureMapping> Repeating(Func<TextureMapping?> create, Transform lengths)
-            => Scopes.Acquired(Calls.Of(create)).Bind(mapping => IO.lift(() => {
+        IO<TextureMapping> Repeating(Func<TextureMapping?> create, Transform lengths, [CallerArgumentExpression(nameof(create))] string expression = "")
+            => Scopes.Acquired(Calls.Of(create, expression)).Bind(mapping => IO.lift(() => {
                 mapping.UvwTransform = repeated * lengths;
                 return mapping;
             }));

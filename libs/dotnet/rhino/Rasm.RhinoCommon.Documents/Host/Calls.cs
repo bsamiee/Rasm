@@ -2,12 +2,22 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed partial record HostCall(string Expression) {
+    [GeneratedRegex(@"^(?:static\s+)?(?:\w+|\([^()]*\))\s*=>\s*", RegexOptions.CultureInvariant)]
+    private static partial Regex Parameters { get; }
+
+    public override string ToString() => string.Join(' ', Parameters.Replace(Expression, "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,30 +26,30 @@ public static class Calls {
 
     // --- [RESULTS]
 
-    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => IO.lift(() => Checked<T>(call(), (member, line)));
+    public static IO<T> Of<T>(Func<T?> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class => IO.lift(() => Checked<T>(call(), new HostCall(expression)));
 
-    public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+    public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
         => IO.lift(() => call() switch {
-            (var value, var output) => Checked<T>(value, (member, line)).Map(held => (held, output)),
+            (var value, var output) => Checked<T>(value, new HostCall(expression)).Map(held => (held, output)),
         });
 
-    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() => Optional(call()).Traverse(held => Checked<T>(held, (member, line))).As());
+    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
+        => IO.lift(() => Optional(call()).Traverse(held => Checked<T>(held, new HostCall(expression))).As());
 
-    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Many(() => (call(), unit), minimum, member, line).Map(static made => made.Values);
+    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, int minimum = 1, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
+        => Many(() => (call(), unit), minimum, expression).Map(static made => made.Values);
 
     public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(
-        Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() => Checked(call, minimum, (member, line)));
+        Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
+        => IO.lift(() => Checked(call, minimum, new HostCall(expression)));
 
-    public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerArgumentExpression(nameof(call))] string expression = "")
         => IO.lift(() => call() switch {
-            (var accepted, var output) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => output),
+            (var accepted, var output) => Fault.Unless(accepted, RhinoReason.Declined, new HostCall(expression)).Map(_ => output),
         });
 
-    public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
+    public static IO<Unit> Accepted(Func<bool> call, [CallerArgumentExpression(nameof(call))] string expression = "")
+        => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, new HostCall(expression)));
 
     public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
         => OnGeometry([source], Scopes.Transfer(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)), copy =>
@@ -58,12 +68,12 @@ public static class Calls {
     internal static Fin<T> Checked<T>(object? value, object subject, Option<int> index = default) where T : class
         => Validated<T>(value, subject, index).MapFail(error => Disposed(Seq(value)).Return(error));
 
-    private static Fin<(Seq<T> Values, TOut Out)> Checked<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum, (string Member, int Line) subject) where T : class
+    private static Fin<(Seq<T> Values, TOut Out)> Checked<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum, HostCall subject) where T : class
         => from valid in Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum)
            let made = call()
            from source in Conversions.Required(made.Values, subject: subject)
            let rows = toSeq(source).Strict()
-           from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (subject.Member, subject.Line, minimum, rows.Count))
+           from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (subject, minimum, rows.Count))
                .Bind(_ => Each(rows, (row, index) => Validated<T>(row, subject, index)))
                .MapFail(error => Disposed(rows).Return(error))
            select (values, made.Out);
@@ -93,13 +103,13 @@ public static class Calls {
 
     // --- [CALLBACKS]
 
-    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerArgumentExpression(nameof(host))] string expression = "")
         => atomIO(Option<Fin<T>>.None).Bind(answer =>
             host(value => answer.Swap(_ => Some(value)))
-            >> IO.lift(() => Conversions.Required(answer.Value, member: member, line: line).Bind(static result => result)));
+            >> IO.lift(() => Conversions.Required(answer.Value, expression: expression).Bind(static result => result)));
 
-    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => Captured<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), member, line);
+    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerArgumentExpression(nameof(host))] string expression = "")
+        => Captured<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), expression);
 
     // --- [SCRIPTS]
 

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -101,9 +102,9 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             .OnMainThread;
 
     private static IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepared(
-        Mesh source, Action<Mesh> prepare, Func<Mesh, CachedTextureCoordinates?> read)
+        Mesh source, Action<Mesh> prepare, Func<Mesh, CachedTextureCoordinates?> read, [CallerArgumentExpression(nameof(read))] string expression = "")
         => Scopes.Transfer(Calls.Copied(source, prepare), mesh =>
-            Scopes.Acquired(Calls.Of(() => read(mesh)))
+            Scopes.Acquired(Calls.Of(() => read(mesh), expression))
                 .Map(cache => (mesh, cache.Dim, toSeq(cache).Strict()))
                 .Bracket());
 }

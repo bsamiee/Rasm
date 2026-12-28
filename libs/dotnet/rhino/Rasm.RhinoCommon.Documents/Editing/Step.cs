@@ -17,29 +17,30 @@ public static unsafe class Step {
 
     // --- [CONSTRUCTION]
 
-    public static Step<T> Of<T>(Func<T, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Write<T>(target => Calls.Accepted(() => call(target), member, line), member, line);
+    public static Step<T> Of<T>(Func<T, bool> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
+        => Write<T>(target => Calls.Accepted(() => call(target), expression), expression);
 
-    public static Step<T> Then<T>(Func<T, IO<T>> derive, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => new(derive, (member, line));
-
-    public static Step<T> Set<T, TValue>(
-        Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Write<T>(target => IO.lift(() => write(target, value)), member, line) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
+    public static Step<T> Then<T>(Func<T, IO<T>> derive, [CallerArgumentExpression(nameof(derive))] string expression = "") where T : class => new(derive, new HostCall(expression));
 
     public static Step<T> Set<T, TValue>(
-        Func<T, TValue> read, Action<T, TValue> write, Fin<TValue> value, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
+        => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
+
+    public static Step<T> Set<T, TValue>(
+        Func<T, TValue> read, Action<T, TValue> write, Fin<TValue> value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
         => value.Match(
-            Succ: valid => Set(read, write, valid, member, line),
-            Fail: error => Write<T>(_ => IO.fail<Unit>(error), member, line));
+            Succ: valid => Set(read, write, valid, expression),
+            Fail: error => Write<T>(_ => IO.fail<Unit>(error), expression));
 
-    public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Then<T>(target => write(target).Map(_ => target), member, line);
+    public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
+        => Then<T>(target => write(target).Map(_ => target), expression);
 
-    public static Step<T> Count<T>(Func<T, long> call, Func<long, bool> accepts, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Write<T>(target => IO.lift(() => call(target)).Bind(count => IO.lift(Fault.Unless(accepts(count), RhinoReason.Declined, count))), member, line);
+    public static Step<T> Count<T>(Func<T, long> call, Func<long, bool> accepts, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
+        => Write<T>(target => IO.lift(() => call(target)).Bind(count => IO.lift(Fault.Unless(accepts(count), RhinoReason.Declined, count))), expression);
 
-    public static Step<T> At<T>(ComponentIndexType kind, Seq<int> indices, Func<T, Seq<int>, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        where T : GeometryBase => Write<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, (member, line)))), member, line);
+    public static Step<T> At<T>(ComponentIndexType kind, Seq<int> indices, Func<T, Seq<int>, bool> call, [CallerArgumentExpression(nameof(call))] string expression = "")
+        where T : GeometryBase
+        => Write<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, new HostCall(expression)))), expression);
 
     // --- [TRANSFORMS]
 

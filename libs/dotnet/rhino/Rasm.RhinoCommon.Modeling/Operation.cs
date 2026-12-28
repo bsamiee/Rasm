@@ -38,8 +38,8 @@ public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : Geom
 
     public virtual IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => new EditSequence<T>(this).Run(conditions, subjects);
 
-    private protected Step<T> Modified(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerLineNumber] int line = 0)
-        => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), nameof(Stepped), line))
+    private protected Step<T> Modified(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerArgumentExpression(nameof(change))] string expression = "")
+        => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), expression))
             | @catch(static error => error.IsExceptional && !error.WasCancelled, error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error))), this);
 
     private protected static unsafe Step<T> Fitted<TSource>(Tolerances tolerances, rhino_fit_kind kind, Func<T, IO<TSource>> input) where TSource : T

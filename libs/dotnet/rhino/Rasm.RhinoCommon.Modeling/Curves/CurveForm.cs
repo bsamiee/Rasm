@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
@@ -123,8 +124,8 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
                 .Bind(_ => IO.lift(Calls.Validated<NurbsCurve>(first, first.ObjectType)))),
         };
 
-    private static IO<Curve> Moved(Plane frame, double scale, Func<Curve?> make)
-        => Scopes.Transfer(Calls.Of(make), curve => Calls
+    private static IO<Curve> Moved(Plane frame, double scale, Func<Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
+        => Scopes.Transfer(Calls.Of(make, expression), curve => Calls
             .Accepted(() => curve.Transform(Transform.PlaneToPlane(Plane.WorldXY, frame) * Transform.Scale(Point3d.Origin, scale)))
             .Map(_ => curve));
 

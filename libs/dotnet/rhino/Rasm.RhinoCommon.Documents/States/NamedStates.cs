@@ -216,8 +216,8 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
 
     internal IO<TRow> Found<TRow>(string entry, Func<Option<TRow>> find) => IO.lift(() => find().ToFin(Missing(entry)));
 
-    internal Fin<T> Supported<T>(Option<T> operation, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => operation.ToFin(Fault.Of(RhinoReason.Unsupported, (Table: this, member, line)));
+    internal Fin<T> Supported<T>(Option<T> operation, [CallerArgumentExpression(nameof(operation))] string expression = "")
+        => operation.ToFin(Fault.Of(RhinoReason.Unsupported, (Table: this, expression)));
 
     protected internal Fault<RhinoReason> Missing(string entry) => Fault.Of(RhinoReason.Missing, (Table: this, entry));
 

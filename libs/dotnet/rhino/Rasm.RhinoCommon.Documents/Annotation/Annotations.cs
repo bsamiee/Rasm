@@ -74,9 +74,9 @@ public static class Annotations {
 
     public static IO<T> Create<T>(
         RhinoDoc doc, Func<DimensionStyle, T?> create, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default,
-        [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : AnnotationBase
+        [CallerArgumentExpression(nameof(create))] string expression = "") where T : AnnotationBase
         => style.Map(address => DimensionStyles.Table.Find(doc, address)).IfNone(() => DimensionStyles.Table.Current(doc))
-            .Bind(parent => Scopes.Transfer(Calls.Of(() => create(parent), member, line), made =>
+            .Bind(parent => Scopes.Transfer(Calls.Of(() => create(parent), expression), made =>
                 unless(overrides.IsEmpty, DimensionStyles.Override(doc, made, overrides)).As().Map(_ => made))).OnMainThread;
 
     public static IO<Guid> Add(
@@ -103,12 +103,12 @@ public static class Annotations {
     public static IO<Guid> Measured<T>(
         RhinoDoc doc, DetailViewObject detail, Func<DimensionStyle, Transform, T?> create,
         Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default, Option<ObjectAttributes> attributes = default,
-        [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : Dimension
+        [CallerArgumentExpression(nameof(create))] string expression = "") where T : Dimension
         => (from local in IO.lift(() => Fault.Unless(detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Missing, detail.Id))
             let ratio = detail.DetailGeometry.PageToModelRatio
             from parallel in IO.lift(Fault.Unless(ratio is > 0d and < double.PositiveInfinity, RhinoReason.Unsupported, detail.Id))
             let page = (Xform: detail.WorldToPageTransform, Scale: LengthUnit.Scale(doc.PageUnits, doc.ModelUnits) / ratio)
-            from dimension in use(Create(doc, parent => create(parent, page.Xform), style, overrides, member, line))
+            from dimension in use(Create(doc, parent => create(parent, page.Xform), style, overrides, expression))
             from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
             from id in Add(doc, dimension, Some(detail.Attributes.ViewportId), attributes)
             select id).Bracket().OnMainThread;
@@ -209,8 +209,8 @@ public static class Annotations {
         RhinoDoc doc, TextEntity text, double height, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
         => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateExtrusionsGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), height, spacing)));
 
-    private static IO<Seq<Seq<T>>> Grouped<T>(Func<System.Collections.Generic.List<T[]>?> create) where T : GeometryBase
-        => IO.lift(() => Conversions.Required(create()).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
+    private static IO<Seq<Seq<T>>> Grouped<T>(Func<System.Collections.Generic.List<T[]>?> create, [CallerArgumentExpression(nameof(create))] string expression = "") where T : GeometryBase
+        => IO.lift(() => Conversions.Required(create(), expression: expression).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
 
     // --- [RICH_TEXT_RUNS]
 

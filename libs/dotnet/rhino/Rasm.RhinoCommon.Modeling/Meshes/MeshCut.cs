@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -100,7 +101,8 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
                  let ends = Conversions.Rows(options.OpenCutEnds)
                  select new MeshPieces(pieces) { OpenCutEnds = ends, Findings = MeshCutting.Diagnostics(ends, Conversions.Present(options.TextLog.ToString())) }).BracketFail()).Bracket();
 
-        static IO<MeshPieces> Pieces(Func<Mesh[]?> cut) => Calls.Many(() => cut() ?? [], minimum: 0).Map(static pieces => new MeshPieces(pieces));
+        static IO<MeshPieces> Pieces(Func<Mesh[]?> cut, [CallerArgumentExpression(nameof(cut))] string expression = "")
+            => Calls.Many(() => cut() ?? [], minimum: 0, expression).Map(static pieces => new MeshPieces(pieces));
 
         static IO<MeshPieces> Divided(MeshPieces pieces) => pieces.Values.Count is 1 ? IO.lift(pieces.Dispose).Map(static _ => new MeshPieces()) : IO.pure(pieces);
 
