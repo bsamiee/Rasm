@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.bindings.values import Records
-from rasm.datablocks.evaluation.depsgraph import dynamic_overrides, evaluated_depsgraph, SceneFrame
+from rasm.datablocks.evaluation.depsgraph import dynamic_overrides, evaluated_depsgraph, ObjectInstances, SceneFrame
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
@@ -105,13 +105,21 @@ class _Row(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     burning: bool = False
 
 
+class _Instance(msgspec.Struct, frozen=True):
+    """One occurrence of a source or obstacle across frames, independent of drawing order."""
+
+    source: IdReference[bpy.types.Object]
+    maker: tuple[IdReference[bpy.types.Object], str | None] | None
+    path: tuple[int, ...]
+
+
 class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Scene of the solver at one step, whether a source dyes its smoke in it, and where everything lay for the next one to move from."""
 
     scene: Mapping[str, object]
     dyed: bool
     burning: bool
-    placements: Mapping[int, Matrix]
+    placements: Mapping[_Instance, Matrix]
     location: tuple[float, float, float]
     travel: tuple[float, float, float] | None
 
@@ -191,7 +199,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     position = SceneFrame(start + whole, part / stride)
                     if SceneFrame.of(scene) != position:
                         position.apply(scene)
-                    answer = evaluated_depsgraph(layer).bind(partial(self.moment, scene, layer, domain, moments[-1] if moments else None))
+                    answer = evaluated_depsgraph(layer).bind(partial(self.moment, scene, domain, moments[-1] if moments else None))
                     if isinstance(answer, Error):
                         return answer
                     moments.append(answer.ok)
@@ -203,7 +211,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         return combined(self.scene.resolve(), self.domain.resolve()).bind(read)
 
-    def moment(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, box: bpy.types.Object, before: _Moment | None, graph: bpy.types.Depsgraph, /) -> Outcome[_Moment]:
+    def moment(self, scene: bpy.types.Scene, box: bpy.types.Object, before: _Moment | None, graph: bpy.types.Depsgraph, /) -> Outcome[_Moment]:
         """States the scene of the solver at the frame Blender stands at, moved from the step before."""
         domain = box.evaluated_get(graph)
         location, rotation, _ = domain.matrix_world.decompose()
@@ -224,19 +232,28 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         }
 
         chosen = self.settings.struct(box).objects
-        members = None if chosen is None else frozenset(chosen.all_objects)
-        held = (item for item in layer.objects if item != box and (members is None or item in members) and self.parts.stored(item))
-        visible = (item for item in held if item.visible_get(view_layer=layer))
-        roles = ((item, FluidRole(self.parts.struct(item.evaluated_get(graph)).role)) for item in visible)
-        taking = tuple((item, role) for item, role in roles if role in {FluidRole.SOURCE, FluidRole.BODY})
+        members = None if chosen is None else frozenset(map(IdReference.of, chosen.all_objects))
+        drawn = ObjectInstances.of(graph, where=lambda item: item != box and self.parts.stored(item))
+        objects = {reference: original.evaluated_get(graph) for reference, original in IdReference.live(drawn.objects).items()}
+        roles = {reference: FluidRole(self.parts.struct(item).role) for reference, item in objects.items()}
 
-        def placed(index: int, item: bpy.types.Object, role: FluidRole) -> Outcome[tuple[int, FluidRole, Matrix, _Row | None]]:
-            live = item.evaluated_get(graph)
-            placement, build = inverse @ live.matrix_world, partial(self._source, index) if role is FluidRole.SOURCE else self._body
-            earlier = None if before is None else before.placements.get(item.session_uid)
-            return build(live, graph, placement, earlier).map(lambda row: (item.session_uid, role, placement, row))
+        def taking() -> Iterable[tuple[_Instance, FluidRole, Matrix]]:
+            for index in numpy.flatnonzero(drawn.show_self):
+                source = drawn.objects[drawn.object_indices[index]]
+                parent = drawn.instancer_indices[index]
+                maker = drawn.instancers[parent] if parent >= 0 else None
+                role = roles.get(source)
+                included = members is None or source in members or (maker is not None and maker[0] in members)
+                if included and role in {FluidRole.SOURCE, FluidRole.BODY}:
+                    key = _Instance(source, maker, tuple(drawn.persistent_id[index].tolist()))
+                    yield key, role, inverse @ Matrix(drawn.matrix_world[index].tolist())
 
-        def stated(found: tuple[tuple[int, FluidRole, Matrix, _Row | None], ...]) -> Outcome[_Moment]:
+        def placed(index: int, key: _Instance, role: FluidRole, placement: Matrix) -> Outcome[tuple[_Instance, FluidRole, Matrix, _Row | None]]:
+            build = partial(self._source, index) if role is FluidRole.SOURCE else self._body
+            earlier = None if before is None else before.placements.get(key)
+            return build(objects[key.source], graph, placement, earlier).map(lambda row: (key, role, placement, row))
+
+        def stated(found: tuple[tuple[_Instance, FluidRole, Matrix, _Row | None], ...]) -> Outcome[_Moment]:
             sources, bodies = (tuple(row for _, role, _, row in found if role is wanted and row is not None) for wanted in (FluidRole.SOURCE, FluidRole.BODY))
             burning = any(row.burning for row in sources)
             if burning and self.medium is not Medium.AIR:
@@ -255,13 +272,13 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     scene=scene,
                     dyed=any(row.dyed for row in sources),
                     burning=burning,
-                    placements={uid: placement for uid, _, placement, row in found if row is not None},
+                    placements={key: placement for key, _, placement, row in found if row is not None},
                     location=_three(location),
                     travel=None if before is None else _three(travel),
                 )
             )
 
-        return accumulated(placed(index, item, role) for index, (item, role) in enumerate(taking)).bind(stated)
+        return accumulated(placed(index, *row) for index, row in enumerate(taking())).bind(stated)
 
     def recording(self, moments: tuple[_Moment, ...], /) -> Recording:
         """States what the solver is made from, and which quantities the frames hold."""
