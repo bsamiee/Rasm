@@ -6,6 +6,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
+using Rasm.Traversals;
 
 namespace MaterialStudio.Repairs;
 
@@ -65,11 +66,20 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     private const double Day = 1d / 365.25d;
     private const float Span = 50f;
 
-    internal Option<MaterialDesign> Material { get; init; }
+    private static readonly Seq<string> s_parts = [Since, Strokes, Left, Bare, Cover];
+
+    internal Option<(string Name, MaterialDesign Design)> Material { get; init; }
     internal UnitsNet.Length Thickness { get; init; }
     internal bool WholeBricks { get; init; }
 
     internal string Named(string part) => $"{Name} {part}";
+
+    internal static bool Holds(string name, string field) => s_parts.Exists(part => string.Equals(field, $"{name} {part}", StringComparison.Ordinal));
+
+    internal RepairLook Look(RepairKind kind)
+        => new(Some(kind), Material.Map(static coat => coat.Name), Some(Reach), Conversions.Present(kind.TakesMaterial, (float)Thickness.Meters.ToDouble()));
+
+    private float Reach => Felt + (float)Course.IfNone(0d);
 
     private Option<double> Course
         => Conversions.Present(WholeBricks, Design.Controls<material_units>().Choose(units => units.Read(Design)).Map(static units => (double)units.size.Y).Filter(static height => height > 0d).Head).Flatten();
@@ -80,7 +90,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
         => (Design.Step(Years).IsSome ? MaterialEdit.Empty : MaterialEdit.Field(Years, new field_value { most = Span, unit = parameter_unit.year }))
             + MaterialEdit.Field(Named(Since), new field_combination { operation = field_operation.difference, other = new Vector4((float)Date), share = 1f })
             + MaterialEdit.Set($"{Named(Since)}.{nameof(field_combination.first)}", Years)
-            + MaterialEdit.Field(Named(Strokes), new field_stroke { width = 1f, reach = Felt + (float)Course.IfNone(0d) })
+            + MaterialEdit.Field(Named(Strokes), new field_stroke { width = 1f, reach = Reach })
             + Design.Control(Named(Strokes), static (ref field_stroke stroke) => ref stroke.width).Follow(Named(Since), (-Day, 0f), (-Day, 1f));
 
     internal MaterialEdit Lightly
@@ -109,7 +119,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     // --- [SURFACES]
 
     internal MaterialEdit Second(Func<MaterialEdit> usual)
-        => Material.Map(part => MaterialEdit.Lay(Renamed(part), StageList.With(Name))).IfNone(usual) + Aged(Named("age"), StageList.With(Name), Named(Since));
+        => Material.Map(coat => MaterialEdit.Lay(Renamed(coat.Design), StageList.With(Name)) + MaterialEdit.Set($"{Name}.source", coat.Name)).IfNone(usual) + Aged(Named("age"), StageList.With(Name), Named(Since));
 
     internal MaterialEdit Aged(string stage, StageList list, string years)
         => MaterialEdit.Add(stage, new material_adjustment { property = MaterialProperty.Age, operation = field_operation.least, share = 1f }, list)
@@ -129,9 +139,11 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     private MaterialDesign Renamed(MaterialDesign part)
         => part.Edit([.. from step in part.Steps
                          from name in step.Name.ToSeq()
-                         where !step.Place.StartsWith("chains.", StringComparison.Ordinal)
+                         where step.Chain.IsNone
                          select MaterialEdit.Rename(step.Place, Named(name))]).IfFail(part);
 }
+
+internal sealed record RepairLook(Option<RepairKind> Kind, Option<string> Coat, Option<float> Reach, Option<float> Thickness);
 
 internal sealed record RepairEvent(string Strokes, string Name, Option<(string Since, double Date)> Dated) {
     private string Basis => Name.LastIndexOf(' ') is > 0 and var at && int.TryParse(Name.AsSpan(at + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) ? Name[..at] : Name;
@@ -147,11 +159,18 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
     internal static double Present(MaterialDesign design)
         => design.Step(RepairPlan.Years).Bind(static step => step.Record<field_value>()).Map(static held => (double)held.value.X).IfNone(0d);
 
+    private RepairLook Look(MaterialDesign design)
+        => new(RepairKind.Of(design, Name), design.Step(Name).Bind(static step => step.Entry("")).Bind(static entry => entry.Source),
+            design.Step(Strokes).Bind(static step => step.Record<field_stroke>()).Map(static stroke => stroke.reach),
+            design.Step(Name).Bind(static step => step.Record<material_layer>()).Map(static coat => coat.thickness));
+
+    private static Option<RepairEvent> Standing(MaterialDesign design, RepairLook look, double date)
+        => Of(design).Find(held => held.Dated.Exists(dated => (float)dated.Date == (float)date) && held.Look(design) == look);
+
     // --- [EDITS]
 
     internal static Fin<(MaterialDesign Design, string Strokes)> In(MaterialDesign design, RepairKind kind, RepairPlan plan)
-        => Of(design).Find(held => RepairKind.Of(design, held.Name) == Some(kind) && held.Dated.Exists(dated => (float)dated.Date == (float)plan.Date)
-                && (held.Name == plan.Name || held.Name.StartsWith($"{plan.Name} ", StringComparison.Ordinal))).Match(
+        => Standing(design, plan.Look(kind), plan.Date).Match(
             Some: held => Fin.Succ((design, held.Strokes)),
             None: () => {
                 RepairPlan fresh = plan with { Design = design, Name = Unused(design, plan.Name) };
@@ -165,17 +184,31 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
             .Bind(dated => design.Edit(MaterialEdit.Set($"{dated.Since}.{nameof(field_combination.other)}", date, date, date, date)))
             .Bind(moved => Ordered(moved, Name, date));
 
-    internal Fin<(MaterialDesign Design, string Strokes)> Again(MaterialDesign design, RepairPlan plan)
-        => from kind in RepairKind.Of(design, Name).ToFin(Fault.Of(RhinoReason.Unsupported, Name))
-           let made = design.Lifted(StageList.With(Name).Place).Bind(static part => part.Steps.Filter(static step => step.Place.StartsWith($"{StageList.Formed.Place}[", StringComparison.Ordinal)
-               && step.Place.EndsWith(']') && !step.Place.Contains('.', StringComparison.Ordinal)).Last.Match(
-                   Some: age => part.Edit(MaterialEdit.Remove(age.Place)), None: () => part)).ToOption().Filter(static part => !part.Steps.IsEmpty)
-           from found in In(design, kind, plan with { Name = Basis, Material = made })
-           select found;
+    internal Fin<(MaterialDesign Design, string Strokes)> Again(MaterialDesign design, double date)
+        => Standing(design, Look(design), date).Match(Some: held => Fin.Succ((design, held.Strokes)), None: () => Copied(design, date));
+
+    private Fin<(MaterialDesign Design, string Strokes)> Copied(MaterialDesign design, double date) {
+        string name = Unused(design, Basis);
+        return from own in design.Step(Name).ToFin(Fault.Of(RhinoReason.Missing, Name))
+               from part in design.Lifted(Name)
+               from called in part.Edit([
+                   .. toSeq(part.Steps.DistinctBy(static step => step.Place)).Filter(static step => step.Chain.IsNone)
+                       .Bind(step => step.Name.ToSeq().Map(held => MaterialEdit.Rename(step.Place, Called(part, held)))),
+                   .. part.Fields.Choose(static field => field.Name).Filter(held => RepairPlan.Holds(Name, held)).Map(held => MaterialEdit.Rename($"fields.{held}", Called(part, held))),
+               ])
+               from laid in design.Edit(MaterialEdit.Lay(called, place: own.Place))
+               let made = new RepairEvent(Called(part, Strokes), name, Dated.Map(dated => (Called(part, dated.Since), date)))
+               from dated in made.At(laid, date)
+               select (dated, made.Strokes);
+
+        string Called(MaterialDesign part, string held)
+            => held == Name || held.StartsWith($"{Name} ", StringComparison.Ordinal) ? $"{name}{held[Name.Length..]}"
+                : MaterialDesign.Unused(held, taken => design.Step(taken).IsSome || part.Step(taken).IsSome);
+    }
 
     internal Fin<MaterialDesign> Removed(MaterialDesign design)
         => design.Edit([.. design.Step(Name).ToSeq().Map(_ => MaterialEdit.Remove(Name)),
-            .. design.Fields.Choose(static field => field.Name).Filter(field => field.StartsWith($"{Name} ", StringComparison.Ordinal)).Rev().Map(static field => MaterialEdit.Remove($"fields.{field}"))]);
+            .. design.Fields.Choose(static field => field.Name).Filter(field => RepairPlan.Holds(Name, field)).Rev().Map(static field => MaterialEdit.Remove($"fields.{field}"))]);
 
     private static Fin<MaterialDesign> Ordered(MaterialDesign design, string name, double date)
         => design.Step(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(own => {
@@ -187,6 +220,5 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
         });
 
     private static string Unused(MaterialDesign design, string name)
-        => Enumerable.InfiniteSequence(2, 1).Select(number => $"{name} {number}").Prepend(name)
-            .First(candidate => design.Step(candidate).IsNone && design.Step($"{candidate} {RepairPlan.Strokes}").IsNone);
+        => MaterialDesign.Unused(name, taken => design.Step(taken).IsSome || design.Step($"{taken} {RepairPlan.Strokes}").IsSome);
 }

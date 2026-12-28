@@ -262,10 +262,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public string Unused(string wanted) => Unused(wanted, name => Step(name).IsSome);
 
     [Description("A name like the one wanted that is free, with a number after it where the name itself is taken, and one an edit can state as a place")]
-    public static string Unused(string wanted, Func<string, bool> taken) {
-        string name = wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim();
-        return Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{name} {number}")).Prepend(name).First(free => !taken(free));
-    }
+    public static string Unused(string wanted, Func<string, bool> taken) => wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim().Unused(taken);
 
     [Description("What each stage and field takes from another: the surface it lies on, joins or reads, and the field behind each control")]
     public Seq<MaterialLink> Links => MaterialLinks.Of(this);

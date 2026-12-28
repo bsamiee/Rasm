@@ -219,13 +219,10 @@ internal static class ArchEditing {
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in ObjectEdits.Add(doc, pieces)
-           from unique in IO.lift(() => Free(name, taken => doc.Groups.FindName(taken) is not null))
+           from unique in IO.lift(() => name.Unused(taken => doc.Groups.FindName(taken) is not null))
            from grouped in Groups.Add(doc, new GroupSpec(unique, new ObjectTarget.Ids(placed)))
            from removed in source.IterM(original => Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)))
            select placed;
-
-    internal static string Free(string name, Func<string, bool> taken)
-        => Enumerable.InfiniteSequence(1, 1).Select(index => index is 1 ? name : string.Create(CultureInfo.InvariantCulture, $"{name} {index}")).First(candidate => !taken(candidate));
 
     private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume, Func<ObjectAttributes, Fin<Unit>> described)
         => Scopes.Transfer(source.Duplicate, attributes =>

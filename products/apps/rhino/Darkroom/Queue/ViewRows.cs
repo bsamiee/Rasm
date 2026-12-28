@@ -27,6 +27,7 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 
@@ -263,8 +264,7 @@ internal static class ViewRows {
            select unit;
 
     internal static string NextName(Seq<NamedState> named, string basis)
-        => Enumerable.InfiniteSequence(2, 1).Select(index => string.Create(LocalText.Culture, $"{basis} {index}")).Prepend(basis)
-            .First(name => !named.Exists(view => NamedViewState.Table.Names.Equals(view.Name, name)));
+        => basis.Unused(name => named.Exists(view => NamedViewState.Table.Names.Equals(view.Name, name)));
 
     internal static IO<Unit> Chosen<T>(Workspace workspace, string message, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
         where T : notnull
