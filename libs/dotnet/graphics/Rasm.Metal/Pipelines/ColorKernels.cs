@@ -158,7 +158,7 @@ internal static class AcesTables {
 }
 
 internal static class ColorKernels {
-    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelFrame> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
 
@@ -206,7 +206,7 @@ internal static class ColorKernels {
             ColorTransform.Primary primary => Call(KernelRecord.Of(primary.Parameters(primary.Working.Luminance))),
             ColorTransform.Tone tone => Call(KernelRecord.Of(bind => {
                 Grading_style_parameters style = tone.Style.Parameters();
-                (Fin<PixelTable> table, uint count) = Zones(tone.Zones, style.style);
+                (Fin<PixelFrame> table, uint count) = Zones(tone.Zones, style.style);
                 return new Tone_parameters { zones = bind(table), style = style, zone_count = count };
             })),
             ColorTransform.RgbCurve curve => Call(KernelRecord.Of(bind => new Rgb_curve_parameters {
@@ -232,7 +232,7 @@ internal static class ColorKernels {
                 luminance = wheels.Working.Luminance, saturation = new Vector3(wheels.ShadowSaturation, wheels.MidtoneSaturation, wheels.HighlightSaturation),
             })),
             ColorTransform.Ramp ramp => Call(KernelRecord.Of(bind => {
-                (Picture colors, Fin<PixelTable> opacity) = Ramped(ramp.Colors);
+                (Picture colors, Fin<PixelFrame> opacity) = Ramped(ramp.Colors);
                 return new Ramp_parameters {
                     luminance = ramp.Working.Luminance,
                     offset = ramp.Colors.Offset,
@@ -268,12 +268,12 @@ internal static class ColorKernels {
         static Seq<KernelRecord> Curved(shading_transfer curve, bool inverted) => [KernelRecord.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called(ShaderFunction.ImagingTransfer)];
     }
 
-    private static (Picture Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
+    private static (Picture Colors, Fin<PixelFrame> Opacity) Ramped(RampTable ramp)
         => s_ramps.GetValue(ramp, static held => new(Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
             colors,
-            PixelTable.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]))).ThrowIfFail())).Value;
+            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], new PixelContent.Values()))).ThrowIfFail())).Value;
 
-    private static unsafe (Fin<PixelTable> Table, uint Count) Zones(GradingTone tone, Grading_style_code style) {
+    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(GradingTone tone, Grading_style_code style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
             uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
@@ -281,13 +281,13 @@ internal static class ColorKernels {
                     blacks = Zone(tone.Blacks), shadows = Zone(tone.Shadows), midtones = Zone(tone.Midtones), highlights = Zone(tone.Highlights), whites = Zone(tone.Whites),
                     contrast = tone.SContrast,
                 }, style, written);
-            return (PixelTable.Validated([.. texels], InternalMetalTypes.imaging_tone_table_width), count);
+            return (PixelFrame.Row(texels, new PixelContent.Values(), InternalMetalTypes.imaging_tone_table_width), count);
         }
 
         static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
     }
 
-    private static Fin<PixelTable> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
+    private static Fin<PixelFrame> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
 
     private static Seq<Vector4> Knots(Option<CurveKnots> knots)
         => knots.Match(
@@ -295,9 +295,9 @@ internal static class ColorKernels {
                 .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
             None: static () => Seq(Vector4.Zero));
 
-    private static Fin<PixelTable> Rows(Seq<Seq<Vector4>> rows) {
+    private static Fin<PixelFrame> Rows(Seq<Seq<Vector4>> rows) {
         int width = rows.Map(static row => row.Count).Max(1);
-        return PixelTable.Validated([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width);
+        return PixelFrame.Row([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], new PixelContent.Values(), width);
     }
 
     private static Monotonic_span_parameters Spanned(Option<Seq<(bool Rising, int Start, int End)>> inversion, int channel)
@@ -308,9 +308,9 @@ internal static class ColorKernels {
 
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    private static Fin<PixelTable> Families(Seq<(float Center, InkChange Change)> hues) {
+    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
         Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
-        return PixelTable.Validated([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], ordered.Count);
+        return PixelFrame.Row([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], new PixelContent.Values(), ordered.Count);
     }
 
     private static Vector3 Directed(bool inverted, Vector3 factor) => inverted ? Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f)) : factor;

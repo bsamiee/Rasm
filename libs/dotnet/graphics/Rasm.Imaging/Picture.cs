@@ -135,7 +135,8 @@ public closed class Picture : KernelResource {
         return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
     }
 
-    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
+    [Description("Numbers a kernel or an operation looks up, in rows of a width, or in one row without one")]
+    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels, Option<int> width = default) => PixelFrame.Row(texels, new PixelContent.Values(), width).Map(Of);
 
     public PixelContent Content
         => this switch {

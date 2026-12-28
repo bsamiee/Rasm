@@ -12,7 +12,6 @@ using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -86,16 +85,6 @@ public sealed partial class ShortSideLength {
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float value)
         => validationError = value is >= 0f and < float.PositiveInfinity ? null : Fault.Of(ImagingReason.Range, value);
-}
-
-[SmartEnum<string>]
-public sealed partial class WrapMode {
-    public static readonly WrapMode Black = new("black", metal_wrap_mode_code.black);
-    public static readonly WrapMode Clamp = new("clamp", metal_wrap_mode_code.clamp);
-    public static readonly WrapMode Periodic = new("periodic", metal_wrap_mode_code.periodic);
-    public static readonly WrapMode Mirror = new("mirror", metal_wrap_mode_code.mirror);
-
-    public metal_wrap_mode_code Code { get; }
 }
 
 [SmartEnum<string>]
@@ -230,9 +219,12 @@ public sealed class PixelFrame {
         return frame;
     }
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content) {
-        Vector4[] row = texels.ToArray();
-        return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
+    [Description("Texels in rows of a width, or in one row without one")]
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default) {
+        Vector4[] held = texels.ToArray();
+        int across = width.IfNone(held.Length);
+        return Fault.Unless(across > 0 && held.Length > 0 && held.Length % across is 0, ImagingReason.Miscounted, (across, held.Length))
+            .Bind(_ => PixelExtent.Validated(across, held.Length / across)).Map(extent => new PixelFrame(default, extent, extent, content, held));
     }
 
     public static PixelFrame From<TPixel>(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelContent content)

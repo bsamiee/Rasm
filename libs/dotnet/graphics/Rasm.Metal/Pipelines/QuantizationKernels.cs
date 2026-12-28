@@ -13,7 +13,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QuantizationKernels {
-    private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<PixelTable>> s_screens = [];
+    private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<PixelFrame>> s_screens = [];
 
     // --- [STEPS]
 
@@ -87,6 +87,6 @@ internal static class QuantizationKernels {
             DitherPattern.Diffusion diffusion => new() { offset = diffusion.Offset },
         };
 
-    private static Fin<PixelTable> Screen(DitherPattern.Ordered pattern)
-        => s_screens.GetValue(pattern, static held => PixelTable.Validated([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], held.Thresholds.Width));
+    private static Fin<PixelFrame> Screen(DitherPattern.Ordered pattern)
+        => s_screens.GetValue(pattern, static held => PixelFrame.Row([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], new PixelContent.Values(), held.Thresholds.Width));
 }

@@ -17,7 +17,7 @@ public sealed class KernelRunTests {
     private static readonly PixelKernel s_pairs = new(typeof(KernelRunTests).Assembly, "column_pairs");
 
     private static KernelRun Sums()
-        => new(PixelKernel.Of<column_sums_parameters>(static bind => new() { weights = bind(PixelTable.Row([new(0.5f), new(2f)]).ThrowIfFail()), gain = 2f, lift = 1f }) with {
+        => new(PixelKernel.Of<column_sums_parameters>(static bind => new() { weights = bind(Picture.Table([new(0.5f), new(2f)]).ThrowIfFail()), gain = 2f, lift = 1f }) with {
             Reads = [TextureSamples.Pass(
                 [new(1f, 2f, 3f, 1f), new(2f, 4f, 6f, 1f), new(3f, 6f, 9f, 1f), new(4f, 1f, 0f, 1f), new(5f, 1f, 0f, 1f), new(6f, 1f, 2f, 1f)], PixelExtent.Validated(3, 2).ThrowIfFail())],
         }, new KernelOutput.Picture(s_row), KernelOutput.Rows.Of<Vector4>(s_row.Width));

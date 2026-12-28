@@ -56,7 +56,6 @@ internal sealed record PictureDigest(
     private static Seq<KernelResource> Read(Picture self, object? value)
         => value switch {
             null => [],
-            PixelTable => [],
             KernelResource resource when !ReferenceEquals(resource, self) => [resource],
             ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],

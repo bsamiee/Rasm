@@ -154,9 +154,6 @@ public sealed class TexturePool : IDisposable {
         return Leased(descriptor);
     }
 
-    internal Fin<TextureLease> Leased(PixelTable table)
-        => PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Leased(extent, texture => Replaced(texture, 0, table.Texels.AsSpan())));
-
     internal Fin<TextureLease> Leased(Lut3D table) => Leased(table, static lattice => lattice.Data);
 
     internal Fin<TextureLease> Leased(Lut1D table) => Leased(table, static curve => curve.Data);

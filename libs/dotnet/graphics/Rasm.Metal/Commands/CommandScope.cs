@@ -357,7 +357,6 @@ internal sealed class CommandScope {
     private IO<KernelArgument> Argument(KernelResource read)
         => read switch {
             Picture pass => Texture(pass).Map(static texture => new KernelArgument(Some(texture))),
-            PixelTable table => Table(table).Map(static image => new KernelArgument(Some(image.Texture))),
             KernelVolume volume => Volume(volume).Map(static texture => new KernelArgument(Some(texture))),
             KernelRows rows => Rows(rows).Map(static buffer => new KernelArgument(buffer)),
             _ => IO.pure(new KernelArgument(Option<IMTLTexture>.None)),
@@ -466,7 +465,7 @@ internal sealed class CommandScope {
             ImageSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         });
 
-    internal IO<MPSImage> Table(PixelTable table) => Table(table, TextureCache.Digest(table), Renderer.Textures.Leased);
+    internal IO<MPSImage> Table(PixelFrame table) => Table(table, table.Digest, held => Renderer.Textures.Leased(held));
 
     private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<TextureLease>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
 
@@ -474,8 +473,8 @@ internal sealed class CommandScope {
         => source switch {
             Picture pass => Found(pass).Bind(found => found.Made is MPSImage image ? IO.pure((image.Texture, Some(image))) : Texture(pass).Map(static texture => (texture, Option<MPSImage>.None))),
             MPSImage image => IO.pure((image.Texture, Some(image))),
-            PixelTable table => Table(table).Map(Shown),
-            Fin<PixelTable> table => IO.lift(table).Bind(Table).Map(Shown),
+            PixelFrame table => Table(table).Map(Shown),
+            Fin<PixelFrame> table => IO.lift(table).Bind(Table).Map(Shown),
             Lut3D lattice => Table(lattice, TextureCache.Digest(lattice), Renderer.Textures.Leased).Map(Shown),
             Lut1D curve => Table(curve, TextureCache.Digest(curve), Renderer.Textures.Leased).Map(Shown),
             KernelVolume volume => Volume(volume).Map(static texture => (texture, Option<MPSImage>.None)),

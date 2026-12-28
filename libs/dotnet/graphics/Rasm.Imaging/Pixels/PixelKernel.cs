@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -20,7 +19,7 @@ public interface IGpuResource {
     public Option<UInt128> Version { get; }
 }
 
-[Description("What a kernel reads: a picture, a table of texels, rows of a buffer or a volume")]
+[Description("What a kernel reads: a picture, rows of a buffer or a volume. Picture.Table makes a picture of numbers a kernel looks up")]
 public closed class KernelResource {
     private sealed class Absent : KernelResource;
 
@@ -29,22 +28,6 @@ public closed class KernelResource {
 
     [Description("This picture, or the texture left out where there is none")]
     public static KernelResource Of(Option<Picture> picture) => picture.Map(static held => (KernelResource)held).IfNone(Unbound);
-}
-
-public sealed class PixelTable : KernelResource {
-    public ImmutableArray<Vector4> Texels { get; }
-    public int Width { get; }
-
-    private PixelTable(ImmutableArray<Vector4> texels, int width) => (Texels, Width) = (texels, width);
-
-    public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
-
-    [MethodShape]
-    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
-        => (Width: width, Count: texels.AsSpan().Length) switch {
-            ( > 0, > 0 and var count) when count % width is 0 => new PixelTable(texels, width),
-            var held => Fault.Of(ImagingReason.Miscounted, held),
-        };
 }
 
 public closed class KernelRows(int count, int stride) : KernelResource {

@@ -175,7 +175,7 @@ internal static class Statistics {
                                from down in scope.Encode(stack, column, total)
                                select down).Bracket()
               select (MPSImage)total
-            : IO.lift(PixelTable.Row([Vector4.Zero])).Bind(scope.Table);
+            : IO.lift(PixelFrame.Row([Vector4.Zero], new PixelContent.Values())).Bind(scope.Table);
 
     private static Seq<(MPSImage Source, Rectangle Region, Point Place)> Tabled(Seq<MPSImage> totals) => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict();
 

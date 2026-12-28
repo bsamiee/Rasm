@@ -214,8 +214,8 @@ internal sealed class PictureGraph {
         => source switch {
             Picture pass => HashRead(held, pass),
             KernelVolume volume => HashRead(held, volume),
-            PixelTable table => HashRead(held, table),
-            Fin<PixelTable> table => table.Bind(value => HashRead(held, value)),
+            PixelFrame table => (held.Digest.Integer(1).Integer(table.Digest), held.Edges),
+            Fin<PixelFrame> table => table.Bind(value => HashSource(held, value)),
             Lut3D lattice => (held.Digest.Integer(2).Integer(TextureCache.Digest(lattice)), held.Edges),
             Lut1D curve => (held.Digest.Integer(3).Integer(TextureCache.Digest(curve)), held.Edges),
             MPSImage => Fault.Of(ImagingReason.Unsupported, nameof(MPSImage)),
@@ -224,7 +224,6 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRead((XxHash128 Digest, Seq<UInt128> Edges) held, KernelResource read)
         => read switch {
             Picture or KernelRows.Written or KernelVolume.Written => Walked(read).Map(edge => (held.Digest.Integer(0).Integer(edge), held.Edges.Add(edge))),
-            PixelTable table => (held.Digest.Integer(1).Integer(TextureCache.Digest(table)), held.Edges),
             KernelRows.Stated rows => rows.Record.Handles.FoldM((held.Digest.Integer(4).Integer(rows.Stride).Bytes(rows.Record.Bytes.Span), held.Edges),
                 (written, handle) => HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source)).As(),
             KernelRows.Held rows => (held.Digest.Integer(5).Integer(rows.Resource.Identity).Integer(rows.Offset).Integer(rows.Count).Integer(rows.Stride), held.Edges),
