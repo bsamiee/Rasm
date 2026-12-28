@@ -89,7 +89,6 @@ def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.S
 
 def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(scene: bpy.types.Scene) -> None:
     """Trying another tone mapper keeps the finishing around it. Once it is removed, an effect of its name finds no keyframe left."""
-
     effects, share = SceneEffects(scene, CATALOG, STUDIO), item_key(Entry.blend, Blend.opacity)
     for record in (_Glare(), _Tail()):
         settled(effects.place(Entry(record)))
