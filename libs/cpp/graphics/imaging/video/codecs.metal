@@ -344,7 +344,7 @@ template <typename Read>
     const uint order = macroblock.y * ((extent.x - 1U) / imaging_codec_limit_macroblock + 1U) + macroblock.x;
     const bool sliced = damage.slice > 1U;
     const float reached = sliced ? float(order % damage.slice + 1U) : 1.0F;
-    const int3 alone{int2(corner), int(side)};
+    const int3 alone(int2(corner), int(side));
     const int3 torn = sliced ? int3(int(order / damage.slice), 0, 0) : alone;
     const auto gathered = [&](const int3 identity, const uint stream) {
         const float4 draws = unit_draws(identity, branch(seed, stream));
@@ -490,7 +490,7 @@ template <typename Read>
         const float4 own = tap(depth);
         const float4 jump = metal::abs(tap(0) - tap(-1));
         const float share = 1.0F - metal::smoothstep(parameters.smoothing, 2.0F * parameters.smoothing + FLT_MIN, metal::max3(jump.r, jump.g, jump.b));
-        const auto mean = [&] { return fold(Steps<taps>(), float4(0.0F), [&](const uint index, const float4 held) { return held + 0.125F * shares[depth][index] * tap(int(index) - 2); }); };
+        const auto mean = [&] { return fold(Steps<taps>(), float4(0.0F), [&](const uint index, const float4 held) { return held + 0.125F * shares[uint(depth)][index] * tap(int(index) - 2); }); };
         return between && share > 0.0F ? metal::mix(own, mean(), share) : own;
     };
     shown.write(smoothed(shown_blocks), position);
