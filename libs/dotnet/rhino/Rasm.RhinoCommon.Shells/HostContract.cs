@@ -38,9 +38,9 @@ internal sealed record Callback(
             INamedTypeSymbol { TypeKind: TypeKind.Class } owned when boundary?.Owns(owned) is true
                 && Declared(owned) is { IsEmpty: false } declared => declared.Select(symbol => Lifted(symbol, owned, path)),
             INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => [
-                new(member ?? "", root => root + path, Spelling.Name(type), Spelling.Described(type), invoke.Parameters, invoke.ReturnType, member is not null, Invoked: true),
+                new(member ?? type.Name, root => root + path, Spelling.Name(type), Spelling.Described(type), invoke.Parameters, invoke.ReturnType, member is not null, Invoked: true),
             ],
-            _ => [new(member ?? "", root => root + path, Spelling.Name(type), Spelling.Described(type), [], type, member is not null, Invoked: false)],
+            _ => [new(member ?? type.Name, root => root + path, Spelling.Name(type), Spelling.Described(type), [], type, member is not null, Invoked: false)],
         };
 
     internal static IEnumerable<Diagnostic> Collisions(string subject, IEnumerable<Callback> callbacks, Location site)
