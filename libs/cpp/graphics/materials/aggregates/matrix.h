@@ -40,6 +40,7 @@ struct Matrix_face {
     Dual<2> bubbles MEANING("Share of its face that bubbles leave open") = 0.0F;
     Dual<2> sunk MEANING("Height of its face in them, below 0") = 0.0F;
     Dual<2> clearance MEANING("Meters to a strip or a wall the bodies set in it stop at") = FLT_MAX;
+    float profile MEANING("Signed relief of the formed face in local height deviations, zero on a plane") = 0.0F;
 };
 #endif
 
@@ -109,7 +110,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 
             const float variation = mottle * patch > 0.0F ? rough(at, float3(patch), mottle_hurst, branch(seed, 2U)).value : 0.0F;
             const float level = relief > 0.0F ? bands.height.value * face.standing.value * (1.0F - covered.value * skin.leveling) : 0.0F;
-            const float tone = surface_tone(held, pitch, level - face.bubbles.value, mottle, variation);
+            const float tone = surface_tone(held, pitch, face.profile + level - face.bubbles.value, mottle, variation);
             const auto even = body.surface();
             const float3 host = tinted(even.base.rgb, float3(tone));
             const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(metal::exp(speckle * face.openness.value * bands.height.value))) : host;

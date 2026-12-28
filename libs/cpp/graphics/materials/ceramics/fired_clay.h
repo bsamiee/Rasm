@@ -413,7 +413,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const material_clay clay = entry_named<material_clay>(clays, fire.lot.clay);
     const float kelvin = fire.temperature;
     const Surface_state shaped =
-        entry_named<material_forming>(formings, fire.lot.forming).shaped(clay.body.formed(bored), clay.body.matrix.skin.thickness, clay.cracking * clay.melted(clay.open(kelvin)).value);
+        entry_named<material_forming>(formings, fire.lot.forming).shaped(bored, clay.body, clay.cracking * clay.melted(clay.open(kelvin)).value);
     const auto drawn = [&] {
         const Tile_frame frame = Tile_frame::of(shaped.unit);
         const Opened_body body = Opened_body::of(shaped);

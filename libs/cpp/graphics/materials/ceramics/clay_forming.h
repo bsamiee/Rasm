@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
@@ -52,7 +53,7 @@ typedef struct SUBJECT(form) material_forming {
     material_clay_crack crack;
     uint32_t seed SEED("Draw of the mold");
 #ifdef __METAL_VERSION__
-    auto shaped(const Surface_state& held, const float skin, const float cracked = 0.0F) const -> Surface_state;
+    auto shaped(const Surface_state& held, const material_mix& clay, const float cracked = 0.0F) const -> Surface_state;
 #endif
 } material_forming;
 
@@ -91,8 +92,9 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state& held, const float skin, const float cracked) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state& held, const material_mix& clay, const float cracked) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float skin = clay.matrix.skin.thickness;
         const Opened_body body = Opened_body::of(held);
         const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));
         const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), [&](const uint index, const Dual<2> before) {
@@ -119,7 +121,9 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
             return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
         };
         const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
-        const Surface_state worked = broken_off(held, Chipped{-cut * torn, torn}).raised(cut * (1.0F - torn) + ledges + swell(held.stock, seed));
+        const Dual<2> relief = ledges + swell(held.stock, seed);
+        const float profile = safe_div(relief.value + cut.value, metal::max(swell.amplitude, clay.matrix.relief)) + 1.0F - face.value;
+        const Surface_state worked = clay.formed(broken_off(held, Chipped{-cut * torn, torn}), {.profile = profile}).raised(cut * (1.0F - torn) + relief);
         return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
     });
 }
