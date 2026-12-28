@@ -967,10 +967,8 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
         std::vector<MTLIndirectAccelerationStructureInstanceDescriptor> descriptors{};
         std::ranges::for_each(std::views::zip(placed, rays.forms), [&](const auto& pair) {
             const auto& [shape, form] = pair;
-            const auto& frame = shape.instance.frame;
-            const auto column = [](packed_float3 value) static { return MTLPackedFloat3Make(value.x, value.y, value.z); };
             descriptors.push_back(
-                {.transformationMatrix = {column(frame.axes.c0), column(frame.axes.c1), column(frame.axes.c2), column(frame.origin)},
+                {.transformationMatrix = std::bit_cast<MTLPackedFloat4x3>(shape.instance.frame),
                     .options = MTLAccelerationStructureInstanceOptionNone,
                     .mask = std::numeric_limits<std::uint8_t>::max(),
                     .intersectionFunctionTableOffset = static_cast<std::uint32_t>(material_ray_kinds * rays.panes.size()),
