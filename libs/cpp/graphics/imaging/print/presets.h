@@ -332,8 +332,8 @@ PRESET Print_process print_process_newsprint = {
 
 // --- [RISOGRAPH]
 
-PRESET Print_press print_press_risograph SOURCE("sites.saic.edu EverythingRiso_2024.pdf and intranet.mcad.edu riso-info.pdf: register within a few millimeters between passes. riso-info.pdf and "
-                                                "web.faa.illinois.edu riso_print_guide.pdf: path of the feed tire 1 inch wide, down the middle. Its circumference and lift by eye") = {
+PRESET Print_press print_press_risograph SOURCE("Register and skew estimated. Shops warn of up to 5 mm of shift between passes, risogeist.com/Risograph. Path of the feed tire 1 inch wide, down the "
+                                                "middle, intranet.mcad.edu riso-info.pdf and web.faa.illinois.edu riso_print_guide.pdf. Its circumference and lift by eye") = {
     .film = 4.0e-6F,
     .roughness = 0.9F,
     .spread = 8e-6F,
