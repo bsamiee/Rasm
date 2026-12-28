@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
+using Rasm.Editing.Values;
+using Wacton.Unicolour;
 
 namespace Rasm.Editing.Fields;
 
@@ -39,4 +41,22 @@ public sealed record Search(Seq<string> Terms) {
                 _ => None,
             };
         }).As();
+}
+
+[Description("How well an item answers a question asked outside its list, as a picture or a ranked search")]
+public sealed record SearchMatch(Fraction Score) {
+    [Description("Strongest first")]
+    public Seq<SearchFact> Facts { get; init; }
+}
+
+[Description("One reason an item was found, as a person reads it")]
+public sealed record SearchFact(string Text) {
+    [Description("Where it stands in the item, as a path its editor opens")]
+    public Option<string> Place { get; init; }
+
+    [Description("How much it agrees")]
+    public Option<Fraction> Share { get; init; }
+
+    [Description("Color it speaks of, shown as a swatch")]
+    public Option<Unicolour> Color { get; init; }
 }
