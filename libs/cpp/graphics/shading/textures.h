@@ -14,17 +14,17 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_wrap_mode_code : uint32_t {
-    metal_wrap_mode_code_black,
-    metal_wrap_mode_code_clamp,
-    metal_wrap_mode_code_periodic,
-    metal_wrap_mode_code_mirror
+    metal_wrap_mode_code_black MEANING("Nothing lies past an edge"),
+    metal_wrap_mode_code_clamp MEANING("The pixels of an edge go on past it"),
+    metal_wrap_mode_code_periodic MEANING("The picture starts again past an edge, as a tile does"),
+    metal_wrap_mode_code_mirror MEANING("The picture turns back at an edge, as in a mirror")
 } metal_wrap_mode_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_code : uint32_t {
-    metal_sampling_code_nearest,
-    metal_sampling_code_linear,
-    metal_sampling_code_cubic,
-    metal_sampling_code_lanczos
+    metal_sampling_code_nearest MEANING("The pixel a place falls in, whose value stays whole"),
+    metal_sampling_code_linear MEANING("The two pixels nearest a place along each axis, by how near they lie"),
+    metal_sampling_code_cubic MEANING("A curve through four pixels along each axis, which keeps edges sharper"),
+    metal_sampling_code_lanczos MEANING("A windowed sinc, the sharpest, which can ring beside a hard edge")
 } metal_sampling_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
