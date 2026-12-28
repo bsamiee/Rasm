@@ -78,6 +78,21 @@ public sealed class PrintTests {
         Assert.True(acrossTurned > 4f * downTurned, $"{(acrossTurned, downTurned)}");
     }
 
+    [Fact]
+    public void APrintOnTheBackShowsThroughAtTheMirroredPlace() {
+        PrintedSheet blank = Sheet(static _ => 1f);
+        PrintedSheet printed = blank with { Back = Some(Sheet(static at => at.X < 0.5f ? 0f : 1f)) };
+        float left = Lost(new Rectangle(16, 16, 96, 224));
+        float right = Lost(new Rectangle(144, 16, 96, 224));
+
+        Assert.True(right > 4f * float.Abs(left), $"{(left, right)}");
+
+        float Lost(Rectangle part) => Mean(blank, part) - Mean(printed, part);
+
+        static float Mean(PrintedSheet sheet, Rectangle part)
+            => Listed(Pixels(sheet.Surface.Reflectance, s_extent).Slice(part.Y, part.X, part.Height, part.Width)).Average(static pixel => pixel.Y);
+    }
+
     private static PrintedSheet Sheet(Func<Vector2, float> light) {
         PrintProcess process = PrintProcess.BlackNewsprint.EachPlate(static plate => plate with { screen = plate.screen with { angle = 0f, least_dot = 0f } });
         float side = s_inch / process.Plates[0].Settings.screen.ruling * CellsPerSide;

@@ -19,6 +19,7 @@ public sealed record InkPrint(
         DomainRule.Of(static (InkPrint state) => state.ScreenPicture, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Bends, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Artwork, static _ => EffectFiles.Picture),
+        DomainRule.Of(static (InkPrint state) => state.Back, static _ => EffectFiles.Picture),
     ];
 
     // --- [PROCESSES]
@@ -88,6 +89,9 @@ public sealed record InkPrint(
     [Description("Image of the surface of the whole sheet, its red channel holding heights in meters")]
     public Option<string> Relief { get; init; }
 
+    [Description("Image printed on the back in the same inks, as it is seen with the sheet turned over. It shows through a thin stock")]
+    public Option<string> Back { get; init; }
+
     [Description("Photocopier the original passes through before it is printed")]
     public Option<SheetCapture.Copied> Copier { get; init; }
 
@@ -120,7 +124,7 @@ public sealed record InkPrint(
 
     public EffectNeeds Needs
         => Clock.Reseeding + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None)
-            + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() };
+            + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() + Back.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)
         => Copier.IsNone && Capture.IsNone ? Printed(new Picture.Frame(), context).ToOption().Bind(static sheet => sheet.Reach) : None;
@@ -140,6 +144,7 @@ public sealed record InkPrint(
                from bends in Bends.Traverse(context.Image).As()
                from relief in Relief.Traverse(context.Image).As()
                from artwork in Artwork.Traverse(context.Image).As()
+               from back in Back.Traverse(context.Image).As()
                let original = PrintedSheet.Of(input, context, texel, process, paper)
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(original with {
                    Picture = Copier.Fold(original.Picture, (held, copier) => copier.Of(held, original.Pixels, original.Size)),
@@ -149,9 +154,12 @@ public sealed record InkPrint(
                    Bends = bends.Map(Laid),
                    Artwork = artwork.Map(Laid).ToSeq(),
                    Relief = relief.Map(Laid),
+                   Back = back.Map(frame => new PrintedSheet(Lit(FormGuides.Whole(frame, context)), context.Canvas, context.Canvas.Point(Vector2.One) * texel, process, paper)),
                }, context)
                select sheet;
 
         Picture Laid(PixelFrame frame) => FormGuides.Laid(frame, context);
+
+        static Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, static (held, stated) => held.Converted(stated, ColorEncoding.LinearSrgb));
     }
 }

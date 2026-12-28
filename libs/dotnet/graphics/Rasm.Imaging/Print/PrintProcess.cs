@@ -56,8 +56,9 @@ public sealed record PrintDraws(
         => new(new HashSeed(seed, 0u, HashSeed.Named(nameof(Paper))), new HashSeed(seed, 0u, HashSeed.Named(nameof(Registration))),
             new HashSeed(seed, 0u, HashSeed.Named(nameof(Screen))), new HashSeed(seed, 0u, HashSeed.Named(nameof(Press))));
 
+    [Description("Draws of a later sheet of the run. The screens stay on their plates")]
     public PrintDraws After(uint sheets) {
-        return new(Moved(Paper), Moved(Registration), Moved(Screen), Moved(Press));
+        return this with { Paper = Moved(Paper), Registration = Moved(Registration), Press = Moved(Press) };
 
         HashSeed Moved(HashSeed held) => held with { Draw = unchecked(held.Draw + sheets) };
     }
@@ -161,11 +162,8 @@ public sealed record PrintProcess(
         }
     }
 
-    [Description("Distance in meters between the closest rows that follow a form, none where every row is straight")]
-    internal Option<float> FormPitch
-        => Plates.Map(static plate => plate.Settings.screen).Filter(static screen => screen is { layout: Screen_layout.form, ruling: > 0f })
-            .Map(static screen => screen.lattice.aspect * float.Max(float.Hypot(screen.run, screen.rise), 1f) * Inch / screen.ruling)
-            .Fold(Option<float>.None, static (closest, pitch) => Some(closest.Map(held => float.Min(held, pitch)).IfNone(pitch)));
+    [Description("Whether the rows of any screen run along a form")]
+    public bool FollowsForm => Plates.Exists(static plate => plate.Settings.screen is { layout: Screen_layout.form, ruling: > 0f });
 
     // --- [WINDOWS]
 
