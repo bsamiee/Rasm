@@ -136,28 +136,6 @@ static inline auto planar_normal(const Surface_location at, const Dual<2> edge) 
     return safe_normalize(across * metal::sign(determinant));
 }
 
-static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) -> Surface_location {
-    constexpr uint mirrored = 1U << 31U;
-    const float4 point = positions.read(pixel);
-    const auto sampled = [&]() -> Surface_location {
-        const uint2 extent = texture_extent(positions);
-        const uint chart = read_or(charts, pixel, uint4(0U)).x;
-        const auto step = [&](const uint2 axis) {
-            const auto delta = [&](const uint2 neighbor, const float sign) {
-                const float4 sample = positions.read(neighbor);
-                const float3 offset = sample.xyz - point.xyz;
-                const bool joined = metal::any(offset != 0.0F) && sample.w != 0.0F && present(sample) && read_or(charts, neighbor, uint4(chart)).x == chart;
-                return joined ? float4(sign * offset, sign) : float4(0.0F);
-            };
-            const uint2 next = pixel + axis;
-            const float4 forward = metal::all(next < extent) ? delta(next, 1.0F) : float4(0.0F);
-            return forward.w > 0.0F ? forward : metal::all(pixel >= axis) ? delta(pixel - axis, -1.0F) : float4(0.0F);
-        };
-        return {point.xyz, step(uint2(1U, 0U)).xyz, step(uint2(0U, 1U)).xyz, (chart & mirrored) != 0U ? 1.0F : -1.0F};
-    };
-    return point.w != 0.0F && present(point) ? sampled() : Surface_location{};
-}
-
 namespace shading {
 
 static inline auto placed(const metal::texture2d<float, metal::access::read> positions, const int2 at) -> float4 {
@@ -181,6 +159,19 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
     return surface_delta([&](const int2 at) { return placed(positions, at); }, position, center, offset);
 }
 
+}
+
+static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) -> Surface_location {
+    constexpr uint mirrored = 1U << 31U;
+    const float4 point = positions.read(pixel);
+    const uint chart = read_or(charts, pixel, uint4(0U)).x;
+    const auto joined = [&](const int2 at) {
+        const float4 next = shading::placed(positions, at);
+        return float4(next.xyz, float(next.w != 0.0F && read_or(charts, uint2(at), uint4(chart)).x == chart));
+    };
+    const auto step = [&](const int2 way) { return shading::surface_delta(joined, pixel, point.xyz, way); };
+    const auto stated = [&]() -> Surface_location { return {point.xyz, step(int2(1, 0)), step(int2(0, 1)), (chart & mirrored) != 0U ? 1.0F : -1.0F}; };
+    return point.w != 0.0F && present(point) ? stated() : Surface_location{};
 }
 
 #endif
