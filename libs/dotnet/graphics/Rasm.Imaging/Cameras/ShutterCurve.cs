@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Cameras;
 
 public sealed record ShutterCurve([property: Description("Time from the first light to the last")] NodaTime.Duration Exposure) : IDomains<ShutterCurve> {
     public static Seq<DomainRule<ShutterCurve>> Domains { get; } = [
-        DomainRule.Of(static (ShutterCurve held) => held.Exposure, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d)),
+        DomainRule.Of(static (ShutterCurve held) => held.Exposure, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d) with { Usual = Some((0d, 1d / 12d)) }),
     ];
 
     [Description("Share of the exposure the blades take to open")]

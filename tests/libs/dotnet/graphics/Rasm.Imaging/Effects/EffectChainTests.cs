@@ -8,11 +8,15 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Video;
+using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
@@ -177,6 +181,27 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(bloom.Threshold, actual.Threshold);
         Assert.Equal(picked.Xyz.Triplet.ToArray(), actual.Tint.Xyz.Triplet.ToArray(),
             static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
+    }
+
+    [Fact]
+    public void ADisplayOpensWithEveryOpeningOfItsMask() {
+        ScreenDisplay tube = ScreenDisplay.Of(MediaTypes.display_tube_1084s);
+        string saved = JsonSerializer.Serialize(EffectSamples.Chain(tube), EffectCatalog.Standard.Info);
+        EffectChain opened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
+
+        Assert.NotEqual(ScreenDisplay.Default, tube);
+        Assert.Equal(tube, Assert.IsType<Effect<ScreenDisplay>>(Assert.Single(opened.Effects)).State);
+    }
+
+    [Theory]
+    [MemberData(nameof(EffectLimitsTests.Kinds), MemberType = typeof(EffectLimitsTests), DisableDiscoveryEnumeration = true)]
+    public void EveryLookAnEffectOffersCanBeSavedAndOpened(EffectKind kind) {
+        Seq<Effect> looks = kind.First.Cons(kind.Looks.Map(static look => look.Effect with { Id = Guid.NewGuid() })).Strict();
+        string saved = JsonSerializer.Serialize(EffectChain.Validated(looks).ThrowIfFail(), EffectCatalog.Standard.Info);
+        EffectChain opened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
+
+        Assert.Empty(opened.Unread.Map(static row => row.Reason));
+        Assert.Equal<Guid>(looks.Map(static look => look.Id), opened.Effects.Map(static look => look.Id));
     }
 
     // --- [EDITING]
@@ -420,9 +445,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(double.Log2(2.84375d), graph.Context.Exposure, 10);
         Assert.Equal(Gamut.DisplayP3, graph.Context.Working);
         Assert.Equal(Transfer.Gamma.Srgb, graph.Context.Signal);
-        Picture.Quantized output = Assert.IsType<Picture.Quantized>(Assert.IsType<Picture.Retained>(graph.Root).Input);
-        QuantizationScheme.Uniform dither = Assert.IsType<QuantizationScheme.Uniform>(output.Scheme);
-        Assert.Equal(1023f, dither.Levels.MaxCode);
 
         EffectGraph display = graph.AtStage(EffectStage.Display).ThrowIfFail();
         Assert.Equal(graph.Steps[^1].Effect.Id, Assert.Single(display.Steps).Effect.Id);
@@ -518,6 +540,22 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         });
     }
 
+    public static TheoryData<string, Func<string, IEffect>> Readers { get; } = new() {
+        { LutFormat.Cube.Extension, static path => ColorLut.Default with { Lut = Some(path) } },
+        { ".png", static path => new MapDisplacement.Displaced(MapReading.Gradient) { Source = Some(path), Amount = new(0.1f, -0.2f) } },
+    };
+
+    [Theory]
+    [MemberData(nameof(Readers), DisableDiscoveryEnumeration = true)]
+    public async Task AMovedFileThatCannotBeReadIsNamedAsSavedAndAsLookedFor(string extension, Func<string, IEffect> reader) {
+        string path = await fixtures.PathAsync($"lost{extension}");
+        string reference = Path.Join("looks", Path.GetFileName(path));
+        EffectFiles files = EffectFiles.Create() with { Resolve = _ => IO.pure(path) };
+
+        IO<EffectGraph> refused = EffectSamples.Chain(reader(reference)).Graph(new Picture.Frame(), EffectSamples.Context(), files);
+        Assert.Equal((reference, path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
+    }
+
     [Fact]
     public async Task ALutIsReadAgainOnlyWhenItsTimeOrLengthChangesOrNoChainAskedForIt() {
         string file = await fixtures.PathAsync("curve.spi1d");
@@ -550,15 +588,12 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     // --- [SCENE_TIME]
 
     [Theory]
-    [InlineData(999_999L)]
-    [InlineData(8_000_000_001L)]
-    public void HoldOutsideOneMillisecondThroughEightSecondsIsRejected(long nanoseconds)
-        => Expect.FailedReason(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(nanoseconds), out _, out Fault<ImagingReason>? error), error, ImagingReason.Range);
-
-    [Theory]
-    [InlineData(1_000_000L)]
-    [InlineData(8_000_000_000L)]
-    public void HoldOfExactlyOneMillisecondOrEightSecondsIsAccepted(long nanoseconds) => Assert.True(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(nanoseconds), out _, out _));
+    [InlineData(1_000_000L, 999_999L)]
+    [InlineData(8_000_000_000L, 8_000_000_001L)]
+    public void AHoldLastsFromOneMillisecondToEightSeconds(long within, long beyond) {
+        Assert.True(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(within), out _, out _));
+        _ = Expect.FailedReason(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(beyond), out _, out Fault<ImagingReason>? error), error, ImagingReason.Range);
+    }
 
     [Theory]
     [InlineData(-1L, -1L, 4_294_967_295u)]

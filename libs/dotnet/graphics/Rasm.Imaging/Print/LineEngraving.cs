@@ -26,7 +26,7 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
         DomainRule.Of(static (LineEngraving state) => state.Map, static _ => EffectFiles.Picture),
     ];
 
-    public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
+    [Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
     public Hatch_layer First { get; init; } = MediaTypes.hatch_layer_engraved;
     public Hatch_layer Crossing { get; init; } = MediaTypes.hatch_layer_engraved_crossing;
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -35,7 +36,7 @@ public closed record RelightSource {
 
     public Unicolour Color { get; init; } = Css.White;
 
-    [Range(0f, float.MaxValue)] public float Intensity { get; init; } = 1f;
+    [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Intensity { get; init; } = 1f;
 
     [Range(0d, double.Pi / 2d)] public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
 
