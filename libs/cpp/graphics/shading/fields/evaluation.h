@@ -7,6 +7,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
+#include "ornament.h"
 #include "pictures.h"
 #include "scatter.h"
 #include "section.h"
@@ -26,7 +27,8 @@
     APPLY(shape) \
     APPLY(stroke) \
     APPLY(noise) \
-    APPLY(scatter)
+    APPLY(scatter) \
+    APPLY(ornament)
 
 #define FIELD_KIND(name) field_kind_##name,
 #define FIELD_TYPE_AFTER(name) , field_##name
