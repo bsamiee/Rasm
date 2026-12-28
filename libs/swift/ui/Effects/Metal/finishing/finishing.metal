@@ -2,11 +2,11 @@
 
 #include "effect.h"
 #include "graphics/imaging/color/gain_maps.h"
+#include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/filters/antialiasing.h"
 #include "graphics/imaging/filters/debanding.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
-#include "graphics/imaging/lens/light_leaks.h"
 #include "graphics/imaging/print/engraving.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

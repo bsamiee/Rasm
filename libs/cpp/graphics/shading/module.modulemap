@@ -1,5 +1,4 @@
 module ShadingLayout {
-    header "accumulation.h"
     header "aperture.h"
     header "blend.h"
     header "color.h"

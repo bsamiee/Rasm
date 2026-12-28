@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rhino;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Grasshopper;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 

@@ -8,7 +8,7 @@
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/lens/lens.h"
+#include "graphics/imaging/camera/lens.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-#include "metal/compute.hpp"
+#include "compute.hpp"
 
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>

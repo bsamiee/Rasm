@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/host.hpp"
+#include "host.hpp"
 
 extern "C" {
 auto open_file(const char* path, int flags) noexcept -> int __asm__("open");

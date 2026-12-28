@@ -8,7 +8,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Compute;
-using Rasm.RhinoCommon.Documents.Grasshopper;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Testing;
@@ -196,15 +195,15 @@ public sealed class ComputeSessionTests {
     }
 
     [Fact]
-    public async Task HeadlessHostReturnsNoneOutsideRhinoAndRegistersValidatedCustomEndpoints() {
-        Option<LocalHostInfo> local = (await Expect.RunSafeAsync(HeadlessHost.Current)).ThrowIfFail();
+    public async Task NoRhinoProcessIsReportedOutsideRhinoAndEndpointsRegisterOnlyValidRoutes() {
+        Option<RhinoProcess> local = (await Expect.RunSafeAsync(RhinoProcess.Current)).ThrowIfFail();
         Assert.True(local.IsNone);
 
-        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("http://bad", typeof(ComputeSessionTests)), RhinoReason.Unqualified);
-        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("valid/prefix", typeof(IAsyncDisposable)), RhinoReason.Invalid);
+        _ = await Expect.FailReasonAsync(ComputeEndpoints.Register("http://bad", typeof(ComputeSessionTests)), RhinoReason.Unqualified);
+        _ = await Expect.FailReasonAsync(ComputeEndpoints.Register("valid/prefix", typeof(IAsyncDisposable)), RhinoReason.Invalid);
 
-        _ = (await Expect.RunSafeAsync(HeadlessHost.RegisterEndpoint("/custom/test_endpoint", typeof(ComputeSessionTests)))).ThrowIfFail();
-        Seq<(string Prefix, Type Operations)> registered = (await Expect.RunSafeAsync(HeadlessHost.CustomEndpoints)).ThrowIfFail();
+        _ = (await Expect.RunSafeAsync(ComputeEndpoints.Register("/custom/test_endpoint", typeof(ComputeSessionTests)))).ThrowIfFail();
+        Seq<(string Prefix, Type Operations)> registered = (await Expect.RunSafeAsync(ComputeEndpoints.Registered)).ThrowIfFail();
         Assert.Contains(registered, static row => row.Prefix is "custom/test_endpoint" && row.Operations == typeof(ComputeSessionTests));
     }
 

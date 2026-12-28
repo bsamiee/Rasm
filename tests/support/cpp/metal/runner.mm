@@ -1,4 +1,4 @@
-#include "metal/runner.hpp"
+#include "runner.hpp"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -37,9 +37,9 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "metal/buffer.hpp"
-#include "metal/compute.hpp"
-#include "metal/pipeline_metrics.hpp"
+#include "buffer.hpp"
+#include "compute.hpp"
+#include "pipeline_metrics.hpp"
 
 namespace bench {
 

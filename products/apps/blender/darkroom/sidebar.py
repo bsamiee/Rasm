@@ -43,9 +43,9 @@ from rasm.editors.layout.text import Label
 from rasm.editors.resources.icons import Icon
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import Arrangement, Editor, EditorState
-from rasm.materials.shading.commands import import_texture_set
-from rasm.materials.shading.designs import DesignRows
-from rasm.materials.shading.registration import MaterialRegistration
+from rasm.materials.designs.documents import DesignRows
+from rasm.materials.registration import MaterialRegistration
+from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.overscan import camera_border, Framed, FrameSize, selection_border
 from rasm.render_outputs.paths.templates import ScenePaths

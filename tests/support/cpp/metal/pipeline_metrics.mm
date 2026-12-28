@@ -1,4 +1,4 @@
-#include "metal/pipeline_metrics.hpp"
+#include "pipeline_metrics.hpp"
 
 #import <Foundation/Foundation.h>
 

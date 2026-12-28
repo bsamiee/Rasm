@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/accumulation.h"
+#include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"

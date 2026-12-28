@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "materials/appearance.hpp"
+#include "appearance.hpp"
 
 namespace test::appearance {
 

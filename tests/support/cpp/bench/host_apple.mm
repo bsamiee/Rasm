@@ -27,7 +27,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/host.hpp"
+#include "host.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

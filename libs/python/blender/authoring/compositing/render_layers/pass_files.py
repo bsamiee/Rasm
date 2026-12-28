@@ -19,7 +19,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import choices, enum_choices, flagged
 from rasm.datablocks.rna.paths import PropertyRows, RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.materials.shading.presets import DataPass
+from rasm.materials.overrides import DataPass
 from rasm.nodes.expressions.terms import Expr, rgba, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES

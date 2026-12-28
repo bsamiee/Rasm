@@ -5,16 +5,20 @@ project(rasm-imaging-shader-tests LANGUAGES CXX OBJCXX)
 add_executable(
     rasm-imaging-shader-tests
     analysis/optical_flow_test.mm
+    analysis/overlays_test.mm
     analysis/pyramids_test.mm
     analysis/qualifiers_test.mm
     analysis/sorting_test.mm
     analysis/statistics_test.mm
+    camera/bloom_test.mm
+    camera/defocus_test.mm
+    camera/flares_test.mm
+    camera/point_spread_test.mm
     color/channels_test.mm
     color/composite_test.mm
     color/gamuts_test.mm
     color/grading_test.mm
     color/luts_test.mm
-    color/overlays_test.mm
     color/tone_test.mm
     color/transfers_test.mm
     depth/reprojection_test.mm
@@ -22,20 +26,12 @@ add_executable(
     filters/cleaning_test.mm
     filters/convolution_test.mm
     filters/edges_test.mm
-    filters/kuwahara_test.mm
     filters/local_tone_test.mm
     filters/morphology_test.mm
     filters/neural_network_test.mm
     filters/outlines_test.mm
-    lens/bloom_test.mm
-    lens/defocus_test.mm
-    lens/flares_test.mm
-    lens/point_spread_test.mm
-    media/codecs_test.mm
-    media/displays_test.mm
-    media/glitch_test.mm
-    media/video_signals_test.mm
-    present/present_test.mm
+    painting/kuwahara_test.mm
+    presentation_test.mm
     print/drafting_test.mm
     procedural/atmosphere_test.mm
     procedural/cells_test.mm
@@ -47,6 +43,10 @@ add_executable(
     relief/regions_test.mm
     relief/transport_test.mm
     relief/weathering_test.mm
+    video/codecs_test.mm
+    video/displays_test.mm
+    video/glitch_test.mm
+    video/signals_test.mm
 )
 target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES depth/surface.hpp relief/passes.hpp)
 target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders rasm-shading magic_enum::magic_enum)

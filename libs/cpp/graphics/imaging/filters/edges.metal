@@ -2,12 +2,12 @@
 
 #include "distance_transform.h"
 #include "edges.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
-#include "structure_tensor.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -17,7 +17,7 @@ from rasm.datablocks.rna.enums import choices, enum_choices
 from rasm.materials.exchange.exports.usd_hook import export_hook
 from rasm.materials.exchange.imports.materials import import_material
 from rasm.materials.exchange.imports.usd_hook import import_hook
-from rasm.materials.shading.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
