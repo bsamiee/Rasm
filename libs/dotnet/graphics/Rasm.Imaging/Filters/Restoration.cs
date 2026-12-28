@@ -221,7 +221,7 @@ public closed record Healing : IEffect<Healing> {
         => Holes.Plane(light, context).Map(place => (
             Open: place.Fold(light, static (whole, plane) => new Picture.Positional(whole, new PositionalOperation.Channels(
                 new Picture.Masked(whole, [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
                     new Mask(MaskOperation.Multiply, MaskKey.Alpha, None, Inverted: false),
                 ]),
                 ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceRed))),

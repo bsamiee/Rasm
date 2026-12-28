@@ -233,7 +233,7 @@ internal static class RenderPicture {
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
             .Map(mask => mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Overlay(
                 plane, graph.Context.Encoded(isolated.Outline), graph.Context.Working) {
-                Of = imaging_measure.red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
+                Of = PixelMeasure.Red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
                 Saturation = isolated.DimOutside ? 0.45f : 1f, Dim = isolated.DimOutside ? 0.48f : 1f, Hatch = isolated.Hatch,
             })).Converted(graph.Context.Encoding, ColorEncoding.Srgb));
     }

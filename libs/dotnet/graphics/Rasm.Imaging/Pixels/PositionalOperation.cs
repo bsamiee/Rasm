@@ -73,7 +73,7 @@ public closed record PositionalOperation {
     }
     [Description("Levels of a field drawn over the picture: lines at even steps, stripes from one level up, and the picture held back below another")]
     public sealed record Overlay(Picture Field, SignalLight Line, Gamut Working) : PositionalOperation {
-        [Description("What of the field is its level")] public imaging_measure Of { get; init; } = imaging_measure.light;
+        [Description("What of the field is its level")] public PixelMeasure Of { get; init; } = PixelMeasure.Light;
         [Description("Value at level 0, from where levels count in stops. None takes the measure itself as the level")] public Option<float> Reference { get; init; }
         [Description("Level of the first line")] public float Origin { get; init; }
         [Description("Levels from line to line, 0 for the first alone")] public float Spacing { get; init; }

@@ -410,11 +410,11 @@ internal sealed class VectorRows {
 
     private Fin<vector_group> Keyed(vector_group group, VectorMask mask) {
         Option<(vector_mask_source Source, Vector3 Weights)> read = mask.Key switch {
-            { Or.IsNone: true, Measure: imaging_measure.coverage } => (vector_mask_source.opacity, Vector3.Zero),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.light, Axis: var axis } => (vector_mask_source.luminance, axis),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.red } => (vector_mask_source.luminance, Vector3.UnitX),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.green } => (vector_mask_source.luminance, Vector3.UnitY),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.blue } => (vector_mask_source.luminance, Vector3.UnitZ),
+            { Or.IsNone: true, Measure: PixelMeasure.Coverage } => (vector_mask_source.opacity, Vector3.Zero),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Light, Axis: var axis } => (vector_mask_source.luminance, axis),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Red } => (vector_mask_source.luminance, Vector3.UnitX),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Green } => (vector_mask_source.luminance, Vector3.UnitY),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Blue } => (vector_mask_source.luminance, Vector3.UnitZ),
             _ => None,
         };
         uint first = (uint)_levels.Count;

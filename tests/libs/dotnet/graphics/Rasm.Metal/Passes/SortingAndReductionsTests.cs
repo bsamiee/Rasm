@@ -4,7 +4,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using UnitsNet;
@@ -41,7 +40,7 @@ public sealed class SortingAndReductionsTests {
         float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
         PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f)), extent);
-        SortOrder order = new SortOrder.Spans(imaging_measure.light, ColorEncoding.Linear(Gamut.StandardRgb), 0.15f, 0.75f) { Heading = Angle.FromDegrees(heading) };
+        SortOrder order = new SortOrder.Spans(PixelMeasure.Light, ColorEncoding.Linear(Gamut.StandardRgb), 0.15f, 0.75f) { Heading = Angle.FromDegrees(heading) };
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Sorted(source, order), extent).Run();
 

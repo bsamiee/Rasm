@@ -50,7 +50,7 @@ internal static class Selections {
 
     private static Field Joined(Option<Field> before, Mask mask, metal_pixel_alpha canvas) {
         Seq<MaskKey> keys = Keys(mask.Key);
-        Field read = Field.Of(mask.Matte, keys.Exists(static key => key.Measure is imaging_measure.distance or imaging_measure.facing) ? Sampling.Nearest : Sampling.Linear);
+        Field read = Field.Of(mask.Matte, keys.Exists(static key => key.Measure is PixelMeasure.Distance or PixelMeasure.Facing) ? Sampling.Nearest : Sampling.Linear);
         metal_pixel_alpha alpha = mask.Matte.Map(static matte => matte.Content.Code()).IfNone(canvas);
         Field keyed = keys.Tail.Fold(Keyed(keys[0], read, alpha), (held, key) => Field.Max(held, Keyed(key, read, alpha)));
         bool complement = mask.Inverted != (before.IsNone && mask.Operation == MaskOperation.Subtract);

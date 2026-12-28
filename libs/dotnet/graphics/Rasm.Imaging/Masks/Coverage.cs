@@ -240,17 +240,17 @@ public closed record CoverageSource {
             Dust dust => dust.Marked(context.Decoded(input), context).Map(static marks => Some(marks)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
-                    Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    Some: depth => Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
-                .Map(depth => Some(Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)near.Meters, (float)far.Meters)))),
+                .Map(depth => Some(Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
                 from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
                 select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
-                    new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, new MaskKey(PixelMeasure.Distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
                 ])),
             Facing { Toward: var toward, Within: var within } =>
                 from valid in Fault.Unless(
@@ -258,7 +258,7 @@ public closed record CoverageSource {
                     ImagingReason.Range, toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some(Keyed(normal, MaskKey.Rising(imaging_measure.facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
+                select Some(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
@@ -273,8 +273,8 @@ public closed record CoverageSource {
 
     private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
         return channel.Measure switch {
-            imaging_measure.hue => new MaskKey(imaging_measure.hue) { Levels = Some(levels), Softness = softness * 0.125f },
-            var share and (imaging_measure.saturation or imaging_measure.coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
+            PixelMeasure.Hue => new MaskKey(PixelMeasure.Hue) { Levels = Some(levels), Softness = softness * 0.125f },
+            var share and (PixelMeasure.Saturation or PixelMeasure.Coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
             var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(Stops(levels.Low), Stops(levels.High))), Stops = true, Softness = softness * 0.75f },
         };
 

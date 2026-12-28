@@ -322,7 +322,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Picture shown = frame.Converted(ColorEncoding.Linear(picture.Working), ColorEncoding.Srgb);
         Reading<PictureReading> reading = (
                 frame.Read(new Measurement.Percentiles(ScopeKind.HighlightQuantile) { Working = picture.Working }),
-                shown.Read(new Measurement.Statistics(imaging_measure.spread)),
+                shown.Read(new Measurement.Statistics(PixelMeasure.Spread)),
                 shown.Read(new Measurement.Statistics { LightPower = 1f, ChromaPower = 1f }).ToOption())
             .Apply((levels, spread, vivid) => picture with {
                 HighlightStops = levels.Head.Filter(static light => light is > 0f and < float.PositiveInfinity).Map(Metering.Stops),
