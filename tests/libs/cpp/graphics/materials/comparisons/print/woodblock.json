@@ -2,6 +2,7 @@
     {
         "name": "market",
         "medium": "print",
+        "reference": "woodblock",
         "families": ["woodcut", "mokuhan", "ukiyo-e"],
         "source": "Tracks of the baren are estimated",
         "formed": [

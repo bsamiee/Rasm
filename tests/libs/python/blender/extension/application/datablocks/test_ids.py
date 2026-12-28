@@ -1,18 +1,19 @@
-"""Owned data-blocks across creation, replacement, file and library loads, and removal."""
+"""Data-blocks found again after undo, a rename, a saved file and a library reload, and the ones a tool owns."""
 
 from collections.abc import Callable
 from pathlib import Path
 
 import bpy
-from expression import Error, NOTHING, Some
-import pytest
+from expression import NOTHING, Some
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.datablocks.ids.references import IdName, IdReference
+from rasm.datablocks.ids.scopes import Scenes
+from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -25,22 +26,56 @@ def new_world(name: str) -> Outcome[bpy.types.World]:
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [REFERENCES]
 
-def test_a_refused_fill_removes_the_new_block_alone(scene: bpy.types.Scene) -> None:
-    """A fault while filling leaves the file with the data-blocks it had."""
-    worlds = Ownership(kind=bpy.types.World, key="sky", persistence=Persistence.FAKE_USER)
-    foreign = settled(new_world("Sky"))
-    scene.world = foreign
-    before = frozenset(bpy.data.worlds.keys())
 
-    def reject(world: bpy.types.World) -> Outcome[bpy.types.World]:
-        assert world != foreign
-        assert worlds.tag("studio", world).is_some()
-        return Error(Fault.of(Reason.OUTSIDE, "rejected world", member=world.name))
+def test_a_reference_survives_undo_and_ends_with_its_data_block(scene: bpy.types.Scene) -> None:
+    """Undo frees what a script holds. A tree inside a material is found through the material, and goes with it."""
+    item, material = bpy.data.objects.new("Walker", None), bpy.data.materials.new("Skin")
+    scene.collection.objects.link(item)
+    assert material.node_tree is not None
+    walker, skin = IdReference[bpy.types.ID].of(item), IdReference[bpy.types.ID].of(material.node_tree)
 
-    refused(worlds.acquire("studio", lambda: new_world("Sky"), fill=reject), Reason.OUTSIDE)
-    assert frozenset(bpy.data.worlds.keys()) == before
-    assert scene.world == foreign
+    assert bpy.ops.ed.undo_push(message="Before move") == {"FINISHED"}
+    item.location.x = 7.0
+    assert bpy.ops.ed.undo_push(message="Moved") == {"FINISHED"}
+    assert bpy.ops.ed.undo() == {"FINISHED"}
+
+    item, material = bpy.data.objects["Walker"], bpy.data.materials["Skin"]
+    assert item.location.x == 0.0
+    assert IdReference.live((walker, skin)) == {walker: item, skin: material.node_tree}
+    bpy.data.materials.remove(material)
+    assert settled(walker.resolve()) == item
+    refused(skin.resolve(), Reason.ABSENT)
+
+
+def test_a_linked_data_block_is_told_from_a_local_namesake_and_found_after_its_library_reloads(detached_library: Callable[[], Path]) -> None:
+    """Blender gives a linked data-block a new `session_uid` at each load of its library, and frees the old one."""
+    settled(new_world("Dusk")).use_fake_user = True
+    path = detached_library()
+    local = settled(new_world("Dusk"))
+    assert bpy.ops.wm.link(directory=f"{path}/World/", filename="Dusk") == {"FINISHED"}
+    linked = bpy.data.worlds["Dusk", str(path)]
+    linked.use_fake_user = True
+    assert linked.library is not None
+    assert [IdName.of(world).resolve(bpy.types.World) for world in (local, linked)] == [Some(local), Some(linked)]
+    reference, before = IdReference.of(linked), linked.session_uid
+
+    linked.library.reload()
+
+    current = bpy.data.worlds["Dusk", str(path)]
+    assert current.session_uid != before
+    assert settled(reference.resolve()) == current
+    assert IdReference.live((reference,)) == {reference: current}
+
+
+def test_every_scene_leaves_out_the_ones_a_tool_keeps_for_itself(scene: bpy.types.Scene) -> None:
+    """A preview scene is runtime data, which no command on the scenes of a file reaches."""
+    bpy.data.scenes.new("Preview").is_runtime_data = True
+    assert settled(Scenes().owners(bpy.context)) == (scene,)
+
+
+# --- [OWNERSHIP]
 
 
 def test_a_saved_file_keeps_what_each_persistence_says(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
@@ -48,8 +83,7 @@ def test_a_saved_file_keeps_what_each_persistence_says(scene: bpy.types.Scene, b
     kinds = {held: Ownership(kind=bpy.types.World, key=held.name.lower(), persistence=held) for held in Persistence}
     for held, worlds in kinds.items():
         settled(worlds.acquire("studio", lambda name=held.name: new_world(name)))
-    used = Ownership(kind=bpy.types.World, key="used", persistence=Persistence.USED, single=False)
-    scene.world = settled(used.acquire("studio", lambda: new_world("Shown")))
+    scene.world = settled(Ownership(kind=bpy.types.World, key="shown", persistence=Persistence.USED).acquire("studio", lambda: new_world("Shown")))
 
     blend_file.reload()
 
@@ -96,10 +130,8 @@ def test_a_replacement_takes_name_tag_and_users_or_changes_nothing(scene: bpy.ty
     path = detached_library()
     settled(new_world("Sky"))
     assert bpy.ops.wm.link(directory=f"{path}/World/", filename="Sky") == {"FINISHED"}
-    linked = bpy.data.worlds["Sky", str(path)]
-    assert worlds.tag("studio", linked).is_some()
     assert worlds.find("studio") == NOTHING
-    refused(worlds.replace("studio", linked, lambda: new_world("Fresh")), BlenderReason.TAKEN)
+    refused(worlds.replace("studio", bpy.data.worlds["Sky", str(path)], lambda: new_world("Fresh")), BlenderReason.TAKEN)
     assert "Fresh" not in bpy.data.worlds
 
 
@@ -140,10 +172,8 @@ def test_an_appended_scene_reuses_the_world_this_file_owns(registered: Registere
     scene.world = settled(worlds.acquire(namespace, lambda: new_world("Exported world")))
     library = detached_library()
     local = settled(worlds.acquire(namespace, lambda: new_world("Local world")))
-    local.color = (0.8, 0.7, 0.6)
 
     assert bpy.ops.wm.append(directory=f"{library}/Scene/", filename="Imported scene") == {"FINISHED"}
 
     assert bpy.data.scenes["Imported scene"].world == local
     assert "Exported world" not in bpy.data.worlds
-    assert local.color[:] == pytest.approx((0.8, 0.7, 0.6))

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 from expression import Ok, option
+from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -18,7 +19,6 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import make_folder
-from rasm.records.transactions import remove_on_exit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -48,16 +48,22 @@ class ExtensionLibrary(msgspec.Struct, frozen=True, kw_only=True):
 
 @contextmanager
 def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
+    """Holds a row for the library's folder, the one saved with the preferences of an earlier session as the user left it, else a new one."""
     with ExitStack() as lifetime:
 
         def listed(folder: Path, preferences: bpy.types.Preferences) -> Outcome[None]:
             rows = preferences.filepaths.asset_libraries
-            if any(AssetLibrary.of(row).folder == folder for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary)):
+
+            def found() -> tuple[bpy.types.PreferencesAssetLibrary, ...]:
+                return tuple(row for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and AssetLibrary.of(row).folder == folder)
+
+            lifetime.callback(lambda: seq.iter(rows.remove)(found()))
+            if found():
                 return Ok(None)
             created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).bind(
                 lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))
             )
-            return remove_on_exit(lifetime, rows.remove, created).bind(lambda row: write(row, library.settings)).map(lambda _: None)
+            return created.bind(lambda row: write(row, library.settings)).map(lambda _: None)
 
         folder = option.of_optional(library.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, library.name, member="local folder"))
         yield combined(folder.bind(make_folder), context_member(bpy.context, bpy.types.Preferences)).bind(listed)

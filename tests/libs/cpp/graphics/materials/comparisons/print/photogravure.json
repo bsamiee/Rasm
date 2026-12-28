@@ -2,6 +2,7 @@
     {
         "name": "mountain",
         "medium": "print",
+        "reference": "photogravure",
         "families": ["intaglio", "gravure", "heliogravure", "aquatint"],
         "formed": [
             { "stage": "picture", "file": "pictures/mountain.jpg", "width": 0.2 },
