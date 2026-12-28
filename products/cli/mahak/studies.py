@@ -29,6 +29,7 @@ from rasm.mahak.judging.judges import Client, Judge, panel
 from rasm.mahak.judging.panels import consulted, workload
 from rasm.mahak.judging.responses import Judgment, Usage
 from rasm.mahak.judging.sessions import Questions
+from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
@@ -39,6 +40,7 @@ from rasm.mahak.tasks import finished, gathered
 from rasm.mahak.views.frames import Side
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -362,19 +364,25 @@ def _resumed(row: Prepared, accounts: tuple[Comparison, ...], /) -> Prepared:
     """Goes on with the account a study holds of a comparison: the one planned alike, or the last of its word while both sides are still the same things, though this version of the program plans or draws them another way, so that no answer is lost to it.
 
     For the second, captured files have to be the same and stated the same, and a drawn side made of the same files, or of
-    the same design at the same revision. What a judge sees also has to be on this machine, as another drawing is another picture.
+    the one design at the same commit of the native library. Uncommitted changes there share a name whatever they hold, and
+    of several variants an account names the first alone, so neither tells that nothing changed. What a judge sees also has
+    to be on this machine, as another drawing is another picture.
 
     Returns:
         The row over the account, under the names and the files of today and with nothing left to draw where it was planned another way, or the row as it was planned anew.
     """
-    now, made = row.comparison, {side: drawing.provenance for (side, _), (drawing, _) in reversed(tuple(row.drawings.items()))}
+    now, made = row.comparison, grouped((side, drawing) for (side, _), (drawing, _) in row.drawings.items())
 
     def shown(comparison: Comparison, /) -> frozenset[object]:
         return frozenset((frame.file, frame.columns, frame.rows) if frame.side in made else copy.replace(frame, gain=1.0) for frame in comparison.frames if not frame.crop)
 
     def same(side: Side, own: Comparison, /) -> bool:
-        origins = tuple((origin.input, origin.revision) for origin in (made.get(side), own.origins[side]) if origin is not None and origin.revision)
-        return own.sources[side] == now.sources[side] or (len(origins) == len(Side) and origins[0] == origins[1])
+        match made.get(side, ()):
+            case (Drawing(files=files, provenance=origin),) if files and origin.input == own.origins[side].input:
+                short, full = sorted((origin.revision, own.origins[side].revision), key=len)
+                return own.sources[side] == now.sources[side] or (bool(short) and "-" not in full and full.startswith(short))
+            case _:
+                return own.sources[side] == now.sources[side]
 
     def alike(own: Comparison, /) -> bool:
         stated = ((held.word, held.medium, held.seed, held.thickness, held.anchor, held.sources.keys()) for held in (own, now))
