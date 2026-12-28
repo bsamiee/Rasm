@@ -183,7 +183,7 @@ inline auto material_shapes::located(const Surface_state& held) const -> Surface
         const float area = 0.5F * core * around + radius * (around + M_PI_F * radius) + 4.0F * half_width * drawn - 4.0F * taper * half_width * (half_width + drawn) / 3.0F;
 
         const Nearest_shape figure = outline.field != 0U ? Nearest_shape{.outside = outline.edge(at), .key = branch(rows.seed, 2U)} : Nearest_shape{};
-        const auto lined = [&] {
+        const auto lined = [&]() __attribute__((always_inline)) {
             const float visible = frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y));
             const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
             const Nearest_shape clear = with<&Nearest_shape::visible, &Nearest_shape::measure>(figure, outline.field != 0U ? 1.0F : visible, measure);

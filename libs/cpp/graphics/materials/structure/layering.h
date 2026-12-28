@@ -995,7 +995,7 @@ template <typename Form>
         return step > 0U ? covered(section, made, other) : made;
     };
     const Surface_state section = fold(Steps<2U>(other.value > 0.0F ? 2U : 1U), held, joined);
-    const auto bonded = [&] {
+    const auto bonded = [&]() __attribute__((always_inline)) {
         const uint line = metal::min(own.index, beside);
         return covered(section, unfilled(line, missed(at, held.element, line, parting)), glued);
     };
