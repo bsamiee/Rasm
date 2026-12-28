@@ -59,11 +59,7 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
     const packed_float2 along{(blowing.x * aside.x) + (blowing.z * aside.y), (blowing.x * down.x) + (blowing.y * down.y) + (blowing.z * down.z)};
     const auto speed = std::hypot(along.x, along.y);
     const auto slant = shading_weather_slant(wind, rain, 2.0F).slant;
-    return {
-        .pull = {0.0F, standard_gravity * level},
-        .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y},
-        .received = std::max(facing.y - (slant.x * facing.x) - (slant.y * facing.z), 0.0F)
-    };
+    return {.pull = {0.0F, standard_gravity * level}, .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y}, .received = shading_weather_received(slant, facing)};
 }
 
 auto frame_of(const effect_drops_scene& scene, const scheduling_request& request, bool wide) -> effect_drops_frame {

@@ -29,7 +29,6 @@ constexpr auto dry_cooling = standard_gravity / dry_air_heat;
 constexpr auto rise_for_spread = 125.0F;
 constexpr auto step = 50.0F;
 constexpr auto ceiling_height = 20000.0F;
-constexpr auto surface_layer = 100.0F;
 constexpr auto saturated_spread = 2.0F;
 constexpr auto crossed_deficit = 3.0F;
 constexpr auto crossed_depth = 2000.0F;
@@ -162,7 +161,7 @@ auto rise_of(const effect_cloud_deck& deck, const Sounding& air, bool based) -> 
         return risen_from(based ? rise_for_spread * air.spread(0.0F) : deck.base_height);
     case effect_cloud_body_sheet:
     case effect_cloud_body_noise:
-        return layered(based ? air.moistest(surface_layer) : deck.base_height);
+        return layered(based ? air.moistest(shading_weather_surface_layer) : deck.base_height);
     case effect_cloud_body_streaks:
         return {.base = based ? head() : deck.base_height, .depth = deck.depth, .speed = updraft_speed({})};
     case effect_cloud_body_volume:

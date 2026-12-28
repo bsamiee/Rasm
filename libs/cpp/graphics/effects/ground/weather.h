@@ -176,8 +176,6 @@ struct Ground_weather {
         float snow MEANING("Meters of water that lie as snow");
     };
 
-    static auto received(const float3 normal, const packed_float2 slant) -> float { return metal::max(normal.y - metal::dot(float2(slant), normal.xz), 0.0F); }
-
     template <typename Point>
     static auto uneven(const Point point, const float pitch, const float footprint, const uint seed) -> float {
         const float seen = frequency_clamp(footprint / pitch);
@@ -247,11 +245,11 @@ struct Ground_weather {
                 const float ridge = uneven(float2(0.4F, 1.0F) * float2(metal::dot(at.point.xz, ahead), wedge(ahead, at.point.xz)), snow.drift, at.footprint, drifts);
                 return metal::max(1.0F + lifted * (1.5F * metal::dot(at.normal.xz, ahead) + 0.5F * ridge - 0.4F * height), 0.0F);
             };
-            const auto landed = [&] { return spell.snow * metal::min(received(at.normal, spell.snow_slant), 1.5F) * landing * (lifted > 0.0F ? drifted() : 1.0F); };
+            const auto landed = [&] { return spell.snow * metal::min(shading_weather_received(spell.snow_slant, packed_float3(at.normal)), 1.5F) * landing * (lifted > 0.0F ? drifted() : 1.0F); };
             const float lying = before.snow + (spell.snow > 0.0F ? landed() * seconds : 0.0F);
             const float melted = metal::min(shading_weather_thaw(spell.air, spell.sunshine * kept_light) * seconds, lying);
 
-            const float arriving = received(at.normal, spell.rain_slant) * at.reached.x;
+            const float arriving = shading_weather_received(spell.rain_slant, packed_float3(at.normal)) * at.reached.x;
             const float rain = spell.rain * arriving + safe_div(melted, seconds);
             const float seepage = soil.seepage / hour;
             const float air = lying > melted ? 0.0F : spell.drying * metal::mix(0.35F, 1.0F, at.sky) * metal::clamp(1.0F + 0.4F * height, 0.4F, 1.8F);

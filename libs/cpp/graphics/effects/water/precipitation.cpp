@@ -86,7 +86,6 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     -> effect_precipitation_population {
     constexpr auto occupancy = 0.5F;
     constexpr auto most_overlapping = 3.0F;
-    constexpr auto slowest = 0.05F;
     constexpr auto least = std::numeric_limits<float>::min();
     const auto& look = scene.look;
     const auto drops = drops_of(look, falling.spell.fall, kind);
@@ -98,7 +97,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
     const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (speed * speed / standard_gravity));
-    const auto fallen = std::max(speed - wind.y, slowest);
+    const auto fallen = shading_weather_descent(speed, wind.y);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
     const auto defocus = [&](float distance) { return 0.5F * look.aperture * std::abs((distance / look.focus) - 1.0F); };
