@@ -88,9 +88,8 @@ internal static unsafe class MeshCalls {
 
     extension(NativeResource native) {
         public IO<T> Walked<T>(Option<IProgress<double>> progress, Walk<T> walk)
-            => from token in cancelToken
-               from walked in IO.lift(() => native.Retained(held => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token)))
-               select walked;
+            => cancelToken.Bind(token => IO.lift(() => native.Retained(held =>
+                NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token))));
     }
 
     extension(mesh_window window) {
