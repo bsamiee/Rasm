@@ -37,7 +37,7 @@ typedef struct SUBJECT(form) simulation_shape {
     float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
     packed_float3 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the box in the scene");
     packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Half the size of the box");
-    metal_packed_quaternion turn MEANING("Rotation of the box about its center. All zeros leave it upright");
+    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation of the box about its center. All zeros leave it upright");
 } simulation_shape;
 
 typedef struct SUBJECT(form) simulation_domain {

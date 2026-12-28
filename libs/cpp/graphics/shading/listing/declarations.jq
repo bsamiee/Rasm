@@ -103,9 +103,11 @@ def member($records; $enumerations; $scalars; $fields; $held): ($held and ($fiel
 
 def paths: split("\n") - [""];
 
-def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, stated: {}};
+def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
     if $place.type != null then .homes[$place.type] = $place.path
-    else (if $place.indent | length == 4 then .record = $place.key else . end) | .stated[if $place.indent | length == 4 then .record else "\(.record).\($place.key)" end] = "\($place.path):\($place.line)" end);
+    else (if $place.indent | length == 4 then .key = $place.key else . end) | .lines[$place.path][if $place.indent | length == 4 then .key else "\(.key).\($place.key)" end] = $place.line end);
+
+def stated_at($documents; $lines): reduce ($documents[] | .path as $path | .content | to_entries[] | .key as $record | ($record, (.value | objects | keys[] | "\($record).\(.)")) | {key: ., $path, line: ($lines[$path][.] // $lines[$path][$record] // 1)}) as $stated ({}; .[$stated.key] = "\($stated.path):\($stated.line)");
 
 def accepted(faults): [faults] | unique | if . == [] then . else map("\(.)\n") | add | halt_error end;
 
@@ -119,7 +121,7 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
     operations: [declared("FunctionDecl")[].name],
     codes: [$enumerations.parameter_unit.cases[].notes.ucum[0]],
     homes: $places.homes,
-    stated: $places.stated,
+    stated: stated_at($documents; $places.lines),
     own: $named.own,
     chosen: (reduce ($documents[] | select(.path | owned($named)) | .content | to_entries[]) as $stated ({}; .[$stated.key] += ($stated.value | keys? // []))),
     packages: ($given.packages | paths),
