@@ -23,7 +23,7 @@ const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'bet
 
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Strings = Schema.Array(Schema.String);
-const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String })]) }));
+const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.NonEmptyArray(Schema.Struct({ version: Schema.String })) }));
 const ProjectFields = Schema.Struct({ name: Schema.String, version: Schema.String, dependencies: Schema.optionalKey(Strings), 'optional-dependencies': Schema.optionalKey(Schema.Record(Schema.String, Strings)) });
 const Manifest = Schema.StructWithRest(Schema.Struct({ project: Schema.StructWithRest(ProjectFields, [Table]), 'dependency-groups': Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.Union([Schema.String, Table])))) }), [Table]);
 const decodeManifest = Schema.decodeUnknownEffect(Manifest);
@@ -82,13 +82,13 @@ const PythonVersionActions = versionActions({
     readRegistry: ({ tree, options, root, read }, { file }) =>
         file === undefined
             ? Effect.flatMap(read(), ({ manifest }) => {
-                  const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
+                  const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--universal', '--quiet', '--format', 'pylock.toml'] as const;
                   return runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(manifest.name)) }).pipe(
                       Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
                       Effect.flatMap(decodePylock),
-                      Effect.flatMap(({ packages }) => toSemver(packages[0].version)),
-                      Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed(null))),
-                      Effect.map((currentVersion) => ({ currentVersion, logText: compile.join(' ') })),
+                      Effect.flatMap(({ packages }) => Effect.forEach(packages, ({ version }) => toSemver(version))),
+                      Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed([]))),
+                      Effect.map((versions) => ({ versions, logText: compile.join(' ') })),
                   );
               })
             : null,
