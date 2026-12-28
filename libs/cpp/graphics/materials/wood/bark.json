@@ -652,22 +652,24 @@
         "blaze": { "size": [0.22, 0.09], "years": 1.0, "depth": 0.012, "bared": 1.0, "lip": 0.3, "crust": 0.2 },
         "frost_rib": { "source": "Authored: a split that opened each winter and healed each summer", "size": [2.4, 0.02], "years": 25.0, "depth": 0.02, "bared": 1.0, "lip": 1.6, "crust": 0.6 }
     },
-    "material_bark_stripping": { "two_years": { "source": "New cork: mean of the 8 full years after stripping, the first of them laying more. Cut and years authored", "mother": "cork_mother", "height": 1.9, "years": 2.0, "laid": 0.0041, "wander": 0.015 } },
-    "material_detachment": {
-        "dead_trunk": {
+    "material_rind": {
+        "dead_bark": {
             "source": "Estimated for an oak shedding dry outer bark. The loose edge lifts by one sheet thickness and each tread spans twice that thickness",
-            "fronts": { "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03, "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.6, "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "grain": 0.1, "wander": 0.01, "seed": 114 },
-            "age": 9.0,
-            "edge": 0.6,
-            "crumbling": 0.003,
-            "sheet": 0.01,
-            "tread": 0.02,
-            "crazing": 0.06,
-            "lift": 0.01,
-            "seed": 115
+            "tint": [1.0, 1.0, 1.0],
+            "thickness": 0.042,
+            "loss": {
+                "fronts": { "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03, "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.6, "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "grain": 0.1, "wander": 0.01, "seed": 114 },
+                "age": 9.0,
+                "edge": 0.6,
+                "crumbling": 0.003,
+                "sheet": 0.01,
+                "tread": 0.02,
+                "crazing": 0.06,
+                "lift": 0.01,
+                "seed": 115
+            }
         }
     },
-    "material_bark_damp": { "north_side": { "source": "Authored. Height and north side together explain a third of where Trentepohlia grows, Plant Ecology and Evolution 146(3)", "share": 0.6, "pull": 0.6, "height": 3.0 } },
     "material_growth": {
         "bark_algae": { "source": "Authored: green algae held to the damp side of a trunk", "base": "algae", "cover": { "fronts": { "preference": { "moisture": 4.5, "runoff": 0.5, "pit": 0.5 }, "sites": { "speed": 0.0012, "delay": 10.0 }, "drift": [0.0, 0.004] }, "lifetime": 0.0 }, "years": { "age": 10.5 } }
     },
@@ -686,7 +688,6 @@
             "source": "One old stem 11 m high: black plates over the lowest meter, slits in white paper to 6.5 m, whole paper above and a brown leader, wet on its north side",
             "girth": { "radius": 0.17, "taper": 0.0152, "foot": 11.0 },
             "wounds": ["chevrons", { "base": "heart", "place": [0.3, 9.3] }, { "base": "pruning", "place": [0.72, 8.4] }, { "base": "pruning", "place": [0.55, 6.5], "size": [0.09, 0.07], "years": 26.0 }],
-            "damp": "north_side",
             "seed": 89
         },
         "birch_foot": { "base": "birch", "source": "The lowest meter of an old stem, its black plates giving way to paper", "girth": { "radius": 0.17, "taper": 0.0152, "foot": 1.0 }, "seed": 90 },
@@ -698,7 +699,6 @@
         "plane": { "girth": "plane", "faces": ["grey", { "name": "falling", "base": "plane" }, { "name": "staying", "base": "plane_trunk" }], "cork": "cork_plane", "wood": "dead_wood", "furrows": "flakes", "furrow": "furrow_shallow", "wounds": ["eyes"], "heading": 1.5708, "variety": 0.1, "seed": 83 },
         "plane_shed": { "base": "plane", "source": "A month after a dry summer that left 20 to 60 % of the bark on the trunk, single trees 0 to 100 %: Mainz 2018, Arboric. Urban For. 49(6)", "faces": { "falling": { "plates": { "since": 0.083, "interval": 1.1 } } }, "seed": 93 },
         "plane_trunk": { "base": "plane", "source": "Blocks of old bark that stay on a veteran trunk, with no diameter stated: here from 24 cm across", "girth": { "splitting": 0.12 }, "faces": { "staying": { "radius": 0.1275 } }, "seed": 84 },
-        "oak_dead": { "base": "oak", "girth": { "base": "oak", "inner": 0.008 }, "source": "A dead oak whose bark leaves in ledges", "fibers": "inner_bark", "peeling": "dead_trunk", "seed": 98 },
         "cork_oak": {
             "source": "Relief: cork of 6 to 46 mm, Forest Ecology and Management 2018, S0378112718310181",
             "girth": "cork_oak",
@@ -712,7 +712,6 @@
             "variety": 0.1,
             "seed": 75
         },
-        "cork_oak_stripped": { "base": "cork_oak", "source": "Stripped to 1.9 m two years ago, the old cork standing above the cut", "girth": { "foot": 2.3 }, "stripping": "two_years", "seed": 94 },
         "redwood": { "girth": "redwood", "faces": ["grey", "redwood"], "cork": "cork_redwood", "wood": "dead_wood", "furrows": "stringy", "furrow": "furrow_corky", "strings": "bark_strings", "heading": 1.5708, "reach": 0.02, "seed": 85 },
         "gum": { "girth": "gum", "faces": ["gum"], "cork": "cork_plane", "wood": "dead_wood", "wounds": ["knobs"], "heading": 1.5708, "seed": 86 },
         "palm": { "girth": "palm", "faces": ["palm"], "cork": "cork_beech", "wood": "dead_wood", "rings": "palm", "heading": 1.5708, "seed": 76 },
@@ -725,9 +724,58 @@
             "width": 3.0,
             "source": "One old stem 11 m high, wet and green on its north side",
             "synonyms": ["silver birch trunk", "white birch"],
+            "fields": { "dry": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_ramp", "past": "mirrored", "start": [0.0, 0.0, 0.0], "end": [0.534, 0.0, 0.0] }, "second": { "stage": "field_ramp", "start": [0.0, 11.0, 0.0], "end": [0.0, -1.0, 0.0] }, "share": 4.44 } },
             "stages": [
                 { "stage": "material_bark", "base": "birch_tree" },
+                {
+                    "stage": "material_adjustment",
+                    "base": "damp",
+                    "source": "Authored: water falls to 1/e over 3 m of height, and the north side holds 2.5 times as much. Both together explain a third of where Trentepohlia grows, Plant Ecology and Evolution 146(3)",
+                    "value": [0.6, 0.0, 0.0, 0.0],
+                    "share": {
+                        "field": "dry",
+                        "knots": [
+                            [0.0, 1.0],
+                            [1.0, 0.407],
+                            [2.0, 0.165],
+                            [4.0, 0.027]
+                        ]
+                    }
+                },
                 { "stage": "material_growth", "base": "bark_algae" }
+            ]
+        },
+        "dead_oak_trunk": {
+            "width": 1.0,
+            "synonyms": ["dead tree", "peeling oak bark"],
+            "source": "A dead oak whose bark leaves in ledges down to the wood",
+            "stages": [
+                { "stage": "material_bark", "base": "oak", "girth": { "base": "oak", "inner": 0.008 }, "fibers": "inner_bark", "seed": 98 },
+                { "stage": "material_rind", "base": "dead_bark" }
+            ]
+        },
+        "harvested_cork_oak": {
+            "width": 1.2,
+            "synonyms": ["stripped cork oak", "cork harvest"],
+            "source": "Stripped to a height of 1.9 m two years ago, the old cork standing 31 mm proud above the cut. New cork: mean of the 8 full years after stripping, the first of them laying more. Height and years authored",
+            "fields": { "cut": { "stage": "field_ramp", "start": [0.0, 0.4, 0.0], "end": [0.0, 1.4, 0.0] } },
+            "stages": [
+                { "stage": "material_bark", "base": "cork_oak", "girth": { "foot": 2.3 }, "seed": 94 },
+                {
+                    "stage": "material_mixture",
+                    "share": {
+                        "field": "cut",
+                        "knots": [
+                            [0.0, 0.0],
+                            [0.009, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "with": [
+                        { "stage": "material_bark", "base": "cork_oak", "girth": { "foot": 2.3, "years": 2.0, "laid": 0.0041 }, "faces": ["cork_mother"], "seed": 94 },
+                        { "stage": "material_displacement", "height": -0.031 }
+                    ]
+                }
             ]
         },
         "mossy_oak_bark": {
