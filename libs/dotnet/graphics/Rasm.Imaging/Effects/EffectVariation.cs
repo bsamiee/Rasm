@@ -149,7 +149,7 @@ public sealed record EffectVariation {
 
     private Option<MotionCurve.Keys> Keys => Moving.Bind(static curve => curve is MotionCurve.Keys { Points.Count: >= 2 } keys ? Some(keys) : None);
 
-    private bool Differs => Moving.IsNone && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
+    private bool Differs => Moving.IsNone && Elements.Exists(element => element.Read(Effect).Exists(static value => value is not 0f));
 
     private float Least => _slots.Least.Read(Effect).IfNone(0f);
 
