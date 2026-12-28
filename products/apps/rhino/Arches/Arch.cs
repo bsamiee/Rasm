@@ -110,14 +110,12 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public ArcPolygon Splayed(ArcPolygon face, double depth)
         => new(face.Shell.Map(corner => corner with { Position = Splayed(corner.Position, depth) }).Strict());
 
-    public Option<(Line Front, Line Back)> Footprint(bool outsideRing = false)
-        => Ring.Map(ring => {
-            Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
-                .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
-            Line front = new(Span.Start - extension, Span.End + extension);
-            Func<Point3d, Point3d> back = AtDepth(ring.Depth);
-            return (front, new Line(back(front.From), back(front.To)));
-        });
+    public (Line Front, Line Back) Footprint(bool outsideRing = false) {
+        Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
+            .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
+        Line front = new(Span.Start - extension, Span.End + extension);
+        return (front, Ring.Map(ring => AtDepth(ring.Depth)).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
+    }
 
     // --- [BAYS]
 

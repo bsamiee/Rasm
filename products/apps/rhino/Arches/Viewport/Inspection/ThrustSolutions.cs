@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -20,85 +19,29 @@ internal static class ThrustSolutions {
 
     private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate, Action updated)
         where TKey : notnull where T : notnull {
-        private sealed class Flight(Func<Flight, Task<T>> run) : IDisposable {
-            private readonly CancellationTokenSource _lifetime = new();
-            private int _readers;
-
-            internal CancellationToken Token => _lifetime.Token;
-            internal Task<T> Result => field ??= Task.Run(() => run(this));
-            internal void Join() => _readers++;
-            internal bool Leave() => --_readers is 0;
-            internal void Cancel() => _lifetime.Cancel();
-            public void Dispose() => _lifetime.Dispose();
-        }
-
-        private readonly Lock _gate = new();
-        private readonly Dictionary<TKey, Flight> _running = [];
         private readonly ICache<TKey, T> _recent = new ConcurrentLruBuilder<TKey, T>().WithCapacity(64).Build();
 
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
-        internal IO<T> Load(TKey key) => IO.liftAsync(env => ReadAsync(key, env.Token));
+        internal IO<T> Load(TKey key) => Known(key).Map(static held => IO.pure(held)).IfNone(() => IO.liftAsync(env => ComputedAsync(key, env.Token)));
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
             => Widget.Deferred(key, Load(key), draw, Known(key), waiting, requiredForPresentation: false);
 
-        private async Task<T> ReadAsync(TKey key, CancellationToken caller) {
-            caller.ThrowIfCancellationRequested();
-            (Task<T> work, Flight? flight) = Acquire(key);
+        private async Task<T> ComputedAsync(TKey key, CancellationToken token) {
+            await workers.WaitAsync(token).ConfigureAwait(false);
             try {
-                return await work.WaitAsync(caller).ConfigureAwait(false);
+                return await Known(key).Map(static held => Task.FromResult(held)).IfNone(() => Task.Run(() => Stored(key, calculate(key, token), token), token)).ConfigureAwait(false);
             } finally {
-                Release(key, flight);
+                workers.Release();
             }
         }
 
-        private (Task<T> Work, Flight? Flight) Acquire(TKey key) {
-            lock (_gate) {
-                return Known(key).Match(
-                    Some: static result => (Task.FromResult(result), (Flight?)null),
-                    None: () => {
-                        Flight running = _running.TryGetValue(key, out Flight? held) ? held : _running[key] = new Flight(flight => ComputeAsync(key, flight));
-                        running.Join();
-                        return (running.Result, running);
-                    });
-            }
-        }
-
-        private void Release(TKey key, Flight? flight) {
-            lock (_gate) {
-                if (flight?.Leave() is true && _running.TryGetValue(key, out Flight? current) && current == flight) {
-                    _running.Remove(key);
-                    flight.Cancel();
-                }
-            }
-        }
-
-        private async Task<T> ComputeAsync(TKey key, Flight flight) {
-            using Flight owned = flight;
-            CancellationToken token = owned.Token;
-            try {
-                await workers.WaitAsync(token).ConfigureAwait(false);
-                try {
-                    T result = Store(key, calculate(key, token), token);
-                    updated();
-                    return result;
-                } finally {
-                    workers.Release();
-                }
-            } finally {
-                lock (_gate) {
-                    if (_running.TryGetValue(key, out Flight? current) && current == owned)
-                        _running.Remove(key);
-                }
-            }
-        }
-
-        private T Store(TKey key, T result, CancellationToken token) {
-            lock (_gate) {
-                token.ThrowIfCancellationRequested();
-                return _recent.GetOrAdd(key, _ => result);
-            }
+        private T Stored(TKey key, T result, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            _recent.AddOrUpdate(key, result);
+            updated();
+            return result;
         }
     }
 
