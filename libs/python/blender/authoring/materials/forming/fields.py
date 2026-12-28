@@ -27,7 +27,6 @@ type Share = Annotated[Input[float], msgspec.Meta(ge=0.0, le=1.0)]
 type Signed = Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0)]
 type Stretch = Annotated[Input[float], msgspec.Meta(ge=0.05, le=20.0)]
 type Temperature = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "K"})]
-type Toning = Annotated[Input[float], msgspec.Meta(ge=-2.0, le=2.0)]
 type Years = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "a"})]
 
 # --- [UNEVENNESS]
@@ -405,7 +404,6 @@ def fading(distance: Input[float], reach: Input[float], /) -> Expr:
 __all__ = [
     "Amount",
     "Angle",
-    "Body",
     "Courses",
     "Coverage",
     "Direction",
@@ -417,19 +415,15 @@ __all__ = [
     "Relief",
     "Share",
     "Signed",
-    "Stretch",
     "Strokes",
     "Temperature",
-    "Toning",
     "Variation",
     "Years",
     "allotted",
     "cracked",
     "deviate",
-    "draws",
     "fading",
     "packed",
     "profile",
-    "resolved",
     "ruggedness",
 ]

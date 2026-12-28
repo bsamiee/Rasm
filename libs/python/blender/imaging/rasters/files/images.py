@@ -37,7 +37,7 @@ INTEROP_TO_CICP: Final = MappingProxyType({
     "lin_rec2020_display": (9, 8, 0, 1),
     "lin_p3d65_display": (12, 8, 0, 1),
 })
-_LIGHT: Final = frozenset({OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE})
+LIGHT: Final = frozenset({OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE})
 PIXEL_TYPES: Final = MappingProxyType({
     numpy.uint8: OpenImageIO.UINT8,
     numpy.uint16: OpenImageIO.UINT16,
@@ -79,7 +79,7 @@ class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         kinds = {spec.channelformat(channel).basetype for channel in colors}
         if not colors:
             return Error(Fault.of(Reason.ABSENT, path, member="color channel"))
-        if not kinds <= {OpenImageIO.UINT8, OpenImageIO.UINT16, *_LIGHT}:
+        if not kinds <= {OpenImageIO.UINT8, OpenImageIO.UINT16, *LIGHT}:
             return Error(Fault.of(Reason.OUTSIDE, path, spec.format, member="integer channels of eight or sixteen bits or floating-point channels"))
         return Ok(cls(index=index, spec=spec, colors=colors if len(colors) == 3 else colors[:1], alpha=alpha))
 
@@ -114,7 +114,7 @@ class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def frame(self) -> OpenImageIO.ROI:
         """Display window of a rendered picture, and the stored pixels of any other, whose offsets place it on a page."""
-        return self.spec.roi_full if self.spec.channelformat(self.colors[0]).basetype in _LIGHT else self.spec.roi
+        return self.spec.roi_full if self.spec.channelformat(self.colors[0]).basetype in LIGHT else self.spec.roi
 
     @property
     def size(self) -> tuple[int, int]:
@@ -320,7 +320,7 @@ def read_file(
         spec = image.spec(index, miplevel)
 
         def tagged() -> Outcome[PyOpenColorIO.ColorSpace]:
-            role = "default_float" if spec.format.basetype in _LIGHT else "default_byte"
+            role = "default_float" if spec.format.basetype in LIGHT else "default_byte"
             return (
                 interop_space(config, spec.get_string_attribute("colorInteropID"))
                 .or_else_with(lambda: named_space(config, spec.get_string_attribute("oiio:ColorSpace")))
@@ -516,7 +516,7 @@ def _light(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...]) -> Callable[[
             return partial(_profiled, profile.tobytes())
         case _ if isinstance(cicp, tuple) and len(channels) == 3:
             return cicp_to_srgb(cicp).map(lambda cpu: lambda color: _srgb_light(applied(cpu, color, alpha_channel=-1))).to_optional()
-        case _ if spec.channelformat(channels[0]).basetype not in _LIGHT:
+        case _ if spec.channelformat(channels[0]).basetype not in LIGHT:
             return None
         case _:
             pass

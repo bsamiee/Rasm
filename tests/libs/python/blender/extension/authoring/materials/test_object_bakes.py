@@ -67,7 +67,7 @@ def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(scene: b
     raised.strength, raised.mid_level, raised.show_viewport, raised.show_render = 0.5, 0.0, False, True
     held = settled(UnwrappedObject.read(bpy.context, receiver))
     assert dict(held.tiles) == {1001: {0}, 1002: {1}}
-    first, second = (settled(held.domain(tile, (8, 8))) for tile in (1001, 1002))
+    first, second = (settled(run_steps(held.domain(tile, (8, 8)))) for tile in (1001, 1002))
     assert (numpy.unique(first.slots).tolist(), numpy.unique(second.slots).tolist()) == ([1], [2])
     assert numpy.unique(held.blank(1001).slots).tolist() == [1, 2]
     unit = scene.unit_settings.scale_length

@@ -1,30 +1,28 @@
 """Files a client receives of each finished render, one for every deliverable a file lists."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import nullcontext
-from dataclasses import dataclass
 from functools import cached_property, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.buttons import Button, JobProgress
 from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.properties import DataPath
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.operators import call_operator
@@ -38,7 +36,8 @@ from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.formats import Storage
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.capture.frames import CompletedRender, Consume, source_file
+from rasm.records.progress import continued
+from rasm.render.capture.frames import CompletedRender, source_file
 from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, still
 from rasm.render.paths.templates import OutputPath, ScenePaths
@@ -98,39 +97,7 @@ class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True):
         return cls(opened=opened, fields=Fields(texts={key: text for key, text in texts.items() if text is not None}, numbers={key: number for key, number in numbers.items() if number is not None}))
 
 
-@dataclass(slots=True)
-class _Status:
-    """Files of the delivery under way, or of the last one."""
-
-    waiting: int = 0
-    paths: tuple[Path, ...] = ()
-    faults: tuple[Fault, ...] = ()
-
-    @property
-    def total(self) -> int:
-        return self.waiting + len(self.paths) + len(self.faults)
-
-
-STATUS: Final = Resource[_Status](made=lambda _addon: nullcontext(_Status()), renewed=lambda _held: _Status())
-
-
-class _Writing(msgspec.Struct, frozen=True, kw_only=True):
-    """Files still to write, one written between two redraws."""
-
-    addon: Addon
-    files: tuple[Callable[[], Outcome[Path]], ...]
-
-    def advanced(self) -> Outcome[Option["_Writing"]]:
-        status, (write, *rest) = STATUS[self.addon], self.files
-        if not status.waiting:
-            return Ok(NOTHING)
-        answer = write()
-        self.addon.log.faults(answer)
-        status.waiting -= 1
-        status.paths = (*status.paths, *answer.to_option().to_list())
-        status.faults = (*status.faults, *answer.swap().default_value(()))
-        AreaQuery().redraw(region="UI")
-        return Ok(Some(msgspec.structs.replace(self, files=tuple(rest))).filter(lambda held: bool(held.files)))
+DELIVERED: Final = Resource[list[Outcome[Path]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
 
 
 class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -192,16 +159,16 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.settings(addon).bind(lambda settings: named(settings).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
 
-    def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
+    def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
         picture = partial(FinishedPicture.of, scene=scene.name, camera=None if scene.camera is None else scene.camera.name, frame=scene.frame_current)
         sequence = scene.frame_start != scene.frame_end
 
-        def consumed(source: CompletedRender) -> Outcome[Option[str]]:
-            return self.files(addon, (picture(lambda: Ok(source)),), sequence=sequence).bind(lambda files: accumulated(write() for write in files)).map(lambda _: NOTHING)
+        def delivered(source: CompletedRender) -> Outcome[None]:
+            return self.files(addon, (picture(lambda: Ok(source)),), sequence=sequence).bind(lambda files: accumulated(file() for file in files)).map(lambda _: None)
 
         return combined(self.settings(addon), source_file(addon.manifest.id).read(scene)).map(
-            lambda settings, copied: consumed if settings.deliver_queued and copied.is_some() else lambda _source: Ok(NOTHING)
+            lambda settings, copied: delivered if settings.deliver_queued and copied.is_some() else lambda _source: Ok(None)
         )
 
     # --- [COMMANDS]
@@ -210,38 +177,29 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def delivering(self) -> tuple[Operator, Operator]:
         """Commands writing the deliverables of the render on screen, and of the latest render of every camera."""
 
-        def deliver_render(call: Call) -> Outcome[OperatorResult]:
+        def deliver_render(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
             """Write every deliverable of the render on screen."""
-            return started(self.shown, call)
+            return (yield from delivered(self.shown, call))
 
-        def deliver_cameras(call: Call) -> Outcome[OperatorResult]:
+        def deliver_cameras(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
             """Write every deliverable of each camera's latest render."""
-            return started(self.latest, call)
+            return (yield from delivered(self.latest, call))
 
-        def started(source: Callable[[Addon, bpy.types.Context], Outcome[tuple[FinishedPicture, ...]]], call: Call) -> Outcome[OperatorResult]:
-            addon, status = call.addon, STATUS[call.addon]
+        def delivered(source: Callable[[Addon, bpy.types.Context], Outcome[tuple[FinishedPicture, ...]]], call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
+            files = source(call.addon, call.context).bind(partial(self.files, call.addon))
+            return (yield from continued(files.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Delivery", member="deliverable in use")), partial(written, call.addon)))
 
-            def begun(files: tuple[Callable[[], Outcome[Path]], ...]) -> Outcome[OperatorResult]:
-                if not files:
-                    return Error(Fault.of(Reason.ABSENT, "Delivery", member="deliverable in use"))
-                status.waiting, status.paths, status.faults = len(files), (), ()
-                return addon.scheduler.run(_Writing(addon=addon, files=files), later=True).map(lambda _: Finished(reports=(("INFO", f"Writing {len(files)} files"),)))
-
-            return Ok(Cancelled(reason="The last delivery is still being written")) if status.waiting else source(addon, call.context).bind(partial(self.files, addon)).bind(begun)
+        def written(addon: Addon, files: tuple[Callable[[], Outcome[Path]], ...]) -> Generator[float, None, Outcome[OperatorResult]]:
+            yield 0.0
+            answers = DELIVERED[addon]
+            answers.clear()
+            for count, file in enumerate(files, 1):
+                answers.append(file())
+                yield count / len(files)
+            return Finished.of(answers, reports=(("INFO", f"{sum(answer.is_ok() for answer in answers)} files written"),))
 
         command = Operator.of(icon="EXPORT", condition=~JobRunning(kind="RENDER"), options=frozenset())
         return command(deliver_render), command(deliver_cameras)
-
-    @cached_property
-    def stopping(self) -> Operator:
-        """Command leaving the files of a delivery that are still waiting unwritten."""
-
-        def stop_delivery(call: Call) -> Outcome[OperatorResult]:
-            """Stop after the file being written."""
-            STATUS[call.addon].waiting = 0
-            return Ok(Finished())
-
-        return Operator.of(icon="CANCEL", options=frozenset())(stop_delivery)
 
     @cached_property
     def opening(self) -> Operator:
@@ -249,7 +207,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def open_delivery(call: Call) -> Outcome[OperatorResult]:
             """Open the folder of the last delivery."""
-            folder = option.of_optional(next(iter(STATUS[call.addon].paths), None)).map(lambda path: path.parent)
+            folder = option.of_optional(next((path.parent for answer in DELIVERED[call.addon] for path in answer.to_option().to_list()), None))
             return (
                 folder
                 .to_result_with(partial(Fault.of, Reason.ABSENT, "Delivery", member="written file"))
@@ -285,7 +243,8 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             items=(
                 Form(self.attachment, controls={"deliverables": self._listed}),
                 Layout.row(Button(shown, text="Deliver"), Button(cameras, text="All Cameras"), align=True),
-                Layout(self.draw_status, prerequisites=(self.stopping, self.opening)),
+                JobProgress(),
+                Layout(self.draw_status, prerequisites=(DELIVERED, self.opening)),
             ),
         )
 
@@ -307,27 +266,23 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Layout(listed, encoding)
 
     def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        """Draws the progress of the running delivery, or the files and faults of the last one."""
-        status = STATUS[addon]
-        if status.waiting:
-            line = layout.row(align=True)
-            line.progress(text=f"{status.total - status.waiting} of {status.total} files", translate=False, factor=1.0 - status.waiting / status.total)
-            Button(self.stopping, text="").draw(line, context, addon)
-        elif status.paths:
-            Button(self.opening, text=f"{len(status.paths)} files written").draw(layout, context, addon)
-        for fault in status.faults:
+        """Draws how many files the last delivery wrote, and why it refused the others."""
+        answers = DELIVERED[addon]
+        if count := sum(answer.is_ok() for answer in answers):
+            Button(self.opening, text=f"{count} files written").draw(layout, context, addon)
+        for fault in accumulated(answers).swap().default_value(()):
             layout.label_multiline(text=fault.message, translate=False, icon="ERROR")
 
     # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers the list, the paths its files go to and the state of a delivery."""
-        return (self.attachment, ScenePaths.attachment, STATUS)
+        """Registers the list, the paths its files go to and what the last delivery wrote."""
+        return (self.attachment, ScenePaths.attachment, DELIVERED)
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands, and the reader that delivers what a queue renders."""
-        return (*self.delivering, self.stopping, self.opening, self.starting, ResultRead(capture=partial(self.queued, addon), queued=Queued.FRAMES))
+        return (*self.delivering, self.opening, self.starting, ResultRead(capture=partial(self.queued, addon), queued=Queued.FRAMES))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

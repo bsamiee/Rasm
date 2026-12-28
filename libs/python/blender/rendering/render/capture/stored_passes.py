@@ -327,7 +327,7 @@ def capture_passes(
                 .bind(lambda _: private_slot(scope, scene))
                 .bind(lambda _: enable_passes(scene, requests, scope=scope))
                 .bind(lambda _: Ok(None) if region is None else framed_region(scope, settings, region, crop=True))
-                .bind(lambda _: scope.enter_context(OutputFormat.lossless(space.getName(), layered=True).held(settings.image_settings)))
+                .bind(lambda _: write(settings.image_settings, OutputFormat.lossless(space.getName(), layered=True).values, scope=scope))
                 .bind(lambda _: render(scene, call, namespace=__name__))
                 .bind(lambda files: Ok(path) if files else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
             )

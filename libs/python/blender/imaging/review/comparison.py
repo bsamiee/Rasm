@@ -34,7 +34,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, EffectScale
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.previews.rendering import Tiled, TileEdit
+from rasm.compositing.previews.tiles import Tiled, TileEdit
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member

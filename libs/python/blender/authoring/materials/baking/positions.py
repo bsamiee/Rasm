@@ -19,12 +19,11 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.progress import run_steps
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import EVERY, MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import Window
-from rasm.textures.materials.programs import Atlas
+from rasm.textures.materials.programs import Atlas, Raster
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -83,6 +82,11 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
             return laid(positions, charts, measured if pitch is None else pitch, slots=numbers[slots] if apart else None)
 
         return grouped
+
+    @cached_property
+    def formed(self) -> dict[frozenset[int], tuple[Atlas, object, Raster]]:
+        """The newest raster of the design in some slots, with the texels and the options it lies by. An edited design goes on from it, so only the changed stage and those behind it are formed again."""
+        return {}
 
 
 class _Painted(Mapping[str, Plane]):
@@ -280,11 +284,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [TEXELS]
 
-    def domain(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Outcome[SurfaceDomain]:
-        """Finds the texels of one tile without stopping between its bands."""
-        return run_steps(self.measuring(tile, shape, reach=reach))
-
-    def measuring(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Generator[float, None, Outcome[SurfaceDomain]]:
+    def domain(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Generator[float, None, Outcome[SurfaceDomain]]:
         """Finds where every texel of one UDIM tile lies, its chart, its slot and, for an object read among others, how far it is sheltered.
 
         Texels past the border of a chart, `reach` of them, show the surface where it goes on across the seam.

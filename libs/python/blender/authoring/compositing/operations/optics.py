@@ -141,7 +141,7 @@ def chief_ray(image: Expr, /) -> Expr:
 
 def lens_mapped(frame: FrameSpace, transform: PointMap) -> Expr:
     """Maps displayed frame positions through a radial lens map of unit aspect, displayed offsets from the frame center entering as fractions about 0.5."""
-    held = vector_math("ADD", frame.point - frame.extent * 0.5, (0.5, 0.5, 1.0))
+    held = vector_math("ADD", frame.about(), (0.5, 0.5, 1.0))
     s, t, coverage = transform((held["X"], held["Y"], held["Z"]), array_api)
     fraction = vector_math("DIVIDE", combine_xyz(s - 0.5, t - 0.5) + frame.extent * 0.5, frame.extent)
     return combine_xyz(fraction["X"], fraction["Y"], coverage)
@@ -167,7 +167,7 @@ def dispersed(image: Expr, seen: Callable[[Input[float]], Expr], frame: FrameSpa
     def summed(index: Expr, held: Dispersion) -> Dispersion:
         color = (index * 2.0 + 1.0) / count - 1.0
         weight = combine_xyz(positive(-color) * 2.0, 1.0 - abs(color), positive(color) * 2.0) / pairs
-        sample = sampling.read(image, frame.covered(seen(color)))
+        sample = sampling.read(image, seen(color), frame)
         return Dispersion(light=vector_math("MULTIPLY_ADD", sample, weight, held.light), coverage=held.coverage + sample["Alpha"] / count)
 
     spectrum = repeat_zone(count, Dispersion(light=combine_xyz(), coverage=positive(0.0)), summed, key=Some("spectrum"))

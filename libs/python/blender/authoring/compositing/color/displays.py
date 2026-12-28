@@ -117,23 +117,6 @@ def display_nodes(
     )
 
 
-def scene_view(
-    addon: Addon,
-    scene: bpy.types.Scene,
-    /,
-    *,
-    reader: Callable[[Addon, bpy.types.Scene], Outcome[Option[DisplayView]]] | None = None,
-    entries: Iterable[bpy.types.SceneCompositorEffect] | None = None,
-    node_key: Identifier = DISPLAY_NODE,
-) -> Outcome[DisplayView]:
-    """Returns the earliest formation entry's view, else the scene's view."""
-    match reader:
-        case None:
-            return Ok(display_view(next((node for _, node in display_nodes(addon, scene, entries=entries, node_key=node_key)), scene)))
-        case _:
-            return reader(addon, scene).map(lambda found: found.default_with(lambda: display_view(scene)))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DisplayFollowing", "HdrWindow", "scene_view"]
+__all__ = ["DisplayFollowing", "HdrWindow"]

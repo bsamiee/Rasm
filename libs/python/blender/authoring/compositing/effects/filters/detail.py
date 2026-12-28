@@ -8,8 +8,8 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, LightTermEffect, ResultOverBase
+from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, LightTermEffect, ResultOverBase
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.filters import blurred, denoised, gradient, ranked
@@ -201,9 +201,7 @@ denoise: Final = CompositorEffect(
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"cycles.use_denoising": False})),
 )
-sharpen: Final = CompositorEffect(
-    Sharpen, category="Filter", scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), derives=(DerivedInputs(sockets=(LATER,)),), animates=later
-)
+sharpen: Final = CompositorEffect(Sharpen, category="Filter", scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), derives=(UNDER_EXPOSURE,))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

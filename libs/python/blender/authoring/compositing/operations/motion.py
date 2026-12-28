@@ -113,7 +113,9 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         """Hidden inputs of the shutter and of both poses, written again when the scene's shutter or frame rate changes."""
         poses = (msgspec.structs.replace(socket, key=self.key(side, socket.key)) for side in range(2) for socket in self.sockets)
         settings = ("motion_blur_shutter", "motion_blur_position", "fps", "fps_base")
-        return DerivedInputs(of=self.posed, sockets=(*SHUTTER, *poses), reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in settings))
+        return DerivedInputs(
+            of=self.posed, keyframes=self.keyed, sockets=(*SHUTTER, *poses), reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in settings)
+        )
 
     @staticmethod
     def key(side: int, key: Identifier) -> Identifier:

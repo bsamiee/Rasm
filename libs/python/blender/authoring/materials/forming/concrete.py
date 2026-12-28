@@ -4,7 +4,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Courses, Coverage, deviate, fading, Length, Offset, Place, profile, Relief, ruggedness, Share, Toning
+from rasm.materials.forming.fields import Courses, Coverage, deviate, fading, Length, Offset, Place, profile, Relief, ruggedness, Share, Signed
 from rasm.materials.forming.processes import Process, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import WhiteNoise
@@ -20,7 +20,7 @@ class Lifts(Process, frozen=True, kw_only=True):
     variation: Annotated[Share, msgspec.Meta(description="Difference in height between lifts")] = 0.3
     slump: Annotated[Relief, msgspec.Meta(description="Departure of the line between two lifts from level")] = Relief(height=0.05, wavelength=0.7, raggedness=0.5)
     tone: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between batches", extra={"usual": (0.0, 0.15)})] = 0.025
-    bleed: Annotated[Toning, msgspec.Meta(description="Change of tone at the top of a lift, darker below 0", extra={"usual": (-0.3, 0.2)})] = -0.06
+    bleed: Annotated[Signed, msgspec.Meta(description="Change of tone at the top of a lift, darker below 0", extra={"usual": (-0.3, 0.2)})] = -0.06
     depth: Annotated[Length, msgspec.Meta(description="Distance below the top it reaches", extra={"usual": (0.02, 0.3)})] = 0.05
     line: Annotated[Offset, msgspec.Meta(description="Depth of the line between two lifts, a lip below 0", extra={"usual": (-0.002, 0.003)})] = 0.0004
     width: Annotated[Length, msgspec.Meta(description="Width of that line", extra={"usual": (0.001, 0.02)})] = 0.004
@@ -52,7 +52,7 @@ class WoodGrain(Process, frozen=True, kw_only=True):
     knots: Annotated[Share, msgspec.Meta(description="Share of places along a board that hold a knot")] = 0.3
     knot: Annotated[Length, msgspec.Meta(description="Diameter of the largest knot", extra={"usual": (0.005, 0.06)})] = 0.028
     spacing: Annotated[Length, msgspec.Meta(description="Distance between those places", extra={"usual": (0.2, 1.5)})] = 0.5
-    tone: Annotated[Toning, msgspec.Meta(description="Change of tone on late wood, or on the paste it touched", extra={"usual": (-0.8, 0.3)})] = -0.08
+    tone: Annotated[Signed, msgspec.Meta(description="Change of tone on late wood, or on the paste it touched", extra={"usual": (-0.8, 0.3)})] = -0.08
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -90,10 +90,10 @@ class Formwork(Process, frozen=True, kw_only=True):
     fin: Annotated[Length, msgspec.Meta(description="Height of a fin", extra={"usual": (0.0, 0.004)})] = 0.0009
     kept: Annotated[Coverage, msgspec.Meta(description="Parts of a seam that kept their fin")] = Coverage(share=0.55, size=0.12)
     batch: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between panels", extra={"usual": (0.0, 0.15)})] = 0.04
-    leak: Annotated[Toning, msgspec.Meta(description="Change of tone where water left through a seam", extra={"usual": (-0.5, 0.2)})] = -0.16
+    leak: Annotated[Signed, msgspec.Meta(description="Change of tone where water left through a seam", extra={"usual": (-0.5, 0.2)})] = -0.16
     leakage: Annotated[Length, msgspec.Meta(description="Distance from the seam it left", extra={"usual": (0.003, 0.05)})] = 0.012
     oil: Annotated[Coverage, msgspec.Meta(description="Places where form oil gathered")] = Coverage(share=0.18, size=0.1, raggedness=0.6, stretch=2.5, border=1.2)
-    stain: Annotated[Toning, msgspec.Meta(description="Change of tone under that oil", extra={"usual": (-0.5, 0.3)})] = -0.1
+    stain: Annotated[Signed, msgspec.Meta(description="Change of tone under that oil", extra={"usual": (-0.5, 0.3)})] = -0.1
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -119,7 +119,7 @@ class Ties(Process, frozen=True, kw_only=True):
     depth: Annotated[Length, msgspec.Meta(description="Depth of a cone", extra={"usual": (0.005, 0.04)})] = 0.018
     stray: Annotated[Length, msgspec.Meta(description="Distance a tie misses its place", extra={"usual": (0.0, 0.01)})] = 0.001
     halo: Annotated[Length, msgspec.Meta(description="Distance around a tie that water stained", extra={"usual": (0.0, 0.04)})] = 0.012
-    tone: Annotated[Toning, msgspec.Meta(description="Change of tone there", extra={"usual": (-0.6, 0.2)})] = -0.15
+    tone: Annotated[Signed, msgspec.Meta(description="Change of tone there", extra={"usual": (-0.6, 0.2)})] = -0.15
     plugged: Annotated[Share, msgspec.Meta(description="Share of the cones filled with mortar")] = 0.0
     plug: Annotated[Color, msgspec.Meta(description="Color of that mortar")] = (0.38, 0.37, 0.35, 1.0)
     recess: Annotated[Length, msgspec.Meta(description="Depth of a plug behind the face", extra={"usual": (0.0, 0.01)})] = 0.004

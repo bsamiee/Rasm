@@ -194,7 +194,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [27]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
 |  [28]   | `return-type-inference = "always"`                         | Both roots `[tool.ty]` | Inferred returns of unannotated functions        |
 |  [29]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders and templates outside root `ty`  |
-|  [30]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
+|  [30]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Extensions, their suites, and the probe          |
 |  [31]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
 |  [32]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
 |  [33]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
@@ -276,7 +276,7 @@ Diagnostic coverage:
 
 Commands:
 - `nx check <member>` / `nx check rasm` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
-- `nx test <suite>` / `nx test-host <suite>` -> runs a portable or hosted suite. The Blender harness selects a window for cases that request the `window` fixture
+- `nx test <suite>` / `nx test-host <suite>` -> runs a portable or hosted suite. The Blender harness selects a window for cases that request the `window` fixture, and cases with and without one run together
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
 - `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward
 - `uv run --project libs/python/blender --package <name> <command>` -> runs a command in a Blender root member from the repository root
@@ -289,15 +289,14 @@ Suites, support distributions, and Blender host runs:
 - Leaf suites alone hold a `conftest.py`, and no ancestor `conftest.py` spans members of both roots
 - Support distributions sit at `tests/support/python/<name>/` under namespace `rasm`, mapped as libraries
 - Each root's `test` group installs `rasm-testing`, which holds heavy libraries in extras
-- Pytest finds `rasm.testing.plugin` through `pytest11`. It loads compatible `pytest11.optional` extras from `rasm-testing[<extra>]`
-- With autoload off, pass `-p rasm_testing` to use an extra's command options. Plugins loaded after option parsing supply fixtures only
+- Pytest finds `rasm.testing.plugin` through `pytest11`, or through `-p rasm_testing` where autoload is off, as in the root settings. It loads the fixtures of `rasm-testing[bench]`, `[ocio]` and `[telemetry]` where their packages are installed
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `blender-pytest` installs the archive in an isolated offline profile. Blender starts pytest with `-p rasm.blender_host.plugin`
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
-- A watchdog ends Blender at twice a case’s timeout, including cases blocked in native code. A fresh Blender runs the remaining cases. Measured sessions also have a default deadline
-- `test-host` requires a pytest XML report with no skipped cases. The runner retains failure logs and crash reports
-- Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence. `workers/<n>/` in it holds the log and native stack of each Blender, and the folders and scenes of its failed cases
-- `test-host` divides cases across sessions according to Nx parallelism, up to one Blender per `test_*.py` file
+- A case that hangs without a window ends at its timeout. A watchdog ends Blender at twice that, which also stops a windowed one and cases blocked in native code. A fresh Blender runs the remaining cases. Measured sessions also have a default deadline
+- `test-host` requires a pytest XML report with no skipped cases. It prints pytest's report with the output and native stack of each failed case. After a failure the evidence stays in the temporary folder its last line names
+- Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence. `workers/<n>/` in it holds the log and native stack of each Blender, and the folders and scenes of its failed cases. `main/` holds the native stack and extension logs of the Blender that reports
+- `test-host` divides a suite's cases among Blenders running at once, one per 2 threads of its weight and at most one per `test_*.py`, subfolders included. A case that ends its Blender fails alone
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 
@@ -382,6 +381,7 @@ Upgrade:
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
 7. For a new root Python minor, move root `requires-python`, script headers, and every lock
 8. Run `nx upgrade rasm` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
+9. When that Forge revision moves Blender, run `nix run --inputs-from . platform#blender-sdk-reference -- assets/sdks/blender`, then commit and push Rasm-Assets
 
 ## [09]-[TRAPS]
 
@@ -389,6 +389,7 @@ Cases that cost sessions time:
 - `--preview-features` or `UV_PREVIEW_FEATURES` on one command -> list features in `[tool.uv] preview-features`, as either replaces that list
 - `uv lock` fails on an empty `requires-python` intersection -> move the member pinned to Blender's minor below a `blender*` folder, or name it in the root `exclude` and the Blender `members`
 - Lower bound of a shared distribution moved -> relock both roots in one change, as the other root's lock breaks
+- One lock holds a package of a shared distribution at an older major version than the other -> state the bound in the distribution calling the newer API, and name the package in root `override-dependencies` where another one caps it (`tenacity`)
 - Preview `resolution-inputs` or `build-lazy-imports` -> keep both out, as one rewrites the Blender lock format and the other breaks native sdists
 - Setting reading `$CACHE_DIR` or another shell variable -> name a path relative to the config folder, as outside the shell a literal folder appears
 - Remove `RUFF_CACHE_DIR` to use the root `cache-dir`. Set Hypothesis storage in `rasm.testing.plugin`
@@ -398,6 +399,7 @@ Cases that cost sessions time:
 - Tombi run by hand exits 0 on warnings -> pass `--error-on-warnings`, as hk does
 - Windows checkout without Git symlinks -> enable `core.symlinks` before cloning, as links become files and imports fail after a clean `uv sync`
 - Checkout moved -> run `dev-setup uv` and `dev-setup blender`, as `.pth` files hold absolute paths
+- Material listing missing or old in `libs/python/blender/.venv` after a merge of native presets -> run `flakenv exec --dev-shell blender -- dev-setup blender`, as a sandbox syncs it for a changed lock, manifest or shell alone. Nx runs sync by themselves
 - Arguments after `--` given to refurb -> set mypy options in `[tool.refurb] mypy_args`, as the arguments replace it and remove `-n0`
 - Cache folder given to refurb -> set `MYPY_CACHE_DIR` to the null device, as refurb stores no module in it and builds each run from source
 - Ruff or ty baseline in `~/.config` extended by the roots -> keep config in the repository, as checks fail before Home Manager deploys

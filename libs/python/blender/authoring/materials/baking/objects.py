@@ -18,12 +18,16 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
-from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PlacedDesign, ShownMaps, Surface
+from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PlacedDesign, plain, ShownMaps, Surface
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
+from rasm.nodes.trees.editing import tree_of
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.iterables import reachable
 from rasm.records.progress import chained, portion
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Listing, packaged_listing
@@ -132,6 +136,13 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def draft(self) -> Self:
         """The same bake at a quarter of the rows and columns."""
         return msgspec.structs.replace(self, settings=self.settings.draft)
+
+    @property
+    def delivered(self) -> Self:
+        """The same bake as another program is to get it. A design the artist laid nodes of their own over counts with them as the object shows both, where `show` forms the design anew below those nodes."""
+        worn = dict(enumerate(slot.material for slot in self.item.material_slots))
+        mixed = {slot: material for slot in self.surfaces if (material := worn.get(slot)) is not None and _is_laid_over(material)}
+        return msgspec.structs.replace(self, surfaces={slot: surface for slot, surface in self.surfaces.items() if slot not in mixed}, origins={**self.origins, **mixed})
 
     @property
     def tiles(self) -> tuple[int, ...]:
@@ -287,7 +298,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         key = (tile, shape, self.settings.padding)
         if key in self.domains:
             return Ok(self.domains[key])
-        measured = yield from self.unwrapped.measuring(tile, shape, reach=self.settings.padding)
+        measured = yield from self.unwrapped.domain(tile, shape, reach=self.settings.padding)
         if isinstance(measured, Ok) and len(self.tiles) * rows * columns <= _KEPT_TEXELS:
             self.domains[key] = measured.ok
         return measured
@@ -312,7 +323,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def named(slots: frozenset[int], formed: Formed, /) -> Outcome[tuple[tuple[int, ...], object, ContentHash] | None]:
             match formed:
                 case PlacedDesign(design, options):
-                    return design.identity().map(lambda held: (tuple(sorted(slots)), _plain(options), held))
+                    return design.identity().map(lambda held: (tuple(sorted(slots)), plain(options), held))
                 case _:
                     return Ok(None)
 
@@ -340,6 +351,17 @@ def _origin(material: bpy.types.Material, /) -> bpy.types.ID:
     return tag.source if tag is not None and tag.key == _BAKED and isinstance(tag.source, bpy.types.Material) else material
 
 
+def _is_laid_over(material: bpy.types.Material, /) -> bool:
+    """Whether nodes an artist added reach the output of a material beside those that show a bake."""
+
+    def reaching(tree: bpy.types.ShaderNodeTree, /) -> bool:
+        output, feeding, own = tree.get_output_node("CYCLES"), predecessors(tree), frozenset(KeyedTree.of(tree, NAMESPACE).nodes.values())
+        reached = reachable(() if output is None else (output,), lambda node: feeding.get(node, ()))
+        return any(node not in own and not isinstance(node, bpy.types.NodeReroute) for node in reached)
+
+    return tree_of(material).map(reaching).default_value(value=False)
+
+
 def _designed(library: MaterialLibrary, designs: Mapping[int, MaterialDesign], receiver: Receiver, /) -> Mapping[int, Surface]:
     """The surface each design forms, one for the slots of one material. Images and curves are read once."""
 
@@ -358,17 +380,6 @@ def _texture_folder(*, packed: bool) -> Outcome[Path]:
         return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
     folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
     return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
-
-
-def _plain(value: object, /) -> object:
-    """States options by what they hold, a plane by the hash of its content."""
-    match value:
-        case numpy.ndarray():
-            return content_hash(PlacedDesign, arrays=(value.astype(numpy.float64),))
-        case Mapping():
-            return {name: _plain(held) for name, held in value.items()}
-        case _:
-            return value
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
