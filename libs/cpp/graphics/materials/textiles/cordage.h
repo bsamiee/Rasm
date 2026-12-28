@@ -89,8 +89,8 @@ struct Laid_rows {
     float pitch;
     float slide;
 
-    static auto fitted(const float heading, const float step, const float pitch, const Pattern_period period) -> Laid_rows {
-        const Repeating_lattice repeat = repeating(metal::float2x2(float2(step, 0.0F), float2(0.0F, pitch)), period, heading);
+    static auto fitted(const float direction, const float step, const float pitch, const Pattern_period period, const float slide = 0.0F) -> Laid_rows {
+        const Repeating_lattice repeat = repeating(metal::float2x2(float2(step, 0.0F), float2(slide, pitch)), period, direction);
         const float length = metal::length(repeat.cell[0]);
         const float2 along = repeat.cell[0] / length;
         return {repeat, rotation(along), length, metal::determinant(repeat.cell) / length, metal::dot(repeat.cell[1], along)};
