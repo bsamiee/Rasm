@@ -22,7 +22,7 @@ from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vec
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
 from rasm.records.structs import Case
-from rasm.textures.materials.channels import map_kind, MapKind
+from rasm.textures.materials.channels import map_kinds, MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,9 +58,9 @@ class Textured(Case, frozen=True, kw_only=True):
     @classmethod
     def from_paths(cls, paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
         """Bind single files as selected. Multiple tiles for one role open the entire matching UDIM set."""
-        classified = {path: map_kind(path, aliases=aliases) for path in paths}
-        unmatched = tuple(path for path, role in classified.items() if role.is_none())
-        ordered = sorted((kind, path) for path, role in classified.items() for kind in role.to_list())
+        classified = map_kinds(paths, aliases=aliases)
+        unmatched = tuple(path for path, kind in classified.items() if kind is None)
+        ordered = sorted((kind, path) for path, kind in classified.items() if kind is not None)
         bindings = (udim_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
         return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 

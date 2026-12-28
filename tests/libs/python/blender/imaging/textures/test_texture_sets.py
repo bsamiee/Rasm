@@ -11,7 +11,7 @@ import pytest
 
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
-from rasm.textures.materials.channels import MapKind
+from rasm.textures.materials.channels import map_kinds, MapKind
 from rasm.textures.materials.derived import height_slope, with_derived
 from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialMaps, Window
@@ -44,6 +44,21 @@ def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "names,kinds",
+    [
+        (("Metal046A_2K-PNG_Color.png", "Metal046A_2K-PNG_NormalDX.png", "Metal046A_2K-PNG_Metalness.png"), (MapKind.BASE_COLOR, MapKind.NORMAL_DX, MapKind.METALLIC)),
+        (("bricks.jpg", "bricks_normal.jpg", "bricks_rough.jpg"), (MapKind.BASE_COLOR, MapKind.NORMAL, MapKind.ROUGHNESS)),
+        (("preview.jpg", "bricks_normal.jpg", "bricks_rough.jpg"), (None, MapKind.NORMAL, MapKind.ROUGHNESS)),
+        (("bricks.jpg", "bricks_diffuse.jpg"), (None, MapKind.BASE_COLOR)),
+        (("wood_n_stone.png", "wood_n.1001.png"), (None, MapKind.NORMAL)),
+    ],
+)
+def test_file_names_tell_the_role_nearest_their_end(names: tuple[str, ...], kinds: tuple[MapKind | None, ...]) -> None:
+    """Read the names of real downloads, where the material can be named after a map too."""
+    assert tuple(map_kinds(map(Path, names), aliases={MapKind.NORMAL: ("n",)}).values()) == kinds
 
 
 def test_every_map_is_cut_to_one_area_at_its_own_density(scan: tuple[TextureSet, NDArray[numpy.float64]], tmp_path: Path) -> None:

@@ -17,7 +17,7 @@ from rasm.rasters.analysis.texture import relief
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.images import opened, read_file
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.textures.materials.channels import map_kind, MapKind
+from rasm.textures.materials.channels import map_kinds, MapKind
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
@@ -61,10 +61,9 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @classmethod
     def read(cls, paths: Iterable[Path], /, *, size: tuple[float, float] | None = None, names: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[Self]:
-        """Sorts files by the role their names tell, `names` adding words to it. A lone file that tells none is a photograph of the color."""
-        roles = {path: map_kind(path, aliases=names).default_value(None) for path in paths}
-        named = {kind: path for path, kind in reversed(roles.items()) if kind is not None}
-        files = dict(sorted(named.items())) if named or len(roles) != 1 else dict.fromkeys((MapKind.BASE_COLOR,), next(iter(roles)))
+        """Sorts files by the role their names tell, `names` adding words to it. A single file that tells none is the color, alone or beside names that go on from its own."""
+        roles = map_kinds(paths, aliases=names)
+        files = dict(sorted({kind: path for path, kind in reversed(roles.items()) if kind is not None}.items()))
         taken = frozenset(files.values())
         unmatched = tuple(path for path in roles if path not in taken)
 
