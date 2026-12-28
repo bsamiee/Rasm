@@ -4,10 +4,10 @@
         "reference": "Forest Leaves 02_Poly Haven",
         "width": 3.0009725093841553,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } } } },
-            { "stage": "material_litter", "base": "dry_leaves", "leaves": { "oak": { "heap": { "share": 0.1 } }, "beech": { "heap": { "share": 0.08 } } } },
-            { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.18 } } } }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.238, 0.119, 0.04] }, "mottle": 0.35, "patch": 0.57 } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } }, "thickness": 0.0021, "fronts": { "preference": { "least": 1.5, "cluster": 0.29, "clustering": 1.21 } } } },
+            { "stage": "material_litter", "base": "dry_leaves", "leaves": { "oak": { "heap": { "share": 0.12, "depth": 0.002 } }, "beech": { "heap": { "share": 0.12, "depth": 0.002 } } }, "age": 0.85, "moisture": 0.28 },
+            { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.054 } } } }
         ]
     },
     {
@@ -16,38 +16,38 @@
         "width": 2.3,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "autumn_leaves" }
+            { "stage": "material_litter", "base": "autumn_leaves", "age": 0.16, "moisture": 0.15, "leaves": { "maple": { "heap": { "depth": 0.0034, "share": 2.8 } }, "birch": { "heap": { "depth": 0.003, "share": 2.2 } }, "oak": { "heap": { "depth": 0.0034, "share": 0.26 } } } }
         ]
     },
     {
         "name": "polyhaven-forrest-ground-01",
         "reference": "Forrest Ground 01_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "sparse_grass" },
-            { "stage": "material_litter", "base": "dry_leaves" },
-            { "stage": "material_litter", "base": "twigs" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.246, 0.169, 0.108] }, "pitch": 0.013, "relief": 0.0009 } },
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "lift": 0.26, "heap": { "share": 0.55, "depth": 0.003 } } } },
+            { "stage": "material_litter", "base": "dry_leaves", "age": 1.1, "moisture": 0.28, "leaves": { "oak": { "heap": { "share": 0.018, "depth": 0.002 } }, "beech": { "heap": { "share": 0.018, "depth": 0.002 } } } },
+            { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.038 } } } }
         ]
     },
     {
         "name": "forest-floor",
         "reference": "Ground Forest_Textures",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.1, 0.105, 0.014] }, "aged": { "color": [0.05, 0.052, 0.012] } } } },
-            { "stage": "material_litter", "base": "needles" },
-            { "stage": "material_litter", "base": "dry_leaves" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.046, 0.024, 0.014] }, "relief": 0.00095 } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.046, 0.054, 0.009] }, "aged": { "color": [0.023, 0.026, 0.006] } }, "thickness": 0.002 } },
+            { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.062 } } } },
+            { "stage": "material_litter", "base": "dry_leaves", "age": 1.45, "moisture": 0.28, "leaves": { "oak": { "heap": { "share": 0.018, "depth": 0.002 } }, "beech": { "heap": { "share": 0.018, "depth": 0.002 } } } }
         ]
     },
-    { "name": "polyhaven-moon-dusted-01", "reference": "Moon Dusted 01_Poly Haven", "width": 0.37, "formed": [{ "stage": "material_bed", "base": "regolith" }] },
+    { "name": "polyhaven-moon-dusted-01", "reference": "Moon Dusted 01_Poly Haven", "width": 0.37, "formed": [{ "stage": "material_bed", "base": "regolith", "fines": { "body": { "color": [0.216, 0.182, 0.15] }, "mottle": 0.025, "relief": 0.00005 }, "swell": { "amplitude": 0.00039 } }] },
     {
         "name": "substance-moon-surface",
         "reference": "Moon Surface_Substance",
-        "width": 1.0,
+        "width": 1,
         "formed": [
-            { "stage": "material_bed", "base": "regolith" },
+            { "stage": "material_bed", "base": "regolith", "fines": { "body": { "color": [0.451, 0.442, 0.451] }, "mottle": 0.48, "patch": 0.238, "pitch": 0.007, "relief": 0.0004, "speckle": 0.25 } },
             { "stage": "material_spots", "base": "craters" }
         ]
     },
@@ -56,17 +56,17 @@
         "reference": "Wood Chips 002_ambientCG#scan",
         "width": 1.8,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "wood_chips" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.44, 0.254, 0.116] } } },
+            { "stage": "material_litter", "base": "wood_chips", "debris": { "chip": { "piece": { "length": 0.032, "width": 0.013 }, "heap": { "share": 2.3, "depth": 0.006 }, "variety": 0.42 } } }
         ]
     },
     {
         "name": "polyhaven-wood-chips",
         "reference": "Wood Chips_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "bark_mulch" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.061, 0.028, 0.008] }, "pitch": 0.013, "speckle": 0.37 } },
+            { "stage": "material_litter", "base": "bark_mulch", "age": 2.4, "moisture": 0.44, "debris": { "bark": { "heap": { "share": 1.74, "depth": 0.005 } }, "chip": { "heap": { "share": 0.09 } } } }
         ]
     }
 ]

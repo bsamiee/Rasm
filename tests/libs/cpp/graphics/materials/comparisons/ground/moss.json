@@ -4,21 +4,29 @@
         "reference": "Moss 001_ambientCG#scan",
         "width": 0.45,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "moss_shoots" },
-            { "stage": "material_litter", "base": "dry_leaves" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.184, 0.114, 0.068] }, "relief": 0.00048 }, "stones": { "exposure": { "recess": 0.0015 } } },
+            { "stage": "material_litter", "base": "moss_shoots", "debris": { "shoot": { "matrix": { "body": { "color": [0.196, 0.249, 0.052] }, "mottle": 0.58 }, "heap": { "depth": 0.0018, "share": 2.4 } } } },
+            { "stage": "material_litter", "base": "dry_leaves", "leaves": { "oak": { "heap": { "share": 0.009 } }, "beech": { "heap": { "share": 0.012 } } }, "age": 1.4 }
         ]
     },
     {
         "name": "reindeer-lichen",
         "reference": "Grey Reindeer Lichen_Textures",
-        "width": 1.0,
+        "width": 1,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "reindeer_lichen" }
+            { "stage": "material_litter", "base": "reindeer_lichen", "debris": { "branch": { "heap": { "share": 6, "depth": 0.005, "clustering": { "contrast": 0.84 } }, "matrix": { "body": { "color": [0.296, 0.319, 0.212] }, "mottle": 0.37, "patch": 0.043 } } } }
         ]
     },
-    { "name": "forest-carpet", "reference": "Moss Forest Ground_Textures", "width": 1.0, "formed": [{ "chain": "trodden_clay" }, { "stage": "material_litter", "base": "moss_shoots" }] },
+    {
+        "name": "forest-carpet",
+        "reference": "Moss Forest Ground_Textures",
+        "width": 1,
+        "formed": [
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.039, 0.022, 0.01] }, "relief": 0.00052 } },
+            { "stage": "material_litter", "base": "moss_shoots", "debris": { "shoot": { "matrix": { "body": { "color": [0.042, 0.054, 0.006] }, "mottle": 0.51, "patch": 0.086 }, "heap": { "share": 6, "depth": 0.002 } } } }
+        ]
+    },
     {
         "name": "cobblestone",
         "reference": "Mossy Cobblestone Ground_11445_Poliigon",
@@ -29,17 +37,17 @@
                 "base": "river_pebbles",
                 "fines": { "body": { "color": [0.075, 0.085, 0.016] }, "pitch": 0.012, "relief": 0.0022, "speckle": 0.3 },
                 "stones": {
-                    "exposure": { "recess": 0.016, "residue": 0.35 },
+                    "exposure": { "recess": 0.01, "cut": 0.024, "proud": 0.14, "residue": 0.19 },
                     "aggregate": {
                         "packing": {
                             "volume": 0.55,
                             "grading": {
                                 "sieves": [
-                                    { "opening": 0.15, "passing": 1.0 },
+                                    { "opening": 0.15, "passing": 1 },
                                     { "opening": 0.1, "passing": 0.78 },
                                     { "opening": 0.07, "passing": 0.42 },
                                     { "opening": 0.05, "passing": 0.16 },
-                                    { "opening": 0.03, "passing": 0.0 }
+                                    { "opening": 0.03, "passing": 0 }
                                 ]
                             },
                             "film": 0.008
@@ -48,7 +56,7 @@
                     }
                 }
             },
-            { "stage": "material_growth", "base": "moss" }
+            { "stage": "material_growth", "base": "moss", "cover": { "fronts": { "preference": { "least": 2.2, "moisture": 0.38, "pit": 3, "cluster": 0.095 } }, "thickness": 0.0017 } }
         ]
     },
     {
@@ -57,19 +65,19 @@
         "width": 2.5,
         "formed": [
             { "chain": "steel_formed_concrete_wall" },
-            { "stage": "material_growth", "base": "algae", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } } },
-            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } } }
+            { "stage": "material_growth", "base": "algae", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } }, "thickness": 0.00012 } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } }, "thickness": 0.0012, "fronts": { "preference": { "least": 1.9, "cluster": 0.13, "clustering": 0.8 } } } }
         ]
     },
     {
         "name": "grassy-field",
         "reference": "Mossy Grassy Field Ground_12588_Poliigon",
-        "width": 24.0,
+        "width": 24,
         "formed": [
-            { "chain": "trodden_clay" },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
-            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
-            { "stage": "material_litter", "base": "moss_shoots" }
+            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.144, 0.114, 0.074] }, "pitch": 0.13, "relief": 0.003, "speckle": 0.31 } },
+            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0] } } } } },
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0] } } } } },
+            { "stage": "material_litter", "base": "moss_shoots", "debris": { "shoot": { "matrix": { "body": { "color": [0.132, 0.138, 0.069] }, "mottle": 0.47, "patch": 0.42 }, "heap": { "share": 1.1, "depth": 0.004 } } } }
         ]
     }
 ]

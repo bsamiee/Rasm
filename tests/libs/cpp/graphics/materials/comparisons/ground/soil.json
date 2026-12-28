@@ -1,17 +1,91 @@
 [
-    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "width": 1.5, "formed": [{ "chain": "dried_mud" }] },
+    {
+        "name": "polyhaven-mud-cracked-dry-03",
+        "reference": "Mud Cracked Dry 03_Poly Haven",
+        "width": 1.5,
+        "formed": [
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.644, 0.409, 0.247] }, "pitch": 0.023, "speckle": 0.068, "relief": 0.00015, "mottle": 0.054 } },
+            {
+                "stage": "material_shrinkage",
+                "base": "mud",
+                "depth": 0.0195,
+                "loss": 0.061,
+                "cycles": 19,
+                "curl": 0.79,
+                "pattern": {
+                    "network": { "seed": 89, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
+                    "motion": { "rise": 0.0039, "tilt": 0.031 },
+                    "filling": { "body": { "color": [0.344, 0.219, 0.111] }, "open": 0.82, "batter": 0.12 }
+                },
+                "loosened": 2.25
+            },
+            { "stage": "material_shrinkage", "base": "skin", "loss": 0.024, "drying": 0.71 }
+        ]
+    },
     {
         "name": "polyhaven-brown-mud-leaves-01",
         "reference": "Brown Mud Leaves 01_Poly Haven",
         "width": 1.3,
         "formed": [
-            { "stage": "material_bed", "base": "laterite" },
-            { "stage": "material_litter", "base": "straw" },
-            { "stage": "material_litter", "base": "seedlings" }
+            { "stage": "material_bed", "base": "laterite", "fines": { "body": { "color": [0.146, 0.071, 0.031] }, "pitch": 0.013, "speckle": 0.41, "relief": 0.00078 } },
+            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.044, "depth": 0.0013 } } } },
+            { "stage": "material_litter", "base": "seedlings", "leaves": { "seedling": { "heap": { "share": 0.128, "depth": 0.004, "clustering": { "contrast": 1.15, "reach": [0.163, 0.163, 0] } } } } }
         ]
     },
-    { "name": "cracked-clay-wet", "reference": "Cracked Clay Ground_12358_Poliigon", "width": 2.5, "formed": [{ "chain": "drying_clay" }] },
-    { "name": "cracked-playa", "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon", "width": 2.5, "formed": [{ "chain": "playa" }] },
-    { "name": "laterite-topsoil", "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "laterite" }] },
-    { "name": "mixed-loose", "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "loose_earth" }] }
+    {
+        "name": "cracked-clay-wet",
+        "reference": "Cracked Clay Ground_12358_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_bed", "base": "pasture_soil", "fines": { "body": { "color": [0.053, 0.029, 0.018] }, "relief": 0.00042, "speckle": 0.24, "pitch": 0.009 } },
+            {
+                "stage": "material_shrinkage",
+                "base": "mud",
+                "depth": 0.014,
+                "loss": 0.028,
+                "cycles": 9,
+                "curl": 0.19,
+                "pattern": {
+                    "network": { "seed": 10, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
+                    "motion": { "rise": 0.00052, "tilt": 0.0046 },
+                    "filling": { "body": { "color": [0.081, 0.044, 0.022] }, "open": 0.13 }
+                },
+                "drying": 0.36
+            },
+            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.018, "depth": 0.0013 } } } }
+        ]
+    },
+    {
+        "name": "cracked-playa",
+        "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.24, "relief": 0.00064, "pitch": 0.012, "mottle": 0.164 } },
+            {
+                "stage": "material_shrinkage",
+                "base": "lake_bed",
+                "depth": 0.021,
+                "loss": 0.02,
+                "cycles": 24,
+                "curl": 0.19,
+                "pattern": {
+                    "network": { "seed": 7, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
+                    "motion": { "rise": 0.00052, "tilt": 0.0046 },
+                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.29 }
+                }
+            }
+        ]
+    },
+    {
+        "name": "laterite-topsoil",
+        "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_bed", "base": "laterite", "fines": { "body": { "color": [0.178, 0.081, 0.046] }, "pitch": 0.012, "relief": 0.0012, "speckle": 0.27, "mottle": 0.12 }, "stones": { "exposure": { "recess": 0.0032, "cut": 0.0018 }, "aggregate": { "parts": { "quartz": { "share": 0.092 } } } } }]
+    },
+    {
+        "name": "mixed-loose",
+        "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.103, 0.061, 0.033] }, "speckle": 0.33, "pitch": 0.014, "relief": 0.0013 }, "stones": { "exposure": { "recess": 0.0028 } } }]
+    }
 ]

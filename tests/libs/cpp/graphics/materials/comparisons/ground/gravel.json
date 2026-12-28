@@ -1,8 +1,73 @@
 [
-    { "name": "fine-compact", "reference": "Compact Fine Ground Gravel_12838_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "compacted_gravel" }] },
-    { "name": "coarse-large", "reference": "Large Coarse Gravel_12328_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "crushed_stone", "stones": { "aggregate": { "packing": { "grading": "astm_4" }, "parts": [{ "name": "sandstone", "kind": "sandstone", "share": 1.0 }] } } }] },
-    { "name": "crushed-basalt", "reference": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "crushed_stone" }] },
-    { "name": "loose", "reference": "Loose Gravel Ground_12422_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "scree" }] },
-    { "name": "river-pebbles", "reference": "Pebbles_Textures", "width": 2.0, "formed": [{ "stage": "material_bed", "base": "shingle" }] },
-    { "name": "polyhaven-ganges-river-pebbles", "reference": "Ganges River Pebbles_Poly Haven", "width": 2.16, "formed": [{ "stage": "material_bed", "base": "river_pebbles" }] }
+    {
+        "name": "fine-compact",
+        "reference": "Compact Fine Ground Gravel_12838_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_bed", "base": "compacted_gravel", "fines": { "body": { "color": [0.124, 0.101, 0.085] }, "speckle": 0.37, "pitch": 0.013 }, "stones": { "exposure": { "recess": 0.0032, "cut": 0.002, "proud": 0.26 } } }]
+    },
+    {
+        "name": "coarse-large",
+        "reference": "Large Coarse Gravel_12328_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "crushed_stone",
+                "stones": { "aggregate": { "packing": { "grading": "astm_4" }, "parts": [{ "name": "sandstone", "kind": "sandstone", "share": 1 }] }, "exposure": { "recess": 0.006, "cut": 0.003, "proud": 0.29, "residue": 0.27 } },
+                "fines": { "body": { "color": [0.218, 0.131, 0.068] }, "pitch": 0.012, "speckle": 0.28 }
+            }
+        ]
+    },
+    {
+        "name": "crushed-basalt",
+        "reference": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "crushed_stone",
+                "stones": {
+                    "aggregate": {
+                        "parts": [
+                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.127, 0.106, 0.097] } }, "share": 0.82 },
+                            { "name": "granite", "kind": "granite", "share": 0.18 }
+                        ]
+                    },
+                    "exposure": { "recess": 0.0043, "cut": 0.002, "proud": 0.37, "residue": 0.3 }
+                }
+            }
+        ]
+    },
+    {
+        "name": "loose",
+        "reference": "Loose Gravel Ground_12422_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "scree",
+                "fines": { "body": { "color": [0.247, 0.151, 0.095] }, "speckle": 0.26, "pitch": 0.018 },
+                "stones": { "aggregate": { "packing": { "volume": 0.59, "clustering": { "contrast": 0.29 } }, "parts": { "limestone": { "kind": { "body": { "color": [0.496, 0.384, 0.302] } } } } }, "exposure": { "recess": 0.009, "cut": 0.012, "proud": 0.21 } }
+            }
+        ]
+    },
+    {
+        "name": "river-pebbles",
+        "reference": "Pebbles_Textures",
+        "width": 2,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "shingle",
+                "fines": { "body": { "color": [0.108, 0.077, 0.05] }, "pitch": 0.012, "speckle": 0.27 },
+                "stones": { "aggregate": { "packing": { "volume": 0.51 }, "parts": { "verona": { "share": 0.045 }, "sandstone": { "share": 0.53 }, "basalt": { "share": 0.42 } } }, "exposure": { "cut": 0.008, "recess": 0.005, "proud": 0.19, "residue": 0.36 } }
+            }
+        ]
+    },
+    {
+        "name": "polyhaven-ganges-river-pebbles",
+        "reference": "Ganges River Pebbles_Poly Haven",
+        "width": 2.16,
+        "formed": [{ "stage": "material_bed", "base": "river_pebbles", "stones": { "exposure": { "cut": 0.008, "recess": 0.022, "proud": 0.39 }, "aggregate": { "parts": { "verona": { "share": 0.041 }, "limestone": { "share": 0.25 }, "basalt": { "share": 0.23 } } } } }]
+    }
 ]

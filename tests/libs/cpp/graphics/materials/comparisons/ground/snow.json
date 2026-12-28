@@ -4,22 +4,88 @@
         "reference": "Dirty Snow_12001_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_snow", "base": "melting" },
+            { "stage": "material_snow", "base": "melting", "dirt": [3.4, 5.3, 8.4], "snow": { "mottle": 0.49, "patch": 0.235, "speckle": 0.196, "pitch": 0.015 }, "age": 0.042 },
             { "stage": "material_thaw", "base": "mild_night" }
         ]
     },
-    { "name": "footprints-cracked", "reference": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{ "chain": "trodden_snow" }] },
-    { "name": "fresh-scan", "reference": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "chain": "wind_rippled_snow" }] },
-    { "name": "fresh-thick", "reference": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "fresh" }] },
-    { "name": "ambientcg-snow-006", "reference": "Snow 006_ambientCG#scan", "width": 2.5, "formed": [{ "chain": "wind_rippled_snow" }] },
+    {
+        "name": "footprints-cracked",
+        "reference": "Footprints On Cracked Snow_11994_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_snow",
+                "base": "fresh",
+                "age": 0.012,
+                "dirt": [2.1, 2.2, 2.3],
+                "snow": { "body": { "color": [0.847, 0.849, 0.855] }, "pitch": 0.0065, "relief": 0.00033, "patch": 0.111, "mottle": 0.019 },
+                "swell": { "amplitude": 0.006, "wavelength": 0.158, "hurst": 0.86, "ductility": 0.82, "finest": 0.018 }
+            },
+            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.066 }, "lanes": { "share": 0.21 } }
+        ]
+    },
+    {
+        "name": "fresh-scan",
+        "reference": "Fresh Snow_Textures",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_snow",
+                "base": "fresh",
+                "age": 0.012,
+                "dirt": [1.6, 1.65, 1.71],
+                "snow": { "body": { "color": [0.736, 0.74, 0.759] }, "pitch": 0.0065, "relief": 0.00033, "patch": 0.111, "mottle": 0.009 },
+                "swell": { "amplitude": 0.011, "wavelength": 0.158, "hurst": 0.86, "ductility": 0.82, "finest": 0.018 }
+            }
+        ]
+    },
+    { "name": "fresh-thick", "reference": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "fresh", "dirt": [0.22, 0.25, 0.29] }] },
+    {
+        "name": "ambientcg-snow-006",
+        "reference": "Snow 006_ambientCG#scan",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_snow",
+                "base": "fresh",
+                "age": 0.012,
+                "dirt": [2.4, 2.65, 2.99],
+                "snow": { "body": { "color": [0.847, 0.849, 0.855] }, "pitch": 0.0065, "relief": 0.00033, "patch": 0.111, "mottle": 0.019 },
+                "swell": { "amplitude": 0.006, "wavelength": 0.158, "hurst": 0.86, "ductility": 0.82, "finest": 0.018 }
+            },
+            { "stage": "material_crests", "base": "snow_ripples", "steepness": 0.023 }
+        ]
+    },
     {
         "name": "polyhaven-snow-02",
         "reference": "Snow 02_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_snow", "base": "fresh", "age": 0.006, "dirt": [0.12, 0.14, 0.19] },
-            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 }, "lanes": { "share": 0.12 } }
+            {
+                "stage": "material_snow",
+                "base": "fresh",
+                "age": 0.015,
+                "dirt": [4.9, 5.1, 5.4],
+                "snow": { "body": { "color": [0.847, 0.849, 0.855] }, "pitch": 0.0065, "relief": 0.00033, "patch": 0.111, "mottle": 0.019 },
+                "swell": { "amplitude": 0.006, "wavelength": 0.158, "hurst": 0.86, "ductility": 0.82, "finest": 0.018 }
+            },
+            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.082 }, "lanes": { "share": 0.39 } }
         ]
     },
-    { "name": "tire-marks", "reference": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "chain": "driven_snow" }] }
+    {
+        "name": "tire-marks",
+        "reference": "Tire Marks On Single Lane Snow_11804_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_snow",
+                "base": "fresh",
+                "age": 0.012,
+                "dirt": [0.57, 0.71, 0.93],
+                "snow": { "body": { "color": [0.847, 0.849, 0.855] }, "pitch": 0.0065, "relief": 0.00033, "patch": 0.111, "mottle": 0.019 },
+                "swell": { "amplitude": 0.006, "wavelength": 0.158, "hurst": 0.86, "ductility": 0.82, "finest": 0.018 }
+            },
+            { "stage": "material_tracks", "base": "car", "strength": { "base": "snow", "firm": 0.074 } }
+        ]
+    }
 ]
