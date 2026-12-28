@@ -59,7 +59,7 @@ struct Picture {
     auto value(const float2 uv, const bool smooth = true) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
-        return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(linear, placed(uv)) : image.sample(nearest, placed(uv));
+        return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(linear, uv) : image.sample(nearest, uv);
     }
 
     auto endpoint(const uint2 at, const Transition_location place, const shading_color_pixel output) const -> float4 {
@@ -98,9 +98,9 @@ struct Picture_pair {
 
     auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture((incoming ? second_depth : first_depth).image); }
 
-    auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(uv, false).x; }
+    auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(first.placed(uv), false).x; }
 
-    auto guided(const float2 uv, const bool smooth) const -> float4 { return guide.value(guide.placed(uv), smooth); }
+    auto guided(const float2 uv, const bool smooth) const -> float4 { return guide.value(uv, smooth); }
 };
 
 struct Transition_textures {
