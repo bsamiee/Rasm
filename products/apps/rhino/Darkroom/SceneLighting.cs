@@ -2,7 +2,9 @@ using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Files;
+using Rasm.Metal;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -91,10 +93,15 @@ internal static class SceneLighting {
             .. Seq((Command: "PointLight", Style: LightStyle.WorldPoint), (Command: "Spotlight", Style: LightStyle.WorldSpot), (Command: "RectangularLight", Style: LightStyle.WorldRectangular),
                     (Command: "LinearLight", Style: LightStyle.WorldLinear), (Command: "DirectionalLight", Style: LightStyle.WorldDirectional))
                 .Map(row => (Word(LocalText.Culture, row.Style.ToString()), Option<string>.None, Drawn(workspace, row.Command))),
-            .. RigPreset.Items.Map(preset => (preset.Name, Some(Word(LocalText.Culture, "Rig")), Rigged(workspace, preset.Lights))),
-            .. RigMatch.Named.Map(style => (style.Name, Some(likePicture), StockDialog.File(likePicture, new FileRules(FileChoice.Open) {
-                Kinds = [(likePicture, toSeq(ImageFile.Extensions))],
-            }, workspace.Document).Bind(file => style.Match.Arranged(file)).Bind(lights => Rigged(workspace, lights)))),
+            .. StudioRig.Items.Choose(rig => rig.Lights.ToOption().Map(lights => (rig.Title, Some(Word(LocalText.Culture, "Rig")), Rigged(workspace, lights)))),
+            .. RigMatch.Items.Map(match => (match.Title, Some(likePicture),
+                from file in StockDialog.File(likePicture, new FileRules(FileChoice.Open) { Kinds = [(likePicture, toSeq(ImageFile.Extensions))] }, workspace.Document)
+                from photograph in ImageFile.Read(file.To())
+                from renderer in MetalRenderer.Default
+                from rig in renderer.Measured(match.Arranged(photograph))
+                from lights in IO.lift(rig.Lights)
+                from placed in Rigged(workspace, lights)
+                select placed)),
         ];
     }
 

@@ -84,10 +84,6 @@
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
     </ItemGroup>
 
-    <ItemGroup Label="Tables">
-        <EmbeddedResource Include="$(NativeIncludeRoot)graphics/imaging/analysis/light_rigs.json" LogicalName="light_rigs.json" WithCulture="false" />
-    </ItemGroup>
-
     <ItemGroup Label="Rhino Icons">
         <RhinoIcon Include="icons/*.svg" />
     </ItemGroup>
