@@ -34,6 +34,8 @@ from rasm.records.fields import Identifier
 SINGLE_MAX: Final = float(numpy.finfo(numpy.float32).max)
 CLASSED: Final = frozenset({"closure_type", "dimensions", "force_non_field", "is_panel_toggle", "select", "socket_type", "subtype"})
 """Members of an interface socket its class or its panel states, and those that only the interface list or an older Blender reads."""
+RANGED: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketIntVector3D})
+"""Classes whose interface socket holds a least and a most, as that of a color or a rotation does not."""
 
 UNITS: Final[Mapping[object, type[bpy.types.NodeSocket]]] = MappingProxyType({
     "%": bpy.types.NodeSocketFloatPercentage,
@@ -227,7 +229,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     def members(self) -> dict[str, Value]:
         """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
         kind = self.refined
-        plain, limited = kind is self.base, self.min_value is not None or self.max_value is not None
+        ranged = self.base in RANGED
+        plain, limited = kind is self.base, ranged and (self.min_value is not None or self.max_value is not None)
         match NOTHING if plain and not limited else catch(kind.bl_rna.properties.__getitem__, exception=KeyError)("default_value").to_option():
             case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
                 bounded = limited or prop.hard_min > -SINGLE_MAX or prop.hard_max < SINGLE_MAX
@@ -242,9 +245,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 native = {}
         implicit = {"closure_type": None if self.control is None else self.control.closure_type}
-        declared = {
-            name: value for name, value in msgspec.structs.asdict(self).items() if value is not None and name not in {"key", "kind", "name", "description", "usual", "items", "settings", "control"}
-        }
+        apart = {"key", "kind", "name", "description", "usual", "items", "settings", "control", *(() if ranged else ("min_value", "max_value"))}
+        declared = {name: value for name, value in msgspec.structs.asdict(self).items() if value is not None and name not in apart}
         return {name: value for name, value in (native | implicit | declared).items() if value is not None} | dict(self.settings)
 
     def resolved(self, declared: Mapping[NodeInput, "Socket"], /) -> "Socket":

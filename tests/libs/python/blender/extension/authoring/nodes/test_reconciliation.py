@@ -434,10 +434,11 @@ def test_a_group_made_by_hand_takes_the_change_of_a_script_and_keeps_that_of_its
     gone = tree.nodes.new(Gone.bl_idname)
     for source, target, inlet in ((entry, scale, 0), (scale, bend, 0), (bend, lift, 0), (gone, lift, 1), (lift, leaving, 0)):
         _joined(tree, source, 0, target, inlet)
+    lost = gone.name
     bpy.utils.unregister_class(Gone)
 
     held = settled(NodeGroup.read(tree, addon.manifest.id))
-    assert held.graph.nodes[gone.name].kind is bpy.types.Node
+    assert held.graph.nodes[lost].kind is bpy.types.Node
     assert Link(source=End(node=scale.name), target=End(node=lift.name), muted=False) in held.graph.links
     settled(reconcile_tree(held, tree, addon.manifest.id, adopt={key: tree.nodes[key] for key in held.graph.nodes}))
     assert settled(NodeGroup.read(tree, addon.manifest.id)) == held

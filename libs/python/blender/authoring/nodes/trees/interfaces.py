@@ -81,7 +81,7 @@ def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, w
             yield from (_stated(rollback, watch_users, native, {path: value for path, value in members.items() if not _waits(item, path)}) for native, members, item in pending)
             for item, control, native in live:
                 if control is not None and item.address in held and (item.address not in before or before[item.address].drawn != item.drawn):
-                    yield control.drawn(partial(Ok, native.type_recast()), rollback)
+                    yield _drawn(control, native, rollback)
             for parent, ours in grouped((item.parent, native) for item, _, native in (() if ordered else live)).items():
                 order = sorted((*ours, *(item for item in panels[parent].interface_items if item not in ours)), key=_rank)
                 yield from (Ok(_moved(interface, item, panels[parent], position, rollback)) for position, item in enumerate(order) if item in ours)
@@ -128,12 +128,18 @@ def _entered(tree: bpy.types.NodeTree, item: DeclaredItem, control: EditorSettin
         draft = interface.new_socket(str(item.members["name"]), in_out="OUTPUT" if item.side == "OUTPUT" else "INPUT", parent=parent)
         scope.callback(interface.remove, draft)
         written = _written(draft, {path: value for path, value in item.members.items() if not _waits(item, path)})
-        finished = written.bind(lambda _: Ok(None) if control is None else control.drawn(partial(Ok, draft.type_recast()), scope).map(lambda _: None))
+        finished = written.bind(lambda _: Ok(None) if control is None else _drawn(control, draft, scope).map(lambda _: None))
         return (
             remove_on_exit(rollback, interface.remove, finished.bind(lambda _: typed(bpy.types.NodeTreeInterfaceSocket, tree, interface.copy(draft))))
             if tree.users
             else commit(finished.map(lambda _: draft), scope, rollback)
         )
+
+
+def _drawn(control: EditorSettings, live: InterfaceItem, rollback: ExitStack, /) -> Outcome[bool]:
+    """Draws a curve or ramp in a socket and writes its description again, as Blender copies what a new user starts from when a socket changes, and points drawn in one are no such change."""
+    native = live.type_recast()
+    return control.drawn(partial(Ok, native), rollback).bind(lambda changed: bpy_call(native, setattr, native, "description", native.description).map(lambda _: changed))
 
 
 def _pending(live: InterfaceItem, before: DeclaredItem | None, item: DeclaredItem, /) -> Mapping[str, Value]:

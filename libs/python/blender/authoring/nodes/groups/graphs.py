@@ -133,8 +133,9 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         @cache
         def operands(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
-            """Keep a literal thickness as the socket default and supply the link the material output reads."""
-            values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
+            """States literals in as many lanes as their inputs hold. A literal thickness stays the socket default beside the link the material output reads."""
+            shapes = ((address, term, input_shape(expr, address)) for address, term in stated(expr))
+            values = tuple((address, fitted(settled(term), shape) if isinstance(term, Expr) else term if shape is None else broadcast(term, shape)) for address, term, shape in shapes)
             if expr.kind is bpy.types.ShaderNodeOutputMaterial:
                 thickness = (
                     (address, Expr(kind=bpy.types.ShaderNodeValue, members={"outputs[0].default_value": float(value)}))
