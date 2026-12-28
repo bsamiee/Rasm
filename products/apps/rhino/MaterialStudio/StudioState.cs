@@ -80,6 +80,7 @@ internal sealed record Workbench {
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
+    public Option<(Reach Reach, MaterialTarget Target)> Carried { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
     public Option<WallMeasure> Colored { get; init; }
@@ -91,7 +92,7 @@ internal sealed record Workbench {
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Colors = None, Repair = Repair with { Chosen = None } };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None } };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
@@ -144,7 +145,8 @@ internal sealed record StudioState {
                 let state = new StudioState(doc, this, model, held) {
                     Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
                 }
-                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
+                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Carried.Map(static over => over.Target)
+                    || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
                 from painted in RepairBrush.Read(state, Reached)
                 select state with { Reached = reached, Painted = painted }).OnMainThread;
@@ -216,7 +218,7 @@ internal sealed record StudioState {
     private bool IsWorn => Shown.Entry.IsSome && Shown.Entry.Map(static entry => entry.Id) == Worn.Map(static entry => entry.Id);
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static held => !held.Textures.IsEmpty);
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
-    internal Reach Reach => (Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
+    internal Reach Reach => (Bench.Carried.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
 
     internal static StateScope<StudioState, MaterialDesign> Designed { get; } = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) =>
@@ -288,7 +290,8 @@ internal sealed record StudioState {
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnReach
         => from appearance in Shown.Appearance.Filter(_ => Differs || Bench.Pointed.IsSome)
-           from row in Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
+           from row in Bench.Carried.Map(over => (Appearance: appearance, over.Target, Placement: Option<MaterialPlacement>.None))
+               || Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
                || Bench.SettingOut.Bind(held => held.Walls(Bench.Beside).Map(target => held.On(appearance, target)))
                || Showing.Map(target => (Appearance: appearance, Target: target, Placement: Option<MaterialPlacement>.None))
            select row;
@@ -302,7 +305,7 @@ internal sealed record StudioState {
     private Option<(Atom<ViewLine> Line, bool Opposite)> Side(bool rival)
         => Bench.Split.Filter(_ => Rival.IsSome).Map(_ => (Current.Line, rival == Bench.ShowsRival));
 
-    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
+    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome || Bench.Carried.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
         (true, _, _) or (_, _, false) => true,
         (false, true, true) => !IsWorn,
         (false, false, true) => Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty),

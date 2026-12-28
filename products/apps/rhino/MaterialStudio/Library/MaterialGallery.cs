@@ -1,4 +1,5 @@
 using MaterialStudio.Delivery;
+using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -17,6 +18,7 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
@@ -255,6 +257,7 @@ internal static class MaterialGallery {
             Hovered = Some<Func<StudioState, Option<MaterialTile>, IO<Unit>>>(static (state, tile) => IO.lift(tile.Traverse(static held => held.Offered).As())
                 .Bind(subject => state.Bring(bench => bench with { Hovered = subject }))),
             Activated = Some<Func<StudioState, MaterialTile, IO<Unit>>>(Activated),
+            Carried = Some<Func<StudioState, Seq<MaterialTile>, Func<EditPhase, IO<bool>>>>(static (state, tiles) => tiles.Head.Map(tile => Carried(state, tile)).IfNone(static () => static _ => IO.pure(false))),
             Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Cataloged(state) >> Measured(state, worded)),
             Renamed = Some<Func<StudioState, MaterialTile, Edit<string>, IO<Unit>>>(static (state, tile, edit) => when(edit.Phase == EditPhase.Commit,
                 IO.lift(edit.From(Some(tile.Name))).Bind(name => Renamed(state, tile, name))).As()),
@@ -345,11 +348,20 @@ internal static class MaterialGallery {
             (true, false) => Taken(state, tile),
         };
 
+    private static Func<EditPhase, IO<bool>> Carried(StudioState state, MaterialTile tile)
+        => new SurfaceTool(static hit => SurfaceTarget.Accepts(hit.Object),
+            (hit, keys) => IO.lift(tile.Candidate).Bind(candidate => state.Assign(candidate, Reach.Under(state, hit, keys).Target))) {
+            Hovered = (hit, keys) => IO.lift(hit.Traverse(_ => tile.Offered).As()).Bind(subject => state.Bring(bench => bench with {
+                Carried = hit.Map(over => Reach.Under(state, over, keys)),
+                Hovered = subject,
+            })),
+        }.Carried(state.Document);
+
     private static Command<MaterialTile> Keeping(StudioState state, string name, Func<Option<PresetLocation>> to)
         => Row.Run<MaterialTile>(name, tile =>
             from place in to().ToFin(Fault.Of(RhinoReason.Missing, nameof(SavedDesigns.Studio)))
             from design in tile.Design.ToFin(Fault.Of(RhinoReason.Unsupported, tile.Name)).Bind(identity)
-            select tile.Look(state.Document).Bind(look => SavedDesigns.Keep(state.Document, design, tile.Name, look, place))) with {
+            select tile.Kept(state.Document).Bind(kept => SavedDesigns.Keep(state.Document, design, tile.Name, kept, place))) with {
             Shown = tile => tile.IsDesign && to().Exists(place => tile is not MaterialTile.Saved { Preset.Location: var at } || at != Some(place)),
         };
 
