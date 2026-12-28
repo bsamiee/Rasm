@@ -321,6 +321,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                ? contact.Part.HoverKey.Map(static key => key with { }) : None))
            from current in _pressed.Exchange(active => active.IsNone ? Some(held) : active)
            from acquired in IO.lift(Fault.Unless(current.IsNone, RhinoReason.Declined, contact.Site.Id))
+           from holding in when(Holds.Follows(contact.Part.Input), Holds.Began(this, contact.Site.Document)).As()
            from focused in IO.lift(() => contact.Part.StableTarget.Filter(_ => _current.Value.Live(contact.Part))
                .Match(Some: key => _focus.Claim(contact.Site.Id, key), None: _focus.Release))
            from sampled in (_edits.Started([contact.Part], held) >> _source.Captured.SwapIO(_ => held.Mark).Map(unit))
@@ -341,7 +342,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => _pressed.Exchange(held => held.Exists(active => ReferenceEquals(active, capture)) ? None : held)
             .Bind(prior => prior.Exists(held => ReferenceEquals(held, capture))
                 ? _source.Captured.SwapIO(current =>
-                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Map(static _ => true)
+                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Bind(_ => Holds.Ended(this)).Map(static _ => true)
                 : IO.pure(value: false));
 
     private IO<bool> Cancelled(Func<Contact, bool> matches)

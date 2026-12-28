@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -68,6 +69,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
             .Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
 
     // --- [SESSIONS]
+
+    public static HostEvent<bool> Holding(RhinoDoc doc) => Holds.In(doc);
 
     public static unsafe IO<Unit> Focus(RhinoDoc doc)
         => Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => HostNative.rhino_host_focus(session, doc.RuntimeSerialNumber));

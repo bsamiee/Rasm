@@ -231,6 +231,7 @@ internal sealed class GripHost : CustomObjectGrips {
         => (from keys in HeldKeys.Read
             let modifiers = HeldKeys.Modifiers(keys)
             let begun = sampled.Filter(row => !_moved.ContainsKey(row.Index)).Strict()
+            from holding in when(_moved.IsEmpty, Holds.Began(this, OwnerObject?.Document?.RuntimeSerialNumber ?? 0u)).As()
             from installed in IO.lift(() => _moved = sampled.Fold(_moved, static (prior, sample) => prior.AddOrUpdate(sample.Index, sample.Binding)))
             from started in held.Edits.Started(sampled.Map(static row => row.Binding.Part), this)
             from written in held.Together(Moved(held.Edits, this, begun, modifiers, EditPhase.Begin)
@@ -349,7 +350,7 @@ internal sealed class GripHost : CustomObjectGrips {
     }
 
     private IO<Unit> Released(Attachment held)
-        => _queued.Exchange(static _ => []).Map(unit) >> IO.lift(() => {
+        => _queued.Exchange(static _ => []).Bind(_ => Holds.Ended(this)) >> IO.lift(() => {
             _request = null;
             HashMap<int, Binding> moved = _moved;
             _moved = default;

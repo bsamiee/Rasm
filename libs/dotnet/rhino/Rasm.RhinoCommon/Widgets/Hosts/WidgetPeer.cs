@@ -559,6 +559,7 @@ internal sealed unsafe class WidgetPeer<TState>(
            })
            let receivers = part.Bind(static row => row.Input is PartInput.Carry carry ? Some(carry.Onto) : None)
            from held in _captures.Exchange(active => active.AddOrUpdate(hold, new Capture(hold, frame.Request, mark, [], action, receivers)))
+           from holding in when(part.Exists(static row => Holds.Follows(row.Input)), Holds.Began(this, raised.@object.document)).As()
            from focused in IO.lift(() => Point(raised))
            from exposed in source.Captured.SwapIO(_ => mark)
            select rhino_status.done;
@@ -652,7 +653,8 @@ internal sealed unsafe class WidgetPeer<TState>(
     private IO<Seq<Sample>> Taken(ulong hold)
         => _captures.Exchange(held => held.Remove(hold)).Bind(prior => prior.Find(hold).Match(
                 Some: active => source.Captured.SwapIO(current => Shares(current, active.Mark)
-                    ? Optional(_captures.Value.Values.MaxBy(static held => held.Hold)).Bind(static held => held.Mark) : current).Map(_ => active.Samples),
+                    ? Optional(_captures.Value.Values.MaxBy(static held => held.Hold)).Bind(static held => held.Mark) : current)
+                    .Bind(_ => when(_captures.Value.IsEmpty, Holds.Ended(this)).As()).Map(_ => active.Samples),
                 None: static () => IO.pure(Seq<Sample>())));
 
     // --- [SHELLS]

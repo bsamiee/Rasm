@@ -198,8 +198,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                     .Map(static held => held.Id)
                 let subjects = found.Map(static held => held.Subject)
                 from dragged in requiresNative || (asked.Bare && Native.Available)
-                    ? asked.Refused(PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, port, subjects)).Bind(answered))
-                    : Conducted(doc, asked, answered, space, port, objects, subjects)
+                    ? asked.Refused(Holds.While(doc, PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, port, subjects))).Bind(answered))
+                    : Holds.While(doc, Conducted(doc, asked, answered, space, port, objects, subjects))
                 select dragged)
             select answer).OnMainThread;
 

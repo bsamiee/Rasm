@@ -61,7 +61,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
                | @catch(error => error.Only(RhinoReason.Invalid, RhinoReason.Unavailable, RhinoReason.Unsupported, RhinoReason.Declined, RhinoReason.Missing)
                    && accepted.Exists(static input => input.Result is GetResult.Number), _ =>
                        IO.pure(prompt.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
-           from routed in (begin >> run).Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true })
+           from routed in Holds.While(doc, begin >> run).Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true })
                ? unitIO : shown.Together(target.Part.Moved(scope, anchor, EditPhase.Cancel))).Ensuring(release)
            from answer in routed.Match(Some: IO.pure, None: () => asked.Refused(Now.Bind(answered)))
            select answer;
