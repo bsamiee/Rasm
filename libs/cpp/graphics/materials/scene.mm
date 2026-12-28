@@ -2095,16 +2095,14 @@ auto material_lighting_edit(material_lighting* lighting, const material_light_ri
 
 auto material_lighting_rig_read(const material_lighting* lighting) noexcept -> material_light_rig { return lighting->standing()->rig; }
 
-auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered) noexcept -> metal_environment {
+auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered, metal_light* _Nullable sun) noexcept
+    -> metal_environment {
     const auto lit = lighting->standing();
     std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.radiance; });
     std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.filtered; });
+    std::ranges::for_each(data::outcomes::borrowed(sun),
+        [&](metal_light& into) { into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(metal_light{.shape = metal_light_shape_distant}); });
     return lit->environment;
-}
-
-auto material_lighting_sun_read(const material_lighting* lighting) noexcept -> metal_light {
-    const auto lit = lighting->standing();
-    return lit->maps.sun.transform([&](const Panorama_sun& sun) { return sun_lamp(sun, lit->rig); }).value_or(metal_light{.shape = metal_light_shape_distant});
 }
 
 auto material_lighting_destroy(material_lighting* _Nullable lighting) noexcept -> void { const std::unique_ptr<material_lighting> ended{lighting}; }
