@@ -119,11 +119,20 @@
         "title": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
         "width": 0.4,
         "formed": [
+            { "stage": "material_drawn_cloth", "stitching": "eyelet" },
             { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_embroidery", "base": "eyelet" }
+            { "stage": "material_cutwork", "base": "eyelet" },
+            { "stage": "material_stitching", "base": "eyelet" }
         ]
     },
-    { "name": "ambientcg-fabric-004", "title": "Fabric 004_ambientCG", "formed": [{ "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } }, { "stage": "material_coating", "base": "lacquer" }] },
+    {
+        "name": "ambientcg-fabric-004",
+        "title": "Fabric 004_ambientCG",
+        "formed": [
+            { "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } },
+            { "stage": "material_coating", "base": "lacquer" }
+        ]
+    },
     {
         "name": "substance-stretch-polyamide-fabric",
         "title": "Stretch Polyamide Fabric_Substance",
