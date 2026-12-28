@@ -5,7 +5,6 @@ internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import MemberwiseInit
-internal import Rendering
 public import Vision
 internal import VisionRecognition
 

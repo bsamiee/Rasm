@@ -3,7 +3,6 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
-internal import CoreVideo
 internal import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal

@@ -12,7 +12,6 @@ public import Foundation
 internal import Imaging
 internal import MemberwiseInit
 internal import Processes
-internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
 internal import UniformTypeIdentifiers

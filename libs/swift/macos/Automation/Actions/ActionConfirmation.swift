@@ -10,7 +10,6 @@ internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import Processes
-internal import Rendering
 internal import System
 internal import WindowServer
 

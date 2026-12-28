@@ -2,7 +2,6 @@ internal import AppKit
 internal import CoreGraphics
 internal import Desktop
 public import Effects
-internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 internal import Rendering

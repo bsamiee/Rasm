@@ -5,7 +5,6 @@ public import Effects
 internal import EffectsLayout
 public import Foundation
 public import Interface
-internal import MemberwiseInit
 public import SwiftUI
 public import Tagged
 

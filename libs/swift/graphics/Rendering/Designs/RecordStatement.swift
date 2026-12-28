@@ -1,7 +1,6 @@
 package import Encoding
 package import Foundation
 internal import OrderedCollections
-internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

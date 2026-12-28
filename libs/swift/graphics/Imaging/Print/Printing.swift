@@ -1,6 +1,5 @@
 internal import Concurrency
 internal import Encoding
-internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal

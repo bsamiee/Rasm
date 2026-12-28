@@ -1,12 +1,10 @@
 internal import Algorithms
 public import CoreGraphics
-internal import Darwin
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SchedulingLayout
 internal import VectorLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

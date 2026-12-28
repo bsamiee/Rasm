@@ -8,7 +8,6 @@ public import Foundation
 internal import Imaging
 internal import MemberwiseInit
 internal import Privacy
-internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
 

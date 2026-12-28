@@ -14,7 +14,6 @@ internal import IdentifiedCollections
 internal import Imaging
 internal import Privacy
 internal import Processes
-internal import Rendering
 internal import System
 internal import Tagged
 internal import UniformTypeIdentifiers

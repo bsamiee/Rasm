@@ -8,7 +8,6 @@ internal import ShadingLayout
 public import Vector
 internal import VectorLayout
 internal import ViewportLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

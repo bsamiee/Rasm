@@ -12,7 +12,6 @@ internal import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct MaterialInspector: View {
-    @Environment(\.theme) private var theme
     @Binding private var history: History<MaterialDesign>
     @Binding private var variant: String?
     @State private var joined: String?
