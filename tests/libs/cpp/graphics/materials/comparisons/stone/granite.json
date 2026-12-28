@@ -95,15 +95,15 @@
                     "base": "gneiss",
                     "attitude": { "strike": 1.34, "lean": 0.48 },
                     "laminae": { "thickness": 0.006, "doublings": 3, "extent": 13, "gradation": 0.39 },
-                    "folds": { "minor": { "amplitude": 0.154, "wavelength": 0.55 }, "major": { "amplitude": 0.062, "wavelength": 0.17, "hinge": 0.36, "roughness": 0.65 } },
-                    "beds": { "thickness": 0.013, "variation": 0.86, "extent": 9, "gradation": 0.53, "doublings": 3, "correlation": 0.17, "pinching": 1.7 }
+                    "folds": { "minor": { "amplitude": 0.082, "wavelength": 0.77 }, "major": { "amplitude": 0.031, "wavelength": 0.235, "hinge": 0.36, "roughness": 0.65 } },
+                    "beds": { "thickness": 0.024, "variation": 0.86, "extent": 9, "gradation": 0.53, "doublings": 3, "correlation": 0.17, "pinching": 1.7 }
                 },
                 "banding": 0.77,
                 "foliation": { "contrast": 1.13, "coherence": 0.44 },
                 "phases": {
                     "mica": { "mineral": { "body": { "color": [0.025, 0.022, 0.026], "roughness": 0.142 }, "core": [0.025, 0.022, 0.026], "spread": 0.22, "glance": 0.025 }, "growth": { "habit": { "size": 0.00126, "alignment": 0.81 }, "population": { "share": 0.49 } } },
                     "orthoclase": { "mineral": { "body": { "color": [0.136, 0.096, 0.092], "roughness": 0.142 }, "core": [0.136, 0.096, 0.092], "spread": 0.22 }, "growth": { "habit": { "size": 0.00162, "alignment": 0.81 }, "population": { "share": 0.225 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.139, 0.151, 0.181], "roughness": 0.142 }, "core": [0.139, 0.151, 0.181], "spread": 0.22 }, "growth": { "habit": { "size": 0.00162, "alignment": 0.81 }, "population": { "share": 0.313 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.117, 0.165, 0.284], "roughness": 0.142 }, "core": [0.199, 0.248, 0.366], "spread": 0.22 }, "growth": { "habit": { "size": 0.00162, "alignment": 0.81 }, "population": { "share": 0.313, "affinity": -2.18 } } },
                     "quartz": { "mineral": { "body": { "color": [0.087, 0.094, 0.109], "roughness": 0.142 }, "core": [0.087, 0.094, 0.109], "spread": 0.22 }, "growth": { "habit": { "size": 0.00126, "alignment": 0.81 }, "population": { "share": 0.121 } } }
                 }
             },
@@ -205,10 +205,30 @@
             },
             {
                 "stage": "material_fractures",
-                "base": "drying_plates",
-                "network": { "walls": { "amplitude": 0.016, "wavelength": 0.51, "hurst": 0.73, "finest": 0.004 }, "attitude": { "strike": 1.007 }, "spacing": 0.535, "length": 2.1, "finest": 0.29, "depth": 0.23, "aperture": 0.0037, "division": 0.48, "turn": 0.3, "share": 0.6, "taper": 0.7, "seed": 73 },
+                "base": "hairlines",
+                "network": {
+                    "walls": { "amplitude": 0.016, "wavelength": 0.51, "hurst": 0.73, "finest": 0.004 },
+                    "attitude": { "strike": 0.78 },
+                    "spacing": 2.2,
+                    "length": 3.8,
+                    "finest": 0,
+                    "depth": 0.23,
+                    "aperture": 0.164,
+                    "division": 0.48,
+                    "turn": 0.3,
+                    "share": 1,
+                    "taper": 0.7,
+                    "seed": 73,
+                    "sheets": 1,
+                    "aperture_spread": 0.32,
+                    "branches": 1,
+                    "branch_length": 0.22,
+                    "branch_angle": 0.26,
+                    "bend": 0.088
+                },
                 "motion": { "offset": 0.036 },
-                "filling": { "base": "streaked_calcite", "body": { "color": [0.7, 0.569, 0.428] }, "margin": { "color": [0.272, 0.141, 0.05] }, "opacity": 0.76 }
+                "filling": { "base": "streaked_calcite", "body": { "color": [0.457, 0.463, 0.484] }, "margin": { "color": [0.272, 0.141, 0.05] }, "opacity": 0.87, "core": { "color": [0.576, 0.579, 0.587] }, "open": 0, "band": 0.009 },
+                "chips": { "share": 0 }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]

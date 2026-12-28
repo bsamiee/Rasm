@@ -11,18 +11,28 @@
                 "minerals": {
                     "quartz": { "body": { "color": [0.074, 0.087, 0.121] } },
                     "mica": { "body": { "color": [0.012, 0.015, 0.021] }, "beds": { "contrast": 1.9 }, "laminae": { "contrast": 1.5 } },
-                    "ochre": { "body": { "color": [0.694, 0.459, 0.233] }, "beds": { "contrast": 2.3 }, "laminae": { "contrast": 1.7 } },
-                    "milk": { "body": { "color": [0.845, 0.788, 0.677] }, "beds": { "contrast": 1.97 } }
+                    "ochre": { "body": { "color": [0.656, 0.348, 0.269] }, "beds": { "contrast": 2.3 }, "laminae": { "contrast": 1.7 } },
+                    "milk": { "body": { "color": [0.91, 0.837, 0.805] }, "beds": { "contrast": 1.97 } }
                 },
                 "strata": { "sugar": { "content": [0.53, 0.046, 0.201], "grain": { "shade": 0.32, "size": 0.003 }, "purity": 0.46 } },
-                "layering": { "folds": { "major": { "amplitude": 0.112, "wavelength": 0.81, "hinge": 1.15, "persistence": 0.83, "roughness": 0.42, "octaves": 4 } }, "beds": { "thickness": 0.062 }, "laminae": { "thickness": 0.012, "gradation": 0.17 } },
+                "layering": { "folds": { "major": { "amplitude": 0.112, "wavelength": 0.81, "hinge": 1.15, "persistence": 0.83, "roughness": 0.42, "octaves": 4, "calm": 0.24 } }, "beds": { "thickness": 0.062, "pinching": 1.27 }, "laminae": { "thickness": 0.012, "gradation": 0.17 } },
                 "mottle": { "size": 0.176, "stretch": 3, "contrast": 1.23, "hurst": 0.52 },
                 "partings": [
                     { "name": "gold", "seam": { "thickness": 0.005, "occupancy": 0.12, "reach": 0.065, "swelling": 1, "necking": 0.7, "gradation": 0.001 }, "mineral": "ochre" },
                     { "name": "spar", "seam": { "thickness": 0.024, "occupancy": 0.179, "reach": 0.16, "swelling": 1.3, "necking": 0.86, "gradation": 0.009 }, "mineral": "milk" }
                 ],
                 "veils": { "size": 0.018, "stretch": 2.1, "contrast": 1.1, "hurst": 0.38 },
-                "veins": [{ "name": "healed", "base": "hairlines", "length": 0.65, "spacing": 0.27, "width": 0.002, "fractures": { "network": { "attitude": { "strike": 1.18 }, "seed": 13 } } }]
+                "veins": [{ "name": "healed", "base": "hairlines", "length": 0.65, "spacing": 0.27, "width": 0.002, "fractures": { "network": { "attitude": { "strike": 1.18 }, "seed": 13 } } }],
+                "inclusions": {
+                    "lens": { "mineral": "milk", "bodies": { "grading": { "sieves": [{ "opening": 0.2, "passing": 1 }, { "opening": 0.1 }] }, "volume": 0.066, "film": 0.016, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } }, "concentration": 0.89 },
+                    "[1]": {
+                        "name": "rose",
+                        "base": "lens",
+                        "mineral": "ochre",
+                        "bodies": { "grading": { "sieves": [{ "opening": 0.157, "passing": 1 }, { "opening": 0.0785 }] }, "volume": 0.037, "film": 0.01256, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } },
+                        "concentration": 0.89
+                    }
+                }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -36,9 +46,18 @@
                 "stage": "material_rock",
                 "base": "quartzite_banded",
                 "layering": { "beds": { "thickness": 0.014 }, "laminae": { "thickness": 0.0021, "gradation": 0.21 } },
-                "minerals": { "mica": { "body": { "color": [0.067, 0.05, 0.034] }, "laminae": { "contrast": 1.57 }, "beds": { "contrast": 1.81 } } },
+                "minerals": { "mica": { "body": { "color": [0.132, 0.106, 0.084] }, "laminae": { "contrast": 1.57 }, "beds": { "contrast": 1.81 } }, "quartz": { "body": { "color": [0.715, 0.639, 0.54] } } },
                 "veils": { "size": 0.002, "stretch": 2.7, "contrast": 0.94, "hurst": 0.35 },
-                "strata": { "sugar": { "grain": { "size": 0.0007, "shade": 0.25 } } }
+                "strata": { "sugar": { "grain": { "size": 0.0007, "shade": 0.25 }, "porosity": 0.105 } },
+                "inclusions": {
+                    "lens": {
+                        "mineral": "mica",
+                        "bodies": { "grading": { "sieves": [{ "opening": 0.005, "passing": 1 }, { "opening": 0.0025 }] }, "volume": 0.049, "film": 0.0004, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 }, "clustering": { "reach": [0.096, 0.003, 0.036], "contrast": 1.57 } },
+                        "concentration": 0.89,
+                        "openness": 0.48,
+                        "roughness": 0.92
+                    }
+                }
             },
             { "stage": "material_abrasion", "base": "honed" }
         ]
