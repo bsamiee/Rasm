@@ -28,6 +28,19 @@ __asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.17");
 #else
 __asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
 #endif
+
+auto counted_malloc(std::size_t size) noexcept -> void* __asm__("malloc");
+auto counted_calloc(std::size_t count, std::size_t size) noexcept -> void* __asm__("calloc");
+auto counted_memalign(std::size_t alignment, std::size_t size) noexcept -> void* __asm__("memalign");
+auto counted_valloc(std::size_t size) noexcept -> void* __asm__("valloc");
+auto counted_pvalloc(std::size_t size) noexcept -> void* __asm__("pvalloc");
+auto counted_aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* __asm__("aligned_alloc");
+auto counted_posix_memalign(void** block, std::size_t alignment, std::size_t size) noexcept -> int __asm__("posix_memalign");
+auto counted_realloc(void* block, std::size_t size) noexcept -> void* __asm__("realloc");
+auto counted_free(void* block) noexcept -> void __asm__("free");
+auto counted_free_sized(void* block, std::size_t) noexcept -> void __asm__("free_sized");
+auto counted_free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void __asm__("free_aligned_sized");
+auto counted_pthread_mutex_lock(pthread_mutex_t* mutex) noexcept -> int __asm__("pthread_mutex_lock");
 }
 
 namespace {
@@ -99,30 +112,30 @@ extern "C" {
 
 // --- [ALLOCATIONS]
 
-auto malloc(std::size_t size) noexcept -> void* { return allocated(system_malloc(size), __builtin_return_address(0)); }
+auto counted_malloc(std::size_t size) noexcept -> void* { return allocated(system_malloc(size), __builtin_return_address(0)); }
 
-auto calloc(std::size_t count, std::size_t size) noexcept -> void* { return allocated(system_calloc(count, size), __builtin_return_address(0)); }
+auto counted_calloc(std::size_t count, std::size_t size) noexcept -> void* { return allocated(system_calloc(count, size), __builtin_return_address(0)); }
 
-auto memalign(std::size_t alignment, std::size_t size) noexcept -> void* { return allocated(system_memalign(alignment, size), __builtin_return_address(0)); }
+auto counted_memalign(std::size_t alignment, std::size_t size) noexcept -> void* { return allocated(system_memalign(alignment, size), __builtin_return_address(0)); }
 
-auto valloc(std::size_t size) noexcept -> void* { return allocated(system_valloc(size), __builtin_return_address(0)); }
+auto counted_valloc(std::size_t size) noexcept -> void* { return allocated(system_valloc(size), __builtin_return_address(0)); }
 
-auto pvalloc(std::size_t size) noexcept -> void* { return allocated(system_pvalloc(size), __builtin_return_address(0)); }
+auto counted_pvalloc(std::size_t size) noexcept -> void* { return allocated(system_pvalloc(size), __builtin_return_address(0)); }
 
-auto aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* {
+auto counted_aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* {
     const bool valid = std::has_single_bit(alignment);
     errno = valid ? errno : EINVAL;
     return valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
 }
 
-auto posix_memalign(void** const block, std::size_t alignment, std::size_t size) noexcept -> int {
+auto counted_posix_memalign(void** const block, std::size_t alignment, std::size_t size) noexcept -> int {
     const bool valid = alignment >= sizeof(void*) && std::has_single_bit(alignment);
     auto* const made = valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
     std::ranges::fill_n(block, made != nullptr ? 1 : 0, made);
     return made != nullptr ? 0 : valid ? ENOMEM : EINVAL;
 }
 
-auto realloc(void* const block, std::size_t size) noexcept -> void* {
+auto counted_realloc(void* const block, std::size_t size) noexcept -> void* {
     const auto began = interval();
     const auto held = malloc_usable_size(block);
     auto* const made = system_realloc(block, size);
@@ -130,15 +143,15 @@ auto realloc(void* const block, std::size_t size) noexcept -> void* {
     return made;
 }
 
-auto free(void* const block) noexcept -> void { release(block); }
+auto counted_free(void* const block) noexcept -> void { release(block); }
 
-auto free_sized(void* const block, std::size_t) noexcept -> void { release(block); }
+auto counted_free_sized(void* const block, std::size_t) noexcept -> void { release(block); }
 
-auto free_aligned_sized(void* const block, std::size_t, std::size_t) noexcept -> void { release(block); }
+auto counted_free_aligned_sized(void* const block, std::size_t, std::size_t) noexcept -> void { release(block); }
 
 // --- [CONTENTION]
 
-auto pthread_mutex_lock(pthread_mutex_t* const mutex) noexcept -> int {
+auto counted_pthread_mutex_lock(pthread_mutex_t* const mutex) noexcept -> int {
     const int tried = pthread_mutex_trylock(mutex);
     Tracing::contended.fetch_add(tried == EBUSY ? 1U : 0U, std::memory_order_relaxed);
     return tried == EBUSY ? system_mutex_lock(mutex) : tried;
