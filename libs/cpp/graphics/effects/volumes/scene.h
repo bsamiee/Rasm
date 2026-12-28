@@ -122,7 +122,7 @@ typedef struct effect_volume_view {
     shading_camera_view camera MEANING("Its lens states the pixels of the finished picture");
     metal_march_parameters march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
     metal_dome_light sky MEANING("Mean light from above and below");
-    packed_float3 up MEANING("Unit direction away from the ground");
+    packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction away from the ground");
     metal_contact_parameters contact MEANING("How surfaces in the picture itself cut shafts. Equal bias and thickness cut none");
     float contact_reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which such a surface throws its shaft, 0 for none");
     effect_froxels froxels MEANING("Distance drawn, 0 for the far side of the volumes, and how its slices are cut");

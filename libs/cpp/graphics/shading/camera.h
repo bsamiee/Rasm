@@ -64,9 +64,9 @@ typedef struct shading_camera_pose {
 } shading_camera_pose;
 
 typedef struct shading_camera_depth {
-    float scale MEANING("Meters for each unit stored, or units of one over a meter");
-    float offset MEANING("Meters where 0 is stored, or one over them");
-    float empty MEANING("Stored number that marks a pixel without a surface");
+    float scale PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Meters for each unit stored, or units of one over a meter");
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Meters where 0 is stored, or one over them");
+    float empty PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Stored number that marks a pixel without a surface");
     uint32_t reciprocal MEANING("1 where scale and offset give one over the meters, as a perspective depth buffer stores");
 
 #ifdef __METAL_VERSION__
@@ -91,7 +91,7 @@ typedef struct shading_camera_depth {
 typedef struct shading_camera_view {
     shading_camera_pose camera;
     shading_camera_depth depth;
-    packed_float2 jitter MEANING("Pixels the whole picture is moved right and down in this frame");
+    packed_float2 jitter PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Pixels the whole picture is moved right and down in this frame");
 } shading_camera_view;
 
 typedef struct shading_camera_matrices {
