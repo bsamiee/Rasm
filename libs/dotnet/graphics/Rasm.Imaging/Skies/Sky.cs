@@ -109,13 +109,15 @@ public sealed record Sky : IEffect<Sky> {
 
     public SkyAir Air { get; init; } = SkyAir.Earth;
 
-    [Description("Suns, moons and other bodies")] [MaxLength(4)]
+    [Description("Suns, moons and other bodies")]
+    [MaxLength(4)]
     public Seq<SkyLight> Lights { get; init; } = [new(new Vector3(-0.45f, -0.55f, 0.7f))];
 
     [Description("Draws the suns and moons themselves. Without them the picture and the lamps of one sky light a scene once")]
     public bool Discs { get; init; } = true;
 
-    [Description("Towns whose light the air takes up")] [MaxLength(4)]
+    [Description("Towns whose light the air takes up")]
+    [MaxLength(4)]
     public Seq<SkyTown> Towns { get; init; }
 
     [Description("Stars and the light between them, drawn while no sun is up")]
@@ -124,7 +126,8 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Curtains of light high above, which the glow of the sky outshines by day")]
     public Option<Aurora> Aurora { get; init; }
 
-    [Description("Decks of cloud, in any order")] [MaxLength(8)]
+    [Description("Decks of cloud, in any order")]
+    [MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
     [Description("Lets clouds and the scene shade the water and wet ground of the effects that follow. The strongest light is their sun or moon")]
@@ -136,19 +139,24 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Distance behind a surface at which its shadow begins")]
     public UnitsNet.Length ShadowBias { get; init; }
 
-    [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within")] [MaxLength(16)]
+    [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within")]
+    [MaxLength(16)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     [Description("Care the clouds are drawn with. Without any a finished picture holds them still and fine, and a view draws them live")]
     public Option<CloudDrawing> Drawing { get; init; }
 
-    [Description("Light the picture shows as 1")] [Range(1e-9d, double.PositiveInfinity)] [Usual(1e-3d, 1e5d)]
+    [Description("Light the picture shows as 1")]
+    [Range(1e-9d, double.PositiveInfinity)]
+    [Usual(1e-3d, 1e5d)]
     public UnitsNet.Luminance White { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(78_740d);
 
     [Description("Draws the air between the camera and the scene")]
     public bool Distance { get; init; } = true;
 
-    [Description("Steps along a ray through the air")] [Range(1, 256)] [Usual(16d, 48d)]
+    [Description("Steps along a ray through the air")]
+    [Range(1, 256)]
+    [Usual(16d, 48d)]
     public int Samples { get; init; } = 32;
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -205,7 +213,8 @@ public sealed record Sky : IEffect<Sky> {
                    let grid = context.Supply.Volumes[(int)number - 1]
                    from upright in Fault.Unless(grid is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number))
                    select grid).As()
-               let decks = Clouds.Map(deck => deck.Body is CloudVolume volume ? deck with { Body = volume with { Grid = (uint)numbers.FindIndex(number => number == volume.Grid) + 1u } } : deck).Strict()
+               let slots = toHashMap(numbers.Map(static (number, index) => (number, (uint)index + 1u)))
+               let decks = Clouds.Map(deck => deck.Body is CloudVolume volume ? deck with { Body = volume with { Grid = slots[volume.Grid] } } : deck).Strict()
                select new SkyView(this with { Night = None, Aurora = None, Clouds = decks },
                    context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
                    Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
