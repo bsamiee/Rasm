@@ -190,7 +190,7 @@ def world_output(surface: Expr, /) -> Expr:
 def sky_surface(sky: ClearSky | OvercastSky | PhotographedSky, strength: float, frame: Matrix, /) -> Expr:
     """Builds the shader that shows the sky of a placed rig in the turn of the rig, the axes of `frame` its right, away from the camera and up."""
     generated = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
-    light = sky_light(sky, vector_rotate(generated, tuple(frame.to_euler()), None, inverted=True))
+    light = sky_light(sky, vector_rotate(generated, (*frame.to_euler(),), None, inverted=True))
     return background(elementwise("MULTIPLY", light, (*sky.color, 1.0)), strength)
 
 

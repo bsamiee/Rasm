@@ -201,7 +201,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
         """States its operation at a time, with what `held` gives in place of a reference in its record, `supply` in its inputs and `states` for the sprites of a solver, whose count and room it takes."""
         state = next((states[value.solver] for value in self.inputs.values() if isinstance(value, SolverSprites)), None)
         room: Mapping[str, object] = {} if state is None else {"capacity": state.capacity}
-        count: Mapping[str, Input] = {} if state is None else {"count": state.buffers["store"]}
+        count: Mapping[str, Input] = dict[str, Input]() if state is None else {"count": state.buffers["store"]}
 
         def given(value: object, /) -> Input:
             return value.at(self.record, states[value.solver], time, size, held, supply).result("sprites") if isinstance(value, SolverSprites) else supply(value)
@@ -600,7 +600,7 @@ class Playback:
             alike = (made for name, made in drawn.items() if not {name, layer.name} & stage.outputs.keys() and _alike(made, operation))
             return {**drawn, layer.name: next(alike, operation)}
 
-        nothing: Mapping[str, Operation] = {}
+        nothing: Mapping[str, Operation] = dict[str, Operation]()
         return reduce(over, zip(stage.layers, streams, strict=True), nothing)
 
 

@@ -6,7 +6,7 @@ from enum import auto
 from functools import partial
 from itertools import starmap
 import math
-from typing import Final
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from bpy_extras.io_utils import axis_conversion
@@ -44,6 +44,9 @@ from rasm.records.faults import accumulated, combined, converted_value, Fault, O
 from rasm.records.fields import Positive
 from rasm.records.names import label
 from rasm.records.transactions import commit
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -153,7 +156,7 @@ def place_rig(
             fill: Callable[[bpy.types.Object, D], Outcome[None]],
         ) -> Outcome[bpy.types.Object]:
             """Stands an object that keeps facing the middle wherever either moves."""
-            aim = StackEntry(kind="TRACK_TO", values={"target": middle, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
+            aim: StackEntry[rna_enums.ConstraintTypeItems] = StackEntry(kind="TRACK_TO", values={"target": middle, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
             state, name = ObjectState(values={"parent": middle}, placement=Matrix.Translation(location), constraints={"Aim": aim}), f"{middle.name} {part}"
             pair = acquire_object(rows, name, partial(new, name), home, namespace, source=middle, slot=slot, scope=rollback)
             return pair.bind(lambda held: combined(fill(*held), state.apply(held[0])).map(lambda *_: held[0]))
@@ -260,7 +263,8 @@ def rig_frame(
                 return Ok((world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3)) @ axis_conversion(to_forward="-Z", to_up="Y").transposed())
 
     def leveled(turned: Matrix) -> Matrix:
-        right, back = turned.col[0], turned.col[2]
+        columns = turned.transposed()
+        right, back = columns[0], columns[2]
         heading = math.atan2(back.x, -back.y) if math.hypot(back.x, back.y) > 0.01 else math.atan2(right.y, right.x)
         return Matrix.Rotation(heading, 3, "Z") @ UPRIGHT.to_3x3() if upright else turned
 

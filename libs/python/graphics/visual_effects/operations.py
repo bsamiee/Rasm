@@ -156,7 +156,7 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 
 
 def _listed(value: Input | tuple[Input, ...], /) -> tuple[Input, ...]:
-    return value if isinstance(value, tuple) else (value,)
+    return (value,) if isinstance(value, Texture | Buffer | Result) else value
 
 
 def _volumes(value: object, /) -> Iterator[Volume]:

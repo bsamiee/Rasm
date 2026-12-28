@@ -320,8 +320,9 @@ def add_used_lightgroups(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /, 
     """Adds the light groups that lights and world use to a view layer, and returns the names of all it then has. The scope removes the added ones when it closes."""
     prior = frozenset(group.name for group in layer.lightgroups)
     result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
-    if scope is not None:
-        seq.iter(partial(scope.callback, layer.lightgroups.remove))(tuple(group for group in layer.lightgroups if group.name not in prior))
+    for group in () if scope is None else tuple(layer.lightgroups):
+        if group.name not in prior:
+            scope.callback(layer.lightgroups.remove, group)
     return result.map(lambda _: tuple(layer.lightgroups.keys()))
 
 

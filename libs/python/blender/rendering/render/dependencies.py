@@ -139,7 +139,7 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
     Returns:
         A hash for each, Nothing where nobody can tell a part of it, such as the render of a scene or a file that is not there.
     """
-    if isinstance(owner, bpy.types.bpy_struct):
+    if isinstance(owner, bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer):
         return content_fingerprint((owner,), before_modifier=before_modifier).map(lambda held: held[0])
     read = _reader(frozenset(owner), before_modifier)
 
@@ -163,7 +163,7 @@ def _reached(
 def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str | None]:
     """Joins the hashes of each data-block with those of its nodes and effects under its type and name."""
     digests = {subject[0] if isinstance(subject, tuple) else subject: digest for subject, digest in found.items()}
-    owners = {subject: subject if isinstance(subject, bpy.types.ViewLayer) else subject.id_data for subject in digests}
+    owners = {subject: subject if isinstance(subject, bpy.types.ViewLayer) else block for subject in digests if (block := subject.id_data) is not None}
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
@@ -176,7 +176,7 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
                 held = owner.name
         return f"{rna_definition(owner).name} {held}"
 
-    joined = grouped((name(trees.get(owners[subject], owners[subject])), digest) for subject, digest in digests.items())
+    joined = grouped((name(trees.get(owner, owner)), digests[subject]) for subject, owner in owners.items())
     return {key: None if None in parts else content_hash(_Content, *parts).hex() for key, parts in joined.items()}
 
 
@@ -387,7 +387,7 @@ def _attributes(attributes: Iterable[bpy.types.Attribute], /) -> tuple[tuple[obj
     held = tuple(attribute for attribute in attributes if not attribute.name.startswith((".hide", ".select", ".uv_select")))
     texts = ((item.value for item in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else () for attribute in held)
     named = tuple((attribute.name, attribute.domain, attribute.data_type, tuple(text)) for attribute, text in zip(held, texts, strict=True))
-    return named, tuple(chain.from_iterable(_numbers(getattr(attribute, "data", ())) for attribute in held))
+    return named, tuple(chain.from_iterable(_numbers(data) for attribute in held if (data := getattr(attribute, "data", None)) is not None))
 
 
 def _geometry(block: Geometry, /) -> Outcome[_Content]:

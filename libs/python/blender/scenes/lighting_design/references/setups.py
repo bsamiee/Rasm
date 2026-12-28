@@ -357,7 +357,11 @@ def read_setup(path: Path, /) -> Outcome[tuple[str, ReferenceLighting]]:
     """Reads a saved setup with its name, from a file that holds the setup alone and is named for it, or one that holds `Name` beside the setup in `Value`."""
 
     def named(saved: object) -> Outcome[tuple[str, ReferenceLighting]]:
-        name, look = (saved["Name"], saved["Value"]) if isinstance(saved, dict) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
+        match saved:
+            case {"Name": name, "Value": look}:
+                pass
+            case look:
+                name = path.stem
         stated = {key: value for key, value in look.items() if key != "name"} if isinstance(look, dict) else look
         whole = catch(laid, exception=KeyError)(LOOKS, _LIGHTING, stated).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
         return whole.bind(lambda held: converted_value(tuple[str, ReferenceLighting], path, (name, held)))

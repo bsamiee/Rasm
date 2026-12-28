@@ -390,7 +390,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
 
         def reading(held: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[SliceComparison[K], tuple[gpu.types.GPUTexture, ...]]]]:
             match self._active(held, context):
-                case Some(session) if session.at.region.to_optional() == context.region:
+                case Some(session) if session.at.region == context.region:
                     return session.plates().map(lambda plates: Some((session, plates)))
                 case _:
                     return Ok(NOTHING)
