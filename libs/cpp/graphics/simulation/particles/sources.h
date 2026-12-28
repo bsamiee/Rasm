@@ -83,7 +83,7 @@ typedef struct simulation_particle_child_source {
 } simulation_particle_child_source;
 
 static_assert(sizeof(simulation_particle_child_source) == 88U);
-static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_particle_birth) == 64U && sizeof(simulation_particle_shape_source) == 160U);
+static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_particle_birth) == 64U && sizeof(simulation_particle_shape_source) == 156U);
 
 // --- [PRESETS]
 
