@@ -85,7 +85,7 @@ public closed record ColorRamp {
         };
 
         Option<Unicolour> Authored(Seq<RampStop> stops) {
-            int after = UpperBound(0, stops.Count);
+            int after = stops.Reached(value, static stop => stop.At);
             return stops.IsEmpty ? None : stops[int.Max(0, after - 1)] switch {
                 var low when this is Smooth smooth && after < stops.Count && value > low.At => Mixed(smooth, low, stops[after]),
                 var low => Some(low.Color),
@@ -94,11 +94,6 @@ public closed record ColorRamp {
             Option<Unicolour> Mixed(Smooth smooth, RampStop low, RampStop high)
                 => Between(smooth.Easing, value, (low.At, low.Color), (high.At, high.Color),
                     amount => low.Color.Mix(Matched(low.Color, high.Color), smooth.Space, amount, smooth.Turn));
-
-            int UpperBound(int low, int high) {
-                int middle = low + (high - low) / 2;
-                return low == high ? low : stops[middle].At <= value ? UpperBound(middle + 1, high) : UpperBound(low, middle);
-            }
         }
     }
 

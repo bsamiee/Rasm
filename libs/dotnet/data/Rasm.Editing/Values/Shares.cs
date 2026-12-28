@@ -42,15 +42,14 @@ public sealed record Shares : IInterpolated<Shares> {
     public Fin<Shares> Without(int index)
         => from row in Row(index)
            from left in Fault.Unless(Rows.Count > 1, EditingReason.Missing, index)
-           let rest = (Rows.Take(index) + Rows.Skip(index + 1)).Strict()
+           let rest = Rows.Omitted(index)
            let kept = Kept(rest)
            select Filled(rest, at => kept(rest[at]));
 
     public Fin<Shares> Moved(int index, int to)
         => from row in Row(index)
            from place in Row(to)
-           let rest = (Rows.Take(index) + Rows.Skip(index + 1)).Strict()
-           select new Shares(rest.Take(to).Add(row) + rest.Skip(to), _total);
+           select new Shares(Rows.Relocated(index, to), _total);
 
     public Fin<Shares> Traded(int boundary, double amount)
         => from before in Free(boundary)
