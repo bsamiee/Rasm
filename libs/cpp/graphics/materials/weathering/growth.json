@@ -199,7 +199,7 @@
         }
     },
     "material_growth": {
-        "moss": { "cover": "moss", "years": "of_its_place" },
+        "moss": { "cover": { "base": "moss", "fronts": { "preference": { "facing": [0.0, -0.35, 0.0], "least": 0.9 } } }, "years": "of_its_place" },
         "lichen": { "cover": "lichen", "years": "of_its_place" },
         "lichen_rings": { "cover": "lichen_rings", "years": { "base": "of_its_place", "age": { "field": { "stage": "material_setting", "base": "churchyard", "quantity": "years" } } } },
         "map_lichen": { "cover": "map_lichen", "years": "of_its_place" },
@@ -210,10 +210,27 @@
         "mold": { "cover": "mold", "years": { "base": "damp_room", "age": 0.5 } },
         "condensation_mold": { "synonyms": ["black mold", "mold in a bathroom", "mold in a cold corner"], "cover": "condensation_mold", "years": "damp_room" },
         "ringed_mold": { "cover": "ringed_mold", "years": { "base": "damp_room", "age": 0.25 } },
-        "algae": { "cover": "algae", "years": "of_its_place" },
+        "algae": { "cover": { "base": "algae", "regrowth": 0.18 }, "years": "of_its_place" },
         "cyanobacteria": { "cover": "cyanobacteria", "years": "of_its_place" },
         "damp": { "cover": "damp", "years": { "age": 0.6 } },
-        "efflorescence": { "cover": "efflorescence", "years": { "age": 0.7 } },
+        "efflorescence": {
+            "cover": {
+                "base": "efflorescence",
+                "fronts": {
+                    "preference": { "seam": 0.65, "clustering": 0.8 },
+                    "sites": {
+                        "speed": {
+                            "field": { "stage": "material_reading", "base": "pores" },
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 0.04]
+                            ]
+                        }
+                    }
+                }
+            },
+            "years": { "age": 0.7 }
+        },
         "copper_salts": { "cover": "copper_salts", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } } } },
         "soot": { "cover": "soot", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "fallout" }, "lane": "z" } } },
         "black_crust": {
