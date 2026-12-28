@@ -258,7 +258,7 @@ struct Knit_lattice {
         const float span = metal::clamp(width, FLT_EPSILON, 1.0F);
         const auto part = Dual_vector<2, 2>::made([&](const int axis) { return smoothstep(0.0F, 1.0F, 0.5F + Dual<2>::variable(at[axis] - cell[axis] - 1.0F, axis) / span); });
         const auto beside = [&](const uint index, const Average sum) {
-            const bool2 past(uint2(index, index >> 1U) & 1U);
+            const bool2 past = (uint2(index, index >> 1U) & 1U) != 0U;
             const float2 stitch = cell + float2(past);
             return joined(sum, stitch, striped(stitch.y + float2(0.0F, 1.0F)), (1.0F - far) * select(1.0F - part[0], part[0], past.x) * select(1.0F - part[1], part[1], past.y));
         };
