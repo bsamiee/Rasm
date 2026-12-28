@@ -9,7 +9,6 @@
 #include "graphics/shading/surfaces/fiber.h"
 #include "lighting.h"
 #include "materials.h"
-#include "raster.h"
 #include "texel.h"
 
 #ifdef __cplusplus
@@ -214,7 +213,6 @@ MATERIAL_PREVIEW_OPERATIONS(MATERIAL_DECLARATION)
 
 #define MATERIAL_OPERATIONS(OPERATION) \
     MATERIAL_CORE_OPERATIONS(OPERATION) \
-    MATERIAL_RASTER_OPERATIONS(OPERATION) \
     MATERIAL_PREVIEW_OPERATIONS(OPERATION)
 
 #define MATERIAL_MEMBER(name, result, parameters, ...) result(*_Nonnull name) parameters;

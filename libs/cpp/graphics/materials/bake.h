@@ -8,6 +8,8 @@
 
 enum { material_most_controls = 64, material_cut_columns = 1024, material_cut_rows = 64 };
 
+enum { material_surrounding_sky = 0, material_surrounding_heights = 5, material_surrounding_washed = 6 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_placement {
@@ -40,6 +42,9 @@ typedef struct Material_region {
     float bias;
     uint32_t whole;
     uint32_t lane MEANING("Lane of the property water carried off");
+    metal_grid_origin mapped MEANING("Place of the first texel in the maps measured around it");
+    Relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
+    uint32_t windowed MEANING("Bit of each bound texture that such a map fills. The others cover the whole domain");
 } Material_region;
 
-static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 148U);
+static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 176U);
