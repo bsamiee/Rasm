@@ -20,6 +20,8 @@
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/analysis/scores.hxx"
+#include "graphics/imaging/analysis/stripes.h"
+#include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -259,6 +261,21 @@ auto steps_of(const viewport_marking& marking) -> double {
     return marks.least > 0.0F ? bounded : 0.0;
 }
 
+auto curved(Plan& plan, const scheduling_request& request, const viewport_marks& marks, const shading_hatch_family& family, Resource form) -> imaging::Solved_stripes {
+    const auto spacing = std::max(1.0F, marks.least / marks.pixel) * family.spacing;
+    const imaging_stripes settings{
+        .spacing = spacing,
+        .pitch = static_cast<float>(repeat_of(family)) / family.spacing,
+        .angle = family.angle,
+        .crowding = {1.0F, 1.0F},
+        .middle = 1.0F,
+        .reach = std::max(1.0F, static_cast<float>(std::max(request.width, request.height)) / spacing),
+        .tone = {0.0F, 0.0F, 0.0F, 1.0F},
+        .course = {.following = 1.0F}
+    };
+    return imaging::stripes(plan, settings, imaging::Stripe_grid::over(request.width, request.height, std::max(spacing, 4.0F)), {.directions = form}, form);
+}
+
 auto planned(const viewport_marking& marking, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& stated = marking.marks;
     const auto rows = borrowed(marking.rows, stated.count);
@@ -296,10 +313,23 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             auto marks = stated;
             marks.frame = frame.plane;
             marks.steps = static_cast<float>(steps);
-            return drawn(request,
-                {.function = "viewport_marked", .result = viewport_mark_role_picture, .weight = 1.0F + static_cast<float>(marks.count)},
-                {{.role = viewport_mark_role_tone}},
-                {Record{marks}, Record{rows}, listed(planes, marks.frame), Record{starts}});
+            Plan plan{request, viewport_mark_role_picture};
+            const auto surface = surface_of(plan);
+            const auto tone = plan.supplied(viewport_mark_role_tone);
+            const bool follows = marks.paper == viewport_paper_surface;
+            const auto layer = scheduling::standing_whole(plan.picture(scheduling_format_rgba16_float));
+            const auto form = follows ? plan.run({.function = "viewport_bending"}, layer, {.resources = surface, .records = {Record{marks}}}) : Resource::none;
+            const auto result = std::ranges::fold_left(std::views::indices(follows ? marks.count : 1U), Resource::none, [&](Resource prior, std::uint32_t index) {
+                const auto& mark = rows[index];
+                const auto ruled = follows && mark.sheet == 0U ? curved(plan, request, marks, mark.family, form) : imaging::Solved_stripes{};
+                const auto last = !follows || index + 1U == marks.count;
+                return plan.run({.function = "viewport_marked", .weight = follows ? 2.0F : 1.0F + static_cast<float>(marks.count)},
+                    last ? plan.picture(scheduling_format_any) : layer,
+                    {.resources = beside(surface, {tone, ruled.stripes, ruled.waves, prior}),
+                        .records = {Record{marks}, Record{rows}, listed(planes, marks.frame), Record{starts}, Record{index}, Record{static_cast<float>(repeat_of(mark.family))}}});
+            });
+            plan.deliver(viewport_mark_role_picture, result);
+            return plan;
         });
 }
 

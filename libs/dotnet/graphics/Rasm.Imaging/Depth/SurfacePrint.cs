@@ -53,6 +53,14 @@ public closed record MarkSheet {
         public Seq<ScenePlane> Cuts { get; init; }
     }
 
+    [Description("Rows along the strongest curvature or the tangent of an axis, turned by each mark's angle")]
+    public sealed record Surface : MarkSheet {
+        public Option<Vector3> Axis { get; init; }
+
+        [Description("Radius over which to measure the bend, one pixel when zero")]
+        [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Neighborhood { get; init; } = UnitsNet.Length.Zero;
+    }
+
     [Description("One plane, seen straight on through every surface")]
     public sealed record Flat(ScenePlane Plane) : MarkSheet {
         [Description("Lies in the scene as a ground without an end, behind the surfaces in front of it")]

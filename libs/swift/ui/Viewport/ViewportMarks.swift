@@ -39,7 +39,13 @@ extension viewport_mark {
     }
 }
 
-extension viewport_marks { public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) } }
+extension viewport_marks {
+    public static func following(_ axis: SIMD3<Float> = .zero, within radius: Float = 0, spacing: Float) -> Self {
+        drawn.with { marks in (marks.paper, marks.axis, marks.neighborhood, marks.unit) = (.surface, packed_float3(axis), radius, spacing) }
+    }
+
+    public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) }
+}
 
 // --- [SURFACES]
 

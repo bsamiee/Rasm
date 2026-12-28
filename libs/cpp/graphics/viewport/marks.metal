@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/analysis/stripes.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -49,7 +50,13 @@ inline auto marked(const viewport_marks& marks,
     const viewport::Surface surface,
     const metal::float2x3 steps,
     const uint2 pixel,
-    const float darkness) -> float4 {
+    const float darkness,
+    const metal::texture2d<float, metal::access::read> stripes,
+    const metal::texture2d<float, metal::access::read> waves,
+    const float2 texel,
+    const uint first,
+    const float period,
+    const float4 under) -> float4 {
     const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
     const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
     const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
@@ -65,7 +72,8 @@ inline auto marked(const viewport_marks& marks,
         const float2 point = screen ? marks.pixel * shading::sample_position(pixel) * float2(1.0F, -1.0F) : project(surface.position - float3(sheet.origin));
         const metal::float2x2 step = screen ? metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel)) : metal::float2x2(project(steps[0]), project(steps[1]));
         const uint side = cut ? 2U + surface.identity.cut : model ? axis : 2U;
-        return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
+        return fold(Steps<viewport_most_marks>(marks.paper == viewport_paper_surface ? 1U : marks.count), under, [&](const uint offset, const float4 held) {
+            const uint index = first + offset;
             const constant viewport_mark& mark = rows[index];
             const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut)
                                 && (mark.facing == viewport_facing_any || mark.facing == facing);
@@ -85,7 +93,15 @@ inline auto marked(const viewport_marks& marks,
                 const metal::float2x3 axes(float3(plane.across), float3(plane.up));
                 return inked(plane.place(surface.position), metal::float2x2(steps[0] * axes, steps[1] * axes));
             };
-            return chosen ? source_over(held, mark.sheet > 0U ? own() : inked(point, step)) : held;
+            const auto followed = [&] {
+                const Ruled_place place = solved_rows(stripes, waves, shading::sample_position(pixel) * texel, texel, 0.0F).place;
+                const shading_hatch_family family = with<&shading_hatch_family::angle, &shading_hatch_family::pen>(mark.family, 0.0F, mark.family.pen / marks.pixel);
+                const float2 scale(period, family.spacing);
+                const metal::float2x2 span(scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y));
+                const float spread = metal::max(1.0F, safe_div(marks.softness, metal::length(span[0]) + metal::length(span[1]), 1.0F));
+                return premultiply(float4(mark.ink), hatch_coverage(family, place.cell * scale, span * spread, darkness, branch(marks.seed, index)));
+            };
+            return chosen ? source_over(held, mark.sheet > 0U ? own() : marks.paper == viewport_paper_surface ? followed() : inked(point, step)) : held;
         });
     };
     return viewport::facing_planes(normal, marks.sharpness, placed);
@@ -103,10 +119,15 @@ inline auto faded(const float reach, const float distance) -> float {
 [[kernel]] void viewport_marked(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> tone [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> stripes [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> waves [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> prior [[texture(8)]],
     const constant viewport_marks& settings [[buffer(0)]],
     constant viewport_mark* const rows [[buffer(1)]],
     constant viewport_plane* const cuts [[buffer(2)]],
-    constant shading_hatch_start* const starts [[buffer(3)]]) {
+    constant shading_hatch_start* const starts [[buffer(3)]],
+    const constant uint& first [[buffer(4)]],
+    const constant float& period [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const viewport_marks marks = settings;
     const viewport::Surfaces<viewport::View> surfaces = given.surfaces(marks.camera);
@@ -128,13 +149,14 @@ inline auto faded(const float reach, const float distance) -> float {
     };
     const float dark = metal::is_null_texture(tone) ? 1.0F : darkness();
     const auto drawn = [&] {
-        const float4 inside = marked(marks, rows, cuts, starts, surface, view.steps(surface), pixel, dark);
+        const float4 under = read_or(prior, pixel, premultiply(float4(marks.ground)));
+        const float4 inside = marked(marks, rows, cuts, starts, surface, view.steps(surface), pixel, dark, stripes, waves, 1.0F / float2(texture_extent(output)), first, period, under);
         const int2 last = int2(surfaces.extent()) - 1;
         const int rim = view.pixels(marks.outline_width, marks.pixel);
         const auto open = [&](const int2 way) { return 1.0F - metal::saturate(surfaces.place(metal::clamp(int2(pixel) + rim * way, int2(0), last)).w); };
         const auto edge = [&] { return metal::max(metal::max(open(int2(1, 0)), open(int2(-1, 0))), metal::max(open(int2(0, 1)), open(int2(0, -1)))); };
         const float4 layer = marks.outline_width > 0.0F && !grounded ? source_over(inside, premultiply(float4(marks.outline), edge())) : inside;
-        return layer * (surface.coverage * faded(marks.reach, view.distance(surface.position)));
+        return marks.paper == viewport_paper_surface && first + 1U < marks.count ? inside : layer * (surface.coverage * faded(marks.reach, view.distance(surface.position)));
     };
     output.write(surface.coverage > 0.0F && present(dark) ? drawn() : float4(0.0F), pixel);
 }

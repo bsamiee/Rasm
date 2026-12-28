@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
@@ -8,6 +9,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#include "marks.h"
 #include "measures.h"
 #include "view.h"
 
@@ -42,7 +44,12 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
 
 // --- [CURVATURE]
 
-inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const viewport::Surface center, const float reach) -> float {
+struct Bend {
+    float strength;
+    float3 direction;
+};
+
+inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const viewport::Surface center, const float reach) -> Bend {
     constexpr uint around = 8U;
     constexpr float least = 1e-4F;
 
@@ -74,13 +81,15 @@ inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces,
         return shading::inside_extent(at, surfaces.extent()) ? joined() : held;
     });
     const float whole = sum.spread.x + sum.spread.z;
-    const float2 own = sum.spread.xz + least * whole;
+    const float2 own = sum.spread.xz + least * metal::max(whole, FLT_EPSILON * span * span);
     const float2 single = sum.bent.xz / own;
     const float2 crossed = sum.spread.y / own;
-    const float twist = (sum.bent.y - sum.spread.y * (single.x + single.y)) / ((1.0F + 2.0F * least) * whole - sum.spread.y * (crossed.x + crossed.y));
+    const float twist = (sum.bent.y - sum.spread.y * (single.x + single.y)) / (own.x + own.y - sum.spread.y * (crossed.x + crossed.y));
     const float2 straight = single - twist * crossed;
     const float middle = 0.5F * (straight.x + straight.y);
-    return present(middle + metal::copysign(metal::length(float2(0.5F * (straight.x - straight.y), twist)), middle), whole > 0.0F);
+    const float2 turn(0.5F * (straight.x - straight.y), twist);
+    const float2 along = Orientation::of(metal::copysign(1.0F, middle) * turn).along;
+    return {present(middle + metal::copysign(metal::length(turn), middle), whole > 0.0F), frame * float3(along, 0.0F)};
 }
 
 // --- [LIGHT]
@@ -100,6 +109,25 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void viewport_bending(
+    const metal::texture2d<float, metal::access::write> form [[texture(0)]], const viewport::Surface_textures given, const constant viewport_marks& settings [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(settings.camera);
+    const viewport::Surface surface = surfaces.at(pixel);
+    const auto drawn = [&] {
+        const float3 axis(settings.axis);
+        const float3 tangent = axis - surface.normal * metal::dot(surface.normal, axis);
+        const float3 direction = metal::length_squared(tangent) > FLT_EPSILON ? tangent : curvature(surfaces, pixel, surface, settings.neighborhood).direction;
+        const float3 across = metal::cross(surface.normal, direction);
+        const float2 rise = across * surfaces.view.steps(surface);
+        const float2 along = safe_normalize(float2(rise.y, -rise.x));
+        const float pitch = settings.unit / surfaces.view.texel(surface.position);
+        const float density = metal::max(1.0F, settings.least / settings.pixel) / metal::max(pitch, 1.0F);
+        return float4(structure_along(along), metal::min(density, 1.0F));
+    };
+    form.write(surface.coverage > 0.0F ? drawn() : float4(0.0F), pixel);
+}
 
 [[kernel]] void viewport_measured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
@@ -141,7 +169,7 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
         case viewport_reading_seen:
             return present(depth, behind() <= measure.tolerance);
         case viewport_reading_curvature:
-            return curvature(surfaces, pixel, surface, measure.reach);
+            return curvature(surfaces, pixel, surface, measure.reach).strength;
         case viewport_reading_light:
             return lit();
         }

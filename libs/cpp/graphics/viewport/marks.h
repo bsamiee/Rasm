@@ -22,7 +22,8 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32
     viewport_paper_plane MEANING("The plane alone, seen straight on through every surface"),
     viewport_paper_ground MEANING("The plane itself, endless and without an outline, behind the surfaces in front of it"),
     viewport_paper_screen MEANING("The picture, whose marks stay in place as the model turns"),
-    viewport_paper_cut MEANING("The plane that opened each cut, bound beside the marks. Surfaces of the model take the planes of the frame")
+    viewport_paper_cut MEANING("The plane that opened each cut, bound beside the marks. Surfaces of the model take the planes of the frame"),
+    viewport_paper_surface MEANING("Rows follow the strongest bend or the tangent of an axis, turning by each family angle")
 } viewport_paper;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_facing : uint32_t { viewport_facing_any, viewport_facing_up, viewport_facing_down, viewport_facing_side } viewport_facing;
@@ -57,6 +58,8 @@ typedef struct SUBJECT(form) viewport_marks {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye at which marks have faded, infinity for never");
     uint32_t count PARAMETER(parameter_unit_one, 1U, viewport_most_marks, "Marks bound, each laid over the ones before it");
     uint32_t seed;
+    packed_float3 axis MEANING("World direction to follow on the surface. Zero follows the strongest bend");
+    float neighborhood PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Radius over which to fit the bend. Zero uses one pixel");
 } viewport_marks;
 
 // --- [PRESETS]
@@ -133,5 +136,5 @@ static_assert(sizeof(viewport_sheet) == 72U && alignof(viewport_sheet) == 8U);
 
 static_assert(sizeof(viewport_mark) == 148U && alignof(viewport_mark) == 4U);
 static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
-static_assert(sizeof(viewport_marks) == 304U && alignof(viewport_marks) == 4U);
+static_assert(sizeof(viewport_marks) == 320U && alignof(viewport_marks) == 4U);
 static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);

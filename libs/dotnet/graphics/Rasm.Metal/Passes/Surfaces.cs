@@ -216,14 +216,17 @@ internal static class Surfaces {
         (viewport_paper kind, Seq<ScenePlane> planes, float sharpness) = print.Sheet switch {
             MarkSheet.Model model => (model.Cuts.IsEmpty ? viewport_paper.model : viewport_paper.cut, model.Plane.Cons(model.Cuts), model.Sharpness),
             MarkSheet.Flat flat => (flat.Grounded ? viewport_paper.ground : viewport_paper.plane, Seq(flat.Plane), 0f),
+            MarkSheet.Surface => (viewport_paper.surface, Seq(ScenePlane.Level), 0f),
             MarkSheet.Screen => (viewport_paper.screen, Seq(ScenePlane.Level), 0f),
         };
         bool shown = print.Sheet is MarkSheet.Screen;
+        MarkSheet.Surface? surface = print.Sheet as MarkSheet.Surface;
         Vector4 ink = view.Working.Linear(print.Ink);
         ScenePlane[] sheets = [.. planes, .. print.Marks.Bind(static mark => mark.Plane.ToSeq()).Distinct()];
         viewport_marking marking = new() {
             marks = new viewport_marks {
                 camera = view.Camera.Metric(), frame = Placed(ScenePlane.Level, view.Origin), paper = kind, pixel = pixel, unit = shown ? apart : print.Pitch.Map(static pitch => (float)pitch.Meters).IfNone(1e-6f),
+                axis = surface?.Axis.IfNone(Vector3.Zero) ?? Vector3.Zero, neighborhood = surface is null ? 0f : (float)surface.Neighborhood.Meters,
                 least = shown ? 0f : apart, growth = print.Growth, steps = print.Pitch.Bind(_ => print.Steps).Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
                 aspect = print.Aspect, sharpness = sharpness, softness = print.Softness, weights = print.Weights.IfNone(view.Working.Luminance),
                 tone = new Vector2(print.Tone.Low, print.Tone.High), gamma = print.ToneGamma, ground = view.Working.Linear(print.Paper),
