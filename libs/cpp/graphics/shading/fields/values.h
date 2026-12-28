@@ -67,13 +67,14 @@ typedef struct LANES("length", "share") field_ramp {
     field_basis basis;
     packed_float3 start PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it starts at, in the lengths of its basis") SUBJECT(pattern);
     packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern);
+    uint32_t along FIELD("Field whose first lane it measures in place of the way from its start, so that any field repeats at its length, counted from 1, 0 for that way");
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
 #endif
 } field_ramp;
 
-static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U);
+static_assert(sizeof(field_ramp) == 40U && alignof(field_ramp) == 4U && __builtin_offsetof(field_ramp, along) == 36U);
 
 // --- [COMBINATIONS]
 
@@ -179,7 +180,7 @@ template <typename Read>
         const Dual<2> found = turn(offset[0] * along.x + offset[1] * along.y, offset[1] * along.x - offset[0] * along.y);
         return found.value < 0.0F ? found + 1.0F : found;
     };
-    const auto measured = [&]() -> Measured {
+    const auto laid = [&]() -> Measured {
         switch (shape) {
         case field_ramp_shape_linear:
             return {dot(offset, heading), reach};
@@ -189,7 +190,7 @@ template <typename Read>
             return {turned(), 1.0F};
         }
     };
-    const auto [level, whole] = measured();
+    const auto [level, whole] = along != 0U ? Measured{read.before(along).lane(field_lane_x), reach} : laid();
     const Dual<2> share = whole > 0.0F ? level / whole : Dual<2>(float(level.value >= 0.0F));
     const auto cycled = [&] {
         const bool mirrored = past == field_repeat_mirrored;

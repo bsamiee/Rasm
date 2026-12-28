@@ -96,8 +96,8 @@ typedef struct SUBJECT(pattern) metal_shard_parameters {
     uint32_t count PARAMETER(parameter_unit_one, 1, metal_noise_limit_shards, "Breaks that start in a cell");
 } metal_shard_parameters;
 
-typedef struct metal_magic_parameters {
-    uint32_t depth;
+typedef struct SUBJECT(pattern) metal_magic_parameters {
+    uint32_t depth PARAMETER(parameter_unit_one, 0, 10, "Times its turns are bent by each other");
 } metal_magic_parameters;
 
 typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
