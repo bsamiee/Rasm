@@ -148,14 +148,14 @@
         },
         "brown_tape": {
             "base": "clear_tape",
-            "source": "Color and pockets as the tape above. Adhesive that wets two fifths of the face in specks half a millimeter apart, estimated",
+            "source": "Color and pockets as the tape above. Adhesive that wets a quarter of the face in specks 0.3 mm apart, estimated",
             "body": "brown_tape",
             "pulls": "pulls",
             "roughness": 0.12,
             "contact": {
                 "air": [
                     { "share": 0.1, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 },
-                    { "share": 0.6, "size": 0.0005, "finest": 0.0001, "hurst": 1.0, "seed": 1 }
+                    { "share": 0.75, "size": 0.0003, "finest": 0.00006, "hurst": 1.0, "seed": 1 }
                 ]
             },
             "seed": 3
