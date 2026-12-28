@@ -144,8 +144,7 @@ public enum ColorGradeEffect: Sendable {
             let formed = { (step: ColorDrawing.Step, name: String, stops: Float) in
                 let gain = exp2(held(exposureEV, -24...24) + stops)
                 let range = Range_parameters(gain: inverted ? 1 / gain : gain, offset: inverted ? -bias : bias * gain, low: -.infinity, high: .infinity)
-                return ColorDrawing(
-                    inverted ? "\(name)_range" : "range_\(name)", in: space, share: held(mixAmount, 0...1), steps: inverted ? [step, .init(range)] : [.init(range), step])
+                return ColorDrawing(inverted ? "\(name)_range" : "range_\(name)", in: space, share: held(mixAmount, 0...1), steps: inverted ? [step, .init(range)] : [.init(range), step])
             }
             let toned = { (hue: Float) in Tone_curve_parameters(preserveHue: min(max(hue, 0), 1), peak: max(peak, .ulpOfOne), isMirrored: curve.isMirrored, isInverted: inverted) }
             switch curve {
@@ -162,7 +161,7 @@ public enum ColorGradeEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Clarity: DrawnEffect {
+    @MemberwiseInit(.public) public struct Clarity: RenderedEffect {
         public var radius: CGFloat = 8
         public var clarity: CGFloat = 0.4
         public var edge: Float = 0.75
@@ -328,7 +327,7 @@ public enum ColorGradeEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Threshold: DrawnEffect {
+    @MemberwiseInit(.public) public struct Threshold: RenderedEffect {
         public enum Mode: CaseIterable, Sendable {
             case threshold
             case edgeContour

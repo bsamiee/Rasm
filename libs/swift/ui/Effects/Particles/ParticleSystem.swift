@@ -11,7 +11,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: DrawnEffect, FiniteSurfaceEffect {
+@MemberwiseInit(.public) public struct ParticleSystem: RenderedEffect, FiniteSurfaceEffect {
     private final class Population: Sendable {
         let particles: any MTLBuffer
         let submitted = Mutex<Double?>(nil)

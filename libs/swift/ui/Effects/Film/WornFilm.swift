@@ -19,7 +19,6 @@ internal enum FilmFunction: String, EffectFunction {
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
     var usage: Shader.UsageType { self == .gate ? .layerEffect : .colorEffect }
-    var moves: Bool { self == .gate }
 }
 
 @MemberwiseInit(.public) public struct WornFilm: SurfaceEffect, ComputeEffect {

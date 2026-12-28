@@ -40,7 +40,7 @@ public enum MediaEffect: Sendable {
 
     // --- [SIGNALS]
 
-    @MemberwiseInit(.public) public struct CRTRaster: DrawnEffect {
+    @MemberwiseInit(.public) public struct CRTRaster: RenderedEffect {
         public var tube: Display_tube = .pvm20m4u
         public var view: Display_view? = nil
         public var fieldRate: Float = 60_000 / 1001
@@ -86,7 +86,7 @@ public enum MediaEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct BlockGlitch: DrawnEffect {
+    @MemberwiseInit(.public) public struct BlockGlitch: RenderedEffect {
         @MemberwiseInit(.public) public struct Tearing: Equatable, Sendable {
             public var band: Float = 0
             public var tear: Float = 0
@@ -231,7 +231,7 @@ public enum MediaEffect: Sendable {
 
     // --- [MOSAICS]
 
-    @MemberwiseInit(.public) public struct Mosaic: DrawnEffect {
+    @MemberwiseInit(.public) public struct Mosaic: RenderedEffect {
         public var blockSize: CGFloat = 24
         public var bevel: CGFloat = 0
         public var groutWidth: CGFloat = 0
@@ -262,7 +262,7 @@ public enum MediaEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct ASCIIMosaic: DrawnEffect {
+    @MemberwiseInit(.public) public struct ASCIIMosaic: RenderedEffect {
         public var cellSize: CGFloat = 1080 / 29
         public var foregroundTint: Color? = nil
         public var tintOpacity: CGFloat = 0.35

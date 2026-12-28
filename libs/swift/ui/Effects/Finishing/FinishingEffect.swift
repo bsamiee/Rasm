@@ -36,7 +36,7 @@ internal enum FinishingFunction: String, EffectFunction {
 }
 
 public enum FinishingEffect: Sendable {
-    @MemberwiseInit(.public) public struct GainMap: DrawnEffect {
+    @MemberwiseInit(.public) public struct GainMap: RenderedEffect {
         public enum Channels: Equatable, Sendable {
             case rgb
             case luminance
@@ -118,7 +118,7 @@ public enum FinishingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct EdgeAntialias: DrawnEffect {
+    @MemberwiseInit(.public) public struct EdgeAntialias: RenderedEffect {
         public var threshold: Float = 0.06
         public var searchLength: UInt8 = 12
         public var protection: Image? = nil
@@ -152,7 +152,7 @@ public enum FinishingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct LineEngraving: DrawnEffect {
+    @MemberwiseInit(.public) public struct LineEngraving: RenderedEffect {
         public enum Relief: Equatable, Sendable {
             case height
             case encodedNormal

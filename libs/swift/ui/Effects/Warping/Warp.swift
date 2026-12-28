@@ -19,7 +19,6 @@ internal enum WarpFunction: String, EffectFunction {
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
     var usage: Shader.UsageType { .layerEffect }
-    var moves: Bool { self != .emboss }
 }
 
 public protocol WarpStep: DrawnEffect {
@@ -112,21 +111,6 @@ public struct Warp: DrawnEffect {
                 reach: simd_min(Float(abs(share.value)) * (1 + abs(fringe.dispersion)) * moved + parted, extent) + footprint, inlineFailure: fits ? nil : .textureInputs)
     }
 
-    private func fitted(in frame: EffectFrame) throws(RenderingError) -> EffectDraw {
-        let count = steps.reduce(0) { count, step in count + step.maps(in: frame).count }
-        try RenderingError.require(count <= Int(warp_most_maps), .capacity(count, limit: Int(warp_most_maps)))
-        return draw(in: frame)
-    }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try fitted(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
-    }
-
-    public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let mask = try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph)
-        try fitted(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture, mask: mask)
-    }
-
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.share == rhs.share && (lhs.edges, lhs.fringe, lhs.exposure) == (rhs.edges, rhs.fringe, rhs.exposure) && (lhs.sides, lhs.sampling, lhs.taps) == (rhs.sides, rhs.sampling, rhs.taps)
             && lhs.steps.elementsEqual(rhs.steps) { lhs, rhs in lhs.matches(rhs) }
@@ -156,9 +140,7 @@ public struct WarpMap: Sendable {
 
     private init(_ record: some BitwiseCopyable, payload: Data, image: Image? = nil, reach stated: SIMD2<Float>?, in frame: EffectFrame) {
         let extent = frame.bounds.size.extent
-        let bound = withUnsafeBytes(of: record) { map in
-            payload.withUnsafeBytes { rows in unsafe warp_map_reach(map.assumingMemoryBound(to: Warp_map.self).baseAddress, rows.baseAddress, extent) }
-        }
+        let bound = withUnsafeBytes(of: record) { map in payload.withUnsafeBytes { rows in unsafe warp_map_reach(map.assumingMemoryBound(to: Warp_map.self).baseAddress, rows.baseAddress, extent) } }
         (step, reach, self.image) = (Data(step: record, payload: payload), stated ?? bound, image)
     }
 
@@ -190,8 +172,7 @@ public struct WarpMap: Sendable {
                 (Data(padded: grid(texel, .coverage), payload: Data(elements: [coverage.record(at: frame.context.time)])), coverage.picture(in: frame.bounds.size)?.image)
             }
         let map = Warp_map(share: .init(coverage: .init(handle: 0), value: share, least: 1), kind: .picture, reserved: 0)
-        self.init(
-            Warp_picture(map: map, plane: .init(handle: 0), gain: gain, reading: reading, sampling: .linear, reach: 1, carried: 0), payload: payload, image: image, reach: reach, in: frame)
+        self.init(Warp_picture(map: map, plane: .init(handle: 0), gain: gain, reading: reading, sampling: .linear, reach: 1, carried: 0), payload: payload, image: image, reach: reach, in: frame)
     }
 }
 

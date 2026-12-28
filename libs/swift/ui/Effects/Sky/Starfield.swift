@@ -11,7 +11,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Starfield: DrawnEffect {
+@MemberwiseInit(.public) public struct Starfield: RenderedEffect {
     @MemberwiseInit(.public) public struct PlacementMasks: Sendable {
         public var density: (any MTLTexture)? = nil
         public var size: (any MTLTexture)? = nil

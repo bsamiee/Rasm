@@ -9,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ReactionDiffusion: DrawnEffect {
+@MemberwiseInit(.public) public struct ReactionDiffusion: RenderedEffect {
     private static let label = "Effects.ReactionDiffusion"
     private static let mostRounds = 63
 
@@ -67,11 +67,9 @@ public import SwiftUI
         let encoding = frame.context.destination.stored(in: picture?.pixelFormat ?? pixelFormat).displayEncoding
         let (levels, last, _) = try session.evolve(
             Self.self, for: (width, height, pixelFormat, spots), clock: clock, in: frame, into: &graph,
-            make: { allocator throws(RenderingError) in
-                try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
+            make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
             },
-            step: { levels, step, graph throws(RenderingError) in
-                try EffectLibrary.encode(passes(of: step, between: levels, startingFrom: picture, encoded: encoding), into: &graph, label: Self.label)
+            step: { levels, step, graph throws(RenderingError) in try EffectLibrary.encode(passes(of: step, between: levels, startingFrom: picture, encoded: encoding), into: &graph, label: Self.label)
             })
         return levels[last.index % levels.count]
     }
@@ -80,8 +78,7 @@ public import SwiftUI
         over output: any MTLTexture, startingFrom picture: (any MTLTexture)?, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let scale = min(1, Double(max(1, cells)) / Double(min(output.width, output.height)))
-        return try field(
-            width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), startingFrom: picture, session: session, in: frame, into: &graph)
+        return try field(width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), startingFrom: picture, session: session, in: frame, into: &graph)
     }
 
     private func inks(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)] }
@@ -90,9 +87,7 @@ public import SwiftUI
         EffectLibrary.pass("field_reaction_diffusion_display", textures: [output, field], buffers: inks.map { .value($0) })
     }
 
-    private func passes(
-        of step: SimulationStep, between levels: [any MTLTexture], startingFrom picture: (any MTLTexture)?, encoded encoding: shading_color_encoding
-    ) throws(RenderingError) -> [Pass] {
+    private func passes(of step: SimulationStep, between levels: [any MTLTexture], startingFrom picture: (any MTLTexture)?, encoded encoding: shading_color_encoding) throws(RenderingError) -> [Pass] {
         switch step.index {
         case 0: return [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [levels[0], picture], buffers: [.value(spots.record(at: step.time)), .value(encoding)])]
         default:

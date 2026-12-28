@@ -16,7 +16,7 @@ internal enum BlurFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public protocol SurfaceBlurEffect: DrawnEffect { func recipe(in frame: EffectFrame) throws(RenderingError) -> BlurEffect.Recipe }
+public protocol SurfaceBlurEffect: RenderedEffect { func recipe(in frame: EffectFrame) throws(RenderingError) -> BlurEffect.Recipe }
 
 public enum BlurEffect: Sendable {
     public enum GaussianAxis: CaseIterable, Sendable {

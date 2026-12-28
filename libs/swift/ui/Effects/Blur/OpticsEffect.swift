@@ -69,7 +69,7 @@ public enum OpticsEffect: Sendable {
 
     // --- [EFFECTS]
 
-    @MemberwiseInit(.public) public struct BokehDoF: DrawnEffect {
+    @MemberwiseInit(.public) public struct BokehDoF: RenderedEffect {
         public var circleOfConfusion: Varying = 0.006
         public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1)
         public var fringe: CGFloat = 0
@@ -143,7 +143,7 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct AnisotropicKuwahara: DrawnEffect {
+    @MemberwiseInit(.public) public struct AnisotropicKuwahara: RenderedEffect {
         public var radius: Varying = Varying(14.0 / 1080)
         public var uniformity: CGFloat = 10 / 1080
         public var sharpness: CGFloat = 8
@@ -192,7 +192,7 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Bilateral: DrawnEffect {
+    @MemberwiseInit(.public) public struct Bilateral: RenderedEffect {
         public var sigma: CGFloat = 0.14
         public var radius: CGFloat = 3
         public var downsample: Int = 1
@@ -212,7 +212,7 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct DiffractionPSF: DrawnEffect {
+    @MemberwiseInit(.public) public struct DiffractionPSF: RenderedEffect {
         public var radius: CGFloat = 32 / 1080
         public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0)
         public var threshold: CGFloat = 0
