@@ -672,7 +672,7 @@ struct material_packing::Shape {
 
     MEANING("Farthest its whole body reaches along a way, none of its faces cut") auto reach(const float3 way) const -> float { return extent * metal::length(radii * (way * frame)); }
 
-    auto formed(const Site site) const -> Particle {
+    [[gnu::always_inline]] auto formed(const Site site) const -> Particle {
         const float3 scale = 1.0F / (radii * swell);
         const metal::float3x3 axes(frame[0] * scale.x, frame[1] * scale.y, frame[2] * scale.z);
         const float4 high = metal::max3(facets[0], facets[1], facets[2]);
