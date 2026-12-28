@@ -1,3 +1,4 @@
+public import Foundation
 public import MaterialsLayout
 internal import MemberwiseInit
 public import Rendering
@@ -9,6 +10,7 @@ public import Rendering
         @Init(label: "_") public var name: String
         public var terms: [String] = []
         public var design: String? = nil
+        public var directory: URL? = nil
     }
 
     public struct Word: Hashable, Sendable {
@@ -67,8 +69,9 @@ public import Rendering
         }
     }
 
-    private let library: MaterialLibrary
+    public let library: MaterialLibrary
     private let handle: material_search
+    private let directories: [URL?]
 
     public init(of library: MaterialLibrary, beside entries: [Entry] = []) throws(RenderingError) {
         let arena = Arena()
@@ -80,6 +83,7 @@ public import Rendering
         }
         let made = try unsafe library.runtime.made { search, error in unsafe library.runtime.search_create(library.handle, arena.buffer(records), records.count, search, error) }
         self.library = library
+        directories = entries.map(\.directory)
         unsafe handle = made
     }
 
@@ -89,6 +93,15 @@ public import Rendering
         defer { withExtendedLifetime(self) {} }
         let found = try unsafe library.runtime.made { matches, error in unsafe library.runtime.search_find(handle, text, text.utf8.count, share, matches, error) }
         return unsafe Matches(found, in: library)
+    }
+
+    public func design(of match: Match) throws(RenderingError) -> MaterialDesign? {
+        let directory: URL? =
+            switch match.origin {
+            case .entry(let index): directories.dropFirst(index).first ?? nil
+            case .look, .chain: nil
+            }
+        return try match.design.map { text throws(RenderingError) in try MaterialDesign(text, in: library, relativeTo: directory) }
     }
 }
 
