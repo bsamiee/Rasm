@@ -83,7 +83,7 @@ public sealed partial class ArchType {
     private static readonly ArchName s_whole = new("High as the span", 1d);
     private static readonly RiseRange s_ogee = Range(new RiseLimit(0.5, MasonryReason.HaunchSinks), new RiseLimit(s_steepest, MasonryReason.HaunchStraightens),
         new ArchName("Haunch turns 90°", 0.5),
-        new ArchName("Ogee, haunch turns 60°", s_equilateral) { Spellings = ["ogee arch", "contrasted arch", "arc en accolade"], Source = ArchSource.Bloxam },
+        new ArchName("Ogee, haunch turns 60°", s_equilateral) { Spellings = ["ogee arch", "contrasted arch", "arc en accolade", "arc à contre-courbures"], Source = ArchSource.Bloxam },
         new ArchName("Haunch turns 45°", s_steepest));
 
     private static Seq<ArchName> Returns(double offset, params Seq<string> spellings)
@@ -258,9 +258,22 @@ public sealed partial class ArchType {
             new Mark.Point(new(ArchProfile.Foot.Real / 2d, profile.Rise / 2d)) { Subject = MarkSubject.ReturnMidway },
         ],
     };
+    public static readonly ArchType Inflexed = new(nameof(Inflexed), ArchFamily.Ogee, "Two hollow arcs rising to a point, their centers above the arch",
+        static (_, _, rise) => ArchProfile.Of(StruckArcs.Hollow(rise))) {
+        Rises = Range(s_chained, double.PositiveInfinity,
+            new ArchName("Inflexed, third of the span", 1d / 3d) {
+                Spellings = ["arc infléchi", "inflected arch", "einfacher Vorhangbogen", "konkaver Spitzbogen"], Source = ArchSource.Barbier,
+            },
+            new ArchName("Hollow quarter circles", 0.5), s_whole),
+        Start = 1d / 3d,
+        Marking = static profile => [
+            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+            .. profile.Arcs.Filter(static arc => arc.Radius <= CompassStroke.Reach).Map(static arc => new Mark.Trace(arc.Start, arc.Center, arc.End) { Line = MarkLine.Extension }),
+        ],
+    };
     public static readonly ArchType Tented = new(nameof(Tented), ArchFamily.Ogee, "Four hollow arcs rising to a point", static (_, _, _) => ArchProfile.Of([
         new ArcTurn.To(new(-0.75, s_equilateral / 2d), new(-0.25, s_equilateral / 2d)), new ArcTurn.To(new(-0.5, s_equilateral), new(0d, s_equilateral))])) {
-        Called = [new("Tented") { Spellings = ["draped arch"] }],
+        Called = [new("Tented") { Spellings = ["draped arch", "Vorhangbogen", "curtain arch"] }],
         Marking = static profile => [
             new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide },
             new Mark.Trace(new(-0.5, profile.Rise), new(0.5, profile.Rise)) { Line = MarkLine.Extension, Whole = true },
@@ -433,7 +446,7 @@ public sealed partial class ArchType {
     // --- [MULTIFOIL]
 
     public static readonly ArchType Trefoil = new(nameof(Trefoil), ArchFamily.Multifoil, "Three lobes", static (crown, _, _) => StruckArcs.QuarterFoils(crown)) {
-        Called = [new("Trefoil") { Spellings = ["round-headed trefoil", "pointed trefoil"], Source = ArchSource.Bloxam }],
+        Called = [new("Trefoil") { Spellings = ["round-headed trefoil", "pointed trefoil", "trilobed arch", "arc trilobé"], Source = ArchSource.Bloxam }],
         Crowns = s_eitherCrown,
         Marking = static _ => [
             new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },

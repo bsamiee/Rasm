@@ -73,6 +73,17 @@ public sealed class ArchNameTests {
     }
 
     [Theory]
+    [InlineData(0.2)]
+    [InlineData(1d / 3d)]
+    [InlineData(0.45)]
+    public void AnInflexedArchIsTwoHollowArcsWithTheirCentersAboveIt(double rise) {
+        ProfileLine line = ArchShape.First(ArchType.Inflexed).Risen(rise).Profile.Line;
+        CircularArc arc = Assert.Single(line.Arcs);
+        Assert.True(arc.Center.Imaginary > rise);
+        Assert.All(Enumerable.Range(0, 9), step => Assert.InRange(line.At(step / 8d).Imaginary, -1e-12, 2d * rise * (line.At(step / 8d).Real + 0.5) + 1e-12));
+    }
+
+    [Theory]
     [InlineData("پنج و هفت تند", nameof(ArchType.PanjOHaft))]
     [InlineData("پنج\u200cاو\u200cهفت تند", nameof(ArchType.PanjOHaft))]
     [InlineData("PANJ O HAFT", nameof(ArchType.PanjOHaft))]
@@ -83,6 +94,7 @@ public sealed class ArchNameTests {
     [InlineData("بیز تند", nameof(ArchType.Elliptical))]
     [InlineData("lancet", nameof(ArchType.Lancet))]
     [InlineData("anse de panier", nameof(ArchType.BasketHandle))]
+    [InlineData("arc inflechi", nameof(ArchType.Inflexed))]
     public void ANameIsFoundInPersianAndLatinLettersHoweverItIsSpelled(string text, string type)
         => Assert.Equal(type, Found(text).Type.Key);
 

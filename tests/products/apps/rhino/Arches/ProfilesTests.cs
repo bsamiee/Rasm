@@ -42,6 +42,7 @@ public sealed class ProfilesTests {
         { nameof(ArchType.SegmentalPointed), (double.Sqrt(7d) - 2d) / 2d },
         { nameof(ArchType.Triangular), 0.5 },
         { nameof(ArchType.Shouldered), 1d / 3d },
+        { nameof(ArchType.Inflexed), 1d / 3d },
         { nameof(ArchType.Keel), (1d + double.Sqrt(3d)) / 4d },
         { nameof(ArchType.Trefoil), 0.5 },
         { nameof(ArchType.Quatrefoil), 0.5 / (1d + 2d * double.SinPi(1d / 12d)) },

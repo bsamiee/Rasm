@@ -117,6 +117,11 @@ internal static class StruckArcs {
         }
     }
 
+    public static Seq<ArcTurn> Hollow(double rise) {
+        double square = 0.25 + rise * rise;
+        return [new ArcTurn.To(rise > 0.5 ? new(-square, rise) : new(Foot.Real, square / (2d * rise)), new(0d, rise))];
+    }
+
     // --- [KALIL]
 
     private const double Kluk = 0.01;

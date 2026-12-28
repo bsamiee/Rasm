@@ -38,4 +38,5 @@ public sealed partial class ArchSource {
     public static readonly ArchSource Viollet = new(1863, SourceKind.Handbook, "Eugène Viollet-le-Duc, Dictionnaire raisonné de l'architecture française, under Arc and Ogive");
     public static readonly ArchSource Parker = new(1882, SourceKind.Handbook, "John Henry Parker, A concise glossary of terms used in Grecian, Roman, Italian, and Gothic architecture, under Arch");
     public static readonly ArchSource Bond = new(1905, SourceKind.Handbook, "Francis Bond, Gothic architecture in England, pages 258 to 268");
+    public static readonly ArchSource Barbier = new(1973, SourceKind.Handbook, "Maurice Barbier, Grand dictionnaire terminologique of the Office québécois de la langue française, under arc infléchi");
 }
