@@ -54,9 +54,16 @@ public closed record Vignette : IEffect<Vignette> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from pull in this switch {
             Natural natural => context.Camera.Traverse(_ => context.WholeView).As().Map(seen => seen.Bind(static camera => camera.Rectilinear)
-                .Map(lens => new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights))),
-            Outline outline => outline.Boundary(context.Canvas).Map(boundary => Some(new PositionalOperation.Pull(
+                .Map(lens => new VignettePull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights))),
+            Outline outline => outline.Boundary(context.Canvas).Map(boundary => Some(new VignettePull(
                 context.Encoded(outline.Pull), new PullField.Coverage(boundary, DistanceField.Band(outline.Feather, context.Canvas)), Highlights))),
         }
            select pull.Map(EffectResult (step) => new Picture.Positional(input, step) { Window = context.Window });
+}
+
+public sealed record VignettePull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
+
+public closed record PullField {
+    public sealed record Illumination(LensProjection.Rectilinear Lens, float Reach) : PullField;
+    public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }

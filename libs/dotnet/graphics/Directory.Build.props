@@ -63,7 +63,7 @@
         <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="imaging_hatch_relief" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldLane" Declaration="field_lane" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldReach" Declaration="field_reach" />
-        <RecordEnumeration Include="Rasm.Imaging.Patterns.NoiseMaskDomain" Declaration="imaging_noise_mask_domain" />
+        <RecordEnumeration Include="Rasm.Imaging.Color.NoiseMaskDomain" Declaration="imaging_noise_mask_domain" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PictureEdge" Declaration="imaging_poisson_edge" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PixelMeasure" Declaration="imaging_measure" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.Sampling" Declaration="shading_texture_filter" />

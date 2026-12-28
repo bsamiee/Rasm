@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -140,6 +142,24 @@ public sealed record PointPopulation(PointScatter Elements, Option<(PointScatter
                 held.Places.Size.Value * double.Sqrt(double.Pi * Elements.Density.Value * Elements.Places.Strata / held.Places.Gain.Value)
                     * Enumerable.Range(0, Elements.Places.Levels).Min(level => double.ScaleB(held.Shape.Pitch(level), level))))
             .IfNone(Elements.Places.Spacing) * double.Pow(Elements.Places.Recession, 1 - Elements.Places.Layers);
+}
+
+public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : PictureGenerator;
+
+[Description("Elements scattered over nothing, each a soft disc or a shape, sharp or spread by a lens, still or swayed by wind. Linear light in the primaries of its colors")]
+public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) : PictureGenerator {
+    [Description("Middle of the field in short sides from that of the picture, up")] public Vector2 Center { get; init; }
+    [Description("Turn of the field about that middle")] public UnitsNet.Angle Turn { get; init; }
+    [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Shape of an element with its radius in its own units. None draws discs")] public Option<(DistanceField Field, float Radius)> Outline { get; init; }
+    [Description("Feather, outline and rough edge, with the width over which an edge blends")] public Option<(ShapeStyle Style, float Band)> Style { get; init; }
+    [Description("Color of the outline, straight")] public Vector4 Ink { get; init; }
+    public Option<PopulationLens> Lens { get; init; }
+    [Description("Short sides an eddy carries an element at most, the size of the eddies, and the turns they have taken")] public (float Strength, float Eddy, float Turns) Wind { get; init; }
+    [Description("Share of a disc's radius over which its rim fades")] public float Softness { get; init; }
+    [Description("Thickness over width, the least an element narrows to when edge-on")] public float Thinness { get; init; }
+    [Description("0 covers what is behind, 1 adds light to it")] public float Additivity { get; init; }
+    [Description("Elements of a level a pixel holds before it takes their mean, 0 for never")] public float Crowding { get; init; }
 }
 
 [Description("Opening that spreads each element out of focus, by how far its layer lies from the focal one")]

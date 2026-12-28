@@ -3,7 +3,6 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Volumes;
@@ -26,7 +25,7 @@ public static class SurroundingLight {
             params Seq<VolumeGrid> grids) => scene.Given(grids.Count)
                 .Bind(_ => Fault.Unless(embers.ForAll(held => held.Camera == camera), ImagingReason.Mismatch, nameof(SpriteScene.Camera))).Bind(_ => scene.Pictured(file => pictures.Find(file).ToFin(Fault.Of(ImagingReason.Missing, file)))).Map(masks => {
                     Option<DrawnSlices> last = before.Bind(static light => light.Drawn);
-                    ProceduralField.Volumes held = new(scene, camera, time.TotalSeconds, 0u) { Scene = behind, Depth = depth, Grids = grids, Masks = masks, Shades = scene.Shaded(sights), Embers = embers.Map(static held => (held.Rows, held.Count)) };
+                    VolumePicture held = new(scene, camera, time.TotalSeconds, 0u) { Scene = behind, Depth = depth, Grids = grids, Masks = masks, Shades = scene.Shaded(sights), Embers = embers.Map(static held => (held.Rows, held.Count)) };
                     PixelExtent extent = camera.Lens.Extent;
                     effect_froxels cut = Cut(held);
                     KernelOutput slices = new KernelOutput.Volume(PixelExtent.Validated((extent.Width - 1) / scene.View.Pixels + 1, (extent.Height - 1) / scene.View.Pixels + 1).ThrowIfFail(), scene.View.Slices);
@@ -42,7 +41,7 @@ public static class SurroundingLight {
                 });
     }
 
-    private static unsafe effect_froxels Cut(ProceduralField.Volumes held) {
+    private static unsafe effect_froxels Cut(VolumePicture held) {
         using PinnedMemory pins = new();
         return NativeMethods.effect_volume_froxels(pins.Of<effect_volume_scene>(new[] { LitVolumes.Stated(held, pins) }));
     }

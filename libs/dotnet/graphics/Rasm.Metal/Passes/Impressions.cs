@@ -5,11 +5,11 @@ using System.Numerics;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -58,7 +58,7 @@ internal static unsafe class Impressions {
 
     private static Seq<(imaging_print_role Role, PlannedSource Source)> Guides(PrintedSheet sheet)
         => sheet.Rows.IsEmpty ? [] : [
-            (imaging_print_role.strokes, sheet.Strokes.IsEmpty ? None : Some<Picture>(new Picture.Filtered(sheet.Picture, new ImageFilter.Brushwork(sheet.Strokes)))), (imaging_print_role.positions, sheet.Positions),
+            (imaging_print_role.strokes, sheet.Strokes.IsEmpty ? None : Some<Picture>(new Picture.Filtered(sheet.Picture, new Brushwork(sheet.Strokes)))), (imaging_print_role.positions, sheet.Positions),
             (imaging_print_role.normals, sheet.Normals), (imaging_print_role.outlines, sheet.Outlines),
         ];
 
@@ -116,7 +116,7 @@ internal static unsafe class Impressions {
     }
 
     private static Work Formed(Printing.Form form, PixelExtent extent) {
-        Option<Picture> strokes = form.Strokes.IsEmpty ? None : Some<Picture>(new Picture.Filtered(form.Picture, new ImageFilter.Brushwork(form.Strokes)));
+        Option<Picture> strokes = form.Strokes.IsEmpty ? None : Some<Picture>(new Picture.Filtered(form.Picture, new Brushwork(form.Strokes)));
         return Work.Operation((form, strokes), extent, static (held, _, _) => PlannedOperation.Of(nameof(Planners.imaging_structure_plan),
             new imaging_structure { deviation = held.form.Smoothing, faint = MediaTypes.imaging_structure_faint }, imaging_structure_role.form, [
                 (imaging_structure_role.strokes, held.strokes), (imaging_structure_role.positions, held.form.Positions), (imaging_structure_role.normals, held.form.Normals),

@@ -296,7 +296,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f, ImagingReason.Range, radius)
                from elements in context.Scattered(input, copies with { Seed = copies.Seed ^ Seed }, Clock.At(context).Held)
                from fill in RampTable.From([Style.Fill.Map(color => context.Working.Linear(color)).IfNone(Vector4.Zero)])
-               select context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(elements), fill) {
+               select context.Drawn(new PopulationLayer(new PointPopulation(elements), fill) {
                    Outline = Some(((DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), radius)), Style = Some((Style, Style.Band(context.Canvas))), Ink = context.Working.Linear(Style.Outline), Thinness = (float)CopyThinness,
                });
     }

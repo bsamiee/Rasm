@@ -72,9 +72,9 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lined(input, context).Map(sheet => sheet.Map(filter => (EffectResult)new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, filter)))));
 
-    private Fin<Option<ImageFilter.Outlines>> Lined(Picture input, EffectContext context) {
+    private Fin<Option<Outlines>> Lined(Picture input, EffectContext context) {
         bool viewed = Surfaces.Exists(static row => row.Role == PlaneRole.Depth) || Strokes.Exists(static stroke => stroke.World.IsSome);
-        return Strokes.IsEmpty && Paper.IsNone ? Option<ImageFilter.Outlines>.None :
+        return Strokes.IsEmpty && Paper.IsNone ? Option<Outlines>.None :
             from depth in Measured ? context.Required(PlaneRole.Depth).Map(Some) : Fin.Succ(context.Guide(PlaneRole.Depth))
             from lens in viewed ? context.WholeView.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<LensProjection>.None)
             from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
@@ -88,7 +88,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                     Alignment = new VaryingNumber(line.Style.Alignment),
                     Taper = Taper.Map(static held => held.Shares).IfNone([]),
                 })).As()
-            select lines.IsEmpty && Paper.IsNone ? None : Some(new ImageFilter.Outlines(lines) {
+            select lines.IsEmpty && Paper.IsNone ? None : Some(new Outlines(lines) {
                 Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero), Window = context.Window,
             });
     }

@@ -42,10 +42,10 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
 
     private NodaTime.Duration Seen(EffectContext context) => context.Time.IfNone(Stop.Start + Still);
 
-    private Fin<ImageFilter.Burned> Film(EffectContext context)
+    private Fin<FilmBurnFilter> Film(EffectContext context)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
-           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small) { Heats = true })
-           select new ImageFilter.Burned(this, run) { Heat = heat };
+           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new FilmBurnFilter(this, small) { Heats = true })
+           select new FilmBurnFilter(this, run) { Heat = heat };
 
     [Description("Heat a film gives of a small picture of the frame that stands in the gate, so every size and every part of that frame burns alike. None where a still, or a shot without frames, shows no more than the part in hand")]
     internal static Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film) {
@@ -61,4 +61,10 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
         => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(
             Some: shown => BlendingMode.Normal.Composite(new Picture.Point(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
             None: () => passed));
+}
+
+[Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha. FilmFilter burns the dyes of a strip it holds")]
+public sealed record FilmBurnFilter(FilmBurn Burn, FilmRun Run) : ImageFilter {
+    [Description("Heat of the whole frame, as FilmRole.Heat describes it. Worked out from the picture without it, which is then all of the frame")] public Option<Picture> Heat { get; init; }
+    [Description("Gives that heat in place of the light")] public bool Heats { get; init; }
 }

@@ -5,8 +5,8 @@ using System.Numerics;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using UnitsNet;
@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Printing : ProceduralField {
+public closed record Printing : PictureGenerator {
     public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
 
     public sealed record Rows(PrintedSheet Sheet, int Field) : Printing;

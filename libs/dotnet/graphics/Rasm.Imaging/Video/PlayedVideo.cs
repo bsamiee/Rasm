@@ -6,7 +6,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 
@@ -123,7 +122,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                    Some: shot => context.Number >= 0 ? Some(Streamed(Rate(shot), whole.Input, whole.Context)) : None,
                    None: () => Raster.Map(raster => Live(raster.Line * (double)raster.Lines, whole.Input, whole.Context))))
                    .IfNone(() => Frame(whole.Input, whole.Context, context).Map(static StreamFrame (alone) => alone))
-               let shown = context.Field(frame).Converted(ColorEncoding.LinearSrgb, context.Encoding)
+               let shown = context.Generated(frame).Converted(ColorEncoding.LinearSrgb, context.Encoding)
                select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
 
         Fin<StreamFrame> Streamed(double rate, Picture picture, EffectContext known) {

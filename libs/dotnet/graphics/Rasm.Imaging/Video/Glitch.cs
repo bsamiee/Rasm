@@ -10,6 +10,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -173,10 +174,19 @@ public sealed record Glitch(
            from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
            let transfer = context.Codes
            let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
-           let signal = new ProceduralField.DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
-           let damaged = context.Field(signal)
+           let signal = new DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
+           let damaged = context.Generated(signal)
            select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode))) {
-               Moves = Some(new Warp(new WarpMap.Offsets(context.Field(signal with { Moves = true }),
+               Moves = Some(new Warp(new WarpMap.Offsets(context.Generated(signal with { Moves = true }),
                    new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f }) { Sampling = Sampling.Nearest }) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
            });
+}
+
+[Description("Code values of a picture damaged by the settings of a glitch, its blocks where their scatter lies at this moment")]
+public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : PictureGenerator {
+    [Description("Motion that carries blocks and strips along, with the seconds of its clip that pass in a second")]
+    public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion { get; init; }
+
+    [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
+    public bool Moves { get; init; }
 }

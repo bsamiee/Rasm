@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
@@ -12,14 +11,14 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Grounds {
-    internal static PlannedOperation Stated(ProceduralField.GroundWeather weather)
+    internal static PlannedOperation Stated(GroundWeatherView weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_ground_weather_plan), Settled(weather), effect_ground_weather_role.picture, [
             (effect_ground_weather_role.scene, weather.Scene), (effect_ground_weather_role.depth, weather.Depth), (effect_ground_weather_role.cover, weather.Cover), (effect_ground_weather_role.sunlight, weather.SunlightShare), (effect_ground_weather_role.shelter, weather.Shelter.Map(static above => above.Depth)),
             (effect_ground_weather_role.whole, PictureCopies.WithMipmaps(weather.Whole)), (effect_ground_weather_role.whole_depth, weather.WholeDepth),
             .. weather.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
 
-    private static effect_ground_weather_scene Settled(ProceduralField.GroundWeather weather) {
+    private static effect_ground_weather_scene Settled(GroundWeatherView weather) {
         GroundWeather stated = weather.Settings;
         return new() {
             time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),

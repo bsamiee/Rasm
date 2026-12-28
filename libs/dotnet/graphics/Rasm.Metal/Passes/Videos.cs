@@ -4,7 +4,6 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
@@ -71,7 +70,7 @@ internal static class Videos {
 
     // --- [DAMAGE]
 
-    internal static Fin<Work> Damaged(ProceduralField.DamagedSignal signal, PixelExtent extent)
+    internal static Fin<Work> Damaged(DamagedSignal signal, PixelExtent extent)
         => signal.Followed(extent).Map(chain => Work.Operation((Signal: signal, Chain: chain), extent, static (held, _, textures) =>
             from sites in held.Signal.Blocks.Sites.Traverse(textures).As()
             from stream in held.Signal.Blocks.Stream.Traverse(textures).As()

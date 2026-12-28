@@ -4,8 +4,10 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using MathNet.Numerics.Integration;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -198,8 +200,30 @@ public sealed partial record SensorCapture : IEffect<SensorCapture> {
                .Map(Picture (whole) => new Picture.Filtered(whole.Input, Exposed(whole.Context) with { Result = SensorResult.Columns }))).As()
            select Some<EffectResult>(new Picture.Filtered(input, Exposed(context) with { Infrared = infrared, Lamp = lamp, Columns = columns }));
 
-    private ImageFilter.Captured Exposed(EffectContext context) {
+    private CaptureFilter Exposed(EffectContext context) {
         (NodaTime.Duration time, _, uint period) = Clock.At(context);
         return new(Flickers ? this with { Flicker = Flicker with { Start = Flicker.Start + time } } : this, context.Seeded(Seed, period), context.Working) { Window = context.Window };
     }
+}
+
+public sealed record CaptureFilter(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
+    [Description("Size of the whole picture and the first pixel of this part in it")]
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Infrared light on the sensor, in red")]
+    public Option<Picture> Infrared { get; init; }
+    [Description("Part of the light a flickering lamp gives")]
+    public Option<Picture> Lamp { get; init; }
+    [Description("Mean light of each column of the whole picture, which a smear lays over it, as this filter gives it of a small copy")]
+    public Option<Picture> Columns { get; init; }
+    public SensorResult Result { get; init; } = SensorResult.Picture;
+
+    internal bool Measures => Result == SensorResult.Raw || Result == SensorResult.Columns;
+}
+
+[SmartEnum]
+public sealed partial class SensorResult {
+    [Description("The finished picture")] public static readonly SensorResult Picture = new();
+    [Description("Share of full scale each sensel reads, below 0 where noise falls under black")] public static readonly SensorResult Raw = new();
+    [Description("Linear light at the rows of the raw picture")] public static readonly SensorResult Developed = new();
+    [Description("Mean light of each column, which a smear lays over the picture")] public static readonly SensorResult Columns = new();
 }

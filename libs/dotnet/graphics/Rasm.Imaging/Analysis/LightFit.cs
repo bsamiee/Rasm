@@ -29,6 +29,9 @@ public sealed partial record LightingSetup {
         };
 }
 
+[Description("What a surface shows of a setup, that faces the camera in the middle of the picture and turns away to a quarter turn at its edges")]
+public sealed record ReferencePicture(LightingSetup Lighting) : PictureGenerator;
+
 public sealed partial record LightRigDistribution {
     [Description("Setup of a seed, the same in every host. Each choice has a draw of its own, so a changed range leaves the others as they fell")]
     public LightingSetup Drawn(uint seed) {

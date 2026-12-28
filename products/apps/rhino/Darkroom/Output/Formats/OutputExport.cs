@@ -18,7 +18,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
@@ -91,7 +90,7 @@ internal closed record OutputExport {
     internal sealed record StMap : OutputExport;
     internal sealed record Reference(string Name, LightingSetup Setup) : OutputExport {
         internal IO<PixelFrame> Rendered(PixelExtent extent)
-            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Setup)), extent))
+            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ReferencePicture(Setup)), extent))
                 .Map(static frame => frame.As(frame.Content.Encoded(ColorEncoding.LinearSrgb)));
 
         internal FileMetadata Described(FileMetadata metadata)
@@ -236,7 +235,7 @@ internal closed record OutputExport {
            let cropped = new Rectangle(left, top, output.Width, output.Height)
            let lensView = new LensProjection.Rectilinear(grid, projection.Window, projection.Distortion)
            let warp = new Warp(lenses.Rev().Map<WarpMap>(lens => lens.State.Map(lensView))) { Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp) }
-           let pass = (Picture)new Picture.Generated(grid, new ProceduralField.STMap(warp, grid))
+           let pass = (Picture)new Picture.Generated(grid, new STMap(warp, grid))
            let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))

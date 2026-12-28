@@ -185,12 +185,12 @@ public static partial class ShaderTypes {
 
     internal static partial imaging_tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
-    internal static partial imaging_adaptive_sharpen Parameters(this ImageFilter.AdaptiveSharpen source, imaging_light_weights light);
+    internal static partial imaging_adaptive_sharpen Parameters(this AdaptiveSharpen source, imaging_light_weights light);
 
-    internal static partial imaging_defect_search Parameters(this ImageFilter.Defects source, imaging_light_weights light);
+    internal static partial imaging_defect_search Parameters(this DefectSearch source, imaging_light_weights light);
 
-    [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(imaging_fringe_removal.width))]
-    internal static partial imaging_fringe_removal Parameters(this ImageFilter.FringeRemoval source, imaging_light_weights light);
+    [MapProperty(nameof(FringeRemoval.HueWidth), nameof(imaging_fringe_removal.width))]
+    internal static partial imaging_fringe_removal Parameters(this FringeRemoval source, imaging_light_weights light);
 
     internal static shading_random_distribution Parameters(this Distribution source, Func<Picture, shading_texture_table> bind)
         => source switch {
@@ -230,13 +230,13 @@ public static partial class ShaderTypes {
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
-    internal static Fin<FieldChain> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
+    internal static Fin<FieldChain> Followed(this DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
             Field.Offset(static (ref imaging_glitch_settings held) => ref held.blocks)).Lowered(record);
     }
 
-    private static imaging_glitch_settings Parameters(this ProceduralField.DamagedSignal source)
+    private static imaging_glitch_settings Parameters(this DamagedSignal source)
         => source.Settings switch {
             var stated => new() {
                 blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,

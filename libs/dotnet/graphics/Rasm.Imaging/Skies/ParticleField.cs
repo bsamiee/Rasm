@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -196,7 +195,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         Vector2 way = Way(distance);
         float seconds = (float)Clock.At(context).Held.TotalSeconds;
         return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, draw: layer)
-               let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
+               let drawn = context.Drawn(new PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
                    Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
                    Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
                        Defocus = (float)radius / distance, Focus = distance * float.Pow(Depth, -Focus), Spread = spread, Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
@@ -214,10 +213,10 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     private Vector2 Way(float distance) => ScreenSpeed / distance * new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians));
 
     [Description("A layer whose elements travel so many short sides a second, as the shutter exposes it. None where they stay within a pixel")]
-    private Fin<Option<Reprojection.Blur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
+    private Fin<Option<MotionBlur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
-        return crossed * context.Canvas.ShortSide <= 0.5f ? Option<Reprojection.Blur>.None
-            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => Some(new Reprojection.Blur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
+        return crossed * context.Canvas.ShortSide <= 0.5f ? Option<MotionBlur>.None
+            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => Some(new MotionBlur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
                 Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer), Window = context.Window,
             }));
     }

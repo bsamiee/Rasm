@@ -94,7 +94,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<SceneSight, (Camera Camera, Picture Depth)> Sights { get; init; }
 
     [Description("Sky drawn before, whose clouds shade the water and the ground of this effect")]
-    internal Option<ProceduralField.SkyView> Above { get; init; }
+    internal Option<SkyView> Above { get; init; }
 
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
@@ -199,7 +199,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
 
     [Description("Vectors that lead from the light of this frame to that of another, with their trust")]
-    internal Picture Motion(Picture light, Picture other) => Field(new Reprojection.Flow(light, other, FlowSettings.Default));
+    internal Picture Motion(Picture light, Picture other) => Generated(new OpticalFlow(light, other, FlowSettings.Default));
 
     [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
     internal Fin<Option<(Picture Vectors, shading_motion_field Field, float Seconds)>> Since(Picture seen, ColorEncoding encoding)
@@ -210,8 +210,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         })).As();
 
     [Description("Share of the light of its sun that the clouds of a sky let through to each surface of the scene, and to open water or ground at a height")]
-    internal Picture Sunlight(ProceduralField.SkyView sky, UnitsNet.Length level)
-        => Field(new ProceduralField.Sunlight(sky with {
+    internal Picture Sunlight(SkyView sky, UnitsNet.Length level)
+        => Generated(new Sunlight(sky with {
             Settings = sky.Settings with { Night = None, Aurora = None },
             Scene = None,
             Depth = Guide(PlaneRole.Depth),
@@ -307,7 +307,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from attractor in places.Attraction is 0f ? new VaryingNumber(0f) : Varied(input, new Varying<float>(1f) { Follows = places.Attractor })
            from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<Picture>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
-               .Map(Picture (tile) => new Picture.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
+               .Map(Picture (tile) => new Picture.Generated(tile, new ScatterSites((uint)places.Seed, rounds)))).As()
            select new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
                Attractor = attractor, Stream = stream, Sites = sites,
                Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
@@ -360,20 +360,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [LAYERS]
 
-    internal Picture Field(ProceduralField field) => new Picture.Generated(Extent, field);
+    internal Picture Generated(PictureGenerator generator) => new Picture.Generated(Extent, generator);
 
     [Description("Elements of a population as a layer of this picture, their light alone where they only add it")]
-    internal Picture Drawn(ProceduralField.PopulationLayer layer) {
-        Picture drawn = Field(layer with { Window = Window });
+    internal Picture Drawn(PopulationLayer layer) {
+        Picture drawn = Generated(layer with { Window = Window });
         return (layer.Additivity is 1f ? drawn.Opaque : drawn).Converted(ColorEncoding.Linear(Working), Encoding);
     }
 
-    internal EffectResult Replacement(ProceduralField field) => Field(field);
+    internal EffectResult Replacement(PictureGenerator generator) => Generated(generator);
 
-    internal EffectResult Light(ProceduralField field) => new EffectResult.Layer(Field(field)) { AddsLight = true };
+    internal EffectResult Light(PictureGenerator generator) => new EffectResult.Layer(Generated(generator)) { AddsLight = true };
 
-    internal EffectResult Layer(ProceduralField field, Func<Picture, Picture>? finish = null)
-        => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
+    internal EffectResult Layer(PictureGenerator generator, Func<Picture, Picture>? finish = null)
+        => new EffectResult.Layer(finish is null ? Generated(generator) : finish(Generated(generator)));
 
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));

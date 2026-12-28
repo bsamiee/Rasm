@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO.Hashing;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
@@ -35,7 +34,7 @@ public sealed record JpegSave(Jpeg Coding) {
 }
 
 [Description("Picture that goes on from those before it. In a shot a renderer goes on from the nearest it kept, or from the first that still counts, so a jump shows what playing up to it does. Without a shot it goes on from what its viewer saw last")]
-public closed record StreamFrame(Picture Picture) : ProceduralField {
+public closed record StreamFrame(Picture Picture) : PictureGenerator {
     [Description("Pictures of the stream before this one")]
     public int Number { get; init; }
 
@@ -145,7 +144,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                        Time = Moment(at),
                        Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
                        Motion = before.Map(earlier => (
-                           (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
+                           (Picture)new Picture.Generated(size, new OpticalFlow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
                        Drag = drag.Flatten(),
                        Older = older.Strict(),
                        Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),

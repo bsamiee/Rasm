@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Depth;
@@ -16,7 +17,9 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -170,7 +173,7 @@ internal sealed class PictureGraph {
                 KernelOutput.Volume or KernelOutput.Rows => [],
             })),
             Picture.Kernel kernel => [kernel.Run],
-            Picture.Generated { Field: VectorView } => [],
+            Picture.Generated { Generator: VectorView } => [],
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
@@ -407,24 +410,24 @@ internal sealed class PictureGraph {
             Picture.Positional positional => positional.Operation switch {
                 PositionalOperation.AlphaConversion { Convention: var to } when to == AlphaConvention.Straight && positional.Input is Picture.Positional { Operation: PositionalOperation.AlphaConversion { Convention: var from } } paired
                     && from == AlphaConvention.Associated => Walked(paired.Input),
-                PositionalOperation.EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
+                EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step], positional.Window))),
             },
             Picture.Filtered filtered => PictureOperations.Plan(filtered).Bind(work => Lower(filtered, work)),
             Picture.Warped warped => WarpMaps.Parted(warped).Match(Some: parted => Walked(parted), None: () => WarpMaps.Moved(warped).Bind(work => Lower(warped, work))),
-            Picture.Generated { Field: ProceduralField.DensityLayer { Step: > 1 and var step } layer } generated =>
+            Picture.Generated { Generator: DensityLayer { Step: > 1 and var step } layer } generated =>
                 from size in PixelExtent.Validated((generated.Extent.Width + step - 1) / step, (generated.Extent.Height + step - 1) / step)
                 from covered in PixelExtent.Validated(size.Width * step, size.Height * step)
                 from laid in Walked(new Picture.Filtered(new Picture.Generated(size, layer with { Frame = Matrix3x2.CreateScale(step) * layer.Frame, Step = 1 }),
                     new ImageFilter.Scale(generated.Extent, Resampling.BSpline) { Window = Some((covered, Point.Empty)), Apart = true }))
                 select laid,
-            Picture.Generated { Field: StreamFrame frame } generated =>
+            Picture.Generated { Generator: StreamFrame frame } generated =>
                 from read in Walked(frame.Picture)
                 let known = frame is { Runs: true, Interval.IsSome: true } && _lowered[read].Constant
                 from keeps in known ? Streams.Counted(frame, generated.Extent).Map(static plan => plan is not { Earlier: 1u, Carried: 0UL }) : frame.Runs
                 from digest in Lower(generated, Streams.Shown(frame, generated.Extent, keeps, stable: known || !keeps))
                 select known && keeps ? Replayed(generated, frame, digest) : digest,
-            Picture.Generated { Field: SurfacePlane plane } generated => Models.Encode(plane, generated.Extent).Bind(work => Lower(generated, work))
+            Picture.Generated { Generator: SurfacePlane plane } generated => Models.Encode(plane, generated.Extent).Bind(work => Lower(generated, work))
                 .Bind(drawn => Lower(generated, new Work.Output(drawn, (int)plane.Role, Textured: true))),
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
@@ -451,27 +454,27 @@ internal sealed class PictureGraph {
             : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
 
     private static Fin<Work> Generated(Picture.Generated generated)
-        => generated.Field switch {
-            ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
-            ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
-            Reprojection.Velocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
+        => generated.Generator switch {
+            DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
+            UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
+            CameraVelocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
-            ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
-            ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
-            ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
+            SkyView sky => Atmospheres.Encode(sky, generated.Extent),
+            FogLayer fog => Atmospheres.Encode(fog, generated.Extent),
+            TableSlice slice => Atmospheres.Encode(slice, generated.Extent),
             DrawnIsolines lines => Surfaces.Encode(lines, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             VectorView view => VectorPicture.Lowered(view),
-            ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
-            ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
-            ProceduralField.ReferencePicture reference => Patterns.Encode(reference, generated.Extent),
-            ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
-            ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
-            ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
-            ProceduralField.STMap map => WarpMaps.Places(map, generated.Extent),
-            StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
-            var field => PictureOperations.Plan(field, generated.Extent),
+            StarfieldLayer stars => Starfields.Encode(stars, generated.Extent),
+            PopulationLayer population => Populations.Encode(population, generated.Extent),
+            ReferencePicture reference => Patterns.Encode(reference, generated.Extent),
+            DensityLayer layer => Patterns.Encode(layer, generated.Extent),
+            ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
+            DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
+            STMap map => WarpMaps.Places(map, generated.Extent),
+            StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Generator.GetType()),
+            var generator => PictureOperations.Plan(generator, generated.Extent),
         };
 }

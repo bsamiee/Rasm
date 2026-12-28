@@ -316,9 +316,13 @@ public sealed record Starfield : IEffect<Starfield> {
               let stars = placed with {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
-              let field = new ProceduralField.Starfield(
+              let field = new StarfieldLayer(
                   this, stars, colors, clouds, nebulaMask.Flatten(), dustMask.Flatten())
-              select Some<EffectResult>(new EffectResult.Layer(context.Field(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
+              select Some<EffectResult>(new EffectResult.Layer(context.Generated(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
                   AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
               });
 }
+
+public sealed record StarfieldLayer(
+    Starfield Settings, PointPopulation Stars, RampTable StarColors, RampTable NebulaColors,
+    Option<Picture> NebulaMask, Option<Picture> DustMask) : PictureGenerator;

@@ -1,9 +1,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
@@ -61,10 +62,10 @@ public sealed record Sea : IEffect<Sea> {
         => context.Reads.Bind(reads => Drawn(new Picture.Frame(), context, (Some<Picture>(new Picture.Frame()), context.Guide(PlaneRole.Depth))).Bind(water => reads(water)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Mirrored(s_light).Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Field(water).Converted(s_light, context.Encoding)));
+        => context.Mirrored(s_light).Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Generated(water).Converted(s_light, context.Encoding)));
 
-    private Fin<ProceduralField.Sea> Drawn(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
-        => (context.View, Waves.Traverse(number => context.Supply.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
+    private Fin<SeaView> Drawn(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
+        => (context.View, Waves.Traverse(number => context.Supply.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new SeaView(this, input.Converted(context.Encoding, s_light), camera) {
             Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Relief = relief, Surroundings = context.Surroundings, Window = context.Window,
             Whole = whole.Light, WholeDepth = whole.Depth,
         }).As();
@@ -75,4 +76,15 @@ public sealed record Sea : IEffect<Sea> {
             VelocityZ = UnitsNet.Speed.FromMetersPerSecond(along),
             Roughness = UnitsNet.Length.FromMillimeters(0.2),
         };
+}
+
+[Description("A scene with water in it. Linear Rec.709")]
+public sealed record SeaView(Sea Settings, Picture Scene, Camera Camera) : PictureGenerator {
+    public Option<Picture> Depth { get; init; }
+    [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> SunlightShare { get; init; }
+    [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
+    [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
+    [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Light of that larger picture at any size. Without it the water mirrors this part alone")] public Option<Picture> Whole { get; init; }
+    public Option<Picture> WholeDepth { get; init; }
 }

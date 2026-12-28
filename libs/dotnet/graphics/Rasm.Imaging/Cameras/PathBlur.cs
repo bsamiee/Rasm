@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -62,13 +63,30 @@ public sealed record PathBlur : IEffect<PathBlur> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Smeared(input, context).Map(smeared => Some<EffectResult>(new Picture.Filtered(input, smeared)));
 
-    private Fin<ImageFilter.Smeared> Smeared(Picture input, EffectContext context)
+    private Fin<SmearFilter> Smeared(Picture input, EffectContext context)
         => (context.Varied(input, Amount), Follows ? context.Since(input, context.Encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None).Apply((amount, motion) => {
             float side = amount.Magnitude * context.Canvas.ShortSide;
-            return new ImageFilter.Smeared(side * Travel, context.Working) {
+            return new SmearFilter(side * Travel, context.Working) {
                 Center = Center, Zoom = side * Zoom, Spin = side * Spin, Order = Order, Roundness = Roundness, Shutter = Shutter with { Seconds = Shutter.Seconds * amount.Magnitude },
                 Motion = motion.Map(static held => (held.Vectors, held.Field)), Reach = (float)Farthest.Pixels(context.Canvas),
                 Share = amount.Shares, Softness = Softness, Dispersion = Dispersion, Steadiness = Steadiness, Border = Border,
             };
         }).As();
+}
+
+[Description("Light smeared along a path through each place, in pixels from its middle to its end: one way everywhere, away from a center, around it, or along a picture of motion")]
+public sealed record SmearFilter(Vector2 Travel, Gamut Working) : ImageFilter {
+    [Description("Place the zoom and the spin leave still, as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
+    [Description("Pixels the path adds away from the center at the rim, toward it below 0")] public float Zoom { get; init; }
+    [Description("Pixels the path adds around the center at the rim")] public float Spin { get; init; }
+    [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")] public float Order { get; init; } = 1f;
+    [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")] public float Roundness { get; init; } = 1f;
+    [Description("Exposure along the path, and in seconds over the picture of motion")] public Shutter Shutter { get; init; } = Shutter.Instant;
+    [Description("Motion the light follows around its curves, and how its vectors read")] public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
+    [Description("Most pixels the motion carries light over the whole exposure")] public float Reach { get; init; } = float.PositiveInfinity;
+    [Description("Share of the path at each place, from 0 to 1 in red")] public Option<Picture> Share { get; init; }
+    [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")] public float Softness { get; init; } = 16f;
+    [Description("Share of the light that parts into its wavelengths along the path")] public float Dispersion { get; init; }
+    [Description("Share of its own light by which a place weighs less, which keeps a single bright pixel from flickering and dims it")] public float Steadiness { get; init; }
+    [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
 }

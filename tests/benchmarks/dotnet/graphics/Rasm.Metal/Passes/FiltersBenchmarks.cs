@@ -35,9 +35,9 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     private protected override Picture PassAt(int slot)
         => Regime switch {
             FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Glare(GlareScene.Bloom, Radian: 1d, Gamut.Acescg)),
-            FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
-            FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Defocused(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
+            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new GlareFilter(GlareScene.Bloom, Radian: 1d, Gamut.Acescg)),
+            FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new LocalToneFilter([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
+            FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new DefocusFilter(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
                 Share = Some<Picture>(DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f).Drawn(FieldPlacement.Default, Extent).ThrowIfFail()
                     .Through(static share => share * share, 0.25f).Measured(Extent)),
             }),

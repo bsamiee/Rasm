@@ -2,7 +2,6 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
@@ -23,7 +22,7 @@ internal static class Painting {
         internal (float Seconds, shading_motion_field Field) Moved => lead.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(shading_motion_field)));
     }
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Hatched hatched, Picture input, PixelExtent size)
+    internal static Fin<PlannedOperation> Stated(HatchFilter hatched, Picture input, PixelExtent size)
         => Fault.Unless(hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f && hatched.Slack is >= 0f and <= 1f
                 && hatched.Grounds.Count <= hatched.Layers.Count, ImagingReason.Range, hatched)
             .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_hatching_plan), pins => Rows(hatched, size, pins), imaging_hatching_role.drawing, [
@@ -32,7 +31,7 @@ internal static class Painting {
                 .. hatched.Grounds.Bind(static ground => Seq(ground.Form, ground.Area)).Map(static (ground, index) => (imaging_hatching_role.grounds + (uint)index, new PlannedSource(ground))),
             ]).Following(hatched.Lead.Motion.IsSome));
 
-    private static unsafe imaging_hatching_work Rows(ImageFilter.Hatched hatched, PixelExtent size, PinnedMemory pins)
+    private static unsafe imaging_hatching_work Rows(HatchFilter hatched, PixelExtent size, PinnedMemory pins)
         => new() {
             hatching = new imaging_hatching {
                 ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, toning = hatched.Toning,
@@ -45,13 +44,13 @@ internal static class Painting {
             layers = pins.Of<imaging_hatch_layer>(hatched.Layers.Map(static layer => layer.Parameters()).ToArray()), layer_count = (uint)hatched.Layers.Count,
         };
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Flattened flattened, Picture input, Func<Picture, Fin<IMTLTexture>> textures)
+    internal static Fin<PlannedOperation> Stated(KuwaharaFilter flattened, Picture input, Func<Picture, Fin<IMTLTexture>> textures)
         => Labeled(flattened.Regions, textures).Map(labeled => PlannedOperation.Of(nameof(Planners.imaging_kuwahara_plan), flattened.Brush.Parameters(), imaging_kuwahara_role.finished, [
             (imaging_kuwahara_role.picture, input), (imaging_kuwahara_role.radii, flattened.Radii), (imaging_kuwahara_role.form, flattened.Form),
             (labeled ? imaging_kuwahara_role.labels : imaging_kuwahara_role.numbers, flattened.Regions),
         ]));
 
-    internal static PlannedOperation Stated(ImageFilter.Stippled stippled, Picture input)
+    internal static PlannedOperation Stated(StippleFilter stippled, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_stipple_plan),
             stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: stippled.Lead.Moved.Seconds, motion: stippled.Lead.Moved.Field),
             stippled.Places ? imaging_stipple_role.sites : imaging_stipple_role.finished, [
@@ -62,7 +61,7 @@ internal static class Painting {
     private static Fin<bool> Labeled(Option<Picture> regions, Func<Picture, Fin<IMTLTexture>> textures)
         => regions.Traverse(textures).As().Map(static held => held.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint));
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Painted painted, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
+    internal static Fin<PlannedOperation> Stated(PaintFilter painted, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
         => Labeled(painted.Regions, textures).Map(labeled => PlannedOperation.Of(nameof(Planners.imaging_paint_plan), pins => Steps(painted, size, pins),
             painted.Surface ? imaging_paint_role.surface : imaging_paint_role.shown, [
                 (imaging_paint_role.picture, input), (imaging_paint_role.relief, painted.Relief), (labeled ? imaging_paint_role.labels : imaging_paint_role.numbers, painted.Regions), (imaging_paint_role.form, painted.Lead.Form),
@@ -70,7 +69,7 @@ internal static class Painting {
                 .. painted.Strokes.Bind(static stroke => Seq(Some(stroke.Deposit), stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
             ]).Following(painted.Lead.Motion.IsSome));
 
-    private static unsafe imaging_paint_work Steps(ImageFilter.Painted painted, PixelExtent size, PinnedMemory pins) {
+    private static unsafe imaging_paint_work Steps(PaintFilter painted, PixelExtent size, PinnedMemory pins) {
         PaintedSheet work = painted.Work;
         return new() {
             sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / size.Width)), light = work.Light.Parameters(),

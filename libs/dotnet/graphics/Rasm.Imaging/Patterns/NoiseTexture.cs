@@ -174,7 +174,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from colors in context.Ramp(Colors)
            from glow in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
-           select Some<EffectResult>(new EffectResult.Layer(context.Field(new ProceduralField.DensityLayer(
+           select Some<EffectResult>(new EffectResult.Layer(context.Generated(new DensityLayer(
                this, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
                Sun.Map(sun => Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)))) { Step = Step(context.Canvas) })) { AddsLight = Incandescence.IsSome });
 
@@ -184,4 +184,10 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
         return Noise.Basis is White || rate < 2 ? 1
             : int.Max(1, int.Min(rate * (Noise.Basis is Voronoi ? 2 : 1), int.CreateSaturating(double.Min(double.Abs(Noise.ScaleX), double.Abs(Noise.ScaleY)) * canvas.ShortSide / 16d)));
     }
+}
+
+[Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
+public sealed record DensityLayer(
+    NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : PictureGenerator {
+    [Description("Pixels from one place that is drawn to the next, counted from the first. What lies between is laid back smooth")] public int Step { get; init; } = 1;
 }

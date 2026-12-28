@@ -3,8 +3,6 @@ using System.Runtime.Intrinsics;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -15,10 +13,10 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Panes {
-    internal static PlannedOperation Stated(ImageFilter.Glazed glazed, Picture input, PixelExtent size)
+    internal static PlannedOperation Stated(GlassFilter glazed, Picture input, PixelExtent size)
         => PlannedOperation.Of(nameof(NativeMethods.effect_layer_plan), pins => Drawing(pins, glazed, size), effect_layer_role.picture, [(effect_layer_role.layer, input)]);
 
-    private static unsafe effect_layer_drawing Drawing(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
+    private static unsafe effect_layer_drawing Drawing(PinnedMemory pins, GlassFilter glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);
         Vector2 size = new(canvas.Width, canvas.Height);
         float thickness = (float)pane.Thickness.Pixels(canvas);

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
@@ -24,8 +25,10 @@ public sealed record Sharpen([property: Range(0d, 8d), Usual(0d, 2d)] float Shar
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Sharpness is 0f || (float)Radius is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Sharpening(context)));
 
-    private ImageFilter.AdaptiveSharpen Sharpening(EffectContext context) {
+    private AdaptiveSharpen Sharpening(EffectContext context) {
         float exposure = float.Exp2((float)-context.Exposure);
         return new(Sharpness, (float)Radius.Pixels(context.Canvas), Onset * exposure, Ceiling * exposure, context.Working);
     }
 }
+
+public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;

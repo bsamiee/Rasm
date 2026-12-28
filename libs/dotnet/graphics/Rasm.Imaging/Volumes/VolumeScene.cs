@@ -162,7 +162,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
            from embers in Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? context.Supply.Embers.ToFin(Fault.Of(ImagingReason.Missing, nameof(Volume.Embers))).Map(Some) : Fin.Succ(Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>.None)
            from drawn in embers.Match(
                Some: draw => draw(this, input.Converted(context.Encoding, s_light), context with { Camera = camera }),
-               None: () => Lit(input, camera, depth, context).Map(lit => context.Field(lit)))
+               None: () => Lit(input, camera, depth, context).Map(lit => context.Generated(lit)))
            select drawn.Converted(s_light, context.Encoding);
 
     [Description("Picture of each mask, none for a dark card, by its file")]
@@ -178,8 +178,8 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public Fin<Unit> Given(int volumes)
         => Volumes.Bind(static volume => volume.Grids).Find(number => number < 1 || number > volumes).Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(Volume), number)), None: static () => unit);
 
-    private Fin<ProceduralField.Volumes> Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).Map(masks => new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+    private Fin<VolumePicture> Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).Map(masks => new VolumePicture(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Supply.Volumes, Masks = masks, Shades = Shaded(context.Sights),
         });
 
@@ -187,4 +187,14 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     private static VolumeScene Bank(Volume matter)
         => new() { Volumes = [matter with { SizeX = UnitsNet.Length.FromMeters(80), SizeY = UnitsNet.Length.FromMeters(6), SizeZ = UnitsNet.Length.FromMeters(80), Feather = UnitsNet.Length.FromMeters(2) }] };
+}
+
+[Description("A scene seen through the volumes around it. Linear Rec.709")]
+public sealed record VolumePicture(VolumeScene Settings, Camera Camera, double Time, uint Stream) : PictureGenerator {
+    public Option<Picture> Scene { get; init; }
+    public Option<Picture> Depth { get; init; }
+    public Seq<VolumeGrid> Grids { get; init; }
+    [Description("Light each mask lets pass, in the order of the masks. None for a dark card")] public Seq<Option<Picture>> Masks { get; init; }
+    [Description("Rows of effect_sprite whose light falls on the matter around them, from the boxes of VolumeForm.Sprites, and how many of them hold one. Placed by the same camera")] public Option<(KernelRows Rows, Option<KernelRows> Count)> Embers { get; init; }
+    [Description("Meters to the first thing a lamp sees every way, with the camera that stands there and the place of the lamp among the others")] public Seq<(int Lamp, Camera Camera, Picture Depth)> Shades { get; init; }
 }

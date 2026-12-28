@@ -90,7 +90,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
     }
 
     private Picture Painted(Volume flame, RampTable colors, Matrix3x2 frame, EffectContext context)
-        => context.Field(new ProceduralField.PaintedFlame(
+        => context.Generated(new PaintedFlame(
             flame, colors, context.Encoding, frame * Matrix3x2.CreateScale((float)Side.Meters) * Matrix3x2.CreateTranslation(-flame.Floor.X, -flame.Floor.Z),
             Scene.Clock.At(context).Time.TotalSeconds, context.Stream) { Slices = Scene.View.March.Samples });
 
@@ -98,8 +98,15 @@ public sealed record FlatFire : IEffect<FlatFire> {
         => from placed in context.Scattered(input, scatter, Scene.Clock.At(context).Held)
            from glow in colors.Match(Some: static ramp => Fin.Succ(ramp), None: () => Embers.Glow(context.Working, radiance: 4f))
            let risen = Share(UnitsNet.Length.FromMeters(Flames.Map(static flame => flame.Rise).Fold(0f, float.Max))) * placed.Time
-           select context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with {
+           select context.Drawn(new PopulationLayer(new PointPopulation(placed with {
                Travel = placed.Travel + new Vector2(0f, (float)risen),
                Density = placed.Density.Coverage.IsSome ? placed.Density : placed.Density with { Coverage = Some(heat) },
            }), glow) { Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Softness = 0.8f, Additivity = 1f });
+}
+
+[Description("A flame in colors from its coolest to its hottest, before nothing")]
+public sealed record PaintedFlame(
+    Volume Burning, RampTable Colors, ColorEncoding Encoding, [property: Description("Takes a pixel to meters from the root, up along the second axis")] Matrix3x2 Frame, double Time, uint Stream)
+    : PictureGenerator {
+    [Description("Slices through its depth")] public int Slices { get; init; } = 8;
 }

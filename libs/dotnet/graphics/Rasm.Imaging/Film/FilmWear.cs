@@ -157,12 +157,15 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm> {
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
            from places in Marked.Reach(context)
-           from passes in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new ImageFilter.Worn(this, run, context.Working))).ToOption()
+           from passes in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new FilmWearFilter(this, run, context.Working))).ToOption()
            select passes + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from scene in Gauge.Scene(input, context, Clock, Stop)
            from guide in Marked.Plane(scene.Input, scene.Context)
            from run in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), Wear.Drawings, guide)
-           select Some<EffectResult>(context.Encoded(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Worn(this, run, context.Working))));
+           select Some<EffectResult>(context.Encoded(new Picture.Filtered(scene.Context.Decoded(scene.Input), new FilmWearFilter(this, run, context.Working))));
 }
+
+[Description("A finished picture as worn film shows it")]
+public sealed record FilmWearFilter(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;

@@ -24,7 +24,7 @@ internal static class LitVolumes {
     private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
 
     [Description("Volumes as they are drawn. The slices of a stream gather over its frames, each from the one before")]
-    internal static PlannedOperation Stated(ProceduralField.Volumes volumes, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default)
+    internal static PlannedOperation Stated(VolumePicture volumes, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default)
         => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins, stream), effect_volume_role.picture, [
             (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
             .. volumes.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
@@ -33,7 +33,7 @@ internal static class LitVolumes {
             .. volumes.Shades.Map(static (shade, number) => (effect_volume_role.shade + (uint)number, new PlannedSource(shade.Depth))),
         ]).Following(stream.IsSome);
 
-    internal static Fin<PlannedOperation> Stated(ProceduralField.PaintedFlame painted) {
+    internal static Fin<PlannedOperation> Stated(PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
         return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn))
             .Map(_ => PlannedOperation.Of(nameof(Planners.effect_flame_picture_plan), new effect_flame_picture {
@@ -43,7 +43,7 @@ internal static class LitVolumes {
 
     // --- [RECORDS]
 
-    internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
+    internal static unsafe effect_volume_scene Stated(VolumePicture held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
         VolumeScene scene = held.Settings;
         Option<DrawnSlices> before = stream.Bind(static frames => frames.Before);
         Seq<Volume> volumes = scene.Volumes.Filter(volume => held.Embers.IsSome || volume.Form is not VolumeForm.Sprites).Strict();

@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
@@ -98,10 +99,10 @@ public closed record Fog : IEffect<Fog> {
             { Clear: true } => Option<Picture>.None,
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
                 .Map(texel => Some<Picture>(new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)))),
-            Depth depth => Lying(depth, input, context).Map(fog => Some(context.Field(fog))),
+            Depth depth => Lying(depth, input, context).Map(fog => Some(context.Generated(fog))),
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 
-    private Fin<ProceduralField.Fog> Lying(Depth depth, Picture input, EffectContext context)
+    private Fin<FogLayer> Lying(Depth depth, Picture input, EffectContext context)
         => from sky in Fault.Unless(depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f, ImagingReason.Range, depth.Sun)
            from camera in context.View
            from guide in context.Required(PlaneRole.Depth)
@@ -109,8 +110,13 @@ public closed record Fog : IEffect<Fog> {
            from ramp in context.Ramp(depth.Colors)
            from colors in Amount is 1f ? ramp : RampTable.From([.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })], ramp.Offset)
            let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
-           select new ProceduralField.Fog(
+           select new FogLayer(
                camera, guide, colors, context.Encoding, depth.Noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),
                extinction, density, depth.ScaleHeight.Map(static value => (float)value.Meters),
                depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(depth.Sun), depth.SunGlow, depth.Forward, depth.Samples);
 }
+
+public sealed record FogLayer(
+    Camera Camera, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Width, float Variation, double Time,
+    HashSeed Seed, Extinction Extinction, VaryingNumber Density, Option<float> Rise, Vector3 Sun, float Glow, float Forward, int Samples)
+    : PictureGenerator;

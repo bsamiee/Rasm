@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 
@@ -33,7 +32,7 @@ public closed record LitRelief {
         => this switch {
             Raised(var height) { Softness: var softness } => Turned(new Picture.Filtered(
                 Even(CoverageSource.ProjectedLevel(light, Gamut.StandardRgb.Luminance, [new ColorTransform.Affine(Matrix4x4.CreateScale(pixel * height))]), pixel * softness),
-                new ImageFilter.ReliefMap(s_texels, new ReliefMeasure.Normals())), Matrix4x4.Identity),
+                new ReliefMap(s_texels, new ReliefMeasure.Normals())), Matrix4x4.Identity),
             Scene => from normals in context.Guide(PlaneRole.Normal)
                      from camera in context.Camera
                      select Turned(normals, Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation))),
@@ -66,8 +65,15 @@ public sealed partial record IndirectLight : IEffect<IndirectLight> {
            from walls in Walls.Traverse(held => held.Plane(input, context)).As()
            let pixel = (float)context.Canvas.ShortSide / PixelExtent.Reference.ShortSide
            let light = input.Converted(context.Encoding, s_light)
-           select Some<EffectResult>(context.Field(new ProceduralField.IndirectLight(
+           select Some<EffectResult>(context.Generated(new IndirectLightPicture(
                this with { Reach = float.Max(1f, pixel * Reach), Falloff = Falloff / pixel, Interval = pixel * Interval }, light) {
                Sources = sources.Flatten(), Walls = walls.Flatten(), Normals = Relief.Bind(held => held.Normals(light, pixel, context)),
            }).Converted(s_light, context.Encoding));
+}
+
+[Description("A picture in the light its own bright parts shed. Linear Rec.709")]
+public sealed record IndirectLightPicture(IndirectLight Settings, Picture Scene) : PictureGenerator {
+    [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
+    [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
+    [Description("Unit normals of what the light falls on, to the right, down and out of the picture")] public Option<Picture> Normals { get; init; }
 }

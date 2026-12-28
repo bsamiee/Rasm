@@ -15,7 +15,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Lenses {
-    internal static PlannedOperation Stated(ImageFilter.Defocused pass, Picture input, PixelExtent size) {
+    internal static PlannedOperation Stated(DefocusFilter pass, Picture input, PixelExtent size) {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
@@ -44,7 +44,7 @@ internal static class Lenses {
             (false, true) => imaging_defocus_role.back_radius,
         };
 
-    internal static PlannedOperation Stated(ImageFilter.Glare pass, Picture input)
+    internal static PlannedOperation Stated(GlareFilter pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), pins => pass.Scene.Parameters(
             glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
             halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size, working: pass.Working, pins: pins), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
@@ -52,12 +52,12 @@ internal static class Lenses {
             (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
         ]).Asking(beside: [imaging_glare_role.coverage, imaging_glare_role.distance, imaging_glare_role.dirt]);
 
-    internal static PlannedOperation Stated(ImageFilter.BrightPass pass, Picture input)
+    internal static PlannedOperation Stated(BrightPass pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), new imaging_glare_scene {
             glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, highlights = pass.Highlights, tint = Vector3.One, opacity = 1f }, strength = 1f, size = 1f,
         }, imaging_glare_role.source, [(imaging_glare_role.scene, input), (imaging_glare_role.coverage, pass.From)]);
 
-    internal static PlannedOperation Stated(ProceduralField.Spread spread)
+    internal static PlannedOperation Stated(PointSpreadPicture spread)
         => spread.Function switch {
             PointSpread.Diffraction star => PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), star.Star.Parameters(spread.Frame, star.Working), imaging_diffraction_role.picture,
                 [(imaging_diffraction_role.aperture, star.Opening)]),
@@ -71,12 +71,12 @@ internal static class Lenses {
 }
 
 internal static class Flares {
-    internal static PlannedOperation Stated(ProceduralField.Flare flare)
+    internal static PlannedOperation Stated(FlareLayer flare)
         => PlannedOperation.Of(nameof(Planners.imaging_flare_plan), pins => Scene(flare, pins), imaging_flare_role.light, [
             (imaging_flare_role.scene, flare.Scene), (imaging_flare_role.coverage, flare.From), (imaging_flare_role.depth, flare.Depth), (imaging_flare_role.aperture, flare.Opening),
         ]);
 
-    private static unsafe imaging_flare_scene Scene(ProceduralField.Flare flare, PinnedMemory pins) {
+    private static unsafe imaging_flare_scene Scene(FlareLayer flare, PinnedMemory pins) {
         FlareScene settings = flare.Settings;
         shading_camera_pose camera = flare.Camera.Map(static held => held.Parameters()).IfNone(default(shading_camera_pose));
         imaging_lamp[] lamps = [.. flare.Lamps.Map(lamp => {
@@ -94,7 +94,7 @@ internal static class Flares {
 }
 
 internal static class Sensors {
-    internal static PlannedOperation Stated(ImageFilter.Captured pass, Picture input)
+    internal static PlannedOperation Stated(CaptureFilter pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_sensor_plan), pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(), origin: pass.Window.Corner, whole: pass.Window.Size),
             pass.Result.Map(picture: imaging_sensor_role.picture, raw: imaging_sensor_role.raw, developed: imaging_sensor_role.developed, columns: imaging_sensor_role.columns), [
                 (imaging_sensor_role.scene, input), (imaging_sensor_role.infrared, pass.Infrared), (imaging_sensor_role.lamp, pass.Lamp), (imaging_sensor_role.columns, pass.Columns),

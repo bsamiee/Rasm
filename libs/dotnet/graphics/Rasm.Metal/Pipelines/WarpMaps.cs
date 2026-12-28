@@ -7,8 +7,6 @@ using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -61,7 +59,7 @@ internal static class WarpMaps {
            select unit;
 
     [Description("Places a warp reads, as shares of its source and with heights upward, for other programs")]
-    internal static Fin<Work> Places(ProceduralField.STMap map, PixelExtent extent)
+    internal static Fin<Work> Places(STMap map, PixelExtent extent)
         => Chained(map.Warp, new Picture.Frame(), Some(map.Source))
             .Map(record => Traced((Record: record, Source: Some(map.Source), Placement: new imaging_warp_placement { moment = (uint)(map.Warp.Moments.Count / 2), exchanged = 1u }), extent));
 
@@ -74,7 +72,7 @@ internal static class WarpMaps {
             .Map(moments => Stated(moments, None, held.Source.IfNone(size), imaging_warp_role.places, held.Placement) with { Reached = held.Record.Resources }));
 
     [Description("How far a pixel reads through maps, which the numbers of the chain bound before any picture stands")]
-    internal static Fin<EffectReach> Reach(ProceduralField.STMap map, PixelExtent whole)
+    internal static Fin<EffectReach> Reach(STMap map, PixelExtent whole)
         => Chained(map.Warp, new Picture.Frame(), Some(map.Source)).Bind(record => Stated(record.Bytes, None, map.Source, imaging_warp_role.places, default).Reach(whole, map.GetType()));
 
     // --- [CHAINS]
@@ -115,7 +113,7 @@ internal static class WarpMaps {
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
     private static Seq<WarpMap> Within(Seq<WarpMap> maps, Sampler sampler, Picture input)
         => maps.Count <= InternalMetalTypes.imaging_warp_most_maps ? maps
-            : Within(new WarpMap.Places(new Picture.Filtered(input, new ImageFilter.Traced(new Warp(maps.Take(InternalMetalTypes.imaging_warp_most_maps)) { Sampler = sampler })))
+            : Within(new WarpMap.Places(new Picture.Filtered(input, new TracedWarp(new Warp(maps.Take(InternalMetalTypes.imaging_warp_most_maps)) { Sampler = sampler })))
                 .Cons<WarpMap>(maps.Skip(InternalMetalTypes.imaging_warp_most_maps)), sampler, input);
 
     // --- [MAPS]
@@ -161,7 +159,7 @@ internal static class WarpMaps {
                     EdgeCurl edges => Record(new imaging_warp_edges { map = Of(imaging_warp_map_kind.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
                     Liquify { Strokes: var strokes } => strokes.Count <= StrokesInChain
                         ? Listed(imaging_warp_map_kind.strokes, strokes.Map(Stroke))
-                        : Read(new WarpMap.Offsets(new Picture.Filtered(input, new ImageFilter.Brushwork(strokes) { Canvas = canvas }), Matrix4x4.Identity) { Farthest = canvas.Map(size => Farthest(strokes, size)) },
+                        : Read(new WarpMap.Offsets(new Picture.Filtered(input, new Brushwork(strokes) { Canvas = canvas }), Matrix4x4.Identity) { Farthest = canvas.Map(size => Farthest(strokes, size)) },
                             imaging_warp_reading.offsets, Matrix4x4.Identity),
                 },
             };
@@ -233,7 +231,7 @@ internal static class WarpMaps {
     }
 
     [Description("Strokes as a plane of moves. Over a whole picture a part of which is drawn it is as fine as the finest brush asks, and else as large as the picture")]
-    internal static Fin<PlannedOperation> Brushed(ImageFilter.Brushwork brushwork, PixelExtent size) {
+    internal static Fin<PlannedOperation> Brushed(Brushwork brushwork, PixelExtent size) {
         PixelExtent canvas = brushwork.Canvas.IfNone(size);
         return brushwork.Canvas.Match(Some: whole => Fine(brushwork.Strokes, whole), None: () => size).Map(plane => PlannedOperation.Of(
             nameof(NativeMethods.imaging_warp_strokes_plan), pins => Brushing(brushwork.Strokes, canvas, pins), imaging_warp_strokes_role.offsets) with { Size = plane, Resizes = true });

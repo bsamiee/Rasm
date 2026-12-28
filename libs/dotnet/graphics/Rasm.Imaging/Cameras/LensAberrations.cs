@@ -4,7 +4,6 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
@@ -70,6 +69,6 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Bokeh.Drawn(input, context, Blurred);
 
-    private Fin<Option<ImageFilter.Defocused>> Blurred(Picture input, EffectContext context)
-        => context.Varied(input, Radius).Map(radius => new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { ChannelScale = new Vector4(Red, Green, Blue, 0f) }.Blurring(radius));
+    private Fin<Option<DefocusFilter>> Blurred(Picture input, EffectContext context)
+        => context.Varied(input, Radius).Map(radius => new DefocusFilter(LensPupil.Round with { Iris = Aperture }, 0d) { ChannelScale = new Vector4(Red, Green, Blue, 0f) }.Blurring(radius));
 }

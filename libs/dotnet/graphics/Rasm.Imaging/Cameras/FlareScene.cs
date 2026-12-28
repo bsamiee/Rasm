@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -84,7 +86,7 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
                from coverage in Gathers ? From.Plane(whole.Input, whole.Context) : Option<Picture>.None
                from opening in Opening.Traverse(context.Image).As()
                select lamps.IsEmpty && Ghosts.Count is 0 ? Option<EffectResult>.None
-                   : Some<EffectResult>(new EffectResult.Layer(context.Encoded(context.Field(new ProceduralField.Flare(this, lamps, context.Working) {
+                   : Some<EffectResult>(new EffectResult.Layer(context.Encoded(context.Generated(new FlareLayer(this, lamps, context.Working) {
                        Camera = context.Camera,
                        View = whole.Context.Camera.Map(static camera => camera.Lens),
                        Window = context.Window,
@@ -97,4 +99,18 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
                        Draw = context.Seeded(Shafts.Seed, period),
                    }))) { AddsLight = Shafts.Shade is 0f });
     }
+}
+
+[Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
+public sealed record FlareLayer(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : PictureGenerator {
+    [Description("Camera that sees its lamps, unset where each stands at a pixel. In a part of a picture it sees that part")] public Option<Camera> Camera { get; init; }
+    [Description("View of the whole picture, in which the axis of the lens lies")] public Option<LensProjection> View { get; init; }
+    [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Times the whole picture was halved to its scene, coverage and depth")] public int Halvings { get; init; }
+    [Description("All of the picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass")] public Option<Picture> Scene { get; init; }
+    [Description("Share of its light each place of the scene may give")] public Option<Picture> From { get; init; }
+    [Description("Meters to each surface, which hides a lamp behind it")] public Option<Picture> Depth { get; init; }
+    [Description("Picture hung in the opening of the lens")] public Option<Picture> Opening { get; init; }
+    [Description("Time that moves the rays of a star")] public float Seconds { get; init; }
+    [Description("Draw of the samples along its shafts")] public HashSeed Draw { get; init; }
 }

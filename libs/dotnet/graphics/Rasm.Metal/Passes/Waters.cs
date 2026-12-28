@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
@@ -13,7 +12,7 @@ namespace Rasm.Metal.Passes;
 internal static class Waters {
     private static readonly Vector2 s_across = new(1f, -1f);
 
-    internal static PlannedOperation Stated(ProceduralField.Sea sea)
+    internal static PlannedOperation Stated(SeaView sea)
         => PlannedOperation.Of(nameof(Planners.effect_water_plan), pins => Scene(sea, pins), effect_water_role.picture, [
             (effect_water_role.scene, sea.Scene), (effect_water_role.depth, sea.Depth), (effect_water_role.sunlight, sea.SunlightShare), (effect_water_role.whole, PictureCopies.WithMipmaps(sea.Whole)), (effect_water_role.whole_depth, sea.WholeDepth),
             .. Seq(
@@ -22,7 +21,7 @@ internal static class Waters {
                 (effect_water_role.surroundings, sea.Surroundings.Map(static around => around.Radiance))).Choose(static row => row.Volume.Map(volume => (row.Role, new PlannedSource(volume)))),
         ]);
 
-    private static unsafe effect_water_scene Scene(ProceduralField.Sea sea, PinnedMemory pins) {
+    private static unsafe effect_water_scene Scene(SeaView sea, PinnedMemory pins) {
         Sea stated = sea.Settings;
         return new() {
             look = stated.Look.Parameters(working: Gamut.StandardRgb), bands = sea.Relief.Map(static relief => relief.Bands).IfNone(default(effect_water_bands)),

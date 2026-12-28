@@ -323,7 +323,7 @@ internal static class Statistics {
                : from cut in scope.Scratch(extent, format: source.FeatureChannelFormat)
                  from copied in scope.Copy(cut, [(source, sample.Region, Point.Empty)])
                  select (MPSImage)cut
-           from measured in scope.Record(Restoration.Profiled(new ImageFilter.NoiseReduction(1f, 1f, Sizes(noise, sample.Region.Size)) {
+           from measured in scope.Record(Restoration.Profiled(new NoiseReduction(1f, 1f, Sizes(noise, sample.Region.Size)) {
                SmoothShare = (float)noise.Smooth, Clipping = noise.ClippingLevel,
            }, part), extent, destination)
            select unit;

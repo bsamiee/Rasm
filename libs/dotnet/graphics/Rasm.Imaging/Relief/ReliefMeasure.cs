@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Relief;
@@ -92,4 +93,18 @@ public closed record ReliefMeasure {
         Variance variance => variance.Halvings,
         Heights or EdgeDistance or Sky or Curvature or Downhill or Carried => 0,
     };
+}
+
+[Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
+public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
+    public ReliefSource Source { get; init; } = new ReliefSource.Heights();
+    [Description("Mesh the picture lies on. Sky, curvature and the way downhill then count in meters of its surface, each chart by its own texels, normals stand in its frame, and heights found from them keep each chart apart")]
+    public Option<ReliefMesh> Mesh { get; init; }
+}
+
+[Description("A texture painted on a mesh, carried past the borders of its charts, so a smaller copy, a filter or a far view meets no gap there. Where the surface goes on in another chart its texels come from that one, turned as the surface is")]
+public sealed record ReliefPadding(ReliefMesh Mesh, [property: Description("Texels past a chart that are filled")][property: Range(0, 32768), Usual(2, 32)] int Reach = 16) : ImageFilter {
+    [Description("Plane the texture holds. Normals and motion turn with the surface, and identifiers are taken whole. None for colors and numbers")] public Option<PlaneRole> Role { get; init; }
+    [Description("The same texture on the tile the surface goes on in, the positions there, and where its corner lies in texels of this one. A model over more tiles takes one padding for each, with a reach of 0 after the first")]
+    public Option<(Picture Painted, Picture Positions, Vector2 Corner)> Tile { get; init; }
 }

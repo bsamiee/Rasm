@@ -64,7 +64,7 @@ public sealed record Flakes(
                   .Traverse(shape => shape.Field(context.Canvas).Map(field => (Field: field, Radius: shape.Reach(context.Canvas, Vector2.Zero)))).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
-              select Some<EffectResult>(new EffectResult.Layer(context.Drawn(new ProceduralField.PopulationLayer(placed, colors) {
+              select Some<EffectResult>(new EffectResult.Layer(context.Drawn(new PopulationLayer(placed, colors) {
                   Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Outline = outline, Softness = Softness, Thinness = (float)Thinness, Additivity = Additivity, Crowding = Crowding,
               })));
 }

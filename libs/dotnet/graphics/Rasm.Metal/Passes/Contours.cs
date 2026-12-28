@@ -20,7 +20,7 @@ internal static class Contours {
     [Description("Most a line swells, in widths of its own")]
     private const float MostSwell = 8f;
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
+    internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Map(line => outlines.Window.Fold(line, (held, window) => Within(held, window.Extent, new Rectangle(window.Origin, new Size(size.Width, size.Height))))).Strict();
         return from deep in Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsEmpty && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth))
                from seen in Fault.Unless(outlines.Lens.IsSome || lines.ForAll(static line => line.World.IsNone), ImagingReason.Missing, nameof(outlines.Lens))
@@ -36,7 +36,7 @@ internal static class Contours {
     }
 
     [Description("How far the lines of a sheet read around a pixel. What their guides hold does not change it")]
-    internal static Fin<EffectReach> Reach(ImageFilter.Outlines outlines, PixelExtent whole)
+    internal static Fin<EffectReach> Reach(Outlines outlines, PixelExtent whole)
         => Stated(outlines with { Lines = outlines.Lines.Map(static line => line with { Sources = line.Sources.Map(static source => (source.Marks is ContourMarks.Identity ? new ContourMarks.Mask(0.5f) : source.Marks, source.Guide)) }) },
             new Picture.Frame(), whole, static guide => Fault.Of(ImagingReason.Unsupported, guide.GetType())).Bind(operation => operation.Reach(whole, outlines.GetType()));
 
@@ -55,7 +55,7 @@ internal static class Contours {
         => float.Max(line.Wobble.Magnitude, float.Min(MostSwell, line.Shares.Fold(line.Unevenness.IsSome ? MostSwell : 1f, static (held, share) => held * share.Magnitude)
             * line.Taper.Map(static place => place.Share).Max(line.Taper.IsEmpty ? 1f : 0f)) * line.Width.Magnitude);
 
-    private static unsafe imaging_contours Sheet(ImageFilter.Outlines outlines, PixelExtent size, Seq<ContourLine> lines, Seq<FieldChain> chains, Seq<imaging_contour_mark> marks, PinnedMemory pins) {
+    private static unsafe imaging_contours Sheet(Outlines outlines, PixelExtent size, Seq<ContourLine> lines, Seq<FieldChain> chains, Seq<imaging_contour_mark> marks, PinnedMemory pins) {
         PixelExtent whole = outlines.Window.Map(static held => held.Extent).IfNone(size);
         imaging_contour_stroke[] strokes = [.. chains.Map((chain, index) => new imaging_contour_stroke {
             line = MemoryMarshal.Read<imaging_contour_line>(chain.Record.Span), marks = (uint)lines.At(index).Map(static line => line.Sources.Count).IfNone(1), fields = pins.Of(chain.Bytes),

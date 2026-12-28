@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 using Wacton.Unicolour;
@@ -69,7 +68,7 @@ public sealed record ColorMatch(
             : from measured in Measured.Traverse(context.Image).As()
               from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
               from regions in parts.Traverse(part => Region(part, measured)).As()
-              select Some<EffectResult>(context.Field(new Matching.Apply(source, this, regions, kept.Flatten())).Converted(linear, context.Encoding));
+              select Some<EffectResult>(context.Generated(new Matching.Apply(source, this, regions, kept.Flatten())).Converted(linear, context.Encoding));
 
         Fin<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Region(MatchedPart part, Option<PixelFrame> measured)
             => from frames in part.Pictures.Traverse(context.Image).As()
@@ -110,7 +109,7 @@ public sealed record ColorAnchor(Unicolour From, Unicolour To) {
         => (Gamut.Vector(From.Oklab), Gamut.Vector(To.Oklab), Reach.IfNone(new Vector3(float.PositiveInfinity)));
 }
 
-public closed record Matching : ProceduralField {
+public closed record Matching : PictureGenerator {
     public sealed record Lattice(Picture Source, Seq<Picture> References, MatchFit Fit) : Matching {
         [Description("Share of each pixel of the source that counts, in red")] public Option<Picture> Matte { get; init; }
 

@@ -66,7 +66,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
     [Description("What leads the marks of a drawing over a picture. Directions are averaged over the pixels stated, and left to the drawing where the picture alone shows them")]
     internal Fin<FormLead> Led(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
         => Read(seen, encoding, smoothing, context).Map(read => new FormLead {
-            Form = Strokes.IsEmpty && !Surface && Normals.IsNone ? None : Some(context.Field(read.Form)), Outlines = read.Form.Outlines, Motion = read.Motion,
+            Form = Strokes.IsEmpty && !Surface && Normals.IsNone ? None : Some(context.Generated(read.Form)), Outlines = read.Form.Outlines, Motion = read.Motion,
         });
 
     private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
@@ -84,7 +84,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
            let line = new ContourLine(new Vector4(1f, 1f, 0f, 1f), new VaryingNumber(2f), [
                (new ContourMarks.Silhouette(GeometryOutline.Default.Step), depth), .. context.Guide(PlaneRole.ObjectId).Map(static things => ((ContourMarks)new ContourMarks.Identity(), things)).ToSeq(),
            ])
-           select (Picture)new Picture.Filtered(depth, new ImageFilter.Outlines(line) { Depth = Some(depth), Lens = Some(camera.Lens) });
+           select (Picture)new Picture.Filtered(depth, new Outlines(line) { Depth = Some(depth), Lens = Some(camera.Lens) });
 
     // --- [PLACES]
 

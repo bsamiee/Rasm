@@ -5,12 +5,10 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 
@@ -124,7 +122,7 @@ public sealed record MapDisplacement(
         }
 
         Fin<Warp> Followed(PictureSequence held, int index, float pace) {
-            Picture motion = new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
+            Picture motion = new Picture.Generated(held.Extent, new OpticalFlow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
             Picture trusted = new Picture.Positional(new Picture.Positional(motion, new PositionalOperation.Channels(
                 motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.AlphaConversion(AlphaConvention.Associated)).Opaque;
             Picture smooth = (float)Softness is 0f ? trusted : new Picture.Filtered(trusted, new ImageFilter.Gaussian(Softness.Pixels(held.Extent), WrapMode.Clamp));

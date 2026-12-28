@@ -8,7 +8,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -38,12 +37,24 @@ public sealed record Deband(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some(context.Replacement(Evened(input, context)));
 
-    private Finishing.Debanding Evened(Picture input, EffectContext context)
+    private Debanding Evened(Picture input, EffectContext context)
         => new(input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Canvas.Width, context.Canvas.Height)), Threshold, Dither) {
             Origin = context.Origin,
             Stored = context.Depth.Bind(static depth => depth.Levels).Map(static levels => 1f / levels.MaxCode).IfNone(1f / byte.MaxValue),
             Curve = context.Signal is Transfer.Linear ? context.Display.Encoding.Transfer : new Transfer.Linear(), Working = context.Working,
         };
+}
+
+public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : PictureGenerator {
+    [Description("One step of the code the picture is stored in, as a share of its whole range")]
+    public float Stored { get; init; } = 1f / byte.MaxValue;
+
+    [Description("Curve from the light of the picture to that code, linear for a picture that holds codes already")]
+    public Transfer Curve { get; init; } = new Transfer.Linear();
+    public Gamut Working { get; init; } = Gamut.StandardRgb;
+
+    [Description("Place of this picture in the whole one, so a part of it takes the grain of the whole")]
+    public Point Origin { get; init; }
 }
 
 public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
@@ -62,9 +73,13 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Cleaned(context)));
 
-    private ImageFilter.FringeRemoval Cleaned(EffectContext context)
+    private FringeRemoval Cleaned(EffectContext context)
         => new((float)Radius.Pixels(context.Canvas), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working);
 }
+
+public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
+
+public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
 
 public closed record Dehaze : IEffect<Dehaze> {
     public sealed record Measured : Dehaze {
@@ -102,7 +117,7 @@ public closed record Dehaze : IEffect<Dehaze> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Strength: 0f } or Depth { Density: 0f } ? Option<EffectResult>.None
-            : from veil in this is Depth depth ? context.Required(PlaneRole.Depth).Map(distances => Some(context.Field(new ProceduralField.DepthVeil(distances, depth.Density)))) : Fin.Succ(Option<Picture>.None)
+            : from veil in this is Depth depth ? context.Required(PlaneRole.Depth).Map(distances => Some(context.Generated(new DepthVeil(distances, depth.Density)))) : Fin.Succ(Option<Picture>.None)
               let refined = veil.Map(plane => Refining(input, context).Fold(plane, static (held, filter) => new Picture.Filtered(held, filter)))
               from clearing in Clearing(refined, context).In(input, context)
               select Some<EffectResult>(new Picture.Filtered(input, clearing));
@@ -113,7 +128,7 @@ public closed record Dehaze : IEffect<Dehaze> {
             && (int)double.Round(double.Min(int.Max(context.Canvas.Width, context.Canvas.Height), width.Pixels(context.Canvas)), MidpointRounding.ToEven) is > 0 and var radius
             ? Some(new ImageFilter.Guided(input, radius, tolerance, context.Working) { Scalar = true }) : None;
 
-    private ImageFilter.LocalTone Clearing(Option<Picture> veil, EffectContext context)
+    private LocalToneFilter Clearing(Option<Picture> veil, EffectContext context)
         => new([], context.Working) {
             Haze = (this switch {
                 Measured measured => new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread },
@@ -121,6 +136,9 @@ public closed record Dehaze : IEffect<Dehaze> {
             }) with { MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance },
         };
 }
+
+[Description("Share of the light that comes from the air in front of each surface")]
+public sealed record DepthVeil(Picture Distances, float Density) : PictureGenerator;
 
 [Description("Takes out the noise of a camera, a film or a scan, as strong as it is measured in the picture. Detail that stands out of it stays")]
 public sealed record NoiseRemoval(
@@ -149,7 +167,7 @@ public sealed record NoiseRemoval(
 
     private float Clipped => Clipping.IfNone(float.PositiveInfinity);
 
-    private ImageFilter.NoiseReduction Quieting => new(Luminance, Chroma, Levels) { Profile = Profile, Clipping = Clipped };
+    private NoiseReduction Quieting => new(Luminance, Chroma, Levels) { Profile = Profile, Clipping = Clipped };
 
     public bool Idle => this is { Luminance: 0f, Chroma: 0f };
 
@@ -167,6 +185,35 @@ public sealed record NoiseRemoval(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Strength.Plane(input, context).Map(placed => Some<EffectResult>(new Picture.Filtered(input, Quieting with { Strength = placed })));
 }
+
+[Description("Quiets grain of so many sizes, each twice as coarse as the one before. What stands out of the noise stays")]
+public sealed record NoiseReduction(float Luminance, float Chroma, int Levels) : ImageFilter {
+    [Description("Noise known beforehand, as Measurement.Noise finds it. Measured in the picture where nothing is known")] public Option<NoiseProfile> Profile { get; init; }
+    [Description("Share of the picture smooth enough to show noise alone")] public float SmoothShare { get; init; } = 0.25f;
+    [Description("Light at which a channel stops recording")] public float Clipping { get; init; } = float.PositiveInfinity;
+    [Description("Times both strengths at each place, in red. 0 leaves a place as it is")] public Option<Picture> Strength { get; init; }
+}
+
+[Description("Noise of a camera, a film or a scan at one setting. Measured once, it serves every picture with the same noise and every part of one drawn in windows")]
+public sealed record NoiseProfile(
+    [property: Description("Variance added for each unit of light, from counting photons")][property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Shot,
+    [property: Description("Variance without light, from the electronics")][property: Range(0f, float.MaxValue)] float Read) {
+    [Description("Power left at each size of grain, the finest first. Coarser grain than these stays. Measured in the picture when empty")]
+    public Seq<NoisePower> Sizes { get; init; }
+
+    [Description("Sizes of grain looked for where nobody states them")]
+    internal const int Usual = 5;
+
+    [Description("Noise of a picture of any size, found in squares spread over it. None where it shows no smooth place")]
+    internal static IO<Option<NoiseProfile>> Found(PixelReader picture, IRenderer renderer, int sizes = Usual, float clipping = float.PositiveInfinity)
+        => picture.Sampled(side: 1 << 10, most: 4).Bind(squares => renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(sizes) { ClippingLevel = clipping }).ToOption()));
+
+    [Description("Noise alike at so many sizes, in place of one still to be measured")]
+    internal static NoiseProfile Even(int sizes) => new(1f, 0f) { Sizes = toSeq(Enumerable.Repeat(new NoisePower(1f, 1f), sizes)).Strict() };
+}
+
+[Description("Power of noise at one size of grain, against that of noise alike at every size")]
+public sealed record NoisePower([property: Range(0f, float.MaxValue)] float Light, [property: Range(0f, float.MaxValue)] float Color);
 
 [Description("Takes dust, a scratch or a thing in the way out of a picture and fills its place")]
 public closed record Healing : IEffect<Healing> {
@@ -242,7 +289,7 @@ public closed record Healing : IEffect<Healing> {
 
     private Coverage Patches => this is Matched { Source: var source } ? source : Coverage.Whole;
 
-    private ImageFilter.Repair Around(Picture place, EffectContext context)
+    private RepairFilter Around(Picture place, EffectContext context)
         => new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
             Stage = Stage, Widest = (Widest.Map(across => across.Pixels(context.Canvas)) || Holes.Across(context)).Map(static across => (float)across), Origin = context.Origin, Grain = Grain, Noise = Known,
         };
@@ -258,8 +305,8 @@ public closed record Healing : IEffect<Healing> {
                 ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceRed))),
             Closed: place.Fold(light, (whole, plane) => new Picture.Filtered(whole, Around(plane, context)))));
 
-    private Fin<ImageFilter.Repair> Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
-        ImageFilter.Repair around = Around(place, context);
+    private Fin<RepairFilter> Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
+        RepairFilter around = Around(place, context);
         return this switch {
             Matched matched => around with {
                 Patches = new PatchSearch(Pixels(matched.Reach)) {
@@ -278,6 +325,69 @@ public closed record Healing : IEffect<Healing> {
 
         float Pixels(ShortSideLength length) => (float)length.Pixels(context.Canvas);
     }
+}
+
+[Description("Marks dust, scratches and dirt as the holes of a repair: dark ones in red, bright ones in green and either in alpha")]
+public sealed record DefectSearch([property: Description("Stops a defect stands beyond its bounds before it counts")] float Threshold, Gamut Working) : ImageFilter {
+    [Description("The frames before and after, which bound the picture in place of its own surroundings, each with the vectors that lead to it from this one and their trust. A frame without them lies as this one does")]
+    public Option<((Picture Picture, Option<Picture> Motion) Before, (Picture Picture, Option<Picture> Motion) After)> Frames { get; init; }
+    [Description("Pixels from the middle to the rim of the widest spot found in a picture alone")] public float Spots { get; init; } = 4f;
+    [Description("Stops over which a mark comes in")] public float Softness { get; init; } = 0.25f;
+    [Description("Times the texture around it a defect has to stand out, where 0 takes every spot")] public float Isolation { get; init; } = 6f;
+    [Description("Pixels around a defect whose texture it is compared with")] public float Reach { get; init; } = 20f;
+    [Description("Share in which dark defects are marked")] public float Dark { get; init; } = 1f;
+    [Description("Share in which bright defects are marked")] public float Bright { get; init; } = 1f;
+    [Description("Pixels by which each mark is widened")] public float Growth { get; init; } = 2f;
+    [Description("Share of each place kept out of the search, in red. No mark grows into it")] public Option<Picture> Kept { get; init; }
+}
+
+[Description("Fills holes: from other pictures, from patches of the picture itself, or from the light around each where neither reaches. Holes hold the share of each pixel to replace, in alpha")]
+public sealed record RepairFilter(Picture Holes) : ImageFilter {
+    [Description("Pictures a hole is filled from, each pixel taking the one it trusts more. Two without patches, one beside them")] public Seq<RepairDonor> Donors { get; init; }
+    [Description("Looks for what fits in the picture itself")] public Option<PatchSearch> Patches { get; init; }
+    [Description("Where the grain of the picture arose, so grain from a darker place arrives as strong as it has to be")] public RepairStage Stage { get; init; } = RepairStage.Density;
+    [Description("Light below which grain no longer shrinks with the light")] public float Black { get; init; } = 0.002f;
+    [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
+    [Description("Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. All of the picture decides without it")] public Option<float> Widest { get; init; }
+    [Description("Place of this picture in the whole one, so a part of it is filled as the whole is")] public Point Origin { get; init; }
+    [Description("Strength of the grain laid where only the light around fills a hole, 1 as strong as that of the picture")] public float Grain { get; init; }
+    [Description("Noise of the picture that grain is drawn by. Measured in all of it when unset")] public Option<NoiseProfile> Noise { get; init; }
+    public RepairResult Result { get; init; } = RepairResult.Picture;
+
+    internal bool Measures => Result != RepairResult.Picture;
+}
+
+public sealed record RepairDonor(Picture Picture, [property: Description("The same thing at another moment, in place of something else that looks alike")] bool Recorded) {
+    [Description("Pixels right and down from a hole to what fills it")] public Vector2 Offset { get; init; }
+    [Description("Vectors from each pixel to its place in the picture, how they read, and the seconds along them")]
+    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
+}
+
+[Description("Patches a hole is filled with, looked for from coarse to fine by how well their surroundings fit")]
+public sealed record PatchSearch([property: Description("Pixels a patch may lie away")] float Reach) {
+    [Description("Direction of the courses patches are taken from, as of brick, clockwise from the right")] public Angle Course { get; init; } = Angle.Zero;
+    [Description("Pixels a patch may lie beside its own course. As far as it may lie away when empty")] public Option<float> Aside { get; init; }
+    [Description("Pixels from the middle of a patch to its side, from 1 to 4")] public int Radius { get; init; } = 3;
+    [Description("Say of a pixel already filled beside a recorded one where patches are compared")] public float Faith { get; init; } = 0.2f;
+    [Description("Mismatch above that of the best patch, as a share of it, at which another keeps 1 / e of its say")] public float Spread { get; init; } = 0.5f;
+    [Description("Rounds of search at each size, from 1 to 8")] public int Rounds { get; init; } = 3;
+    [Description("Where patches may be taken from, above one half in red. Everywhere when empty")] public Option<Picture> Within { get; init; }
+    [Description("Patches found before, as RepairResult.Places gives them, in place of a new search. A person moves one by its vector")] public Option<Picture> Places { get; init; }
+    public uint Seed { get; init; }
+}
+
+[SmartEnum<string>]
+public sealed partial class RepairStage {
+    [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new("light");
+    [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new("photons");
+    [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new("density");
+}
+
+[SmartEnum]
+public sealed partial class RepairResult {
+    [Description("The picture with its holes filled")] public static readonly RepairResult Picture = new();
+    [Description("Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it")] public static readonly RepairResult Evidence = new();
+    [Description("Pixels right and down from each pixel to the patch found for it, with 1 in the third lane where there is one")] public static readonly RepairResult Places = new();
 }
 
 [Description("Undoes the blur of a lens out of focus or of a camera that shook")]
@@ -353,26 +463,52 @@ public closed record Deblurring : IEffect<Deblurring> {
            select Some<EffectResult>(sharp);
 
     [Description("The filter, and how many times smaller each way the picture has to be for a blur wider than it can undo. A picture blurred so widely holds no finer detail than that")]
-    private Fin<(int Times, ImageFilter.Deblurred Filter)> Restoring(EffectContext context) {
+    private Fin<(int Times, DeblurFilter Filter)> Restoring(EffectContext context) {
         double across = this switch {
             Focus focus => 2d * focus.Radius.Pixels(context.Canvas) * focus.Pupil.Reach,
             Shake shake => shake.Length.Pixels(context.Canvas) + double.Abs((double)shake.Turn.Radians) * context.Canvas.Point(Vector2.One).Length() / 2d,
-            Corners corners => corners.Deviation.Pixels(context.Canvas) * (ImageFilter.Deblurred.MostTaps - 1) / ImageFilter.Deblurred.MostDeviation,
+            Corners corners => corners.Deviation.Pixels(context.Canvas) * (DeblurFilter.MostTaps - 1) / DeblurFilter.MostDeviation,
             Pictured => 0d,
         };
-        int times = int.Max(1, (int)double.Ceiling(across / (ImageFilter.Deblurred.MostTaps - 1)));
+        int times = int.Max(1, (int)double.Ceiling(across / (DeblurFilter.MostTaps - 1)));
         return (this switch {
             Focus focus => new PointSpread.Bokeh(focus.Pupil, new Vector4((float)focus.Radius.Pixels(context.Canvas) / times)).Drawn(context.Canvas).Map(static Blur (spread) => spread),
             Shake shake => Fin.Succ<Blur>(new ShakenBlur((float)(shake.Length.Pixels(context.Canvas) / times) * new Vector2(float.Cos((float)shake.Direction.Radians), float.Sin((float)shake.Direction.Radians)), (float)shake.Turn.Radians)),
             Corners corners => Fin.Succ<Blur>(new CornerBlur((float)corners.Deviation.Pixels(context.Canvas) / times)),
             Pictured pictured => pictured.Path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(frame => Picture.Of(frame, context.Encoding))
                 .Map(Blur (spreads) => pictured is { Columns: 1, Rows: 1 } ? spreads : new BlurSheet(spreads, pictured.Columns, pictured.Rows)),
-        }).Bind(blur => PixelExtent.Validated((context.Canvas.Width + times - 1) / times, (context.Canvas.Height + times - 1) / times).Map(whole => (times, new ImageFilter.Deblurred(blur) {
+        }).Bind(blur => PixelExtent.Validated((context.Canvas.Width + times - 1) / times, (context.Canvas.Height + times - 1) / times).Map(whole => (times, new DeblurFilter(blur) {
             Window = context.Window.Map(held => (whole, new Point(held.Origin.X / times, held.Origin.Y / times))),
             Noise = Noise, Smoothness = Smoothness, Overshoot = Overshoot, Clipping = Clipping.IfNone(float.PositiveInfinity), Rounds = Rounds,
         })));
     }
 }
+
+[Description("Undoes a blur")]
+public sealed record DeblurFilter(Blur Blur) : ImageFilter {
+    public const int MostTaps = 255;
+    [Description("Pixels of the widest deviation a blur of the corners is undone for")] public const int MostDeviation = 21;
+    [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")] public float Noise { get; init; } = 0.003f;
+    [Description("Times the noise counts more in the finest detail")] public float Smoothness { get; init; } = 10f;
+    [Description("Times the range of light around it by which a pixel may pass that range. 0 leaves no ringing and keeps points of light dim")] public float Overshoot { get; init; } = 0.5f;
+    [Description("Light at which a channel stopped recording")] public float Clipping { get; init; } = float.PositiveInfinity;
+    [Description("Rounds in which clipped light is found from what it spread over its surroundings")] public int Rounds { get; init; } = 4;
+    public WrapMode Border { get; init; } = WrapMode.Clamp;
+    [Description("Share of the lost detail that comes back at each place, in red. All of it when unset")] public Option<Picture> Strength { get; init; }
+    [Description("Size of the whole picture and the first pixel of this part in it, for a blur that differs by place")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+}
+
+[Description("Way a picture moved while it was exposed, in pixels, and the turn about its middle beside it, clockwise in radians")]
+public sealed record ShakenBlur(Vector2 Way, float Turn = 0f);
+
+[Description("Blur of a lens sharp in the middle and soft in the corners, by its deviation there in pixels. It grows with the square of the distance from the middle")]
+public sealed record CornerBlur(float Deviation);
+
+[Description("Blurs of the areas of a picture, side by side as the areas lie in it. Between their middles one passes into the next")]
+public sealed record BlurSheet(Picture Spreads, int Columns, int Rows);
+
+[Description("Blur of a picture: where the light of one pixel landed, no more than 255 pixels a side as PointSpread draws it, or how a blur alike or unlike all over came about")]
+public readonly union Blur(Picture, ShakenBlur, CornerBlur, BlurSheet);
 
 [Description("Cuts a subject out along its hair, frees its colors of what lay behind it, lights it again, and shows it before a picture, a color or nothing")]
 public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
@@ -403,7 +539,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from scene in Behind(context)
            from shown in context.Shot.Filter(shot => Steady && context.Time.IsSome && !shot.Unstated && context.Number >= 0).Match(
-               Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Field(frame with { Settings = parts }), scene, context)).As()),
+               Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
                None: () => Parted(input, context).Bind(found => found.Traverse(settings => Shown(input, settings, parts => new Picture.Filtered(input, parts), scene, context)).As()))
            select shown.Map(static picture => (EffectResult)picture);
 
@@ -414,10 +550,10 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
            select grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])));
 
-    private Fin<Option<ImageFilter.Foreground>> Parted(Picture input, EffectContext context) => Matte.Plane(input, context).Map(plane => plane.Map(matte => new ImageFilter.Foreground(matte, Edge)));
+    private Fin<Option<ForegroundFilter>> Parted(Picture input, EffectContext context) => Matte.Plane(input, context).Map(plane => plane.Map(matte => new ForegroundFilter(matte, Edge)));
 
     [Description("The subject alone or before a scene, given a drawing of each of its parts")]
-    private Fin<Picture> Shown(Picture input, ImageFilter.Foreground settings, Func<ImageFilter.Foreground, Picture> drawn, Option<Picture> scene, EffectContext context)
+    private Fin<Picture> Shown(Picture input, ForegroundFilter settings, Func<ForegroundFilter, Picture> drawn, Option<Picture> scene, EffectContext context)
         => from lit in Light.Traverse(light => light.Over(drawn(settings with { Part = ForegroundPart.Subject }), context).Map(subject => drawn(settings).Recolored(subject.Opaque))).As()
            select scene.Match<Picture>(
                Some: behind => lit.Match<Picture>(
@@ -451,29 +587,25 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
            });
 }
 
-[Description("Picture of a clip parted into its subject and what lies behind, whose edge goes on from the picture before")]
-public sealed record PartedFrame(ImageFilter.Foreground Settings, Picture Picture) : StreamFrame(Picture) {
-    [Description("Way from this picture to the one before, along which the edge is carried")]
-    public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
+[Description("Parts a picture into a subject and what lies behind it, from a matte of any size")]
+public sealed record ForegroundFilter(Picture Matte, Masks.Foreground Edge) : ImageFilter {
+    public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
+    [Description("Premultiplied picture of any size that takes the place of what lay behind, for the composed part")] public Option<Picture> Scene { get; init; }
+    [Description("The premultiplied subject once it is lit again, with the colors of what lay behind it. The picture gives both where none are stated")]
+    public Option<(Picture Cutout, Picture Backdrop)> Lit { get; init; }
 }
 
-public closed record Finishing : ProceduralField {
-    public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : Finishing {
-        [Description("One step of the code the picture is stored in, as a share of its whole range")]
-        public float Stored { get; init; } = 1f / byte.MaxValue;
+[SmartEnum]
+public sealed partial class ForegroundPart {
+    [Description("The subject under its matte, over nothing")] public static readonly ForegroundPart Cutout = new();
+    [Description("Colors of the subject everywhere, without what lay behind it")] public static readonly ForegroundPart Subject = new();
+    [Description("Colors of what lay behind the subject")] public static readonly ForegroundPart Backdrop = new();
+    [Description("Share of each pixel the subject covers, down to single hairs")] public static readonly ForegroundPart Coverage = new();
+    [Description("The subject before another scene, whose light its edge takes in place of the old one's")] public static readonly ForegroundPart Composed = new();
+}
 
-        [Description("Curve from the light of the picture to that code, linear for a picture that holds codes already")]
-        public Transfer Curve { get; init; } = new Transfer.Linear();
-        public Gamut Working { get; init; } = Gamut.StandardRgb;
-
-        [Description("Place of this picture in the whole one, so a part of it takes the grain of the whole")]
-        public Point Origin { get; init; }
-    }
-
-    public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
-    public sealed record EncodeGain(Picture Standard, Picture Alternate, GainMap Map, Gamut Gamut) : Finishing;
-    public sealed record DecodeGain(Picture Standard, Picture Gain, GainMap Map, float Weight) : Finishing {
-        [Description("Size of the whole picture, which the map lies over, and the first pixel of this part in it")]
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    }
+[Description("Picture of a clip parted into its subject and what lies behind, whose edge goes on from the picture before")]
+public sealed record PartedFrame(ForegroundFilter Settings, Picture Picture) : StreamFrame(Picture) {
+    [Description("Way from this picture to the one before, along which the edge is carried")]
+    public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 }

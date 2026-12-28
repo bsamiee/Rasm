@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -56,7 +55,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
     internal Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion(EffectContext context, PictureSequence held)
         => held.Count == Some(1) ? None : At(context, held).Map(shown => {
             int other = shown.Index is 0 ? 1 : shown.Index - 1;
-            return ((Picture)new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(shown.Index), held.Picture(other), FlowSettings.Default)),
+            return ((Picture)new Picture.Generated(held.Extent, new OpticalFlow(held.Picture(shown.Index), held.Picture(other), FlowSettings.Default)),
                 ShadingTypes.shading_motion_field_displacement((float)((other - shown.Index) / held.Rate)) with { moment = -(float)shown.Since, fit = shading_picture_fit.covering }, (float)shown.Pace);
         });
 

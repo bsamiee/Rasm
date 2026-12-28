@@ -27,7 +27,7 @@ internal static class Selections {
     // --- [FOREGROUND]
 
     [Description("Parts a picture. One of a clip goes on from the edge of the one before, which its stream keeps")]
-    internal static PlannedOperation Stated(ImageFilter.Foreground parts, Picture input, Option<(Picture Vectors, shading_motion_field Field)> motion = default, double interval = 0d)
+    internal static PlannedOperation Stated(ForegroundFilter parts, Picture input, Option<(Picture Vectors, shading_motion_field Field)> motion = default, double interval = 0d)
         => PlannedOperation.Of(nameof(Planners.imaging_foreground_plan), parts.Edge.Parameters(interval: (float)interval, motion: motion.Map(static held => held.Field).IfNone(default(shading_motion_field))), parts.Part.Map(
             cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop, coverage: imaging_foreground_role.coverage,
             composed: imaging_foreground_role.composed), [

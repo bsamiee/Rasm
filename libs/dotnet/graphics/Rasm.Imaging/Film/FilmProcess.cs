@@ -84,7 +84,19 @@ public sealed partial record FilmProcess {
     public Fin<Picture> Table(Gamut working)
         => from admitted in Domain.Admitted(this)
            from loaded in Loaded
-           select (Picture)new Picture.Generated(s_table, new ProceduralField.FilmTable(this, working));
+           select (Picture)new Picture.Generated(s_table, new FilmTable(this, working));
+}
+
+public sealed record FilmTable(FilmProcess Process, Gamut Working) : PictureGenerator;
+
+[Description("A picture photographed on film, and shown")]
+public sealed record FilmFilter(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
+    [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();
+    [Description("Stops of red, green and blue printer light added to each place of the print, and stops of contrast in alpha, as FilmPhotograph.Dodging states them")] public Option<Picture> Dodging { get; init; }
+    [Description("What a caller holds already, each in place of all that leads to it")] public HashMap<FilmRole, Picture> Held { get; init; }
+    [Description("What to give")] public FilmRole Wanted { get; init; } = FilmRole.Picture;
+    [Description("Whether exposure, dodging, negative and print lie straight in their frame, as in a scan. Else they lie as the gate that shows the film holds this frame, and one given back makes the picture of the whole run")]
+    public bool Straight { get; init; }
 }
 
 [Description("The scene photographed on film, printed and shown")]
@@ -166,7 +178,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
 
     [Description("Light of a scene, and the film it falls on with its marks and its dodged places")]
-    private Fin<(Picture Light, ImageFilter.Photographed Film)> Exposed((Picture Input, EffectContext Context) scene, ImageFilter.Photographed film)
+    private Fin<(Picture Light, FilmFilter Film)> Exposed((Picture Input, EffectContext Context) scene, FilmFilter film)
         => from guide in Marked.Plane(scene.Input, scene.Context)
            from dodging in Dodging.Traverse(part => part.Stops(scene.Input, scene.Context)).As()
            select (scene.Context.Decoded(scene.Input), film with {
@@ -175,7 +187,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
            });
 
     [Description("Light the base of each film returns, from a small picture of the whole frame")]
-    private Fin<HashMap<FilmRole, Picture>> Halo((Picture Input, EffectContext Context) scene, ImageFilter.Photographed film)
+    private Fin<HashMap<FilmRole, Picture>> Halo((Picture Input, EffectContext Context) scene, FilmFilter film)
         => from whole in scene.Context.Entire(scene.Input)
            from small in Exposed((whole.Input, whole.Context), film with { Run = film.Run with { Extent = whole.Context.Extent, Origin = System.Drawing.Point.Empty } })
            select Halos.Fold(HashMap<FilmRole, Picture>(), (held, role) =>
@@ -183,10 +195,10 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     private Option<FilmBurn> Burns(NodaTime.Duration time) => Burn.Filter(burn => burn.Stop.Stood(time) > NodaTime.Duration.Zero);
 
-    private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings)
+    private Fin<FilmFilter> Film(EffectContext context, int standing, Seq<string> drawings)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, None)
-           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
-           select new ImageFilter.Photographed(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
+           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new FilmFilter(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
+           select new FilmFilter(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
 
     [Description("Time of the film that shows. A still of film that burns shows it burning")]
     private NodaTime.Duration Seen(EffectContext context) => Burn.Filter(_ => context.Time.IsNone).Map(static burn => burn.Stop.Start + burn.Still).IfNone(() => Clock.At(context).Held);

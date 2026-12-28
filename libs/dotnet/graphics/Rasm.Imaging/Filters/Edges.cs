@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
@@ -75,6 +76,16 @@ public sealed record ContourLine(
     public uint Seed { get; init; }
 }
 
+[Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
+public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
+    [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
+    [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<LensProjection> Lens { get; init; }
+    [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
+    [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
+    [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    [Description("Size of the whole picture and the first pixel of this part in it. The lens is that of the whole")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+}
+
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
     public static readonly EdgeOperator Canny = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Canny)), [], strongest: false, 1f);
@@ -114,19 +125,32 @@ public sealed partial class EdgeOperator {
     private EdgeOperator(string key, Seq<ImageFilter.Correlation> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
-    public Picture Detected(Picture input, EdgeChannel channel, Gamut working, double sigma, ImageFilter.Canny? canny = null) {
-        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), new PositionalOperation.EdgeSource(channel, working)).Opaque;
+    public Picture Detected(Picture input, EdgeChannel channel, Gamut working, double sigma, CannyEdges? canny = null) {
+        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), new EdgeSource(channel, working)).Opaque;
         return this == Canny
-            ? new Picture.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
+            ? new Picture.Filtered(plane, canny ?? new CannyEdges(Sigma: Some((float)sigma)))
             : Convolved();
 
         Picture Convolved() {
             Picture field = sigma > 0d ? new Picture.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
-            Picture response = new Picture.Filtered(field, new ImageFilter.EdgeResponse(this));
+            Picture response = new Picture.Filtered(field, new EdgeResponse(this));
             return channel == EdgeChannel.Hue ? new Picture.Point(response, s_hueMagnitude) : response;
         }
     }
 }
+
+public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
+
+public sealed record CannyEdges(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter {
+    public const int MostHysteresisPasses = 20;
+    public const float GreatestSigma = 16f;
+}
+
+public sealed record EdgeMatte(ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
+
+public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
+
+public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
 
 public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public EdgeOperator Operator { get; init; } = EdgeOperator.Canny;
@@ -135,10 +159,10 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public Option<EdgeLines> Lines { get; init; } = new EdgeLines { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d) };
     public Option<ShortSideLength> Softening { get; init; }
     [Range(0d, 1d)]
-    public float LowThreshold { get; init; } = new ImageFilter.Canny().Low;
+    public float LowThreshold { get; init; } = new CannyEdges().Low;
     [Range(0d, 1d)]
-    public float HighThreshold { get; init; } = new ImageFilter.Canny().High;
-    [Range(0, ImageFilter.Canny.MostHysteresisPasses)]
+    public float HighThreshold { get; init; } = new CannyEdges().High;
+    [Range(0, CannyEdges.MostHysteresisPasses)]
     public Option<int> HysteresisPasses { get; init; }
     public bool Perceptual { get; init; }
 
@@ -161,7 +185,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
         Option<EffectReach> Finding(Func<PictureStep, Fin<EffectReach>> reads, EdgeOperator edge)
             => edge == EdgeOperator.Canny ? reads(Tracing(context)).ToOption()
                 : from soft in Softening.Match(Some: Softened, None: static () => Some(new EffectReach(0)))
-                  from answered in reads(new ImageFilter.EdgeResponse(edge)).ToOption()
+                  from answered in reads(new EdgeResponse(edge)).ToOption()
                   select soft + answered;
     }
 
@@ -174,15 +198,20 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 let fill = lines.Fill.Map(context.Working.Linear)
                 let edges = Detected(input, context)
                 let steepness = Operator == EdgeOperator.Canny ? EdgeOperator.Sobel.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas)) : edges
-                let strongest = new Picture.Positional(steepness, new PositionalOperation.EdgeSource(EdgeChannel.Value, context.Working))
-                select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(
+                let strongest = new Picture.Positional(steepness, new EdgeSource(EdgeChannel.Value, context.Working))
+                select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new Outlines(
                     new ContourLine(ink, width.IfNone(static () => new VaryingNumber(0f)), (new ContourMarks.Mask(lines.Threshold), edges)) {
                         Shares = lines.WidthByStrength > 0f ? [new VaryingNumber(1f, 1f - lines.WidthByStrength, Some<Picture>(strongest))] : [],
                     }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening), Window = context.Window })))));
 
     private Picture Detected(Picture input, EffectContext context) => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas), Tracing(context));
 
-    private ImageFilter.Canny Tracing(EffectContext context) => new(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual);
+    private CannyEdges Tracing(EffectContext context) => new(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual);
+}
+
+public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
+    [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
+    [Description("Directions the lines join along, as Printing.Form measures them. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
 }
 
 public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 0.1f) {
@@ -200,7 +229,7 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
     internal Option<Picture> Toned(Picture input, EffectContext context, Option<Vector4> fill, Vector4 ink, Option<ShortSideLength> softening)
         => fill.Filter(_ => ToneStrength is not 0f).Map<Picture>(paper => {
             Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
-                new PositionalOperation.EdgeSource(EdgeChannel.Luma, context.Working));
+                new EdgeSource(EdgeChannel.Luma, context.Working));
             Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
             double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
             Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
@@ -229,6 +258,8 @@ public sealed record EdgeAntialias(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some(context.Replacement(Smoothed(input, protection.Flatten(), context))));
 
-    private Finishing.Antialiasing Smoothed(Picture input, Option<Picture> kept, EffectContext context)
+    private Antialiasing Smoothed(Picture input, Option<Picture> kept, EffectContext context)
         => new(input, kept, context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search);
 }
+
+public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : PictureGenerator;

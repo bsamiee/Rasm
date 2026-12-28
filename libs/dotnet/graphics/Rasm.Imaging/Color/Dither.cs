@@ -8,7 +8,6 @@ using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Color;
@@ -31,14 +30,14 @@ public closed record DitherPattern {
     }
 
     [Description("Random thresholds, spread evenly over a tile that repeats, or drawn for each pixel alone without one")]
-    public sealed record Noise(Option<(PixelExtent Extent, ProceduralField.NoiseMask Mask)> Tile = default) : DitherPattern {
+    public sealed record Noise(Option<(PixelExtent Extent, NoiseMask Mask)> Tile = default) : DitherPattern {
         public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = NoiseMaskDomain.Uniform }));
     }
 
     [Description("Passes what each pixel loses on to the pixels still to be written")]
     public sealed record Diffusion(ErrorDiffusion Errors) : DitherPattern;
 
-    public static Noise BlueNoise { get; } = new(Some((PixelExtent.Validated(64, 64).ThrowIfFail(), new ProceduralField.NoiseMask())));
+    public static Noise BlueNoise { get; } = new(Some((PixelExtent.Validated(64, 64).ThrowIfFail(), new NoiseMask())));
 
     public static Fin<Ordered> Bayer(int side)
         => Ranked(side, (column, row) => Digits(row, side) | ((Digits(row, side) ^ Digits(column, side)) << 1));
@@ -56,6 +55,11 @@ public closed record DitherPattern {
 
     private static int Digits(int value, int side)
         => Enumerable.Range(0, int.Log2(side - 1) + 1).Aggregate(0, (bits, level) => (bits << 2) | ((value >> level) & 1));
+}
+
+public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMaskDomain.Uniform, uint Seed = 0u) : PictureGenerator {
+    public float Deviation { get; init; } = 1.9f;
+    public float Persistence { get; init; } = 1.9f;
 }
 
 [SmartEnum<string>]

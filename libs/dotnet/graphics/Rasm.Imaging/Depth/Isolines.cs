@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Depth;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Bands and lines of equal value over a picture of numbers, which may be coarser than the picture drawn")]
-public sealed record DrawnIsolines(Isolines Settings, Picture Numbers, ChannelSource Channel) : ProceduralField {
+public sealed record DrawnIsolines(Isolines Settings, Picture Numbers, ChannelSource Channel) : PictureGenerator {
     [Description("Light on each pixel in red, with the light that 0 and 1 of it stand for")]
     public Option<(Picture Picture, LevelRange Light)> Relief { get; init; }
 
@@ -60,7 +60,7 @@ public sealed record Isolines(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (FollowsLight ? Luminance(input, context) : context.Surface.Map(Elevation))
-            .Map(field => Some<EffectResult>(new EffectResult.Layer(context.Encoded(context.Field(field with { Working = context.Working, Canvas = context.Canvas })))));
+            .Map(field => Some<EffectResult>(new EffectResult.Layer(context.Encoded(context.Generated(field with { Working = context.Working, Canvas = context.Canvas })))));
 
     private DrawnIsolines Luminance(Picture input, EffectContext context)
         => new(this, new Picture.Positional(

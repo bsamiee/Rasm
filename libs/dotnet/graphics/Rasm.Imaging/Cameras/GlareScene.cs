@@ -91,7 +91,7 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     private Option<EffectReach> Near(EffectContext context)
         => from size in EffectContext.OverviewOf(context.Canvas).ToOption()
            from reads in context.Reads
-           from reach in reads(new ImageFilter.Glare(this, Radian(context), context.Working) {
+           from reach in reads(new GlareFilter(this, Radian(context), context.Working) {
                Window = Some((context.Canvas, Point.Empty)), Halvings = EffectContext.Halvings(context.Canvas, size), Far = Some<Picture>(new Picture.Frame()),
            }).ToOption()
            select reach;
@@ -116,15 +116,15 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
            select ((Picture)new Picture.Filtered(lit.Light, lit.Spread with { Window = Some((context.Canvas, Point.Empty)), Halvings = whole.Halvings, Gathers = true }), whole.Halvings);
 
     [Description("Light of a picture with its stars, and how it spreads")]
-    private Fin<(Picture Light, ImageFilter.Glare Spread)> Lit(Picture input, EffectContext context, double radian)
+    private Fin<(Picture Light, GlareFilter Spread)> Lit(Picture input, EffectContext context, double radian)
         => from coverage in From.Plane(input, context)
            let light = context.Decoded(input)
            from opening in Opening.Filter(_ => Star.IsSome).Traverse(context.Image).As()
            from starred in Star.Traverse(star => Starred(new PointSpread.Diffraction(star, context.Working) { Opening = opening.Map(static frame => Picture.Of(frame)) }, light, coverage, context)).As()
-           select (starred.IfNone(light), new ImageFilter.Glare(this, radian, context.Working) { From = coverage, Distance = Glare.Air.Scatters ? context.Guide(PlaneRole.Depth) : None });
+           select (starred.IfNone(light), new GlareFilter(this, radian, context.Working) { From = coverage, Distance = Glare.Air.Scatters ? context.Guide(PlaneRole.Depth) : None });
 
     private Fin<Picture> Starred(PointSpread.Diffraction star, Picture light, Option<Picture> coverage, EffectContext context) {
-        ImageFilter.BrightPass bright = new(Glare.Threshold, Glare.Knee) { From = coverage };
+        BrightPass bright = new(Glare.Threshold, Glare.Knee) { From = coverage };
         return star.Convolved(new Picture.Point(new Picture.Filtered(light, bright with { Highlights = Glare.Highlights }),
                 new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Glare.Tint).AsVector3()))), context.Canvas, WrapMode.TransparentBlack)
             .Map(Picture (spread) => new Picture.Filtered(light, new ImageFilter.Residual(new Picture.Filtered(light, bright), spread)));
@@ -134,4 +134,21 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     private double Radian(EffectContext context)
         => context.Camera.Bind(static camera => camera.Rectilinear).Filter(_ => Field.IsNone).Map(flat => (double)context.Extent.Height / flat.Window.Size.Y)
             .IfNone(() => int.Max(context.Canvas.Width, context.Canvas.Height) / (double)Field.IfNone(Angle.FromDegrees(45)).Radians);
+}
+
+[Description("A picture whose light leaves where it was headed and spreads, as the air and the causes of a glare scatter it. Radian is the pixels for each radian in its middle")]
+public sealed record GlareFilter(GlareScene Scene, double Radian, Gamut Working) : ImageFilter {
+    [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
+    [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
+    [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
+    [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Light from afar, which this filter gathers over a halved copy of the whole picture. A part adds what is near to it")] public Option<Picture> Far { get; init; }
+    [Description("Times the whole picture was halved to that copy")] public int Halvings { get; init; }
+    [Description("Gives the light from afar of such a copy in place of the picture")] public bool Gathers { get; init; }
+}
+
+[Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
+public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
+    [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
+    [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
 }

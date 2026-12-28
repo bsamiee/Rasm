@@ -21,7 +21,14 @@ public sealed partial record Kuwahara : IEffect<Kuwahara> {
         => from radii in Widest.Traverse(coverage => coverage.Plane(input, context)).As()
            select Radius.Pixels(context.Canvas) < 0.5d
                ? Option<EffectResult>.None
-               : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Flattened(this) { Radii = radii.Flatten() }));
+               : Some<EffectResult>(new Picture.Filtered(input, new KuwaharaFilter(this) { Radii = radii.Flatten() }));
+}
+
+[Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
+public sealed record KuwaharaFilter(Kuwahara Brush) : ImageFilter {
+    [Description("Where the brush is as wide as stated, in red. Elsewhere it takes its least share")] public Option<Picture> Radii { get; init; }
+    [Description("Region of each pixel as a whole number. A brush reads its own alone")] public Option<Picture> Regions { get; init; }
+    [Description("Directions the brush lies along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
 }
 
 public sealed partial record Stipple : IEffect<Stipple> {
@@ -34,8 +41,16 @@ public sealed partial record Stipple : IEffect<Stipple> {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
         return Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As().Map(lead => Some<EffectResult>(
-            new Picture.Filtered(seen, new ImageFilter.Stippled(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(light, context.Encoding)));
+            new Picture.Filtered(seen, new StippleFilter(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(light, context.Encoding)));
     }
+}
+
+public sealed record StippleFilter(Stipple Dots, Gamut Working) : ImageFilter {
+    [Description("What dots are drawn out along and move with")] public FormLead Lead { get; init; } = new();
+    [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
+    [Description("Places to begin from, as this filter gives them")] public Option<Picture> Start { get; init; }
+    [Description("Gives a texel for each dot in place of the drawing: its place in pixels right and down, below 0 where there is none, and the pixels of full darkness it stands for")]
+    public bool Places { get; init; }
 }
 
 [Description("A picture painted on a sheet, in washes that run and dry and in marks of a loaded brush")]
@@ -91,6 +106,17 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
         Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         float finest = context.Canvas.Width * (float)(Steps.Fold(Width, static (least, step) => UnitMath.Min(least, step.Brush.Width)) / Width);
         return Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As().Map(lead => Some<EffectResult>(
-            new Picture.Filtered(seen, new ImageFilter.Painted(this) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+            new Picture.Filtered(seen, new PaintFilter(this) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
     }
+}
+
+[Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
+public sealed record PaintFilter(PaintedSheet Work) : ImageFilter {
+    [Description("Height of the bare sheet in meters, in place of its tooth")] public Option<Picture> Relief { get; init; }
+    [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
+    [Description("What strokes turn along, stop at and move with")] public FormLead Lead { get; init; } = new();
+    [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
+    [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
+    public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
+    [Description("Gives the height of the paint in meters, its slope to the right and down and its roughness, in place of the painting")] public bool Surface { get; init; }
 }

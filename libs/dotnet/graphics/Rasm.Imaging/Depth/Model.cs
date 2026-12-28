@@ -8,7 +8,6 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
-using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -191,7 +190,7 @@ public enum SurfaceRole {
     [Description("Linear color the corners of a mesh carry, its opacity apart")] Colors,
 }
 
-public sealed record SurfacePlane(SurfaceSource Source, Camera Camera, SurfaceRole Role) : ProceduralField {
+public sealed record SurfacePlane(SurfaceSource Source, Camera Camera, SurfaceRole Role) : PictureGenerator {
     internal static ViewSurface View(SurfaceSource source, Camera camera) {
         return new(camera, Plane(SurfaceRole.Positions)) {
             Located = true, Normals = Plane(SurfaceRole.Normals), Identities = Plane(SurfaceRole.Identities),

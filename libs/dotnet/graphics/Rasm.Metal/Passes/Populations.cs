@@ -22,7 +22,7 @@ public static class Populations {
     // --- [PICTURES]
 
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
-    internal static unsafe Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
+    internal static unsafe Fin<Work> Encode(PopulationLayer layer, PixelExtent extent)
         => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As().Bind(outline => DrawnEffect.Of(
             nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
             BoundRecord.Of<effect_population_layer>(bind => Record(layer, outline.Map(static held => held.Header).IfNone(default(field_program)), source => bind(source))),
@@ -32,7 +32,7 @@ public static class Populations {
             static (effect_population_layer drawn, nint steps, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)steps, canvas = canvas },
             layer.Window, outline.Map(static held => new BoundRecord(default, []).Followed(KernelRecord.Walked(held)).Bytes).IfNone(ReadOnlyMemory<byte>.Empty)));
 
-    private static effect_population_layer Record(ProceduralField.PopulationLayer layer, field_program program, Func<Picture, shading_texture_table> bind)
+    private static effect_population_layer Record(PopulationLayer layer, field_program program, Func<Picture, shading_texture_table> bind)
         => new() {
             population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
             turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
@@ -72,7 +72,7 @@ public static class Populations {
     // --- [PLACES]
 
     [Description("Places of a tile that repeats, pushed apart round by round")]
-    internal static PlannedOperation Stated(ProceduralField.ScatterSites sites)
+    internal static PlannedOperation Stated(ScatterSites sites)
         => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), new effect_population_relaxation {
             seed = sites.Seed, rounds = (uint)sites.Relaxation.Rounds, reach = sites.Relaxation.Reach, step = sites.Relaxation.Step,
         }, effect_population_sites_role.sites);

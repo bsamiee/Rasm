@@ -76,7 +76,7 @@ public sealed record Glass : IEffect<Glass> {
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Bind(reads => reads(new ImageFilter.Glazed(this, context.Canvas, Point.Empty, context.Working)).ToOption());
+        => context.Reads.Bind(reads => reads(new GlassFilter(this, context.Canvas, Point.Empty, context.Working)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
@@ -84,9 +84,12 @@ public sealed record Glass : IEffect<Glass> {
                 (Across != WrapMode.Periodic || context.Extent.Width == context.Canvas.Width) && (Down != WrapMode.Periodic || context.Extent.Height == context.Canvas.Height),
                 ImagingReason.Unsupported, (Across, Down, context.Extent, context.Canvas))
             .Map(_ => Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light),
-                new ImageFilter.Glazed(this, context.Canvas, context.Origin, context.Working)).Converted(light, context.Encoding)));
+                new GlassFilter(this, context.Canvas, context.Origin, context.Working)).Converted(light, context.Encoding)));
     }
 }
+
+[Description("A picture behind a pane of glass that spans the canvas. Origin is where the filtered part of it starts")]
+public sealed record GlassFilter(Glass Pane, PixelExtent Canvas, Point Origin, Gamut Working) : ImageFilter;
 
 [Description("Uneven face of poured, hammered or sandblasted glass")]
 public sealed record GlassGrain {

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Rasm.Imaging.Patterns;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -54,8 +53,8 @@ public sealed partial class PlaneRole {
         => string.IsNullOrWhiteSpace(name) ? Beauty : s_names.TryGetValue(Letters(name), out PlaneRole? role) ? role : Option<PlaneRole>.None;
 
     public Picture Measured(Picture plane, PixelExtent extent, Option<float> meters)
-        => this == Depth ? meters.Fold(plane, (distances, scale) => new Picture.Generated(extent, new ProceduralField.DepthMeters(distances, scale)))
-            : this == Normal ? new Picture.Generated(extent, new ProceduralField.UnitNormals(plane))
+        => this == Depth ? meters.Fold(plane, (distances, scale) => new Picture.Generated(extent, new DepthMeters(distances, scale)))
+            : this == Normal ? new Picture.Generated(extent, new UnitNormals(plane))
             : plane;
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref string value)
@@ -66,3 +65,7 @@ public sealed partial class PlaneRole {
 
     private static string Letters(string name) => string.Concat(name.Where(char.IsLetterOrDigit));
 }
+
+public sealed record DepthMeters(Picture Distances, float Meters) : PictureGenerator;
+
+public sealed record UnitNormals(Picture Sums) : PictureGenerator;

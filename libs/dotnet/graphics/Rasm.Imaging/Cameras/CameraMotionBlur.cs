@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Imaging.Depth;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 
@@ -52,9 +54,9 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Exposed(input, context).Map(blurred => blurred.Map(context.Replacement));
 
-    private Fin<Option<Reprojection.Blur>> Exposed(Picture input, EffectContext context)
+    private Fin<Option<MotionBlur>> Exposed(Picture input, EffectContext context)
         => !Moving
-            ? Option<Reprojection.Blur>.None
+            ? Option<MotionBlur>.None
             : from camera in context.View
               from whole in context.WholeView
               let previous = context.PreviousCamera.IfNone(() => camera with {
@@ -66,9 +68,36 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               let unturned = turned.IsSome ? previous with { ViewToWorld = camera.ViewToWorld with { Translation = previous.ViewToWorld.Translation } } : previous
               from depth in camera == unturned ? Option<Picture>.None : context.Required(PlaneRole.Depth).Map(static plane => Some(plane))
               select camera == previous
-                  ? Option<Reprojection.Blur>.None
-                  : new Reprojection.Blur(input, Shutter, -Interval, MaximumRadius, Taps) {
-                      Window = context.Window, Motion = depth.Map(plane => context.Field(new Reprojection.Velocity(plane, camera, unturned))), Turned = turned, Depth = depth,
+                  ? Option<MotionBlur>.None
+                  : new MotionBlur(input, Shutter, -Interval, MaximumRadius, Taps) {
+                      Window = context.Window, Motion = depth.Map(plane => context.Generated(new CameraVelocity(plane, camera, unturned))), Turned = turned, Depth = depth,
                       Discontinuity = (float)Discontinuity.Meters, Seed = context.Seeded(Seed, Clock.At(context).Period),
                   };
+}
+
+[Description("Exposure of a picture over the motion of each point and the turn of the camera")]
+public sealed record MotionBlur(
+    Picture Picture, Shutter Shutter,
+    [property: Description("Time from the picture to the one its motion and turn lead to, below 0 for an earlier one")] NodaTime.Duration Interval,
+    [property: Description("Farthest a point is followed from its pictured place")] ShortSideLength Radius, int Taps) : PictureGenerator {
+    [Description("Pixels each point moves in that time, with trust from 0 to 1, as Velocity and Flow measure them. The turn stays out of them")]
+    public Option<Picture> Motion { get; init; }
+
+    [Description("Turn of the camera in that time, which takes its directions then to those of the picture")]
+    public Option<(LensProjection.Rectilinear Lens, Quaternion Turn)> Turned { get; init; }
+
+    [Description("Meters to the surface of each pixel, which sorts what hides what")]
+    public Option<Picture> Depth { get; init; }
+
+    [Description("Picture this made of what the scene hides, which fills the places moving things leave")]
+    public Option<Picture> Behind { get; init; }
+
+    [Description("Meters between surfaces that hide one another")]
+    public float Discontinuity { get; init; } = 1f;
+
+    [Description("Noise between the moments, another draw of it for another frame")]
+    public HashSeed Seed { get; init; }
+
+    [Description("Size of the whole picture and the first pixel of this part in it. The turning lens is that of the whole")]
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }

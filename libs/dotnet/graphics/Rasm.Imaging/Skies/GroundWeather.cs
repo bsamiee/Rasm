@@ -1,12 +1,14 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Skies;
 
@@ -64,13 +66,25 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
            select reach | place.IfNone(new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Mirrored(s_light).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Field(ground).Converted(s_light, context.Encoding)));
+        => context.Mirrored(s_light).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Generated(ground).Converted(s_light, context.Encoding)));
 
-    private Fin<ProceduralField.GroundWeather> Settled(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
+    private Fin<GroundWeatherView> Settled(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
         => from camera in context.View
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
-           select new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
+           select new GroundWeatherView(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
                Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
            };
+}
+
+[Description("A scene wetted, flooded or snowed under by a storm. Linear Rec.709")]
+public sealed record GroundWeatherView(GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : PictureGenerator {
+    public Option<Picture> Depth { get; init; }
+    [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+    [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> SunlightShare { get; init; }
+    [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
+    [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
+    public Option<Picture> WholeDepth { get; init; }
+    [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
 }

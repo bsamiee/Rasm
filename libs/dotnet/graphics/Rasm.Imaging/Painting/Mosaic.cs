@@ -31,7 +31,7 @@ public enum PagePlane {
 [Description("What a part of a larger picture is drawn from: the same work laid over all of it at any size, with that size, the size of the whole and the first pixel of the part in it")]
 public sealed record LaidWhole<T>(T Work, PixelExtent Extent, PixelExtent Canvas, Point Origin) where T : Tiling;
 
-public closed record Tiling : ProceduralField {
+public closed record Tiling : PictureGenerator {
     [Description("Pieces set over a picture, each in the color of what it covers or of a glass on hand")]
     public sealed record Laid(Picture Input, Mosaic Mosaic, HashSeed Cuts, HashSeed Faces, Gamut Working) : Tiling {
         [Description("What the rows follow, are cut along and move with")] public FormLead Lead { get; init; } = new();
@@ -172,7 +172,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(laid => Some(context.Replacement(laid)));
 
     [Description("A plane of the mosaic over a picture, as its surface for a light of any kind or the numbers of its pieces")]
-    public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane) => Drawn(input, context).Map(laid => context.Field(laid with { Plane = plane }));
+    public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane) => Drawn(input, context).Map(laid => context.Generated(laid with { Plane = plane }));
 
     private Fin<Tiling.Laid> Drawn(Picture input, EffectContext context)
         => context.Window.Match(
@@ -203,7 +203,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     [Description("Regions of a drawing with the greatest of their numbers and the size they were drawn at, which can be another than that of the picture")]
     private static Fin<(Picture Regions, uint Greatest, PixelExtent Extent, Option<Picture> Distances)> Numbered(Picture regions)
         => regions switch {
-            Picture.Generated { Extent: var extent, Field: VectorView { Reading: VectorReading.Shape } view }
+            Picture.Generated { Extent: var extent, Generator: VectorView { Reading: VectorReading.Shape } view }
                 => (regions, view.Drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u), extent, Some((view with { Reach = 1f }).Picture(VectorReading.Distance))),
             Picture.Image { Source: PixelSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, Extent: var extent, UInt32Samples: var samples } } }
                 => samples.Map(held => (regions, Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))), extent, Option<Picture>.None))
@@ -255,7 +255,7 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
 
     [Description("A plane of the page over a picture. That of its letters gives the page back as text, by the characters it is set in")]
     public Fin<(Picture Plane, Tiling.Glyphs Sheet)> Read(Picture input, EffectContext context, PagePlane plane)
-        => Drawn(input, context).Map(page => (context.Field(page with { Plane = plane }), page.Sheet));
+        => Drawn(input, context).Map(page => (context.Generated(page with { Plane = plane }), page.Sheet));
 
     private Fin<Tiling.Typeset> Drawn(Picture input, EffectContext context)
         => context.Window.Match(

@@ -1,8 +1,11 @@
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -57,7 +60,7 @@ internal static class PixelKernels {
                         hatch_wave = new Vector2((float)double.Cos((double)stripes.Normal.Radians), (float)double.Sin((double)stripes.Normal.Radians)) * (float.Sqrt(2f) / stripes.Pitch),
                     });
                 }).Called(ShaderFunction.ImagingOverlaid),
-            PositionalOperation.Pull pull => pull.Field switch {
+            VignettePull pull => pull.Field switch {
                 PullField.Illumination illumination => KernelRecord.Of(bind => new imaging_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new() { projection = illumination.Lens.Parameters() },
                     opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
@@ -68,7 +71,7 @@ internal static class PixelKernels {
                     })),
             },
             PositionalOperation.Matte matte => KernelRecord.Of(bind => new imaging_matte { table = bind(matte.Table) }),
-            PositionalOperation.ChromaKey key => Fault.Unless(
+            ChromaKey key => Fault.Unless(
                     (key.Plate.IsSome || !key.Backings.IsEmpty) && key.Backings.Count <= (int)imaging_screen_key_limit.backings
                     && key.Balance is >= 0f and <= 1f && key.Spill is >= 0f and <= 1f && key.Bounds.Low >= 0f && key.Bounds.Low <= key.Bounds.High && key.Bounds.High <= 1f,
                     ImagingReason.Range, key)
@@ -81,17 +84,17 @@ internal static class PixelKernels {
 
                     shading_texture_table Held(Option<Picture> picture) => picture.Map(held => bind(held)).IfNone(default(shading_texture_table));
                 })),
-            PositionalOperation.ThresholdMatte matte => KernelRecord.Of(new imaging_threshold_matte {
+            ThresholdMatte matte => KernelRecord.Of(new imaging_threshold_matte {
                 foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
             }),
             PositionalOperation.ColorFill fill => KernelRecord.Of(new imaging_color_fill { color = fill.Color, blending = fill.Space.Parameters(fill.Mode), seed = fill.Seed }),
             PositionalOperation.WorldPosition world => KernelRecord.Of(new imaging_world_position { camera = world.Camera.Parameters(), axes = world.Axes }),
-            PositionalOperation.PictureGrain grain => Films.Grained(grain),
+            PictureGrain grain => Films.Grained(grain),
             PositionalOperation.Channels channels => KernelRecord.Of(bind => new imaging_channels {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),
             PositionalOperation.AlphaConversion { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),
-            PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
+            EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
                 measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? edge.Working.Weights : default,
             }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.ImagingReciprocal),

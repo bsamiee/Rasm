@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -254,6 +255,11 @@ public sealed record LiquifyStroke(
     [Description("Share of its way over which it leaves the picture in place. 0 pushes, 1 turns, grows, restores or freezes along a way")][Range(0f, 1f)] public float Resting { get; init; }
 
     internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f }, Restored: 0f, Frozen: 0f } && Turn == Angle.Zero);
+}
+
+[Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
+public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter {
+    [Description("Whole picture the strokes were laid on, where this is a part of it")] public Option<PixelExtent> Canvas { get; init; }
 }
 
 public sealed record Liquify : IEffect<Liquify> {

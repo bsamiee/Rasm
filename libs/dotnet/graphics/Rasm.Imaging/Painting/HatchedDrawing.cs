@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -85,10 +86,24 @@ public sealed record HatchedDrawing(
                    (Layers.Count, Spacing, Bend))
                from map in Map.Traverse(context.Image).As()
                from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
-               let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
+               let drawn = new Picture.Filtered(seen, new HatchFilter(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
                    Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
                    Relief = map.Map(frame => (Relief, Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
     }
+}
+
+public sealed record HatchFilter(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+    [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
+    [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
+    [Description("What the rows follow, stop at and move with")] public FormLead Lead { get; init; } = new();
+    [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
+    [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
+    [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(HatchRelief Kind, Picture Picture, float Bend)> Relief { get; init; }
+    [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
+    [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
+    public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
+    [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
+    public uint Seed { get; init; }
 }

@@ -43,7 +43,7 @@ public sealed record FilmGrain(
         HashSeed seed = context.Seeded(Seed, unchecked((uint)Gauge.Shown(Clock.At(context).Held)));
         return from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame => NormalScores(
                    Picture.Of(frame.As(new PixelContent.Values())), frame.Extent, extent.Width * (ScanWidth / Gauge.PictureWidth)))).As()
-               select Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.PictureGrain(new FilmStage { Stock = Stock, CrystalSize = CrystalSize, Development = Development }, Gauge.PictureWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
+               select Some<EffectResult>(new Picture.Positional(input, new PictureGrain(new FilmStage { Stock = Stock, CrystalSize = CrystalSize, Development = Development }, Gauge.PictureWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
                    Origin = origin,
                    Scan = scores.Map(tile => context.Drawn(Field.Tiled(tile.Scores, tile.Extent.Point(Vector2.One) / extent.ShortSide,
                        -new Vector2(seed.Hashed % (uint)tile.Extent.Width, seed.Use(1u).Hashed % (uint)tile.Extent.Height) / extent.ShortSide, Sampling.Nearest))),
@@ -55,4 +55,9 @@ public sealed record FilmGrain(
             .Map(scaled => (Scores: (Picture)new Picture.Filtered(
                 scaled == extent ? scan : new Picture.Filtered(scan, new ImageFilter.Scale(scaled, Resampling.Lanczos, Resampling.Linear)),
                 new ImageFilter.NormalScores()), Extent: scaled));
+}
+
+public sealed record PictureGrain(FilmStage Stage, UnitsNet.Length Pixel, Vector3 Amount, float Chroma, HashSeed Seed) : PositionalOperation {
+    public Option<Picture> Scan { get; init; }
+    public Point Origin { get; init; }
 }

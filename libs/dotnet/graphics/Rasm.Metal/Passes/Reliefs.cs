@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using Foundation;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 using Rasm.Metal.Commands;
@@ -26,7 +25,7 @@ internal static class Reliefs {
         => Fault.Unless(halvings >= 0 && halvings <= int.Log2(int.Max(source.Width, source.Height)), ImagingReason.Range, (source, halvings))
             .Bind(_ => PixelExtent.Validated(int.Max(source.Width >> halvings, 1), int.Max(source.Height >> halvings, 1)));
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.ReliefMap relief, Picture input) {
+    internal static Fin<PlannedOperation> Stated(ReliefMap relief, Picture input) {
         imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
         imaging_relief asked = Asked(relief.Grid, relief.Source is ReliefSource.Heights heights ? heights.Channel : 0, relief.Source is ReliefSource.Heights && Complete(input)) with {
             cycles = relief.Source is ReliefSource.Normals normals ? (uint)normals.Cycles : 0u,
@@ -86,7 +85,7 @@ internal static class Reliefs {
         => new() { texel_size = new Vector2((float)grid.Width.Meters, (float)grid.Height.Meters), across = grid.Across, down = grid.Down };
 
     [Description("One of the smaller copies of a map, which the library makes together")]
-    internal static Work Leveled(Picture input, ImageFilter.ReliefMap relief)
+    internal static Work Leveled(Picture input, ReliefMap relief)
         => Work.Transform(input, (Input: input, Relief: relief), static (scope, held, source, destination) =>
             (from size in IO.lift(source.Dimensions)
              from operation in IO.lift(Stated(held.Relief, held.Input))
@@ -100,7 +99,7 @@ internal static class Reliefs {
 
     // --- [CHARTS]
 
-    internal static PlannedOperation Stated(ImageFilter.Padded padded, Picture input) {
+    internal static PlannedOperation Stated(ReliefPadding padded, Picture input) {
         return PlannedOperation.Of(nameof(Planners.imaging_padding_plan), new imaging_padding {
             channel = 3u, reach = (uint)padded.Reach, continuations = Rows(padded.Mesh), beyond = padded.Tile.Map(static tile => tile.Corner).IfNone(Vector2.Zero), lanes = padded.Role.Map(Turned).IfNone([]),
         }, imaging_padding_role.padded, [

@@ -20,9 +20,9 @@ internal static class Restoration {
 
     // --- [GAINS]
 
-    internal static PlannedOperation Stated(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
+    internal static PlannedOperation Stated(GainMapEncoding encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
 
-    internal static PlannedOperation Stated(Finishing.DecodeGain decode)
+    internal static PlannedOperation Stated(GainMapDecoding decode)
         => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u, origin = decode.Window.Corner, whole = decode.Window.Size }, decode.Standard, decode.Gain);
 
     private static PlannedOperation Mapped(imaging_gain_map map, Picture standard, Picture other)
@@ -39,9 +39,9 @@ internal static class Restoration {
     // --- [NOISE]
 
     [Description("Noise of which every size of grain is known, so that nothing has to be measured in the picture")]
-    private static Option<NoiseProfile> Known(ImageFilter.NoiseReduction filter) => filter.Profile.Filter(static held => !held.Sizes.IsEmpty);
+    private static Option<NoiseProfile> Known(NoiseReduction filter) => filter.Profile.Filter(static held => !held.Sizes.IsEmpty);
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.NoiseReduction filter, Picture input, PixelExtent size)
+    internal static Fin<PlannedOperation> Stated(NoiseReduction filter, Picture input, PixelExtent size)
         => Known(filter).Traverse(Row).As().Map(profile => PlannedOperation.Of(nameof(Planners.imaging_noise_plan), Settings(filter), imaging_noise_role.quiet, [
             (imaging_noise_role.picture, input), (imaging_noise_role.profile, profile), (imaging_noise_role.strength, filter.Strength),
         ]) with { Size = size.Fitted(s_widest) });
@@ -50,10 +50,10 @@ internal static class Restoration {
     private static Fin<Picture> Row(NoiseProfile noise) => Picture.Table([new Vector4(noise.Shot, noise.Read, 0f, 1f), .. noise.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))]);
 
     [Description("The noise of a picture, its strength and then its power at each size of grain")]
-    internal static PlannedOperation Profiled(ImageFilter.NoiseReduction filter, PlannedSource input)
+    internal static PlannedOperation Profiled(NoiseReduction filter, PlannedSource input)
         => PlannedOperation.Of(nameof(Planners.imaging_noise_plan), Settings(filter), imaging_noise_role.profile, [(imaging_noise_role.picture, input)]);
 
-    private static imaging_noise Settings(ImageFilter.NoiseReduction filter)
+    private static imaging_noise Settings(NoiseReduction filter)
         => new() {
             reduction = new imaging_noise_reduction {
                 noise = filter.Profile.Map(static held => new imaging_noise_profile { shot = held.Shot, read = held.Read }).IfNone(default(imaging_noise_profile)),
@@ -65,7 +65,7 @@ internal static class Restoration {
 
     // --- [HOLES]
 
-    internal static PlannedOperation Stated(ImageFilter.Defects filter, Picture input, PixelExtent size)
+    internal static PlannedOperation Stated(DefectSearch filter, Picture input, PixelExtent size)
         => PlannedOperation.Of(nameof(Planners.imaging_defects_plan),
             new imaging_defects { search = filter.Parameters(filter.Working.Weights), spots = filter.Spots, growth = filter.Growth }, imaging_defects_role.marks, [
                 (imaging_defects_role.picture, input), (imaging_defects_role.before, filter.Frames.Map(static held => held.Before.Picture)), (imaging_defects_role.after, filter.Frames.Map(static held => held.After.Picture)),
@@ -73,7 +73,7 @@ internal static class Restoration {
                 (imaging_defects_role.kept, filter.Kept),
             ]) with { Size = size.Fitted(s_widest) };
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Repair repair, Picture input, PixelExtent size)
+    internal static Fin<PlannedOperation> Stated(RepairFilter repair, Picture input, PixelExtent size)
         => repair.Noise.Filter(_ => repair.Grain > 0f).Traverse(Row).As().Map(noise => PlannedOperation.Of(nameof(Planners.imaging_repair_plan), Settings(repair),
             repair.Result.Map(picture: imaging_repair_role.repaired, evidence: imaging_repair_role.evidence, places: imaging_repair_role.places), [
                 (imaging_repair_role.picture, input), (imaging_repair_role.holes, repair.Holes),
@@ -83,7 +83,7 @@ internal static class Restoration {
                 (imaging_repair_role.noise, noise),
             ]) with { Size = size.Fitted(s_widest) });
 
-    private static imaging_picture_repair Settings(ImageFilter.Repair repair) {
+    private static imaging_picture_repair Settings(RepairFilter repair) {
         PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f));
         imaging_repair stated = new() {
             stage = repair.Stage.Map(light: imaging_repair_stage.light, photons: imaging_repair_stage.photons, density: imaging_repair_stage.density), black = repair.Black,
@@ -111,7 +111,7 @@ internal static class Restoration {
 
     // --- [LENS_AND_LAMP]
 
-    internal static Fin<PlannedOperation> Stated(ImageFilter.Deblurred filter, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
+    internal static Fin<PlannedOperation> Stated(DeblurFilter filter, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
         (Option<Picture> spread, int columns, int rows) = filter.Blur switch {
             Picture picture => (Some(picture), 0, 0),
             BlurSheet sheet => (Some(sheet.Spreads), sheet.Columns, sheet.Rows),

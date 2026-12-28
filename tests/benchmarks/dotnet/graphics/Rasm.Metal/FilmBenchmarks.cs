@@ -4,7 +4,6 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
@@ -45,6 +44,6 @@ public class FilmBenchmarks {
     }
 
     private PixelFrame Drawn(int frame)
-        => DigestValidator.Required(_renderer).Rendered(new Picture.Filtered(_street, new ImageFilter.Photographed(
+        => DigestValidator.Required(_renderer).Rendered(new Picture.Filtered(_street, new FilmFilter(
             s_film, new FilmRun(s_extent, NodaTime.Duration.FromSeconds(frame / 24d)), Gamut.StandardRgb)), s_extent).Run();
 }

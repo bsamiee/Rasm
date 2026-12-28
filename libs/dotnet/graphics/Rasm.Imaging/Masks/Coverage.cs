@@ -114,15 +114,15 @@ public closed record CoverageSource {
         [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
-        internal ImageFilter.Defects Search(EffectContext context) {
+        internal DefectSearch Search(EffectContext context) {
             float radius = float.Max(1f, float.Round((float)Radius.Pixels(context.Canvas), MidpointRounding.ToEven));
             return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
         }
 
         internal Fin<Picture> Marked(Picture light, EffectContext context) {
-            ImageFilter.Defects search = Search(context);
+            DefectSearch search = Search(context);
             Picture still = new Picture.Filtered(light, search);
-            Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
+            Picture without = new Picture.Filtered(light, new RepairFilter(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
             return (Frames ? context.Beside : Seq<(IEffect State, Picture Light, EffectContext Context)>())
                 .Map(beside => beside.Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
                     [] => still,
@@ -223,7 +223,7 @@ public closed record CoverageSource {
             Ramp or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions or Clouds or Sky or Scattered or Image or Peaks => None,
         };
 
-        static double Marked(ImageFilter.Defects search) => 2d * (search.Spots + search.Growth);
+        static double Marked(DefectSearch search) => 2d * (search.Spots + search.Growth);
     }
 
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
@@ -240,7 +240,7 @@ public closed record CoverageSource {
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
-                select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
+                select Some(context.Generated(new PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame =>
                 Leveled(context.Drawn(Field.Of(Some(Fitted(frame, context.Canvas)), Sampling.Linear)), context.Working.Luminance, 0f, 1f))),
@@ -258,7 +258,7 @@ public closed record CoverageSource {
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
-                Some(context.Field(new ProceduralField.Peaks(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
+                Some(context.Generated(new PeakKey(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
             Dust dust => dust.Marked(context.Decoded(input), context).Map(static marks => Some(marks)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
@@ -324,14 +324,33 @@ public closed record CoverageSource {
 
     private static Picture KeyedSky(Picture input, EffectContext context) {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
-        Picture profile = new Picture.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
-        return context.Field(new ProceduralField.SkyKey(linear, profile));
+        Picture profile = new Picture.Generated(s_skyProfile, new SkyKeyProfile(linear));
+        return context.Generated(new SkyKey(linear, profile));
     }
 
     private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)
         => from guide in context.Required(role)
            from matte in PositionalOperation.Matte.Of(guide, toMap(ids.Choose(context.Owners.Find).Distinct().Map(static index => (index, Vector3.One))))
            select Some(matte.Opaque);
+}
+
+public sealed record SkyKeyProfile(Picture Input, float Band = 0.14f, Option<Picture> Matte = default) : PictureGenerator;
+
+public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : PictureGenerator;
+
+[Description("Where the light of a picture stands above its surroundings. The size is the radius of the largest peak in pixels")]
+public sealed record PeakKey(Picture Input, float Size, float Stops, float Within, Gamut Working) : PictureGenerator;
+
+[Description("Takes a backing out of a picture, by how far the backing's own channel stands above the other two. To key in part, mix the result with the picture before it")]
+public sealed record ChromaKey(params Seq<Vector3> Backings) : PositionalOperation {
+    [Description("The backing alone, lit as it is in the shot, at any size. It takes the place of the lights above")] public Option<Picture> Plate { get; init; }
+    [Description("Light the new ground throws on the subject, as a blurred picture of it gives, at any size")] public Option<Picture> Ground { get; init; }
+    [Description("Light it throws the same everywhere, where there is no such picture")] public Vector3 Light { get; init; }
+    [Description("Where everything is subject whatever its color, in red")] public Option<Picture> Core { get; init; }
+    [Description("Where nothing is, in red, as for a rig beyond the edge of the screen")] public Option<Picture> Holdout { get; init; }
+    [Description("0 lets more of the backing through glass and smoke, 1 keeps yellows and cyans whole")] public float Balance { get; init; } = 0.5f;
+    [Description("Shares of the backing at the ends of the matte: all subject up to the first, nothing else from the second")] public LevelRange Bounds { get; init; } = new(0.1f, 0.9f);
+    [Description("Share of the backing's light taken off the subject, which gets as much of the new ground's in its place")] public float Spill { get; init; } = 0.5f;
 }
 
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {

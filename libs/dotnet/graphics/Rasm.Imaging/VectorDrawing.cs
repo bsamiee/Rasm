@@ -8,8 +8,8 @@ using Rasm.Editing.Values;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -363,7 +363,7 @@ public enum VectorReading {
 }
 
 [Description("A drawing laid on a sheet, and the picture that shows it")]
-public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : ProceduralField {
+public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : PictureGenerator {
     [Description("First pixel shown, where the picture is a part of a larger one. Parts meet without a seam, and so does a mask with the ink it holds")] public Point Corner { get; init; }
     [Description("Side of one pixel on the sheet")] public UnitsNet.Length Pixel { get; init; } = VectorDrawing.UserUnit;
     [Description("Length on the sheet over the length drawn, 0.05 at 1:20")] public double Scale { get; init; } = 1d;

@@ -109,7 +109,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.125f, 0.25f, 0.375f, 0.5f));
         Kuwahara brush = Kuwahara.Default with { Radius = ShortSideLength.Of(4d, extent).ThrowIfFail() };
 
-        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(TextureSamples.Pass(pixels, extent), new ImageFilter.Flattened(brush) { Radii = Some(ramp) }), extent).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(TextureSamples.Pass(pixels, extent), new KuwaharaFilter(brush) { Radii = Some(ramp) }), extent).Run();
 
         Expect.Close(pixels, [.. image.View.Span], 5e-4f);
     }
@@ -146,7 +146,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture ids = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X is >= 9 and < 39 ? 1f : 2f)), extent);
         Picture flat = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
         ContourLine outline = new(Vector4.UnitW, new VaryingNumber(6f, Coverage: Some(matte)), (new ContourMarks.Identity(), ids));
-        ImageFilter.Outlines draw = new(outline) { Depth = Some(flat), Paper = Vector4.One };
+        Outlines draw = new(outline) { Depth = Some(flat), Paper = Vector4.One };
 
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(flat, draw), extent).Run();
 

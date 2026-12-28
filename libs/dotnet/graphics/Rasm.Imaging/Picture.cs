@@ -3,20 +3,29 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Relief;
+using Rasm.Imaging.Skies;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Draws a picture of one size from its settings and the pictures they name")]
+public closed record PictureGenerator;
 
 public closed class Picture : KernelResource {
     public sealed class Frame : Picture;
@@ -58,9 +67,9 @@ public closed class Picture : KernelResource {
         public Option<PlaneRole> Role { get; init; }
     }
 
-    public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
+    public sealed class Generated(PixelExtent extent, PictureGenerator generator) : Picture {
         public PixelExtent Extent { get; } = extent;
-        public ProceduralField Field { get; } = procedure;
+        public PictureGenerator Generator { get; } = generator;
     }
 
     [Description("A field over a picture of any size, its numbers as they stand and none held between 0 and 1")]
@@ -182,11 +191,11 @@ public closed class Picture : KernelResource {
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
-                PositionalOperation.Difference or PositionalOperation.Overlay or PositionalOperation.Pull
-                    or PositionalOperation.PictureGrain
-                    or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill
+                PositionalOperation.Difference or PositionalOperation.Overlay or VignettePull
+                    or PictureGrain
+                    or ChromaKey or ThresholdMatte or PositionalOperation.ColorFill
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
-                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition
+                PositionalOperation.Matte or EdgeSource or PositionalOperation.WorldPosition
                     or PositionalOperation.Reciprocal => s_values,
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
@@ -194,25 +203,25 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Channels => pass.Input.Content,
                 PositionalOperation.AlphaConversion { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
-            Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated { Field: VectorView view } => view.Reading switch {
+            Generated { Generator: TableSlice slice } => slice.Table.Content,
+            Generated { Generator: VectorView view } => view.Reading switch {
                 VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(view.Page)),
                 VectorReading.Shape => new PixelContent.Values { Whole = true },
                 _ => s_values,
             },
-            Generated { Field: Painting.Tiling.Laid { Plane: Painting.MosaicPlane.Pieces } } => new PixelContent.Values { Whole = true },
-            Generated { Field: Painting.Tiling.Laid { Plane: not Painting.MosaicPlane.Shown } or Painting.Tiling.Typeset { Plane: not Painting.PagePlane.Shown } } => s_values,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.NoiseMask or ProceduralField.Sunlight or ProceduralField.DamagedSignal { Moves: true }
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
+            Generated { Generator: Tiling.Laid { Plane: MosaicPlane.Pieces } } => new PixelContent.Values { Whole = true },
+            Generated { Generator: Tiling.Laid { Plane: not MosaicPlane.Shown } or Tiling.Typeset { Plane: not PagePlane.Shown } } => s_values,
+            Generated pass => pass.Generator is DepthMeters or UnitNormals or STMap or (Printing and not (Printing.Stage { Wanted: PrintStage.Proof } or Printing.Overprints or Printing.Captured))
+                or NoiseMask or Sunlight or DamagedSignal { Moves: true }
+                or FilmTable or GainMapEncoding or OpticalFlow or CameraVelocity or JoinedMotion or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Kernel kernel => kernel.Stated,
-            Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Defocused { Gives.IsSome: true } or ImageFilter.Captured { Measures: true } or ImageFilter.Stippled { Places: true } or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork or ImageFilter.Traced } => s_values,
+            Filtered { Filter: ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
+            Filtered { Filter: ReliefMap or DefocusFilter { Gives.IsSome: true } or CaptureFilter { Measures: true } or StippleFilter { Places: true } or FilmBurnFilter { Heats: true } or DefectSearch or RepairFilter { Measures: true } or PaintFilter { Surface: true } or Brushwork or TracedWarp } => s_values,
             Masked or Sorted { Order: SortOrder.Spans { Moves: true } } => s_values,
-            Filtered { Filter: ImageFilter.Photographed { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
+            Filtered { Filter: FilmFilter { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
-            Filtered { Filter: ImageFilter.Photographed } => s_values,
+            Filtered { Filter: FilmFilter } => s_values,
             Filtered { Filter: ImageFilter.Scale or ImageFilter.Crop or ImageFilter.Transpose, Input.Content: PixelContent.Colors { Alpha: var alpha } content } when alpha == AlphaConvention.Straight => content,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,

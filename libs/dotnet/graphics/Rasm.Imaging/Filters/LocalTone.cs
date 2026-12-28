@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
@@ -65,11 +67,54 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
             ? Option<EffectResult>.None
             : Toning(context).In(input, context).Map(toning => Some<EffectResult>(new Picture.Filtered(input, toning)));
 
-    private ImageFilter.LocalTone Toning(EffectContext context) => new(Gains(), context.Working) { Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach };
+    private LocalToneFilter Toning(EffectContext context) => new(Gains(), context.Working) { Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach };
 
     private Seq<(float Width, float Gain)> Gains()
         => Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
             .Map(static band => (Width: PixelExtent.Reference.Share(double.Exp2(band.Octave)), band.Gain)).Strict();
+}
+
+public sealed record LocalToneFilter(
+    [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]
+    Seq<(float Width, float Gain)> Gains, Gamut Working) : ImageFilter {
+    public LevelRange Range { get; init; } = new(-9f, 6f);
+    public Vector2 Contrast { get; init; } = Vector2.One;
+    public Vector2 Lift { get; init; }
+    public Vector2 Detail { get; init; } = Vector2.One;
+    public float Reach { get; init; } = 2f;
+    public float Edge { get; init; } = 1f;
+    public float Noise { get; init; } = 0.02f;
+    public float Pivot { get; init; } = Metering.MiddleGray;
+    [Description("Width of the area that shares one tone, as a share of the short side, 0 for each pixel alone")]
+    public float Area { get; init; } = 1f / 8f;
+    public Option<ToneEqualization> Equalization { get; init; }
+    public Option<HazeRemoval> Haze { get; init; }
+    [Description("The picture this one is a part of: its size and the first pixel of the part in it, with a copy of it at any size, which tells how its tiles are equalized and what light its air has")]
+    public Option<(PixelExtent Extent, Point Origin, Picture Overview, PixelExtent Size)> Whole { get; init; }
+
+    [Description("Whether equalization or estimation of atmospheric light requires reading the whole picture before drawing a region")]
+    public bool SurveysWholePicture => Equalization.IsSome || Haze.Exists(static haze => haze.Air.IsNone);
+
+    [Description("The same tone where an effect draws a part of a picture")]
+    internal Fin<LocalToneFilter> In(Picture input, EffectContext context)
+        => context.Window.Match(
+            Some: held => SurveysWholePicture ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
+                : this with { Whole = Some((held.Extent, held.Origin, input, context.Extent)) },
+            None: () => Fin.Succ(this));
+}
+
+public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
+    public float MinimumTransmission { get; init; } = 0.1f;
+    public float AirTolerance { get; init; } = 0.25f;
+    [Description("Share of the light that comes from the air, where the picture alone does not have to tell")]
+    public Option<Picture> Veil { get; init; }
+    [Description("Width over which like light shares one haze, as a share of the short side, 0 to take a veil as it is. A given veil is taken as it is when empty")]
+    public Option<float> VeilWidth { get; init; }
+    public float VeilPower { get; init; } = 4f;
+    public float Spread { get; init; } = 0.07f;
+    public float Selectivity { get; init; } = 1f;
+    public float Smoothness { get; init; } = 0.1f;
+    public float Clipping { get; init; } = float.PositiveInfinity;
 }
 
 public sealed record Equalize(
@@ -89,8 +134,8 @@ public sealed record Equalize(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f ? Option<EffectResult>.None : Evening(context).In(input, context).Map(evening => Some<EffectResult>(new Picture.Filtered(input, evening)));
 
-    private ImageFilter.LocalTone Evening(EffectContext context) {
-        ImageFilter.LocalTone areas = new([], context.Working) { Equalization = new ToneEqualization(Tiles(context.Canvas.Width), Tiles(context.Canvas.Height), Stops, Limit, Amount) };
+    private LocalToneFilter Evening(EffectContext context) {
+        LocalToneFilter areas = new([], context.Working) { Equalization = new ToneEqualization(Tiles(context.Canvas.Width), Tiles(context.Canvas.Height), Stops, Limit, Amount) };
         return KeepsDetail ? areas : areas with { Area = 0f };
 
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);

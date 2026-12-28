@@ -4,8 +4,6 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
-using Rasm.Imaging.Filters;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -35,7 +33,7 @@ internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[]
 internal static class Films {
     // --- [PROCESSES]
 
-    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
+    internal static KernelRecord Grained(PictureGrain grain)
         => KernelRecord.Of(bind => new imaging_picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(shading_texture_table)), chroma = grain.Chroma,
             grain = new imaging_film_grain {
@@ -59,13 +57,13 @@ internal static class Films {
     // --- [WORN_PICTURES]
 
     [Description("A finished picture as worn film shows it: light that leaked in, then age and dirt, then the gate")]
-    internal static PlannedOperation Stated(ImageFilter.Worn worn, Picture input)
+    internal static PlannedOperation Stated(FilmWearFilter worn, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_film_wear_plan), pins => Wearing(pins, worn), imaging_film_wear_role.shown, [
             (imaging_film_wear_role.picture, input), (imaging_film_wear_role.drawings, Drawings(worn.Run)), (imaging_film_wear_role.guide, worn.Run.Guide),
         ]).Asking(beside: [imaging_film_wear_role.drawings]);
 
     [Description("What the plan places by the frame that shows. The gate has crept on where film sticks in it")]
-    private static unsafe imaging_film_wearing Wearing(PinnedMemory pins, ImageFilter.Worn worn) {
+    private static unsafe imaging_film_wearing Wearing(PinnedMemory pins, FilmWearFilter worn) {
         (WornFilm film, FilmRun run) = (worn.Film, worn.Run);
         imaging_film_frame placed = Placed(film.Gauge, run, film.Stop, film.First, film.Negative ? imaging_film_stage_kind.camera : imaging_film_stage_kind.print);
         return new() {
@@ -88,7 +86,7 @@ internal static class Films {
 
     // --- [PHOTOGRAPHS]
 
-    internal static PlannedOperation Stated(ImageFilter.Photographed film, Picture input)
+    internal static PlannedOperation Stated(FilmFilter film, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_film_plan), pins => Photograph(pins, film), Stated(film.Wanted), [
             (imaging_film_role.scene, input), (imaging_film_role.drawings, Drawings(film.Run)), (imaging_film_role.spectrum, film.Light is FilmLight.Spectrum { Slices: var slices } ? Some(slices) : None),
             (imaging_film_role.guide, film.Run.Guide), (imaging_film_role.dodging, film.Dodging), .. film.Held.AsIterable().Map(static row => (Stated(row.Key), new PlannedSource(row.Value))),
@@ -109,7 +107,7 @@ internal static class Films {
             FilmRole.PrintReturned => imaging_film_role.print_returned,
         };
 
-    private static unsafe imaging_film_photograph Photograph(PinnedMemory pins, ImageFilter.Photographed pass) {
+    private static unsafe imaging_film_photograph Photograph(PinnedMemory pins, FilmFilter pass) {
         (FilmPhotograph film, FilmRun run) = (pass.Film, pass.Run);
         imaging_film_exposure exposure = pass.Light switch {
             FilmLight.Color => new() { light = imaging_film_light.color },
@@ -144,7 +142,7 @@ internal static class Films {
 
     // --- [BURNS]
 
-    internal static PlannedOperation Stated(ImageFilter.Burned film, Picture input) {
+    internal static PlannedOperation Stated(FilmBurnFilter film, Picture input) {
         imaging_film_burning shown = FilmTypes.imaging_film_burning_shown(film.Burn.Parameters(), film.Burn.Stop.Parameters(), film.Burn.Gauge.Parameters(),
             (uint)film.Run.Extent.Width, (uint)film.Run.Extent.Height, film.Run.Time.TotalSeconds);
         return PlannedOperation.Of(nameof(Planners.imaging_film_burn_plan), shown with { frame = shown.frame with { reel = film.Run.Reel, origin = film.Run.Origin.Parameters() } },

@@ -1,7 +1,7 @@
 using System.ComponentModel;
+using System.Drawing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Skies;
@@ -20,7 +20,12 @@ public sealed partial record LightNet : IEffect<LightNet> {
     public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Thrown(new Picture.Frame(), context)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some<EffectResult>(context.Field(Thrown(input, context) with { Window = context.Window }).Converted(s_light, context.Encoding));
+        => Some<EffectResult>(context.Generated(Thrown(input, context) with { Window = context.Window }).Converted(s_light, context.Encoding));
 
-    private ProceduralField.LightNet Thrown(Picture input, EffectContext context) => new(this, input.Converted(context.Encoding, s_light), Clock.At(context).Time.TotalSeconds);
+    private LightNetPicture Thrown(Picture input, EffectContext context) => new(this, input.Converted(context.Encoding, s_light), Clock.At(context).Time.TotalSeconds);
+}
+
+[Description("A picture under a net of light. Linear Rec.709")]
+public sealed record LightNetPicture(LightNet Settings, Picture Scene, double Time) : PictureGenerator {
+    [Description("Size of the whole picture this one is a part of, and the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }

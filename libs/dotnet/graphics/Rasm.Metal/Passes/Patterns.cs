@@ -31,7 +31,7 @@ internal static class Patterns {
     }
 
     [Description("Colors that run together from points, by the effect layers take")]
-    internal static unsafe Fin<Work> Encode(ProceduralField.ColorFieldLayer layer, PixelExtent extent)
+    internal static unsafe Fin<Work> Encode(ColorFieldLayer layer, PixelExtent extent)
         => DrawnEffect.Of(
             nameof(Planners.effect_background_points_plan), (effect_background_points_role.picture, effect_background_points_role.followed), BoundRecord.Of(new effect_background_points {
                 grain = new effect_background_grain { strength = layer.Grain / (byte.MaxValue * float.Sqrt(12f)), seed = layer.Seed.Hashed },
@@ -40,12 +40,12 @@ internal static class Patterns {
             static (effect_background_points drawn, nint points, effect_canvas canvas) => new effect_background_points_scene { background = drawn, points = (effect_background_point*)points, canvas = canvas },
             layer.Window, BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At }))).Bytes);
 
-    internal static unsafe Work Encode(ProceduralField.ReferencePicture reference, PixelExtent extent)
+    internal static unsafe Work Encode(ReferencePicture reference, PixelExtent extent)
         => Work.Operation(reference.Lighting, extent, static (setup, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {
             rig = pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), daylight = pins.Of<shading_light_daylight>(new[] { LightDaylight.Measured.Parameters() }),
         }, imaging_relighting_role.picture));
 
-    internal static Work Encode(ProceduralField.DensityLayer layer, PixelExtent extent) {
+    internal static Work Encode(DensityLayer layer, PixelExtent extent) {
         NoiseTexture look = layer.Settings;
         VortexField vortex = look.VortexShape.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
         (double sine, double cosine) = double.SinCos(look.Lighting.Radians);

@@ -7,7 +7,6 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -190,7 +189,7 @@ public sealed class LightTests {
         Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 80 => 1.1f, < 160 => 0.55f, < 240 => 1.1f, _ => 0.275f })), extent);
         Picture share = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X < 160 ? 0.5f : 1f)), extent);
-        ImageFilter.Defocused blur = new(LensPupil.Round, 30d) { Depth = Some(distances), Lens = Some((focus, (LensProjection)lens)), Share = Some(share) };
+        DefocusFilter blur = new(LensPupil.Round, 30d) { Depth = Some(distances), Lens = Some((focus, (LensProjection)lens)), Share = Some(share) };
 
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(points, blur), extent).Run();
 

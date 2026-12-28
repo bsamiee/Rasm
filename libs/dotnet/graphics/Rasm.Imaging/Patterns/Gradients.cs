@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -96,8 +97,13 @@ public sealed record ColorField(Seq<ColorPoint> Points,
         => from stated in Fault.Unless(!Points.IsEmpty, ImagingReason.Range, nameof(Points))
            let time = Clock.At(context).Held.TotalSeconds
            select Some(context.Layer(
-               new ProceduralField.ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window },
+               new ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window },
                layer => layer.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+}
+
+[Description("Colors that run together from points, each by its place as a share of the picture and its light beside its alpha. Linear Rec.709")]
+public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : PictureGenerator {
+    [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

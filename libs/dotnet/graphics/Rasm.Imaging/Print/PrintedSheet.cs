@@ -6,8 +6,8 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
@@ -182,7 +182,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
             Print = Print with { Sheet = WholeSheet.Flat.Sized(Print.Sheet.Paper.SizeWidth, Print.Sheet.Paper.SizeHeight) },
         }).At(PrintStage.Passed);
 
-    private Picture Plane(PrintStage stage, int index) => new Picture.Generated(Drawn(stage), new ProceduralField.Slice(At(stage), index));
+    private Picture Plane(PrintStage stage, int index) => new Picture.Generated(Drawn(stage), new TableSlice(At(stage), index));
 
     private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
 
@@ -243,3 +243,5 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         }
     }
 }
+
+public sealed record TableSlice(Picture Table, int Index) : PictureGenerator;

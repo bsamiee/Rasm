@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
@@ -13,7 +12,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Storms {
-    internal static PlannedOperation Stated(ProceduralField.Weather weather)
+    internal static PlannedOperation Stated(WeatherView weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), effect_precipitation_role.picture, [
             (effect_precipitation_role.scene, weather.Scene), (effect_precipitation_role.depth, weather.Depth), (effect_precipitation_role.shelter, weather.Shelter.Map(static above => above.Depth)), (effect_precipitation_role.whole, PictureCopies.WithMipmaps(weather.Whole)),
             .. weather.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
@@ -25,7 +24,7 @@ internal static class Storms {
             pane.Passing.IsSome ? Seq(effect_drops_role.drops, effect_drops_role.film) : Seq(effect_drops_role.picture),
             [(effect_drops_role.scene, pane.Picture), (effect_drops_role.whole, PictureCopies.WithMipmaps(pane.Whole)), (effect_drops_role.form, pane.Form)]);
 
-    private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins) {
+    private static unsafe effect_precipitation_scene Falling(WeatherView weather, PinnedMemory pins) {
         return new() {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
             lamps = pins.Of<shading_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,

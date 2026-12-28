@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 
@@ -110,7 +109,7 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
 public readonly union SurfaceWork(
     AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, TriplanarTexture, SurfaceLight, SurfaceBoard, ModelLayers, DepthRelight, SurfacePrint, SurfaceReading);
 
-public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : ProceduralField {
+public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : PictureGenerator {
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Table { get; init; }
 

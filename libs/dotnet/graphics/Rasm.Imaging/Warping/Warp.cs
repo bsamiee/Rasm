@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -125,7 +126,7 @@ public sealed record Warp {
 
     [Description("How far a pixel reads through the maps, none where all of the picture decides")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Still ? new EffectReach(0) : context.Reads.Bind(reads => reads(new ProceduralField.STMap(this with { Window = None }, context.Canvas)).ToOption());
+        => Still ? new EffectReach(0) : context.Reads.Bind(reads => reads(new STMap(this with { Window = None }, context.Canvas)).ToOption());
 
     // --- [CHAINS]
 
@@ -162,3 +163,8 @@ public sealed record Warp {
 
     private static bool Continues(WrapMode later, WrapMode earlier) => later != WrapMode.Periodic || earlier == WrapMode.Periodic;
 }
+
+public sealed record STMap(Warp Warp, PixelExtent Source) : PictureGenerator;
+
+[Description("Places of the picture that maps read, as shares of it downward and past its edges, for a chain that goes on from them")]
+public sealed record TracedWarp(Warp Warp) : ImageFilter;

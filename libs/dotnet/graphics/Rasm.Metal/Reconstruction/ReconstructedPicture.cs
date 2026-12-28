@@ -7,6 +7,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
@@ -203,8 +204,8 @@ internal static unsafe class ReconstructedPicture {
 
     internal static object Layer(Picture.Reconstructed pass)
         => (pass.Method.GetType(), pass.Input switch {
-            Picture.Generated { Field: SurfacePicture drawn } => (drawn.Work.Value?.GetType(), drawn.View.Stream),
-            Picture.Generated { Field: var field } => field.GetType(),
+            Picture.Generated { Generator: SurfacePicture drawn } => (drawn.Work.Value?.GetType(), drawn.View.Stream),
+            Picture.Generated { Generator: var generator } => generator.GetType(),
             Picture.Kernel { Run.Function: var function, Output: var output } => (function, output),
             Picture.Guide { Role: var role } => role,
             Picture input => (object)input.GetType(),
@@ -229,7 +230,7 @@ internal static unsafe class AccumulatedPicture {
                reconstruction_refinement_role.picture, [(reconstruction_refinement_role.moving, moving), (reconstruction_refinement_role.light, view.Light)]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
-    internal static PlannedOperation Moved(Reprojection.Velocity moved)
+    internal static PlannedOperation Moved(CameraVelocity moved)
         => PlannedOperation.Of(nameof(Planners.reconstruction_history_plan),
             Record(new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)), reconstruction_history_role.motion, [(reconstruction_history_role.depth, moved.Depth)]);
 

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -77,10 +78,10 @@ public sealed record Lightning : IEffect<Lightning> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Seen(context).Map(bolt => Some<EffectResult>(
-            context.Field(bolt with { Scene = Some(input.Converted(context.Encoding, s_light)) }).Converted(s_light, context.Encoding)));
+            context.Generated(bolt with { Scene = Some(input.Converted(context.Encoding, s_light)) }).Converted(s_light, context.Encoding)));
 
     [Description("The bolt a picture shows at its time")]
-    public Fin<ProceduralField.Bolt> Seen(EffectContext context) {
+    public Fin<LightningBolt> Seen(EffectContext context) {
         bool still = Rate is 0f || context.Time.IsNone;
         double flashes = Rate * Clock.At(context).Held.TotalSeconds;
         double flash = double.Floor(flashes);
@@ -88,9 +89,17 @@ public sealed record Lightning : IEffect<Lightning> {
         return (Way switch {
             LightningWay.Flat flat => from camera in context.Flat(flat.Placement, flat.Side)
                                       let end = (float)flat.Side.Meters * (float)flat.Length / 2f * Vector3.UnitZ
-                                      select new ProceduralField.Bolt(
+                                      select new LightningBolt(
                                           held with { Channel = held.Channel with { Bends = held.Channel.Bends with { Facing = Vector3.UnitY } } }, camera, [end, -end]),
-            LightningWay.Through { Places: var places } => context.View.Map(camera => new ProceduralField.Bolt(held, camera, places) { Depth = context.Guide(PlaneRole.Depth) }),
+            LightningWay.Through { Places: var places } => context.View.Map(camera => new LightningBolt(held, camera, places) { Depth = context.Guide(PlaneRole.Depth) }),
         }).Map(bolt => bolt with { Elapsed = still ? 0d : (flashes - flash) / Rate, Seed = context.Seeded(Seed, uint.CreateTruncating((long)flash)) });
     }
+}
+
+[Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
+public sealed record LightningBolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : PictureGenerator {
+    [Description("Seconds since this flash began")] public double Elapsed { get; init; }
+    public HashSeed Seed { get; init; }
+    public Option<Picture> Scene { get; init; }
+    public Option<Picture> Depth { get; init; }
 }

@@ -4,9 +4,9 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Video;
@@ -108,13 +108,23 @@ public sealed record Weather : IEffect<Weather> {
         => context.Reads.Bind(reads => Falling(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(falling => reads(falling)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Field(falling).Converted(s_light, context.Encoding)));
+        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Generated(falling).Converted(s_light, context.Encoding)));
 
-    private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
-        => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
+    private Fin<WeatherView> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
+        => context.View.Map(camera => new WeatherView(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
             Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
         });
+}
+
+[Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
+public sealed record WeatherView(Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : PictureGenerator {
+    [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
+    public Option<Picture> Scene { get; init; }
+    public Option<Picture> Depth { get; init; }
+    [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
+    [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
 }
 
 [Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]
@@ -157,7 +167,7 @@ public sealed record WetPane : IEffect<WetPane> {
            from pane in context.Shot.Filter(shot => Runs && context.Time.IsSome && !shot.Unstated && context.Number >= 0).Match<Fin<PaneFrame>>(
                Some: shot => Streamed(shot.Rate, context),
                None: () => new PaneFrame(this, input) { Time = Clock.At(context).Time, Runs = Runs && context.Time.IsSome })
-           select Some<EffectResult>(context.Field(pane with {
+           select Some<EffectResult>(context.Generated(pane with {
                Picture = input.Converted(context.Encoding, s_light),
                Passing = None,
                Window = context.Window,
