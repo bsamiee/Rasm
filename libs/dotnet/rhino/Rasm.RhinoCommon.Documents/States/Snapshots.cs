@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -183,10 +182,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     [Description("Reads the view the snapshot was saved from")]
     public IO<ViewInfo> ReadView(RhinoDoc doc)
         => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(Name, title => Native.Value<byte>(
-                Name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)ViewNonConstPointer(view)), view)))
+                Name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))
             .Map(_ => view))
             .OnMainThread;
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    private static extern nint ViewNonConstPointer(ViewInfo view);
 }

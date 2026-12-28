@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
@@ -30,18 +29,15 @@ public sealed record NamedCallback(string Name) {
     public IO<Unit> Register(Func<NamedParametersEventArgs, IO<Unit>> react)
         => Scopes.Acquired(IO.lift(() =>
                 from valid in Fault.Unless(!string.IsNullOrEmpty(Name) && !Name.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, Name)
-                from free in Fault.Unless(Registered(owner: null)?.ContainsKey(Name) is not true, RhinoReason.Taken, Name)
+                from free in Fault.Unless(!HostUtils._namedCallbacks.ContainsKey(Name), RhinoReason.Taken, Name)
                 let handler = new EventHandler<NamedParametersEventArgs>((_, args) => ignore(Session.Run(
                     (IO.lift(() => react(args)).Flatten() >> IO.lift(() => args.Set(HandledEntry, value: true))).OnMainThread, Name)))
                 from registered in Try.lift(() => HostUtils.RegisterNamedCallback(Name, handler)).Run().MapFail(error => Remove(handler).Return(error))
                 select handler).OnMainThread,
             handler => IO.lift(() => Remove(handler)).OnMainThread).Map(unit);
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
-    private static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>>? Registered([UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
-
     private Unit Remove(EventHandler<NamedParametersEventArgs> handler)
-        => ReferenceEquals(Registered(owner: null)?.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
+        => ReferenceEquals(HostUtils._namedCallbacks.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
 
     public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
 

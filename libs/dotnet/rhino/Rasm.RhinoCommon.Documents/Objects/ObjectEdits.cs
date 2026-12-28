@@ -171,7 +171,7 @@ public static unsafe class ObjectEdits {
         };
 
         static bool Framed(DetailViewObject live, DetailView frame) {
-            Edited(live) = frame;
+            live.m_edited_geometry = frame;
             return live.CommitChanges();
         }
     }
@@ -180,9 +180,6 @@ public static unsafe class ObjectEdits {
         using ObjRef target = new(doc, id);
         return doc.Objects.Replace(target, made);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_edited_geometry")]
-    private static extern ref GeometryBase? Edited(RhinoObject target);
 
     private static IO<Guid> Readded(RhinoDoc doc, RhinoObject found, GeometryBase geometry, ObjectModes modes)
         => Commits.Write(doc,

@@ -289,9 +289,6 @@ public static class Annotations {
 
     // --- [FONTS]
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint ConstPointer(Font font);
-
     public static unsafe IO<FontMetrics> Metrics(Font font)
         => IO.lift(() => Native.Rows<rhino_font_metrics, FontMetrics>(
                 font.FamilyName,
@@ -299,7 +296,7 @@ public static class Annotations {
                     row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
                 rows => {
-                    rhino_typeface typeface = new() { font = (ON_Font*)ConstPointer(font) };
+                    rhino_typeface typeface = new() { font = (ON_Font*)font.ConstPointer() };
                     return DocumentNative.rhino_font_metrics_read(&typeface, *rows);
                 },
                 font)
@@ -332,7 +329,7 @@ public static class Annotations {
                 (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
                     .Map(mesh => (mesh, row.boundary_area, row.triangle_area, row.errors, row.warnings)),
                 rows => {
-                    rhino_typeface typeface = new() { font = (ON_Font*)ConstPointer(font), managed_font_serial = Conversions.Unset(managedFontSerial) };
+                    rhino_typeface typeface = new() { font = (ON_Font*)font.ConstPointer(), managed_font_serial = Conversions.Unset(managedFontSerial) };
                     rhino_text_mesh_parameters parameters = new() {
                         height = height,
                         tolerance = tolerances.Absolute,

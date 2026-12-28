@@ -45,11 +45,17 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Font.ConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.ReplayHistoryData.m_pObjectPairArray" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_edited_geometry" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.ViewInfo.NonConstPointer" />
         <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.Geometry.ClippingDrawingTags" />
         <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
         <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
         <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
         <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.HostUtils._namedCallbacks" />
         <Publicize Include="RhinoCommon:Rhino.SettingValue" />
         <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BasePanel" />
         <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem" />

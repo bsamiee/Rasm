@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using QuikGraph;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -107,12 +106,9 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             _ => null,
         };
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
-    private static extern ref nint ObjectPairs(ReplayHistoryData data);
-
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
         => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
-                (void*)ObjectPairs(data), index, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
+                (void*)data.m_pObjectPairArray, index, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
                 (ON_3dmObjectAttributes*)attributes.Match(Some: Native.ConstPointer, None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
             .Map(static _ => unit);

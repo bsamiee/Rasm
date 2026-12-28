@@ -125,9 +125,6 @@ public static class Definitions {
     private static readonly EditStage<ObjectAttributes> s_dress = new(
         Copy: static held => Calls.Of(held.Duplicate), Unchanged: ComponentContent.Same, Commit: static (_, staged) => IO.pure(staged));
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsDrawing")]
-    private static extern bool IsClippingDrawing([UnsafeAccessorType("Rhino.Geometry.ClippingDrawingTags, RhinoCommon")] object? owner, InstanceDefinitionGeometry instanceDefinition);
-
     // --- [FACTS]
 
     extension(InstanceDefinitionArchiveFileStatus status) {
@@ -142,7 +139,7 @@ public static class Definitions {
     extension(InstanceDefinition definition) {
         public bool Hidden => definition.Name.StartsWith('*');
 
-        public IO<bool> ClippingDrawing => IO.lift(() => IsClippingDrawing(owner: null, definition)).OnMainThread;
+        public IO<bool> ClippingDrawing => IO.lift(() => ClippingDrawingTags.IsDrawing(definition)).OnMainThread;
 
         public IO<UInt128> Key(RhinoDoc doc)
             => (from id in IO.lift(() => definition.Id)
