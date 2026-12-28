@@ -34,6 +34,19 @@
         "carved": { "base": "planed", "tools": [{ "cut": { "flank": 1.0, "feed": 0.024, "nose": 0.045, "stroke": 0.052, "lift": 0.0012, "stray": 0.3, "runout": 0.0004 }, "lay": { "direction": 0.12 }, "share": 1.0, "removal": 0.0034, "bridging": 0.2 }], "seed": 38 },
         "fluted": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.045, "nose": 0.072, "stroke": 0.6, "lift": 0.0005, "stray": 0.3, "runout": 0.0006 }, "lay": { "direction": 0.04 }, "share": 1.0, "removal": 0.0048, "bridging": 0.2 }], "seed": 39 },
         "chiseled": { "base": "planed", "tools": [{ "cut": { "flank": 1.0, "feed": 0.032, "nose": 0.045, "stroke": 0.078, "lift": 0.0016, "stray": 0.35, "runout": 0.0006 }, "lay": { "direction": 0.08 }, "share": 1.0, "removal": 0.0052, "bridging": 0.2 }], "seed": 40 },
+        "adzed": {
+            "source": "Marks of adzes with edges of 41 to 104 mm, 19 to 42 mm wide and 0.8 to 2.0 mm deep, two of them on Bronze Age boards: ISPRS Annals II-5/W3 153, 2015, tables 1 and 2. Length and lift of a stroke are estimates",
+            "base": "planed",
+            "tools": [{ "cut": { "flank": 1.0, "feed": 0.036, "nose": 0.125, "stroke": 0.075, "lift": 0.0009, "stray": 0.3, "runout": 0.0005 }, "lay": { "direction": 0.06 }, "share": 1.0, "removal": 0.0027, "bridging": 0.2 }],
+            "seed": 43
+        },
+        "scooped": {
+            "synonyms": ["naguri", "turtle back"],
+            "source": "Boards of 100 to 150 mm take three rows of scoops, 35 to 50 mm wide: yoshino-sugi.jp. One deep scoop to a stroke of a curved edge, 1 to 2 mm: bigsandwoodworking.com. Length of a scoop is an estimate",
+            "base": "adzed",
+            "tools": [{ "cut": { "flank": 1.0, "feed": 0.042, "nose": 0.147, "stroke": 0.048, "lift": 0.0014, "stray": 0.08, "runout": 0.0002 }, "lay": { "direction": 0.0 }, "share": 1.0, "removal": 0.0031, "bridging": 0.2 }],
+            "seed": 44
+        },
         "hammered": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.012, "nose": 0.082, "stroke": 0.012, "lift": 0.00022, "stray": 0.5, "runout": 0.0002 }, "share": 1.0, "removal": 0.0007, "bridging": 0.2 }], "seed": 41 },
         "damp_raised": { "proud": 4e-5, "fuzz": 0.3 }
     },

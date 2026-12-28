@@ -115,13 +115,32 @@
         "rift_oak_floor": { "synonyms": ["rift-sawn oak"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "rift" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
         "hand_scraped_oak_floor": { "synonyms": ["knotty scraped oak"], "width": 1.0, "stages": [{ "chain": "knotty_oak_boards" }, { "stage": "material_tooling", "base": "scraped" }, { "stage": "material_oiling", "base": "linseed" }, { "stage": "material_pointing", "base": "floor_dirt" }] },
         "carved_oak": {
-            "synonyms": ["adzed oak", "relief-carved oak"],
+            "synonyms": ["relief-carved oak"],
             "width": 0.5,
             "stages": [
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "oak" },
                 { "stage": "material_tooling", "base": "carved" },
                 { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "adzed_oak": {
+            "synonyms": ["hand-hewn oak", "adze-finished beam"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "adzed" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "scooped_cedar": {
+            "synonyms": ["naguri board", "chouna finish"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "cedar" },
+                { "stage": "material_tooling", "base": "scooped" }
             ]
         },
         "limed_oak_floor": { "synonyms": ["cerused oak"], "width": 1.0, "stages": [{ "chain": "oak_boards" }, { "stage": "material_tooling", "base": "brushed" }, { "stage": "material_oiling", "base": "clear" }, { "stage": "material_filling", "base": "lime" }, { "stage": "material_pointing", "base": "floor_dirt" }] },
