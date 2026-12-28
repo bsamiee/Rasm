@@ -232,10 +232,10 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
                     TensorPrimitives.ConvertSaturating(values, MemoryMarshal.Cast<byte, uint>(row));
                     return;
                 case PixelType.Float:
-                    break;
-                default:
                     values.CopyTo(MemoryMarshal.Cast<byte, float>(row));
                     return;
+                default:
+                    throw Fault.Of(ImagingReason.Unsupported, type).ToErrorException();
             }
         }
     }
