@@ -85,8 +85,11 @@ public sealed class ShotTests {
     [InlineData(-3)]
     public void TheBlocksOfAGlitchAreCarriedByTheMotionOfTheClipForTheTimeStated(int frames) {
         Glitch broken = Glitch.Default with {
-            Blocks = new Scatter(ShortSideLength.Create(1f), ShortSideLength.Create(0.5f)) { Density = 1f }, Divided = 0f, BlockShift = None,
-            Clip = new Clip("dancer.mov"), Carried = NodaTime.Duration.FromSeconds(frames / Rate),
+            Blocks = new Scatter(ShortSideLength.Create(1f), ShortSideLength.Create(0.5f)) { Density = 1f },
+            Divided = 0f,
+            BlockShift = None,
+            Clip = new Clip("dancer.mov"),
+            Carried = NodaTime.Duration.FromSeconds(frames / Rate),
         };
         Vector4[] street = [.. TestHost.Renderer.Rendered(Street(0), s_extent).Run().View.Span];
 
