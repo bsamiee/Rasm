@@ -98,7 +98,7 @@ auto Engine::stage(const Appearance& appearance) -> std::expected<viewport::Stag
 auto Visibility::of(const Engine& engine, std::shared_ptr<const View> view) -> std::expected<std::shared_ptr<const Visibility>, values::Rhino_error> {
     const Scene& scene = *view->scene;
     const auto extent = MTLSizeMake(static_cast<NSUInteger>(view->size.cx), static_cast<NSUInteger>(view->size.cy), 1U);
-    graphics::scheduling::Storing storing{.device = engine.device()};
+    graphics::scheduling::Storing storing{.memory = {.device = engine.device()}};
     const auto target = [&](MTLPixelFormat format) { return storing.image({.format = format, .extent = extent, .usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead}); };
     const auto numbers = target(MTLPixelFormatRG32Uint);
     const auto depth = target(MTLPixelFormatDepth32Float);

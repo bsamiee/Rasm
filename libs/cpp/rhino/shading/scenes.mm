@@ -274,7 +274,7 @@ auto Mesh::of(id<MTLDevice> device, Mesh_source source) -> std::expected<Mesh, v
     std::ranges::for_each(made.positions, [&](const ON_3dPoint& position) { box.Set(position, 1); });
     const ON_3dPoint middle = box.Center();
     const auto vertex = [&middle](const ON_3dPoint& position, const ON_3fVector& normal) { return rhino_shading_vertex{.position = packed(position - middle), .normal = packed(normal)}; };
-    graphics::scheduling::Storing storing{.device = device};
+    graphics::scheduling::Storing storing{.memory = {.device = device}};
     const auto vertices = storing.copy(std::views::zip_transform(vertex, made.positions, made.normals) | std::ranges::to<std::vector>());
     const auto indices = storing.copy(made.indices);
     return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return values::require(!made.indices.empty(), values::Rhino_error::missing); }).transform([&] {
@@ -343,7 +343,7 @@ auto Mesh::coordinates(const ON_TextureMapping& mapping) const -> std::expected<
         [&](const Limit_mesh& held) { return traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
     });
     return found.and_then([this](const std::vector<std::vector<packed_float3>>& rows) {
-        graphics::scheduling::Storing storing{.device = vertices.device};
+        graphics::scheduling::Storing storing{.memory = {.device = vertices.device}};
         const auto made = storing.copy(rows | std::views::join | std::ranges::to<std::vector>());
         return std::move(storing.outcome).transform_error(viewport::refusal_of).transform([&] { return made; });
     });
@@ -479,7 +479,7 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
         slot.status = slot.status == rhino_status_done ? values::status_of(outcome) : slot.status;
     });
     meshes.drop_unread();
-    graphics::scheduling::Storing storing{.device = device};
+    graphics::scheduling::Storing storing{.memory = {.device = device}};
     scene.part_rows = storing.copy(scene.parts | std::views::transform(&Part::row) | std::ranges::to<std::vector>());
     scene.instance_rows = storing.copy(rows);
     return std::move(storing.outcome).transform_error(viewport::refusal_of).transform([&] {

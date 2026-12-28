@@ -272,7 +272,7 @@ auto Shading::look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, 
         std::ranges::for_each(news(), publish);
         auto rows = into.now->rows;
         std::ranges::for_each(rows, [&](rhino_shading_visible& row) { row.shown = into.number_of(row.instance); });
-        graphics::scheduling::Storing storing{.device = device};
+        graphics::scheduling::Storing storing{.memory = {.device = device}};
         into.rows = storing.copy(rows);
         into.runs = runs_of(*into.now->scene, rows);
         return std::move(storing.outcome).transform_error(viewport::refusal_of);
