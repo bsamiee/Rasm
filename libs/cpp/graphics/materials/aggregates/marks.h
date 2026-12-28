@@ -410,12 +410,14 @@ template <typename Rich>
                     };
                     const float ground = before.pressed.value;
                     const float floor = safe_div((1.0F - nesting) * before.rise.value, ground);
-                    const float4 further = metal::mix(deeper(0.0F), deeper(floor), ground);
+                    const float4 over = deeper(floor);
+                    const float4 further = metal::mix(deeper(0.0F), over, ground);
                     const float2 covered = 1.0F - around.missed(count * bare(floor * float2(1.0F, shallow)), evenness).none;
                     const auto any = around.missed(count, evenness);
                     const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
-                    const float sunken = ground * floor + further.x;
-                    const float scatter = metal::max(before.rise.variance, ground * floor * floor + 2.0F * further.y - sunken * sunken);
+                    const float covariance = before.rise.value * (nesting * over.x - further.x);
+                    const float added = 2.0F * (further.y + covariance) - further.x * further.x;
+                    const float scatter = before.rise.variance + metal::max(added, 0.0F);
                     const Dual<2> earlier(0.0F, float2(0.0F), metal::float2x2(0.0F), scatter, before.rise.slope_covariance * (1.0F - covered.y * (1.0F - nesting * nesting)));
                     const Dual<2> known = before.rise.without_unresolved_variance().mapped(before.rise.value, 1.0F - covered.x) + followed(further.x, further.z);
                     const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
