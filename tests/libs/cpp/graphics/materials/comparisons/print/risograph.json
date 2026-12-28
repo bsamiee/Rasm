@@ -2,6 +2,7 @@
     {
         "name": "parrots",
         "medium": "print",
+        "reference": "risograph",
         "families": ["riso", "stencil duplicator"],
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },

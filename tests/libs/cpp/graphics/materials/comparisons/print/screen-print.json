@@ -2,6 +2,7 @@
     {
         "name": "parrots",
         "medium": "print",
+        "reference": "screen-print",
         "families": ["silkscreen", "serigraph"],
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
