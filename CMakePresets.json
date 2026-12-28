@@ -75,7 +75,7 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake",
                 "VCPKG_HOST_TRIPLET": "unreal",
-                "VCPKG_MANIFEST_FEATURES": "eigen3;embree;glaze;magic-enum",
+                "VCPKG_MANIFEST_FEATURES": "eigen3;embree;glaze;magic-enum;utf8proc",
                 "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": true,
                 "VCPKG_TARGET_TRIPLET": "unreal"
             }
