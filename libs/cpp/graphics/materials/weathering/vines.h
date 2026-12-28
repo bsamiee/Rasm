@@ -149,7 +149,7 @@ inline auto material_vine_reading::operator()(const Field_site, const Read read)
         const Dual<2> share = saturate(vine.area());
         const material_tone bark = shoot.turned(wood, -expm1(-safe_div(stem.years.value, ripening, INFINITY)));
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(stem.name)).x));
-        const auto rind = roughened(dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness), vine.spread, held.site);
+        const auto rind = dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness);
         const uint element = held.dominated_by(rind, share.value) ? stem.name : held.element;
         return held.replaced(rind, share, held.constituent + 1U).with<&Surface_state::element>(element).raised(vine.height);
     };
