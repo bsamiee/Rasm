@@ -5,11 +5,8 @@
 #include <stdckdint.h>
 
 #include <algorithm>
-#include <bit>
-#include <compare>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
@@ -20,37 +17,20 @@
 #include <utility>
 #include <vector>
 
-namespace data::handles {
+#include "errors.hpp"
+#include "identities.h"
+
+namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <typename Word>
-concept Handle_word = std::unsigned_integral<Word> && std::same_as<Word, std::remove_cv_t<Word>> && requires(Word word) { std::bit_width(word); };
-
-template <Handle_word Word = std::uint32_t>
-struct Handle {
-    Word index{};
-    Word generation{};
-    Word pool{};
-
-    constexpr auto operator<=>(const Handle&) const noexcept -> std::strong_ordering = default;
-};
-
-enum class Slot_error : std::uint8_t { mismatched, missing, out_of_range };
-
-template <typename Value, typename Key = Handle<>, typename Error = Slot_error>
-    requires std::same_as<Value, std::decay_t<Value>> && std::destructible<Value> && std::is_trivially_copy_constructible_v<Key> && Handle_word<decltype(Key::index)>
-             && Handle_word<decltype(Key::generation)> && Handle_word<decltype(Key::pool)> && std::is_enum_v<Error> && requires(Key key) {
-                    Key{.index = key.index, .generation = key.generation, .pool = key.pool};
-                    Error::mismatched;
-                    Error::missing;
-                    Error::out_of_range;
-                }
+template <typename Value, typename Key = rhino_handle>
+    requires std::same_as<Value, std::decay_t<Value>> && std::destructible<Value>
 class Slot_map {
     template <typename Make, typename... Args>
     static constexpr bool builds = requires {
         { std::invoke(std::declval<Make>(), std::declval<Args>()...) } -> std::same_as<Value>;
-    } || (std::is_move_constructible_v<Value> && std::is_invocable_r_v<std::expected<Value, Error>, Make, Args...>);
+    } || (std::is_move_constructible_v<Value> && std::is_invocable_r_v<std::expected<Value, Rhino_error>, Make, Args...>);
 
 public:
     explicit Slot_map(decltype(Key::pool) serial) noexcept(std::is_nothrow_default_constructible_v<decltype(slots_)>)
@@ -74,13 +54,13 @@ public:
 
     template <typename... Args>
         requires std::constructible_from<Value, Args...>
-    auto emplace(Args&&... args) -> std::expected<Key, Error> {
+    auto emplace(Args&&... args) -> std::expected<Key, Rhino_error> {
         return add([&] { return Value(std::forward<Args>(args)...); });
     }
 
     template <typename Make>
         requires builds<Make, Key>
-    auto add(Make&& make) -> std::expected<Key, Error> {
+    auto add(Make&& make) -> std::expected<Key, Rhino_error> {
         const auto insert = [&] {
             const auto position = free_ ? *free_ : static_cast<decltype(Key::index)>(slots_.size());
             Slot& slot = free_ ? slots_[static_cast<std::size_t>(position)] : slots_.emplace_back(position);
@@ -95,12 +75,12 @@ public:
                 return key;
             });
         };
-        return open_ && (free_ || (std::in_range<decltype(Key::index)>(slots_.size()) && slots_.size() < slots_.max_size())) ? insert() : std::unexpected{Error::out_of_range};
+        return open_ && (free_ || (std::in_range<decltype(Key::index)>(slots_.size()) && slots_.size() < slots_.max_size())) ? insert() : std::unexpected{Rhino_error::out_of_range};
     }
 
     template <typename Make>
         requires(!builds<Make, Key>) && builds<Make>
-    auto add(Make&& make) -> std::expected<Key, Error> {
+    auto add(Make&& make) -> std::expected<Key, Rhino_error> {
         return add([&make](Key) -> decltype(auto) { return std::invoke(std::forward<Make>(make)); });
     }
 
@@ -113,7 +93,7 @@ public:
         });
     }
 
-    auto copy(Key key) const noexcept(std::is_nothrow_copy_constructible_v<Value>) -> std::expected<Value, Error>
+    auto copy(Key key) const noexcept(std::is_nothrow_copy_constructible_v<Value>) -> std::expected<Value, Rhino_error>
         requires std::is_copy_constructible_v<Value>
     {
         return find(key).transform([](const Value& value) static { return Value(value); });
@@ -121,7 +101,7 @@ public:
 
     // --- [REMOVAL]
 
-    auto take(Key key) noexcept -> std::expected<Value, Error>
+    auto take(Key key) noexcept -> std::expected<Value, Rhino_error>
         requires(std::is_nothrow_move_constructible_v<Value> || std::is_nothrow_copy_constructible_v<Value>)
     {
         return extract(key, [](Value& value) static noexcept { return Value(std::move_if_noexcept(value)); });
@@ -129,11 +109,11 @@ public:
 
     template <std::invocable<Value&> Consume>
         requires std::same_as<std::invoke_result_t<Consume, Value&>, void>
-    auto consume(Key key, Consume&& consume) noexcept(std::is_nothrow_invocable_v<Consume, Value&>) -> std::expected<void, Error> {
+    auto consume(Key key, Consume&& consume) noexcept(std::is_nothrow_invocable_v<Consume, Value&>) -> std::expected<void, Rhino_error> {
         return extract(key, std::forward<Consume>(consume));
     }
 
-    auto remove(Key key) noexcept -> std::expected<void, Error> {
+    auto remove(Key key) noexcept -> std::expected<void, Rhino_error> {
         return consume(key, [](Value&) static noexcept {});
     }
 
@@ -168,15 +148,15 @@ private:
 
         template <std::invocable Make>
             requires std::same_as<std::invoke_result_t<Make>, Value>
-        auto construct(Make&& make) -> std::expected<void, Error> {
+        auto construct(Make&& make) -> std::expected<void, Rhino_error> {
             stored.emplace(std::forward<Make>(make));
             return {};
         }
 
         template <std::invocable Make>
             requires(!std::same_as<std::invoke_result_t<Make>, Value>)
-        auto construct(Make&& make) -> std::expected<void, Error> {
-            return std::invoke_r<std::expected<Value, Error>>(std::forward<Make>(make)).transform([this](Value&& value) { stored.emplace([&] { return Value(std::move(value)); }); });
+        auto construct(Make&& make) -> std::expected<void, Rhino_error> {
+            return std::invoke_r<std::expected<Value, Rhino_error>>(std::forward<Make>(make)).transform([this](Value&& value) { stored.emplace([&] { return Value(std::move(value)); }); });
         }
     };
 
@@ -205,8 +185,8 @@ private:
     auto locate(this auto& self [[clang::lifetimebound]], Key key) noexcept {
         const bool owned = key.pool == self.serial_;
         auto* const slot = owned && self.open_ && key.index < self.slots_.size() ? &self.slots_[static_cast<std::size_t>(key.index)] : nullptr;
-        return slot != nullptr && slot->generation == key.generation && slot->occupied() ? std::expected<decltype(std::ref(*slot)), Error>{std::in_place, *slot}
-                                                                                         : std::unexpected{owned ? Error::missing : Error::mismatched};
+        return slot != nullptr && slot->generation == key.generation && slot->occupied() ? std::expected<decltype(std::ref(*slot)), Rhino_error>{std::in_place, *slot}
+                                                                                         : std::unexpected{owned ? Rhino_error::missing : Rhino_error::mismatched};
     }
 
     auto recycle(Slot& slot, decltype(Key::index) position, decltype(Key::generation) generation) noexcept -> void {

@@ -20,13 +20,13 @@
 #include <variant>
 #include <vector>
 
-#include "data/handles/slot_map.hpp"
 #include "events.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/events.h"
 #include "rhino/values/identities.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/slot_map.hpp"
 #include "rhino/values/threads.hpp"
 
 namespace rhino::events {
@@ -241,8 +241,8 @@ private:
 
     const std::stop_token closing_;
     const ON_UUID product_;
-    data::handles::Slot_map<Watch_registration, rhino_handle, values::Rhino_error> subscriptions_;
-    data::handles::Slot_map<std::shared_ptr<Continuous_main_loop>, rhino_handle, values::Rhino_error> loops_;
+    values::Slot_map<Watch_registration> subscriptions_;
+    values::Slot_map<std::shared_ptr<Continuous_main_loop>> loops_;
 };
 
 class Close_registration;

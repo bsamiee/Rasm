@@ -18,7 +18,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/handles/slot_map.hpp"
 #include "picks.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -29,6 +28,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/identities.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/slot_map.hpp"
 #include "rhino/values/threads.hpp"
 
 namespace rhino::interactive::picks {
@@ -102,8 +102,7 @@ class Pick_dispatcher final : public CRhinoPickFilter {
 public:
     Pick_dispatcher() { Register(); }
 
-    auto attach(const std::shared_ptr<Registered_pick_filter>& filter, data::handles::Slot_map<std::shared_ptr<Registered_pick_filter>, rhino_handle, values::Rhino_error>& handles)
-        -> std::expected<rhino_handle, values::Rhino_error> {
+    auto attach(const std::shared_ptr<Registered_pick_filter>& filter, values::Slot_map<std::shared_ptr<Registered_pick_filter>>& handles) -> std::expected<rhino_handle, values::Rhino_error> {
         return gate_.run([&] {
             auto next = retained_besides(filter);
             next->push_back(filter);

@@ -5,7 +5,7 @@
 #include <span>
 #include <string>
 
-namespace data::handles {
+namespace rhino::values {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

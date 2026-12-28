@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "captures.hpp"
-#include "data/handles/slot_map.hpp"
 #include "drawings.h"
 #include "pipelines.h"
 #include "realtime.h"
@@ -26,6 +25,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/slot_map.hpp"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
 extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
@@ -136,10 +136,10 @@ struct Displays {
     static constexpr std::uint32_t pool_count{4U};
 
     const std::stop_token closing;
-    data::handles::Slot_map<std::shared_ptr<Drawing>, rhino_handle, values::Rhino_error> drawings;
-    data::handles::Slot_map<std::shared_ptr<Display_registration>, rhino_handle, values::Rhino_error> registrations;
-    data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
-    data::handles::Slot_map<std::shared_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
+    values::Slot_map<std::shared_ptr<Drawing>> drawings;
+    values::Slot_map<std::shared_ptr<Display_registration>> registrations;
+    values::Slot_map<std::shared_ptr<Realtime_mode>> modes;
+    values::Slot_map<std::shared_ptr<Settings>> settings;
 
     explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
         : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}

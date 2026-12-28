@@ -1,4 +1,4 @@
-#include "data/handles/slot_map.hpp"
+#include "rhino/values/slot_map.hpp"
 
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
@@ -23,6 +23,7 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "rhino/values/identities.h"
 
 namespace bench {
 
@@ -44,8 +45,8 @@ constexpr std::array<std::int64_t, 3> occupancies{10, 50, 90};
 enum class Locality : std::uint8_t { hot, cold };
 
 struct Pooled {
-    std::unique_ptr<data::handles::Slot_map<std::uint64_t>> pool;
-    std::vector<data::handles::Handle<>> handles;
+    std::unique_ptr<rhino::values::Slot_map<std::uint64_t>> pool;
+    std::vector<rhino_handle> handles;
 };
 
 struct Find_row {
@@ -71,22 +72,21 @@ constexpr auto shuffled = [](auto values) static {
     return values;
 };
 
-auto add_payload(data::handles::Slot_map<std::uint64_t>& pool, std::size_t index) {
-    return pool.add([index](data::handles::Handle<>) noexcept { return payload_of(index); });
+auto add_payload(rhino::values::Slot_map<std::uint64_t>& pool, std::size_t index) {
+    return pool.add([index](rhino_handle) noexcept { return payload_of(index); });
 }
 
 template <typename Order = std::identity>
 auto pool_of(std::size_t count, Order order = {}) -> Pooled {
-    auto pool = std::make_unique<data::handles::Slot_map<std::uint64_t>>(pool_serial);
-    auto issued =
-        std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle<>{}); }) | std::ranges::to<std::vector>();
+    auto pool = std::make_unique<rhino::values::Slot_map<std::uint64_t>>(pool_serial);
+    auto issued = std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(rhino_handle{}); }) | std::ranges::to<std::vector>();
     return {.pool = std::move(pool), .handles = std::invoke(order, std::move(issued))};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto sum_payloads(const data::handles::Slot_map<std::uint64_t>& pool, std::span<const data::handles::Handle<>> handles) noexcept -> std::uint64_t {
-    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle<> handle) noexcept { return sum + pool.copy(handle).value_or(0U); });
+auto sum_payloads(const rhino::values::Slot_map<std::uint64_t>& pool, std::span<const rhino_handle> handles) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, rhino_handle handle) noexcept { return sum + pool.copy(handle).value_or(0U); });
 }
 
 auto measure_hot_find(benchmark::State& state, std::size_t count) -> std::uint64_t {
@@ -115,17 +115,17 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
     const auto batch = locality == Locality::hot ? 1UZ : std::ranges::max(1UZ, cold_batch_handles / count);
     const auto actual = locality == Locality::hot ? measure_hot_find(state, count) : measure_cold_find(state, count, batch);
     verify(state, batch * expected_total(count), actual);
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(rhino_handle) + sizeof(std::uint64_t)));
 }
 
 [[gnu::aligned(128)]] auto add_case(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    std::optional<data::handles::Slot_map<std::uint64_t>> pool{};
+    std::optional<rhino::values::Slot_map<std::uint64_t>> pool{};
     const std::uint64_t actual = measure(
         state,
         [&pool, count] {
             const std::uint64_t ordinals = std::ranges::fold_left(std::views::indices(count), std::uint64_t{0U}, [&pool](std::uint64_t sum, std::size_t index) {
-                return sum + add_payload(*pool, index).transform([](data::handles::Handle<> handle) static noexcept { return std::uint64_t{handle.index} + 1U; }).value_or(0U);
+                return sum + add_payload(*pool, index).transform([](rhino_handle handle) static noexcept { return std::uint64_t{handle.index} + 1U; }).value_or(0U);
             });
             benchmark::DoNotOptimize(*pool);
             return ordinals;
@@ -133,7 +133,7 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         [&pool] { pool.emplace(pool_serial); });
     verify(state, (std::uint64_t{count} * (count + 1U)) / 2U, actual);
     verify(state, pool->size() == count, "the final insertion batch did not leave a populated pool");
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(rhino_handle) + sizeof(std::uint64_t)));
 }
 
 [[gnu::aligned(128)]] auto take_add_case(benchmark::State& state) -> void {
@@ -146,12 +146,12 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         auto& [pool, handles] = fixture;
         const std::uint64_t taken =
             std::ranges::fold_left(churned, std::uint64_t{0U}, [&pool, &handles](std::uint64_t sum, std::size_t index) noexcept { return sum + pool->take(handles[index]).value_or(0U); });
-        std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(data::handles::Handle<>{}); });
+        std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(rhino_handle{}); });
         return taken;
     });
     const std::uint64_t intact = sum_payloads(*fixture.pool, fixture.handles);
     verify(state, digest(std::array{expected_sum(churned), expected_total(count)}), digest(std::array{actual, intact}));
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(rhino_handle) + sizeof(std::uint64_t)));
 }
 
 [[gnu::aligned(128)]] auto entries_case(benchmark::State& state) -> void {

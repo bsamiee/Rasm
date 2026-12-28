@@ -16,7 +16,6 @@ endif()
 
 # --- [SUITES] ---------------------------------------------------------------------------
 
-add_subdirectory(libs/cpp/data/handles)
 add_subdirectory(libs/cpp/data/outcomes)
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)
@@ -43,7 +42,6 @@ endif()
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-add_subdirectory(benchmarks/cpp/data/handles)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(benchmarks/cpp/graphics/denoising)
     add_subdirectory(benchmarks/cpp/graphics/imaging)
@@ -53,5 +51,6 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(benchmarks/cpp/rhino/interactive)
     add_subdirectory(benchmarks/cpp/rhino/modeling)
     add_subdirectory(benchmarks/cpp/rhino/render)
+    add_subdirectory(benchmarks/cpp/rhino/values)
     add_subdirectory(benchmarks/cpp/rhino/viewport)
 endif()

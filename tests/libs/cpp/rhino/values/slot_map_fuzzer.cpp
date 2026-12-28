@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -26,9 +27,10 @@
 #include <type_traits>
 #include <utility>
 
-#include "data/handles/slot_map.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/slot_map.hpp"
 
-namespace data::handles {
+namespace rhino::values {
 
 namespace {
 
@@ -36,18 +38,24 @@ namespace {
 
 enum class Command : std::uint8_t { accept, decline, remove, take, throwing, nested, refused_outer, throwing_outer, release_peer, emplace, accept_zero };
 
-enum class Failure : std::uint8_t { declined, thrown, missing, out_of_range, mismatched };
+struct Handle {
+    std::uint8_t index{};
+    std::uint8_t generation{};
+    std::uint8_t pool{};
+
+    constexpr auto operator<=>(const Handle&) const noexcept -> std::strong_ordering = default;
+};
 
 struct Violation {
     std::source_location location;
-    Handle<std::uint8_t> key;
+    Handle key;
 };
 
 template <std::invocable Work>
 auto contain(Work work) -> std::invoke_result_t<Work> try {
     return std::invoke(std::move(work));
 } catch (const std::bad_alloc&) {
-    return std::unexpected{Failure::thrown};
+    return std::unexpected{Rhino_error::out_of_memory};
 }
 
 struct Model;
@@ -55,58 +63,58 @@ struct Model;
 struct Resource {
     std::reference_wrapper<Model> model;
     std::shared_ptr<std::byte> owner;
-    std::optional<Handle<std::uint8_t>> key;
+    std::optional<Handle> key;
 
     explicit Resource(Model& state [[clang::lifetimebound]]);
     ~Resource();
     Resource(Resource&& source) noexcept;
     auto operator=(Resource&&) -> Resource& = delete;
 
-    auto bind(Handle<std::uint8_t> handle) -> void;
+    auto bind(Handle handle) -> void;
 };
 
 struct Model {
     static constexpr std::uint8_t pool{7U};
 
-    std::flat_map<Handle<std::uint8_t>, std::weak_ptr<std::byte>>& issued;
+    std::flat_map<Handle, std::weak_ptr<std::byte>>& issued;
     std::optional<Violation>& failed;
-    std::flat_map<Handle<std::uint8_t>, const Resource*> live{};
+    std::flat_map<Handle, const Resource*> live{};
     std::array<unsigned, std::size_t{std::numeric_limits<std::uint8_t>::max()} + 1UZ> attempts{};
     std::size_t available{attempts.size()};
-    std::optional<Handle<std::uint8_t>> peer{};
-    Slot_map<Resource, Handle<std::uint8_t>, Failure> slots{pool};
+    std::optional<Handle> peer{};
+    Slot_map<Resource, Handle> slots{pool};
 
-    auto check(bool holds, Handle<std::uint8_t> key, std::source_location location = std::source_location::current()) const noexcept -> const std::optional<Violation>& {
+    auto check(bool holds, Handle key, std::source_location location = std::source_location::current()) const noexcept -> const std::optional<Violation>& {
         failed = failed.or_else([&] noexcept { return holds ? std::nullopt : std::optional{Violation{.location = location, .key = key}}; });
         return failed;
     }
 
-    auto candidates(Handle<std::uint8_t> key) const {
+    auto candidates(Handle key) const {
         const auto past = issued.empty() ? std::uint8_t{} : static_cast<std::uint8_t>(issued.keys().back().index + 1U);
         constexpr auto foreign = static_cast<std::uint8_t>(pool ^ 1U);
         return std::array{
             key,
-            Handle<std::uint8_t>{.index = key.index, .generation = key.generation, .pool = foreign},
-            Handle<std::uint8_t>{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation + 1U), .pool = key.pool},
-            Handle<std::uint8_t>{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation - 1U), .pool = key.pool},
-            Handle<std::uint8_t>{.index = past, .generation = key.generation, .pool = key.pool},
-            Handle<std::uint8_t>{.index = past, .generation = key.generation, .pool = foreign},
-            Handle<std::uint8_t>{}
+            Handle{.index = key.index, .generation = key.generation, .pool = foreign},
+            Handle{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation + 1U), .pool = key.pool},
+            Handle{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation - 1U), .pool = key.pool},
+            Handle{.index = past, .generation = key.generation, .pool = key.pool},
+            Handle{.index = past, .generation = key.generation, .pool = foreign},
+            Handle{}
         };
     }
 
-    auto hidden(Handle<std::uint8_t> key) const noexcept -> void {
-        check(slots.find(key) == std::unexpected{Failure::missing}, key);
-        check(slots.find({.index = key.index, .pool = key.pool}) == std::unexpected{Failure::missing}, key);
-        check(!std::ranges::contains(slots.entries() | std::views::keys, key.index, &Handle<std::uint8_t>::index), key);
+    auto hidden(Handle key) const noexcept -> void {
+        check(slots.find(key) == std::unexpected{Rhino_error::missing}, key);
+        check(slots.find({.index = key.index, .pool = key.pool}) == std::unexpected{Rhino_error::missing}, key);
+        check(!std::ranges::contains(slots.entries() | std::views::keys, key.index, &Handle::index), key);
     }
 
-    auto counts(Handle<std::uint8_t> key) const noexcept -> void {
+    auto counts(Handle key) const noexcept -> void {
         check(slots.size() == live.size(), key);
         check(slots.empty() == live.empty(), key);
     }
 
-    auto owns(Handle<std::uint8_t> key, const Resource& resource) const noexcept -> bool {
+    auto owns(Handle key, const Resource& resource) const noexcept -> bool {
         const auto record = issued.find(key);
         return record != issued.end() && resource.key == key && resource.owner.use_count() == 1 && resource.owner == record->second.lock();
     }
@@ -119,7 +127,7 @@ struct Model {
             std::ranges::for_each(candidates(key), [&](auto candidate) {
                 const auto expected = live.find(candidate);
                 const auto found = slots.find(candidate);
-                const auto failure = candidate.pool == pool ? Failure::missing : Failure::mismatched;
+                const auto failure = candidate.pool == pool ? Rhino_error::missing : Rhino_error::mismatched;
                 check(expected == live.end() ? found == std::unexpected{failure} : found && std::addressof(found->get()) == expected->second, candidate);
             });
         });
@@ -130,8 +138,8 @@ struct Model {
         return check(std::ranges::equal(slots.entries(), live, matches), {});
     }
 
-    auto retire(Command command, Handle<std::uint8_t> key) -> const std::optional<Violation>& {
-        const auto failure = key.pool == pool ? Failure::missing : Failure::mismatched;
+    auto retire(Command command, Handle key) -> const std::optional<Violation>& {
+        const auto failure = key.pool == pool ? Rhino_error::missing : Rhino_error::mismatched;
         const bool held = live.erase(key) != 0UZ;
         available += static_cast<std::size_t>(held && key.generation < std::numeric_limits<std::uint8_t>::max());
         const auto transfer = [&](const Resource& taken) noexcept {
@@ -143,41 +151,41 @@ struct Model {
         return check(held ? result.has_value() : result == std::unexpected{failure}, key);
     }
 
-    auto publish(Handle<std::uint8_t> key, const Resource& resource) -> void {
+    auto publish(Handle key, const Resource& resource) -> void {
         check(owns(key, resource), key);
         check(live.emplace(key, std::addressof(resource)).second, key);
     }
 
-    auto issue(std::expected<void, Failure> decision = {}, std::size_t nested = 0UZ) -> const std::optional<Violation>& {
+    auto issue(std::expected<void, Rhino_error> decision = {}, std::size_t nested = 0UZ) -> const std::optional<Violation>& {
         const auto room = available;
-        std::optional<Handle<std::uint8_t>> reserved;
-        const auto factory = [&](auto&& key) -> std::expected<Resource, Failure> {
+        std::optional<Handle> reserved;
+        const auto factory = [&](auto&& key) -> std::expected<Resource, Rhino_error> {
             check(room != 0UZ && !reserved, key);
             counts(key);
             reserved = key;
             Resource resource{*this};
             resource.bind(key);
             hidden(key);
-            check(slots.take(key) == std::unexpected{Failure::missing}, key);
-            check(slots.remove(key) == std::unexpected{Failure::missing}, key);
+            check(slots.take(key) == std::unexpected{Rhino_error::missing}, key);
+            check(slots.remove(key) == std::unexpected{Rhino_error::missing}, key);
             key = {};
             std::ranges::for_each(std::views::indices(nested), [&](std::size_t) {
                 const auto first = live.empty() ? std::nullopt : std::optional{live.keys().front()};
                 std::ranges::for_each(first, [this](auto held) { retire(Command::take, held); });
                 issue();
             });
-            return decision == std::unexpected{Failure::thrown} ? throw std::bad_alloc{} : decision.transform([&resource] { return std::move(resource); });
+            return decision == std::unexpected{Rhino_error::out_of_memory} ? throw std::bad_alloc{} : decision.transform([&resource] { return std::move(resource); });
         };
         const auto result = contain([&] { return slots.add(factory); });
-        const auto key = reserved.value_or(Handle<std::uint8_t>{});
+        const auto key = reserved.value_or(Handle{});
         check(reserved.has_value() == (room != 0UZ), key);
         available += static_cast<std::size_t>(reserved && !decision && key.generation < std::numeric_limits<std::uint8_t>::max());
         const auto stored = result.and_then([&](auto issued_key) { return slots.find(issued_key).transform([&](const Resource& resource) { publish(issued_key, resource); }); });
-        const auto expected = reserved ? decision.transform([key] { return key; }) : std::unexpected{Failure::out_of_range};
+        const auto expected = reserved ? decision.transform([key] { return key; }) : std::unexpected{Rhino_error::out_of_range};
         return check(result == expected && stored.has_value() == result.has_value(), key);
     }
 
-    auto place(std::expected<Handle<std::uint8_t>, Failure> result) -> std::optional<Violation> {
+    auto place(std::expected<Handle, Rhino_error> result) -> std::optional<Violation> {
         const auto room = available;
         const auto stored = result.and_then([&](auto key) {
             return slots.find(key).transform([&](Resource& resource) {
@@ -185,7 +193,7 @@ struct Model {
                 publish(key, resource);
             });
         });
-        return check(room != 0UZ ? stored.has_value() : result == std::unexpected{Failure::out_of_range}, result.value_or(Handle<std::uint8_t>{}));
+        return check(room != 0UZ ? stored.has_value() : result == std::unexpected{Rhino_error::out_of_range}, result.value_or(Handle{}));
     }
 
     auto release_peer() -> std::optional<Violation> {
@@ -204,7 +212,7 @@ struct Model {
         switch (command) {
         case Command::remove:
         case Command::take: {
-            const auto key = issued.empty() ? Handle<std::uint8_t>{.generation = 1U, .pool = pool} : issued.keys()[input.ConsumeIntegralInRange(0UZ, issued.size() - 1UZ)];
+            const auto key = issued.empty() ? Handle{.generation = 1U, .pool = pool} : issued.keys()[input.ConsumeIntegralInRange(0UZ, issued.size() - 1UZ)];
             return retire(command, input.PickValueInArray(candidates(key)));
         }
         case Command::release_peer:
@@ -214,13 +222,13 @@ struct Model {
         case Command::nested:
             return issue({}, 1UZ);
         case Command::decline:
-            return issue(std::unexpected{Failure::declined});
+            return issue(std::unexpected{Rhino_error::declined});
         case Command::refused_outer:
-            return issue(std::unexpected{Failure::declined}, 1UZ);
+            return issue(std::unexpected{Rhino_error::declined}, 1UZ);
         case Command::throwing:
-            return issue(std::unexpected{Failure::thrown});
+            return issue(std::unexpected{Rhino_error::out_of_memory});
         case Command::throwing_outer:
-            return issue(std::unexpected{Failure::thrown}, 1UZ);
+            return issue(std::unexpected{Rhino_error::out_of_memory}, 1UZ);
         case Command::emplace:
             return place(slots.emplace(*this));
         case Command::accept_zero:
@@ -247,14 +255,14 @@ Resource::~Resource() {
     auto& state = model.get();
     const auto peer = owner ? std::exchange(state.peer, std::nullopt) : std::nullopt;
     std::ranges::for_each(peer, [&](auto target) {
-        state.check(key && state.slots.remove(*key) == std::unexpected{Failure::missing}, target);
+        state.check(key && state.slots.remove(*key) == std::unexpected{Rhino_error::missing}, target);
         state.retire(Command::remove, target);
     });
 }
 
-auto Resource::bind(Handle<std::uint8_t> handle) -> void {
+auto Resource::bind(Handle handle) -> void {
     auto& state = model.get();
-    state.check(state.available != 0UZ && !std::ranges::contains(state.live.keys(), handle.index, &Handle<std::uint8_t>::index), handle);
+    state.check(state.available != 0UZ && !std::ranges::contains(state.live.keys(), handle.index, &Handle::index), handle);
     --state.available;
     const auto generation = ++state.attempts[handle.index];
     state.check(handle.pool == Model::pool && handle.generation == generation, handle);
@@ -269,7 +277,7 @@ auto Resource::bind(Handle<std::uint8_t> handle) -> void {
 
 auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string> {
     FuzzedDataProvider input{bytes.data(), bytes.size()};
-    std::flat_map<Handle<std::uint8_t>, std::weak_ptr<std::byte>> issued;
+    std::flat_map<Handle, std::weak_ptr<std::byte>> issued;
     std::optional<Violation> failed;
     std::optional<std::size_t> refused;
     {
@@ -295,7 +303,7 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    std::ranges::for_each(data::handles::violation(std::views::counted(bytes, static_cast<std::ptrdiff_t>(length))), [](const std::string& failure) static {
+    std::ranges::for_each(rhino::values::violation(std::views::counted(bytes, static_cast<std::ptrdiff_t>(length))), [](const std::string& failure) static {
         std::println(stderr, "Slot map oracle failed: {}", failure);
         std::abort();
     });
