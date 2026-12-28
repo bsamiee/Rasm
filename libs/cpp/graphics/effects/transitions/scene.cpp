@@ -54,7 +54,7 @@ struct Window {
     static auto of(const effect_transition_frame& frame, const scheduling_request& request) -> Window {
         const simd_float2 output{static_cast<float>(request.width), static_cast<float>(request.height)};
         const auto stated = [&] -> Window { return {.origin = {output.x * frame.window.x, output.y * frame.window.y}, .extent = {output.x * frame.window.z, output.y * frame.window.w}}; };
-        const auto held = frame.window.z > 0.0F ? stated() : Window{.origin = {0.0F, 0.0F}, .extent = output};
+        const auto held = frame.window.z > 0.0F && frame.window.w > 0.0F ? stated() : Window{.origin = {0.0F, 0.0F}, .extent = output};
         return frame.mirrored != 0U ? Window{.origin = {output.x - held.origin.x - held.extent.x, held.origin.y}, .extent = held.extent} : held;
     }
 };
@@ -244,20 +244,23 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
         const auto motion = made.scratch(buffer(poses.bytes, true));
         made.update(
             {.function = "effect_shatter_outlines", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{parts, motion}, {.resources = {bodies, starts, labels}, .records = records});
-        return std::vector{parts, motion};
+        return std::array{parts, motion};
     };
     const auto scattered = [&](Plan& made) {
         const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density, standing_whole(any_size(made.picture(scheduling_format_any)))) : Resource::none;
         const auto counts = made.run(
             {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
         const auto sums = scheduling::summed(made, counts, grid.pieces);
-        return made.run(
+        const auto parts = made.run(
             over_shards({.function = "effect_shatter_pieces"}, breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
+        return std::array{parts[0], parts[1]};
     };
     const auto fallen = [&](Plan& made) { return grid.pieces == 0U ? labeled(made) : scattered(made); };
-    const auto pieces = plan.prepared(effect_transition_role_shards, shards, [&](Plan& made) { return made.delivered(effect_transition_role_shards, fallen(made)[0]); });
+    const auto together = std::ranges::all_of(std::array{effect_transition_role_shards, effect_transition_role_poses}, [&](auto role) { return plan.wants(role) && !plan.holds(role); });
+    const auto shared = together ? fallen(plan) : std::array{Resource::none, Resource::none};
+    const auto pieces = plan.prepared(effect_transition_role_shards, shards, [&](Plan& made) { return made.delivered(effect_transition_role_shards, together ? shared[0] : fallen(made)[0]); });
     const auto standing = plan.prepared(effect_transition_role_poses, poses, [&](Plan& made) {
-        const auto first = fallen(made);
+        const auto first = together ? shared : fallen(made);
         const auto step = over_shards({.function = "effect_shatter_step", .weight = static_cast<float>(grid.count)}, breakage);
         return made.delivered(effect_transition_role_poses, std::ranges::fold_left(std::views::indices(struck), first[1], [&](Resource held, std::uint32_t strike) {
             return made.run(step, poses, {.resources = {held, first[0]}, .records = {Record{still}, Record{settings}, Record{stand_at(breakage, strike)}}});

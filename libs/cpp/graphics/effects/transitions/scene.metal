@@ -18,6 +18,12 @@
 
 [[gnu::noinline]] static auto decoded(const float4 texel, const shading_color_pixel stored) -> float4 { return display_decoded(texel, stored); }
 
+static auto value(const metal::texture2d<float> image, const float2 uv, const bool smooth = true) -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
+    return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(linear, uv) : image.sample(nearest, uv);
+}
+
 struct Picture {
     metal::texture2d<float> image;
     shading_color_pixel stored;
@@ -34,11 +40,15 @@ struct Picture {
             scene.frame.surround,
             float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size))),
             scene.frame.mirrored != 0U,
-            scene.frame.window[2] > 0.0F
+            scene.frame.window[2] > 0.0F && scene.frame.window[3] > 0.0F
         };
     }
 
     auto placed(const float2 uv) const -> float2 { return float2(mirrored ? 1.0F - uv.x : uv.x, uv.y); }
+
+    auto mapped(const float2 uv) const -> float2 { return metal::fma(placed(uv) - 0.5F, scale, float2(0.5F)); }
+
+    auto absent(const float2 uv) const -> bool { return metal::is_null_texture(image) || (windowed && metal::any(metal::saturate(uv) != uv)); }
 
     auto sampled(const float2 at, const metal::float2x2 steps) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
@@ -50,17 +60,10 @@ struct Picture {
     }
 
     [[gnu::noinline]] auto operator()(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 {
-        const float2 held = metal::saturate(uv);
-        const float2 at = metal::fma(placed(held) - 0.5F, scale, float2(0.5F));
-        const bool absent = metal::is_null_texture(image) || (windowed && metal::any(held != uv));
-        const bool inside = !absent && present(uv) && metal::all(at == metal::saturate(at));
-        return inside ? sampled(at, metal::float2x2(steps[0] * scale, steps[1] * scale)) : absent ? float4(0.0F) : surround;
-    }
-
-    auto value(const float2 uv, const bool smooth = true) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
-        return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(linear, uv) : image.sample(nearest, uv);
+        const float2 at = mapped(metal::saturate(uv));
+        const float2 gradient = scale * float2(mirrored ? -1.0F : 1.0F, 1.0F);
+        const bool inside = present(uv) && metal::all(at == metal::saturate(at));
+        return absent(uv) ? float4(0.0F) : inside ? sampled(at, metal::float2x2(steps[0] * gradient, steps[1] * gradient)) : surround;
     }
 
     auto endpoint(const uint2 at, const Transition_location place, const shading_color_pixel output) const -> float4 {
@@ -82,9 +85,9 @@ struct Picture_pair {
     Picture second;
     graphics::shading::Motion_reader forward;
     graphics::shading::Motion_reader backward;
-    Picture first_depth;
-    Picture second_depth;
-    Picture guide;
+    metal::texture2d<float> first_depth;
+    metal::texture2d<float> second_depth;
+    metal::texture2d<float> guide;
     float2 extent;
 
     auto motion(const float2 uv, const bool incoming = false, const float moment = 0.0F) const -> float3 {
@@ -97,12 +100,30 @@ struct Picture_pair {
         return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
     }
 
-    auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture((incoming ? second_depth : first_depth).image); }
+    auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture(incoming ? second_depth : first_depth); }
 
-    auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(first.placed(uv), false).x; }
+    auto depth(const float2 uv, const bool incoming) const -> float { return value(incoming ? second_depth : first_depth, first.placed(uv), false).x; }
 
-    auto guided(const float2 uv, const bool smooth) const -> float4 { return guide.value(uv, smooth); }
+    auto guided(const float2 uv, const bool smooth) const -> float4 { return value(guide, uv, smooth); }
 };
+
+template <bool Film>
+struct Transmission {
+    metal::texture2d<float> image;
+};
+
+template <bool Film>
+static inline auto transition_drawn(const effect_transition_scene& scene, const Transmission<Film>& through, const Transition_location at, const Picture_pair pair) -> float4 {
+    const Picture sheet = Picture::fitted(through.image, {}, scene, at.extent);
+    const float2 place = sheet.mapped(at.uv);
+    const auto laid = [&] {
+        const float4 light = value(through.image, place);
+        const float coverage = metal::saturate(light.a);
+        const float3 front = Film ? light.rgb - (1.0F - coverage) : light.rgb;
+        return source_over(pair.second(at.uv, at.steps()), float4(front, coverage));
+    };
+    return !sheet.absent(at.uv) && metal::all(place == metal::saturate(place)) ? laid() : pair.first(at.uv, at.steps());
+}
 
 struct Transition_textures {
     metal::texture2d<float, metal::access::write> output [[texture(0)]];
@@ -118,22 +139,20 @@ struct Transition_textures {
 
     auto location(const uint2 pixel, const effect_transition_scene& scene) const -> Transition_location {
         const float4 stated(scene.frame.window);
-        const float4 window = stated.z > 0.0F ? stated : float4(0.0F, 0.0F, 1.0F, 1.0F);
+        const float4 window = metal::all(stated.zw > 0.0F) ? stated : float4(0.0F, 0.0F, 1.0F, 1.0F);
         const float2 seen = ((float2(pixel) + 0.5F) / extent() - window.xy) / window.zw;
         return located(scene, {.uv = float2(scene.frame.mirrored != 0U ? 1.0F - seen.x : seen.x, seen.y), .extent = extent() * window.zw});
     }
 
-    [[gnu::always_inline]] auto pictures(const effect_transition_scene& scene) const -> Picture_pair {
-        const float2 size = location(uint2(0U), scene).extent;
-        const auto picture = [&](const metal::texture2d<float> image, const shading_color_pixel stored = {}) { return Picture::fitted(image, stored, scene, size); };
+    [[gnu::always_inline]] auto pictures(const effect_transition_scene& scene, const float2 size) const -> Picture_pair {
         return {
-            picture(first, scene.frame.source),
-            picture(second, scene.frame.destination),
+            Picture::fitted(first, scene.frame.source, scene, size),
+            Picture::fitted(second, scene.frame.destination, scene, size),
             graphics::shading::Motion_reader::over(forward, scene.motion, size),
             graphics::shading::Motion_reader::over(backward, scene.returning, size),
-            picture(first_depth),
-            picture(second_depth),
-            picture(guide),
+            first_depth,
+            second_depth,
+            guide,
             size
         };
     }
@@ -141,7 +160,7 @@ struct Transition_textures {
     template <typename Geometry>
     auto drawn(const uint2 pixel, const effect_transition_scene& scene, const Geometry& geometry) const -> float4 {
         const Transition_location at = location(pixel, scene);
-        const Picture_pair pair = pictures(scene);
+        const Picture_pair pair = pictures(scene, at.extent);
         const auto endpoint = [&](const bool incoming) { return (incoming ? pair.second : pair.first).endpoint(pixel, at, shading_color_pixel(scene.frame.output)); };
         return transition_between(scene.timing.progress, endpoint, [&] { return display_encoded(transition_drawn(scene, geometry, at, pair), scene.frame.output); });
     }
@@ -161,29 +180,13 @@ static inline auto written(const Transition_textures textures, const effect_tran
 
 template <bool Film>
 [[kernel]] void effect_transition_exposed(const Transition_textures textures, const metal::texture2d<float> passed [[texture(8)]], const device effect_transition_scene& scene [[buffer(0)]]) {
-    const uint2 pixel = grid_position();
-    const Transition_location at = textures.location(pixel, scene);
-    const Picture_pair pair = textures.pictures(scene);
-    const auto endpoint = [&](const bool incoming) { return (incoming ? pair.second : pair.first).endpoint(pixel, at, scene.frame.output); };
-    const auto revealed = [&] {
-        const Picture sheet = Picture::fitted(passed, {}, scene, at.extent);
-        const float2 place = metal::fma(sheet.placed(at.uv) - 0.5F, sheet.scale, float2(0.5F));
-        const auto laid = [&] {
-            const float4 light = sheet.value(place);
-            const float coverage = metal::saturate(light.a);
-            const float3 front = Film ? light.rgb - (1.0F - coverage) : light.rgb;
-            return source_over(pair.second(at.uv, at.steps()), float4(front, coverage));
-        };
-        const float4 shown = present(at.uv) && metal::all(place >= 0.0F && place <= 1.0F) ? laid() : pair.first(at.uv, at.steps());
-        return display_encoded(shown, scene.frame.output);
-    };
-    textures.output.write(transition_between(scene.timing.progress, endpoint, revealed), pixel);
+    written(textures, scene, Transmission<Film>{passed});
 }
 
 [[kernel]] void effect_transition_arrival(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Transition_location at = textures.location(pixel, scene);
-    const Picture_pair pictures = textures.pictures(scene);
+    const Picture_pair pictures = textures.pictures(scene, at.extent);
     const Fronts fronts = fronts_at(scene, at, pictures);
     const float2 share = scene.front_count > 0U ? float2(fronts.start, fronts.hold) / metal::max(fronts.whole, 1.0F) : float2(0.0F, scene.timing.stagger);
     const float piece = Wipe_field<Picture_pair>::of(scene.wipe, scene.frame.seed, at, pictures, scene.timing.seconds * share.y).named(at);
