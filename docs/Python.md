@@ -50,7 +50,7 @@ Placement rules:
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
 - `rasm-records` states the bounds of `expression` and `msgspec` for every package depending on it
 - Place Blender libraries in `libs/python/blender/<category>/<package>/`. This workspace selects the interpreter for uv, Ruff and ty
-- Shared distributions use syntax and dependencies supported by both interpreters
+- Shared distributions use syntax and dependencies supported by both interpreters. `lazy import` is a syntax error on 3.13, so their modules name what they defer in `__lazy_modules__`
 - Root `[tool.tombi]` formats and checks every TOML file of the repository, Python or not
 - Use `docs/architecture/Python.md` for categories and distribution boundaries
 
@@ -60,16 +60,16 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                   |
 | :-----: | :------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | Environment `base`         | Nix `uv`, `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`   |
-|  [02]   | Environment `python`       | Root interpreter, native uv, root `.venv`, Nix `ruff` and `ty`, `fontspector`                |
-|  [03]   | Environment `blender`      | Blender on Linux x64, both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`    |
-|  [04]   | `blender_ext.py` of both   | Nx infers, checks and packs extensions through it without Blender                            |
+|  [01]   | Environment `base`         | Nix `uv`, `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`                                   |
+|  [02]   | Environment `python-tools` | `blender_ext.py`, Nix `ruff` and `ty`, and Blender with `BLENDER_BIN` on Linux x64           |
+|  [03]   | Environment `python`       | Root interpreter, native uv, root `.venv`, `fontspector`, `FOUNDRY_{CACHE,OUTPUT}_DIR`       |
+|  [04]   | Environment `blender`      | Both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`                          |
 |  [05]   | Environment `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                |
 |  [06]   | Environment `fonts`        | `FONTCONFIG_FILE`                                                                            |
 |  [07]   | Forge `python` row         | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`                                        |
 |  [08]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files |
 
-Shells `default` and `release` require environment `python`, and shell `blender` replaces it with the Blender root's interpreters. Environment `blender` requires `dotnet`, as Nx evaluates every .NET project through MSBuild while it builds the graph of any target.
+Shells `default` and `release` require environment `python`, and shell `blender` replaces it with the Blender root's interpreters. Both environments require `python-tools`, as Nx infers, checks and packs extensions through `blender_ext.py` without Blender. Environment `blender` requires `dotnet`, as Nx evaluates every .NET project through MSBuild while it builds the graph of any target.
 
 Nix and uv ownership:
 - Forge pins uv, Ruff, ty, Blender’s CLI and both daily builds in `modules/packages/pins.json`. Its nixpkgs input supplies CPython
@@ -109,7 +109,7 @@ import-names      = ["rasm.<leaf>"]
 import-namespaces = ["rasm"]
 
 dependencies = [
-    "<package>", # <what it supplies>
+    "<package>", # <reason of a bound, marker or extra>
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
@@ -129,8 +129,9 @@ Distribution rules:
 - Name a distribution `rasm-<package>`, or `rasm-blender-<package>` when it imports Blender’s modules. Both import as `rasm.<package>`
 - Sources sit beside `pyproject.toml` with no `src/` or package folder below the project
 - `targets.wheel.sources` maps the folder to `rasm/<leaf>`. Declare imports and shared namespaces per [PEP 794](https://peps.python.org/pep-0794/)
+- `exclude` drops every file and admits Python files, `py.typed` and each kind of data file a module reads. Naming unwanted files instead puts `PKG-INFO` and `.gitignore` of a source distribution into the wheel
 - `dev-mode-dirs` names a projection root with a link from the import path to the project. The editable `.pth` lists only that root
-- Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path
+- Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path. Both backends refuse a source folder outside the project
 - Every import package holds `py.typed`, which mypy reads on siblings it reaches through their `.pth`
 - Members take their root's `requires-python`, and distributions both roots install declare the lowest minor either root runs
 - Blender root `[tool.uv.sources]` rows `{ workspace = "../../.." }` name the distributions both roots install
@@ -138,7 +139,7 @@ Distribution rules:
 - `[build-system]` names `hatchling` under the lower-bound rule of dependencies, and a build hook adds exact pins of its generator inputs
 - Root `LICENSE` covers private members, which hold no `license`, `authors`, `readme`, `[project.urls]`, `LICENSE`, or `README.md`
 - Members without `[build-system]` are virtual (suites, benchmarks, extensions): uv installs their dependencies and never builds them
-- Dependency rows hold a comment naming what the package supplies
+- Comment a dependency row when its bound, marker or extra needs a reason, or when the package name leaves its use open
 - `[project.scripts]` points to the defining module's callable. Consumers import library operations from their defining modules
 - `[project.entry-points]` declares plugins. Use explicit host loading for plugins that import modules only the host supplies
 - Native stub builds use `hatch_build.py` to read bindings installed for the build interpreter and package their `-stubs` import directories
