@@ -61,7 +61,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     public bool IsClosed => Native.IsClosed;
 
-    protected MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources) {
+    private protected MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources) {
         Table = table;
         (Native, Listing, ShaderLibraries, Digest) = (native, sources.Listing, sources.Files, sources.Digest);
     }
