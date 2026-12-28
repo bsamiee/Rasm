@@ -200,7 +200,7 @@ internal sealed record ArchWall(double Top, double Depth) {
                     .Map(height => (Across: distance, CrestElevation: at.Z + height.T1, Depth: hit.Depth.Length));
             }).Head.IfNone(() => (Across: distance, CrestElevation: contact.Anchor.Z, Depth: 0d));
         });
-        Seq<(double Across, double CrestElevation, double Depth)> stations = toSeq(measurements.AsIterable().DistinctBy(static station => station.Across)
+        Seq<(double Across, double CrestElevation, double Depth)> stations = toSeq(measurements.AsEnumerable().DistinctBy(static station => station.Across)
             .OrderBy(static station => station.Across)).Strict();
         return toSeq(stations.Where(static station => station.Depth > 0d).OrderBy(static station => double.Abs(station.Across))).Head.Map(middle => {
             double top = bay.Springing + (middle.CrestElevation - frame.Origin.Z) * frame.YAxis.Z;

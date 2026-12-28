@@ -190,10 +190,7 @@ public static class Layouts {
             let space = page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace
             let shown = Worded(marks, page.IsSome ? style.Fields : [])
             let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => Hashed(stream.Integer(layer.Index).Id(lettering.Id), shown)).Id:N}"
-            from definition in Definitions.Find(doc, name).Bind(found => found.Match(
-                Some: static held => IO.pure(held.Id),
-                None: () => Shapes(doc, shown, page.IsSome, layer, lettering)
-                    .Bind((Seq<GeometryPair> members) => Definitions.Add(doc, new DefinitionMetadata(name) { Description = style.Key }, Point3d.Origin, members)))).Bracket()
+            from definition in Definition(doc, new DefinitionMetadata(name) { Description = style.Key }, shown, page.IsSome, layer, lettering)
             from present in new ObjectTarget.Lookup(objects => {
                 ObjectEnumeratorSettings settings = new() { SpaceFilter = space, HiddenObjects = true, LockedObjects = true };
                 _ = page.Iter(held => settings.ViewportFilter = held.MainViewport);
@@ -246,12 +243,16 @@ public static class Layouts {
 
     private static double Ink(StrokeStyle style) => (style.Screening.DecimalFractions * (1 - style.Transparency.DecimalFractions)).ToDouble();
 
-    private static IO<Seq<GeometryPair>> Shapes(RhinoDoc doc, DrawingMarks marks, bool onPage, Layer layer, DimensionStyle lettering) {
+    private static IO<Guid> Definition(RhinoDoc doc, DefinitionMetadata metadata, DrawingMarks marks, bool onPage, Layer layer, DimensionStyle lettering) {
         (LengthUnit units, double tolerance) = onPage ? (doc.PageUnits, doc.PageAbsoluteTolerance) : (doc.ModelUnits, doc.ModelAbsoluteTolerance);
-        return from fills in marks.Fills.MapM(area => Filled(area.Fill, area.Outlines))
+        return Definitions.Find(doc, metadata.Name).Bind(found => found.Match(Some: static row => IO.pure(row.Id), None: Added)).Bracket();
+
+        IO<Guid> Added()
+            => from fills in marks.Fills.MapM(area => Filled(area.Fill, area.Outlines))
                from strokes in marks.Strokes.MapM(stroke => Stroked(stroke.Style, stroke.Points))
                from labels in marks.Labels.MapM(Lettered)
-               select fills.Flatten() + strokes + labels;
+               from id in Definitions.Add(doc, metadata, Point3d.Origin, fills.Flatten() + strokes + labels)
+               select id;
 
         IO<GeometryPair> Stroked(StrokeStyle style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points)
             => from curve in Drawn(points)

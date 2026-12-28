@@ -48,7 +48,7 @@ public static class HostedGroups {
         return refresh =>
             from first in presets.Read
             from listed in atomIO(first)
-            from followed in HostEvent.Of(presets.Changed).PerTurn().Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)) >> refresh)
+            from followed in HostEvent.Of(presets.Changed).PerTurn().Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)).Map(unit) >> refresh)
             select Seq<Command<TState>>(
                 Row.Change<TState>("Back", Stepped(listed, -1)).Styled(icon: s_presets.Drawn.ToOption()),
                 Row.Change<TState>("Next", Stepped(listed, 1)).Styled(icon: s_presets.Drawn.ToOption()),

@@ -27,7 +27,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
 
     [Description("Follows something carried over the views, such as an item lifted from a panel. Hovered hears what lies under it, and Picked where it is let go")]
     public Func<EditPhase, IO<bool>> Carried(RhinoDoc doc) {
-        Atom<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Atom((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
+        Ref<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Ref((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
         return phase => IO.lift(() => Session.Run(
             from hit in phase != EditPhase.Cancel && IsIdle(doc) ? Under() : IO.pure(Option<FaceHit>.None)
             from keys in HeldKeys.Read
@@ -39,7 +39,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             => Pointer.Over(doc).Bind(site => site.Match(Some: found => Picks.Face(found.Row.Viewport, found.At, Accepts), None: static () => IO.pure(Option<FaceHit>.None))).Bracket();
 
         IO<Unit> Told(Option<FaceHit> hit, HeldKey keys)
-            => IO.lift(() => hovered.Value != (hit, keys)).Bind(changed => when(changed, hovered.SwapIO(_ => (hit, keys)) >> Hovered(hit, keys)).As());
+            => hovered.Exchange(_ => (hit, keys)).Bind(prior => when(prior != (hit, keys), Hovered(hit, keys)).As());
     }
 
     private static bool IsIdle(RhinoDoc doc) => !doc.IsClosing && !doc.IsCommandRunning && !RhinoGet.InGet(doc);

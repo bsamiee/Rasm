@@ -155,10 +155,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     .Within(mouse => Observed(source, document, live, ownedPointer, mouse, drawing))
                 : unitIO
             from pressed in Answered(document, source, store, hosted.Shown, live)
-            from mounted in Scopes.Acquired(IO.pure(live), active => (
-                active.SwapIO(static _ => false)
-                >> refresh.SwapIO(static _ => unitIO)
-                >> drawing.SwapIO(static _ => s_empty)).Map(unit))
+            from mounted in Scopes.Acquired(IO.pure(live), active =>
+                active.SwapIO(static _ => false).Map(unit)
+                >> refresh.SwapIO(static _ => unitIO).Map(unit)
+                >> drawing.SwapIO(static _ => s_empty).Map(unit))
             from published in refreshed
             select hosted.Shown with {
                 Pictures = cameras.Samples,

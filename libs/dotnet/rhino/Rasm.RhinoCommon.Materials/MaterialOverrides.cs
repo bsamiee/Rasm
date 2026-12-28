@@ -94,7 +94,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     [Description("One number for all of it, to tell whether an object needs forming again")]
     public UInt128 Digest => ContentKeys.Of("MaterialOverrides", hash => hash.Integer(Seed.To())
-        .Rows(toSeq(States.AsIterable().OrderBy(static row => row.Key)), static (rows, row) => rows.Id(row.Key).Optional(row.Value, static (held, name) => held.Text(name)))
+        .Rows(toSeq(Enumerable.OrderBy(States.AsIterable(), static row => row.Key)), static (rows, row) => rows.Id(row.Key).Optional(row.Value, static (held, name) => held.Text(name)))
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
         .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Weight))

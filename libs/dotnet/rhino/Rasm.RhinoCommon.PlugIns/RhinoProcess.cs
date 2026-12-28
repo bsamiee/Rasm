@@ -74,8 +74,9 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
             >> IO.lift(() => s_reloads.AddOrUpdate(name, update))).Scoped();
 
     public static IO<Seq<(string Name, Fin<Unit> Outcome)>> HotReload
-        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(s_reloads.ToHashMap().AsIterable()
-                .OrderBy(static row => row.Key, StringComparer.Ordinal).Select(static row => (Name: row.Key, Update: row.Value)))))
+        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(
+                Enumerable.OrderBy(s_reloads.ToHashMap().AsIterable(), static row => row.Key, StringComparer.Ordinal)
+                    .Select(static row => (Name: row.Key, Update: row.Value)))))
             .Bind(static updates => updates.MapM(static row => row.Update.Try().runFin.As().Map(outcome => (row.Name, Outcome: outcome))))
             .OnMainThread;
 

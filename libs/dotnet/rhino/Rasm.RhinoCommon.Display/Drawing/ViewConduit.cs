@@ -79,7 +79,8 @@ public sealed record ViewConduit(RhinoDoc Document) {
                         (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))))),
                     owner.Graphics.Value.Choose(static graphic => graphic.Hosted).Strict(), owner.Looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict(), handlers.Draws)
                 from attached in when(again || _attached.Value != Some(next), Redrawn(
-                    Scopes.Replace(_hosts, owner.Hosts(next)).Scoped(Some(scope)) >> _attached.SwapIO(_ => Some(next)).Map(unit) >> IO.lift(() => handlers.Attach(views)))).As()
+                    Scopes.Replace(_hosts, owner.Hosts(next)).Scoped(Some(scope)).Map(unit)
+                    >> _attached.SwapIO(_ => Some(next)).Map(unit) >> IO.lift(() => handlers.Attach(views)))).As()
                 select unit).Bracket().Uninterrupted;
 
         private IO<Unit> Redrawn(IO<Unit> change) => Commits.Drawn(owner.Document, redraw, change);

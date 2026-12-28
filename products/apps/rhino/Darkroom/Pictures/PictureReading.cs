@@ -70,7 +70,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             => (from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, question.Ends.Token))
                 from scope in use(() => EnvIO.New(lifetime.Resources, linked.Token))
                 from done in PictureCache.Serialized(_turn, _asked.ValueIO.Bind(last => when(last == Some(question), Held.Bind(held =>
-                    Scopes.Replace(_held, answer(held).Map(value => (question.Key, value)))) >> arrived).As())).Scoped(Some(scope))
+                    Scopes.Replace(_held, answer(held).Map(value => (question.Key, value)))).Map(unit) >> arrived).As())).Scoped(Some(scope))
                 select done).Bracket()
                 | @catch(static error => error.IsCancellation, static _ => unitIO)
                 | @catch(static _ => true, error => IO.lift(() => Session.Failed(error)) >> _asked.SwapIO(held => held.Filter(last => last != question)).Map(unit));
