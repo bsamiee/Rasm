@@ -3,16 +3,33 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#include <stddef.h>
 #include <stdint.h>
 #endif
 
+#include "graphics/scheduling/plan.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/vector/ribbons.h"
+#include "sections.h"
 #include "view.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { viewport_none = ~0U, viewport_most_steps = 1U << 12U, viewport_most_pens = 16U };
+enum : uint32_t {
+    viewport_none = ~0U,
+    viewport_most_steps MEANING("Lines one level can draw") = 1U << 12U,
+    viewport_most_levels = 64U,
+    viewport_most_pens = 16U,
+    viewport_most_samples MEANING("Samples along one segment") = 1U << 14U,
+    viewport_turning MEANING("Set in the end of a segment where a face turns away from the eye within an edge, beside the number of that triangle") = 1U << 31U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,8 +48,18 @@ typedef enum __attribute__((flag_enum)) viewport_line_flags : uint32_t {
     viewport_line_flags_shade MEANING("Where light gives way to shade") = 1U << 8U
 } viewport_line_flags;
 
+typedef struct viewport_pen_stroke {
+    uint32_t stroke MEANING("Row of the vector_stroke, viewport_none to leave these parts out");
+    uint32_t beneath MEANING("Row of the stroke under it, as a halo that clears what it crosses. viewport_none for none");
+    uint32_t paint MEANING("Row of its paint, or of the first of several");
+    uint32_t paints MEANING("Paints from that row on, one for each material by its number. 0 for one paint alone");
+} viewport_pen_stroke;
+
 typedef struct viewport_pen {
     viewport_line_flags kinds MEANING("Kinds it draws. A line of several kinds goes to the pen that holds the first of them, in the order above");
+    viewport_pen_stroke visible;
+    viewport_pen_stroke hidden MEANING("Parts behind a surface");
+    viewport_pen_stroke within MEANING("Parts of a cut between two solids that show one material. Without identities no part is one");
 } viewport_pen;
 
 // --- [MODEL]
@@ -60,15 +87,6 @@ typedef struct viewport_topology {
     uint32_t reserved;
 } viewport_topology;
 
-typedef struct viewport_lines {
-    uint32_t bodies;
-    uint32_t triangles MEANING("Triangles of all bodies");
-    uint32_t vertices MEANING("Vertices of all bodies");
-    uint32_t pens PARAMETER(parameter_unit_one, 0U, viewport_most_pens, "Pens bound");
-    uint32_t capacity MEANING("Segments the buffer holds. The counter beside it ends at the number the view needs");
-    float crease PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn between two faces above which their edge is a crease") USUAL(0.1745329F, 1.0471976F);
-} viewport_lines;
-
 // --- [LEVELS]
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_field : uint32_t {
@@ -89,45 +107,128 @@ typedef struct viewport_level {
     uint32_t cut MEANING("Plane of the section it draws the cut of, counted from 1, which then stands in for the plane above. 0 for any other line");
 } viewport_level;
 
-typedef struct viewport_level_cell {
-    uint32_t first MEANING("Segment of the lowest line that crosses the triangle");
-    uint32_t lowest;
-    uint32_t count;
-} viewport_level_cell;
+// --- [DRAWING]
+
+typedef struct viewport_lines {
+    uint32_t bodies PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Bodies drawn");
+    uint32_t edges MEANING("Edges of all bodies");
+    uint32_t triangles MEANING("Triangles of all bodies");
+    uint32_t vertices MEANING("Vertices of all bodies");
+    uint32_t pens PARAMETER(parameter_unit_one, 1U, viewport_most_pens, "Pens given");
+    uint32_t levels PARAMETER(parameter_unit_one, 0U, viewport_most_levels, "Levels given");
+    uint32_t segments PARAMETER(parameter_unit_one, 1U, 1U << 30U, "Segments there is room for");
+    uint32_t samples PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Samples there is room for, one for each length of spacing the lines cover");
+    uint32_t joints PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Joints there is room for");
+    uint32_t ribbons PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Ribbons there is room for");
+    float crease PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn between two faces above which their edge is a crease") USUAL(0.1745329F, 1.0471976F);
+    float spacing PARAMETER(parameter_unit_pixel, 0.125F, INFINITY, "Distance between two samples along a line") USUAL(0.5F, 4.0F);
+    float margin PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Distance beyond the picture at which a line ends, wider than any stroke");
+    float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a line may lie behind a surface and still count as in view") USUAL(0.0F, 0.01F);
+    uint32_t steadied PARAMETER(parameter_unit_one, 0U, 16U, "Samples on either side whose majority decides whether a place is in view, so a line does not flicker");
+    uint32_t stations PARAMETER(
+        parameter_unit_one, 0U, viewport_most_samples, "Samples from one joint to the next along a segment, where a stroke follows values that change within it. 0 for joints at its ends alone");
+} viewport_lines;
+
+#ifndef __METAL_VERSION__
+typedef struct viewport_drawing {
+    viewport_lines lines;
+    viewport_section section;
+    const viewport_pen* pens;
+    const viewport_level* _Nullable levels;
+    uint32_t notched PARAMETER(parameter_unit_one, 0U, 1U, "1 takes away only what lies beyond every plane, as a cutaway does");
+    uint32_t reserved;
+} viewport_drawing;
+#endif
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
+    viewport_drawing_role_bodies MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation"),
+    viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
+    viewport_drawing_role_depth MEANING("Depth of the surfaces that hide lines, of the size requested. Without it every line is in view"),
+    viewport_drawing_role_identities MEANING("Identities of the same surfaces. With them a cut is drawn only where it borders its own solid, and once where two solids touch"),
+    viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
+    viewport_drawing_role_joints MEANING(
+        "vector_joint rows. Their values are meters from the eye, meters to the surface behind, meters under the surface in front, and the turn between the faces on both sides. "
+        "Where nothing lies behind, the second is 2^20"),
+    viewport_drawing_role_paths MEANING("One vector_ribbon_path for each chain"),
+    viewport_drawing_role_ribbons MEANING(
+        "One vector_ribbon for each unbroken stretch in view or hidden, with the number of its part as identity. One that goes all the way round starts at the first joint and ends at "
+        "the end of the last piece"),
+    viewport_drawing_role_counts MEANING("One viewport_line_counts")
+} viewport_drawing_role;
 
 // --- [RESULTS]
 
 typedef struct viewport_segment {
     packed_float3 start;
-    packed_float3 end MEANING("A line of equal value keeps the higher side on its left, seen from outside");
+    packed_float3 end MEANING("A line of equal value keeps the higher side on its left, seen from outside, unless its chain runs the other way");
     packed_float4 kept MEANING("Two stretches a section leaves, from start to end as shares of the length. One that ends where it starts is empty");
     float turn MEANING("Radians between the faces on both sides, below 0 for an inner corner and 0 for a line across a face");
+    float slack MEANING("Meters a surface may stand in front of it and leave it in view, as the contour of a smooth surface lies inside its flat faces");
     viewport_line_flags kinds MEANING("Every kind it is");
-    uint32_t pen;
+    uint32_t pen MEANING("Row of its pen");
     uint32_t object MEANING("Part it belongs to, the one that faces the eye where two meet");
     uint32_t material;
     uint32_t body;
     uint32_t place MEANING("Edge of the body it is, or triangle it crosses");
     uint32_t level MEANING("Row of its level, viewport_none for an edge");
     uint32_t step MEANING("Line of that level, counted from 0");
-    uint32_t ends MEANING("What both ends lie on, vertices for an edge and edges for a level")[2];
+    uint32_t chain;
+    uint32_t ends MEANING("What both ends lie on: a vertex or a viewport_turning for an edge, an edge for a level")[2];
 } viewport_segment;
+
+typedef struct viewport_line_counts {
+    uint32_t segments MEANING("Rows the view takes, whether there is room or not. Past the room of one row, the rows after it are not counted and are 0");
+    uint32_t paths;
+    uint32_t samples;
+    uint32_t joints;
+    uint32_t ribbons;
+    uint32_t drawn MEANING("Ribbons written, 0 where any row had no room");
+} viewport_line_counts;
 
 typedef struct viewport_junction {
 #ifdef __METAL_VERSION__
     metal::atomic_uint lines;
     metal::atomic_uint total;
 #else
-    uint32_t lines MEANING("Segments of one pen that end at a vertex. Starts at 0");
-    uint32_t total MEANING("Sum of their numbers, which gives either of two from the other. Starts at 0");
+    uint32_t lines MEANING("Segments of one pen that end at a vertex");
+    uint32_t total MEANING("Sum of their numbers, which gives either of two from the other");
 #endif
 } viewport_junction;
 
-static_assert(sizeof(viewport_pen) == 4U && alignof(viewport_pen) == 4U);
+typedef enum __attribute__((enum_extensibility(closed))) viewport_line_state : uint32_t {
+    viewport_line_state_gone MEANING("Nothing is drawn"),
+    viewport_line_state_shown,
+    viewport_line_state_hidden,
+    viewport_line_state_within MEANING("Between two solids of one material")
+} viewport_line_state;
+
+typedef struct viewport_line_sample {
+    float distance MEANING("Meters from the eye");
+    float behind MEANING("Meters from the line to the surface behind it, below 0 where one stands in front");
+    viewport_line_state state;
+    uint32_t entered MEANING("1 where the line comes into the picture");
+} viewport_line_sample;
+
+static_assert(sizeof(viewport_pen) == 52U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
 static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, first_edge) == 32U);
-static_assert(sizeof(viewport_lines) == 24U && alignof(viewport_lines) == 4U);
 static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
-static_assert(sizeof(viewport_level_cell) == 12U && alignof(viewport_level_cell) == 4U);
-static_assert(sizeof(viewport_segment) == 84U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
-static_assert(sizeof(viewport_junction) == 8U && alignof(viewport_junction) == 4U);
+static_assert(sizeof(viewport_lines) == 64U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
+static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
+static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 8U && sizeof(viewport_line_sample) == 16U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+
+[[gnu::nothrow]] MEANING("Finds the lines of a model by kind, joins those of one pen into paths and parts each path into ribbons in view and hidden. The order of the model decides "
+                         "the order of the lines, so a line keeps its dashes in place from frame to frame") size_t
+    viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#endif
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

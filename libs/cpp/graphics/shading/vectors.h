@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef __METAL_VERSION__
-#if __STDC_HOSTED__ && __has_include(<simd/simd.h>)
+#if __STDC_HOSTED__ && __has_include(<simd/base.h>)
 #include <simd/simd.h> // IWYU pragma: export
 #else
 #include <stdint.h>
@@ -113,7 +113,8 @@ VECTOR_MAKERS(float, float)
 #define VECTOR_CONVERSIONS(from, count) \
     VECTOR_FUNCTION simd_float##count simd_float(simd_##from##count held) { return __builtin_convertvector(held, simd_float##count); } \
     VECTOR_FUNCTION simd_int##count simd_int(simd_##from##count held) { return __builtin_convertvector(held, simd_int##count); } \
-    VECTOR_FUNCTION simd_uint##count simd_uint(simd_##from##count held) { return __builtin_convertvector(held, simd_uint##count); }
+    VECTOR_FUNCTION simd_uint##count simd_uint(simd_##from##count held) { return __builtin_convertvector(held, simd_uint##count); } \
+    VECTOR_FUNCTION simd_double##count simd_double(simd_##from##count held) { return __builtin_convertvector(held, simd_double##count); }
 
 VECTOR_CONVERSIONS(int, 2)
 VECTOR_CONVERSIONS(int, 3)
@@ -124,6 +125,9 @@ VECTOR_CONVERSIONS(uint, 4)
 VECTOR_CONVERSIONS(float, 2)
 VECTOR_CONVERSIONS(float, 3)
 VECTOR_CONVERSIONS(float, 4)
+VECTOR_CONVERSIONS(double, 2)
+VECTOR_CONVERSIONS(double, 3)
+VECTOR_CONVERSIONS(double, 4)
 
 #undef VECTOR_CONVERSIONS
 
@@ -163,25 +167,32 @@ VECTOR_TESTS(simd_int4)
 
 // --- [GEOMETRY]
 
-VECTOR_FUNCTION float simd_reduce_add(simd_float2 held) { return held.x + held.y; }
+#define VECTOR_SUMS(element) \
+    VECTOR_FUNCTION element simd_reduce_add(simd_##element##2 held) { return held.x + held.y; } \
+    VECTOR_FUNCTION element simd_reduce_add(simd_##element##3 held) { return held.x + held.y + held.z; } \
+    VECTOR_FUNCTION element simd_reduce_add(simd_##element##4 held) { return simd_reduce_add(held.lo + held.hi); } \
+    VECTOR_FUNCTION element simd_reduce_add(simd_##element##8 held) { return simd_reduce_add(held.lo + held.hi); }
 
-VECTOR_FUNCTION float simd_reduce_add(simd_float3 held) { return held.x + held.y + held.z; }
+VECTOR_SUMS(float)
+VECTOR_SUMS(double)
 
-VECTOR_FUNCTION float simd_reduce_add(simd_float4 held) { return simd_reduce_add(held.lo + held.hi); }
+#undef VECTOR_SUMS
 
-VECTOR_FUNCTION float simd_reduce_add(simd_float8 held) { return simd_reduce_add(held.lo + held.hi); }
-
-#define VECTOR_GEOMETRY(type) \
+#define VECTOR_GEOMETRY(element, type) \
     VECTOR_FUNCTION type simd_abs(type held) { return __builtin_elementwise_abs(held); } \
-    VECTOR_FUNCTION float simd_dot(type a, type b) { return simd_reduce_add(a * b); } \
-    VECTOR_FUNCTION float simd_length_squared(type held) { return simd_dot(held, held); } \
-    VECTOR_FUNCTION float simd_length(type held) { return __builtin_sqrtf(simd_length_squared(held)); } \
-    VECTOR_FUNCTION float simd_distance(type a, type b) { return simd_length(a - b); }
+    VECTOR_FUNCTION element simd_dot(type a, type b) { return simd_reduce_add(a * b); } \
+    VECTOR_FUNCTION element simd_length_squared(type held) { return simd_dot(held, held); } \
+    VECTOR_FUNCTION element simd_length(type held) { return __builtin_elementwise_sqrt(simd_length_squared(held)); } \
+    VECTOR_FUNCTION element simd_distance(type a, type b) { return simd_length(a - b); }
 
-VECTOR_GEOMETRY(simd_float2)
-VECTOR_GEOMETRY(simd_float3)
-VECTOR_GEOMETRY(simd_float4)
-VECTOR_GEOMETRY(simd_float8)
+VECTOR_GEOMETRY(float, simd_float2)
+VECTOR_GEOMETRY(float, simd_float3)
+VECTOR_GEOMETRY(float, simd_float4)
+VECTOR_GEOMETRY(float, simd_float8)
+VECTOR_GEOMETRY(double, simd_double2)
+VECTOR_GEOMETRY(double, simd_double3)
+VECTOR_GEOMETRY(double, simd_double4)
+VECTOR_GEOMETRY(double, simd_double8)
 
 #undef VECTOR_GEOMETRY
 
@@ -218,6 +229,22 @@ VECTOR_FUNCTION simd_float3x3 simd_mul(simd_float3x3 a, simd_float3x3 b) { retur
 
 VECTOR_FUNCTION simd_float4x4 simd_mul(simd_float4x4 a, simd_float4x4 b) {
     return simd_matrix(simd_mul(a, b.columns[0]), simd_mul(a, b.columns[1]), simd_mul(a, b.columns[2]), simd_mul(a, b.columns[3]));
+}
+
+// --- [QUATERNIONS]
+
+typedef struct simd_quatf {
+    simd_float4 vector;
+} simd_quatf;
+
+VECTOR_FUNCTION simd_quatf simd_quaternion(simd_float4 xyzw) {
+    const simd_quatf made = {xyzw};
+    return made;
+}
+
+VECTOR_FUNCTION simd_float3 simd_act(simd_quatf turn, simd_float3 held) {
+    const simd_float3 across = 2.0F * simd_cross(turn.vector.xyz, held);
+    return held + turn.vector.w * across + simd_cross(turn.vector.xyz, across);
 }
 
 #undef VECTOR_FUNCTION

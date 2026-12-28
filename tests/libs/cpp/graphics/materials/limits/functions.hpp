@@ -35,6 +35,13 @@ struct Wall {
     float evaporation;
 };
 
+struct Board {
+    std::uint32_t match;
+    std::array<std::int32_t, 2> place;
+    float feed;
+    float kerf;
+};
+
 struct Marks {
     float share;
     float easing;
@@ -60,6 +67,8 @@ auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> float;
 auto stony(float cut, std::array<float, 2> at, float texel) -> float;
 
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
+
+auto sawn(const Board& board, std::array<float, 3> at) -> std::array<float, 3>;
 
 auto damp_height(Wall wall, float years) -> float;
 

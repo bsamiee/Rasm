@@ -395,7 +395,7 @@ let layouts: [Target] = [
         name: "EffectsLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
             "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
-            "layers/styles.metal", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
+            "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
             "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal"
         ], sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
@@ -413,12 +413,13 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/branches.cpp", "fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/patches.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
+        sources: ["fields/branches.cpp", "fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "contours.metal", "distance.metal", "fill.metal", "media.json", "media.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"],
+        exclude: ["chains.metal", "contours.metal", "distance.metal", "fill.metal", "media.json", "media.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiling.metal"],
         sources: ["contours.cpp", "hatching.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
@@ -465,4 +466,4 @@ let package = Package(
     products: (exported.map(\.target) + layouts).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
     dependencies: catalog.map(\.dependency),
     targets: exported.map(\.target) + layouts + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
-        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)
+        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)

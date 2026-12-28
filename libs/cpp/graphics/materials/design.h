@@ -64,6 +64,22 @@ typedef struct material_graph {
     size_t variant_count;
 } material_graph;
 
+// --- [INSTANCES]
+
+typedef struct material_instance {
+    void* _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
+    size_t texture_count MEANING("0 to keep every picture of the program");
+    const material_node* _Nullable given MEANING(
+        "What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
+        "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
+        "record is the first one and size covers all of them");
+    size_t given_count;
+    uint32_t object MEANING("Number of the object. Everything a stage draws starts from it, so two walls of one design differ, and 0 leaves a design as it is alone");
+    uint32_t instance MEANING("Number of the copy of that object");
+    uint32_t face MEANING("Number of the face");
+    uint32_t reserved;
+} material_instance;
+
 // --- [EDITS]
 
 typedef enum __attribute__((enum_extensibility(closed))) material_edit_kind : uint32_t {

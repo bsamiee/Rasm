@@ -12,10 +12,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto coverage_at(metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel) -> float {
-    return read_or(slots, pixel, uint4(region.slot)).x == region.slot ? read_or(positions, pixel, float4(1.0F)).a : 0.0F;
-}
-
 auto source_pixel(const constant Material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
 
 auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant Material_region& region, const Bake_pixel texel, const thread material_texel& held) -> void {
@@ -38,16 +34,7 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
     const float coverage = coverage_at(positions, slots, region, texel.pixel);
     const bool covered = coverage > 0.0F;
     const material_texel held = covered ? texel_of(state[texel.index], coverage) : material_texel{};
-    const bool noting = metal::simd_is_first();
-    each(Steps<material_texel_lanes>(), [&](const uint lane) {
-        const uint rank = ranked(reinterpret_cast<const thread uint*>(&held)[lane]);
-        const uint least = metal::simd_min(covered ? rank : ~0U);
-        const uint most = metal::simd_max(covered ? rank : 0U);
-        const auto lowest = reinterpret_cast<device metal::atomic_uint*>(&range.least[lane]);
-        const auto highest = reinterpret_cast<device metal::atomic_uint*>(&range.most[lane]);
-        noting&& least < metal::atomic_load_explicit(lowest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_min_explicit(lowest, least, metal::memory_order_relaxed)) : void();
-        noting&& most > metal::atomic_load_explicit(highest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_max_explicit(highest, most, metal::memory_order_relaxed)) : void();
-    });
+    note_range(range, held, covered);
 }
 
 [[kernel]] void material_rows(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
@@ -92,6 +79,6 @@ template <typename Channel>
     output.write(delivered<Channel>(lanes, [&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }), texel.pixel);
 }
 
-INSTANTIATE_KERNEL("material_export", material_export, float);
-INSTANTIATE_KERNEL("material_export_integer", material_export, int);
-INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
+INSTANTIATE("material_export", kernel, material_export, float);
+INSTANTIATE("material_export_integer", kernel, material_export, int);
+INSTANTIATE("material_export_counts", kernel, material_export, uint);

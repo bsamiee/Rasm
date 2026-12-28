@@ -54,7 +54,7 @@ enum class Cause : std::uint8_t {
 };
 
 #ifdef __OBJC__
-enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
+enum class Fault : std::uint8_t { unknown, discarded, out_of_memory, timeout, submissions_refused };
 #endif
 
 struct Detail {
@@ -73,6 +73,8 @@ struct Failure {
 struct Rule {
     bool holds;
     std::string_view reason;
+    std::string_view control{};
+    Cause cause{Cause::invalid};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -122,7 +124,14 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
 
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
-    return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
+    const auto refused = [](const Rule& rule) static {
+        const std::string control{rule.control};
+        const auto named = [&] {
+            return Failure{.cause = rule.cause, .message = std::format("{} {}", control, rule.reason), .place = control, .details = {Detail{.key = SCHEDULING_ERROR_CONTROL_KEY, .value = control}}};
+        };
+        return std::unexpected{control.empty() ? Failure{.cause = rule.cause, .message = std::string{rule.reason}} : named()};
+    };
+    return broken != rules.end() ? refused(*broken) : std::expected<void, Failure>{};
 }
 
 // --- [EXCEPTION_BOUNDARIES]
@@ -166,10 +175,15 @@ inline auto fault_of(NSError* _Nullable error) -> Fault {
     const bool queue = [error.domain isEqualToString:MTL4CommandQueueErrorDomain];
     const bool commands = [error.domain isEqualToString:MTLCommandBufferErrorDomain];
     const bool driver = [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
+    const bool discarded = driver && code == 5;
     const bool revoked = (queue && code == MTL4CommandQueueErrorAccessRevoked) || (commands && code == MTLCommandBufferErrorAccessRevoked) || (driver && code == 4);
     const bool stalled = (queue && code == MTL4CommandQueueErrorTimeout) || (commands && code == MTLCommandBufferErrorTimeout) || (driver && (code == 2 || code == 3 || code == 14));
     const bool exhausted = (queue && code == MTL4CommandQueueErrorOutOfMemory) || (commands && code == MTLCommandBufferErrorOutOfMemory) || (driver && code == 8);
-    auto found = std::max({revoked ? Fault::submissions_refused : Fault::unknown, stalled ? Fault::timeout : Fault::unknown, exhausted ? Fault::out_of_memory : Fault::unknown});
+    auto found = std::max(
+        {revoked ? Fault::submissions_refused : Fault::unknown,
+            stalled ? Fault::timeout : Fault::unknown,
+            exhausted ? Fault::out_of_memory : Fault::unknown,
+            discarded ? Fault::discarded : Fault::unknown});
     [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found = std::max(found, fault_of(inner)); }];
     return found;
 }
@@ -179,6 +193,8 @@ inline auto failure(NSError* _Nullable error, std::string_view subject, Cause ca
         switch (fault_of(error)) {
         case Fault::unknown:
             return cause;
+        case Fault::discarded:
+            return Cause::interrupted;
         case Fault::out_of_memory:
             return Cause::out_of_memory;
         case Fault::timeout:

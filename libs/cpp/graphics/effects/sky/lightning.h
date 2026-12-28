@@ -217,7 +217,7 @@ struct Lightning {
             const float width = metal::length(shift + depth * widening);
             const Passing found{away - radius - 0.5F * width, away, radius, depth, width};
             const uint kind = metal::min(to.order, 1U);
-            const bool nearer = shown > 0.0F && radius > 0.0F && depth > 0.0F && depth < farthest && found.gap < held.nearest[kind].gap;
+            const bool nearer = metal::any(way != 0.0F) && radius > 0.0F && depth > 0.0F && depth < farthest && found.gap < held.nearest[kind].gap;
             Passings next = held;
             next.nearest[kind] = nearer ? found : held.nearest[kind];
             return next;

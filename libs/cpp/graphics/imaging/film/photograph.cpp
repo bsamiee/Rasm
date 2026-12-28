@@ -17,12 +17,14 @@
 #include "emulsions.h"
 #include "frame.h"
 #include "grain.h"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "light_leaks.h"
 
+using graphics::imaging::downsampled;
+using graphics::imaging::level_of;
 using graphics::scheduling::as_role;
-using graphics::scheduling::halved;
 using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -46,11 +48,6 @@ struct Exposed_strip {
     scheduling_resource image;
     Resource table;
     Supplied_marks marks;
-};
-
-struct Halved {
-    scheduling_resource image;
-    Resource light;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,16 +91,15 @@ auto diffused(Plan& plan, const Exposed_strip& film, Resource light, film_spread
 
 auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     constexpr float longest_texel = 60.0F;
-    const auto& extent = film.image.extent;
-    const auto sides = std::bit_width(std::min(extent[0], extent[1])) - 1;
-    const auto halvings = std::clamp(std::ilogb(longest_texel / film.frame.pixel), 0, sides);
-    const auto smallest = std::ranges::fold_left(std::views::indices(halvings), Halved{.image = film.image, .light = light}, [&](const Halved& finer, int) {
-        const auto image = halved(finer.image);
-        return Halved{.image = image, .light = plan.run({.function = "imaging_film_reduction"}, image, {.resources = {finer.light}})};
-    });
+    const auto& picture = film.frame.gauge.picture;
+    const auto texels = [&](float length) { return static_cast<std::uint32_t>(std::max(std::lround(length / film.frame.pixel), 1L)); };
+    const auto wide = texels(picture.x);
+    const auto sides = std::bit_width(std::min(wide, texels(picture.y))) - 1;
+    const auto halvings = static_cast<std::uint32_t>(std::clamp(std::ilogb(longest_texel / film.frame.pixel), 0, sides));
+    const auto reduced = halvings > 0U ? downsampled(plan, light, level_of(film.image, 1U), halvings) : light;
     auto coarse = film.frame;
-    coarse.pixel *= static_cast<float>(extent[0]) / static_cast<float>(smallest.image.extent[0]);
-    return plan.run({.function = "imaging_film_halation"}, smallest.image, {.resources = {smallest.light, film.table}, .records = {Record{coarse}}});
+    coarse.pixel *= static_cast<float>(wide) / static_cast<float>(wide >> halvings);
+    return plan.run({.function = "imaging_film_halation"}, level_of(film.image, halvings), {.resources = {reduced, film.table}, .records = {Record{coarse}}});
 }
 
 // --- [DEVELOPMENT]

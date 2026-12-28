@@ -1,5 +1,4 @@
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -124,7 +123,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant Depth_veil& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float distance = depth.read(position).r;
-    output.write(float4(surface_depth(distance) ? shading::removed_share(distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
+    output.write(float4(surface_depth(distance) ? -expm1(-distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void imaging_tone_curves(metal::texture2d<float, metal::access::write> curves [[texture(0)]],

@@ -11,8 +11,12 @@
 #else
 #include <stddef.h>
 
+#include "clouds.h"
+#include "ephemeris.h"
+#include "fog.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/light/sources.h"
+#include "stars.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,8 +37,12 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_role : uint3
     effect_sky_role_sunlight MEANING("Share of its light that reaches each surface from the body that shines strongest on the eye, the moon at night"),
     effect_sky_role_air_depth MEANING("Light lost from a height toward an angle"),
     effect_sky_role_air_scattering MEANING("Light the air sends on many times, by height and angle to a body"),
-    effect_sky_role_light MEANING("Light of the clear sky in every direction, without the bodies themselves. sky_light reads it")
+    effect_sky_role_light MEANING("Light of the clear sky in every direction, without the bodies themselves. sky_light reads it"),
+    effect_sky_role_stars MEANING("Stars of a catalog, rows of effect_sky_star, which the caller gives. Without them they are drawn at random"),
+    effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear. The fifty roles from here on belong to them")
 } effect_sky_role;
+
+#ifndef __METAL_VERSION__
 
 typedef struct effect_sky_scene {
     effect_sky_air air;
@@ -49,7 +57,14 @@ typedef struct effect_sky_scene {
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. Every other role is linear");
     float most PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which the history of the clouds is forgotten");
+    uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order");
+    const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");
+    const effect_sky_fog* _Nullable fogs;
+    const effect_sky_night* _Nullable night MEANING("Stars and the light between them, drawn while no sun is up. Null for none");
 } effect_sky_scene;
+
+#endif
 
 typedef struct effect_sky_lens {
     metal_depth_view view;
@@ -60,10 +75,11 @@ typedef struct effect_sky_lens {
     uint32_t discs;
 } effect_sky_lens;
 
-static_assert(sizeof(effect_sky_scene) == 872U + sizeof(metal_depth_view) && alignof(effect_sky_scene) == 4U && __builtin_offsetof(effect_sky_scene, view) == 848U);
 static_assert(sizeof(effect_sky_lens) == 28U + sizeof(metal_depth_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, corner) == sizeof(metal_depth_view));
 
 #ifndef __METAL_VERSION__
+
+static_assert(sizeof(effect_sky_scene) == 1040U + sizeof(metal_depth_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 980U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -73,6 +89,10 @@ static_assert(sizeof(effect_sky_lens) == 28U + sizeof(metal_depth_view) && align
 [[gnu::nothrow]] MEANING(
     "The bodies as distant lamps at the eye, after the air and before any cloud, in the values and axes of the picture. A row for each body of the scene, dark where it has set. Answers how "
     "many, 0 for a scene that cannot be drawn") uint32_t effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, metal_light* _Nonnull lights);
+
+[[gnu::nothrow]] MEANING(
+    "The sky over a place at a time, for a person to bend: air of Earth over its ground, sun and moon where they stand, and an exposure that suits their light. The caller sets the view. A night, "
+    "where one is given, is turned to that sky and joined to the scene") effect_sky_scene effect_sky_scene_read(const effect_sky_place* _Nonnull place, effect_sky_night* _Nullable night);
 
 #endif
 

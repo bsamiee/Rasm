@@ -20,7 +20,7 @@ typedef struct field_figure {
 
 ROWS(field_figure);
 
-typedef struct field_shape {
+typedef struct LANES("distance", "carried", "width", "covered") field_shape {
     field_figure_rows figures;
     field_placement place SUBJECT(pattern);
     float joined PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance apart at which two figures of a plain list still run together, in any order, 0 to keep their corners") SUBJECT(pattern);
@@ -43,22 +43,20 @@ template <typename Read>
     const auto offset = place_duals(place(read.placed(at, place.basis)));
     const Steps<metal_field_limit_instructions> count(figures.count);
     const auto rows = read.rows(figures);
-    const auto seen = [](const Dual<2> distance, const float width, const float carried) {
-        return Field_sample(distance, Dual<2>(carried), Dual<2>(width), Dual<2>(Shape_contour{distance.value, distance.slope, width}.area()));
-    };
+    const auto seen = [](const Dual<2>& distance, const Shape_contour contour, const Dual<2>& carried) { return Field_sample(distance, carried, Dual<2>(contour.width), Dual<2>(contour.area())); };
     const auto programmed = [&]<typename Slots>(const Slots) __attribute__((always_inline)) {
-        const auto held = fold(count, Shape_stack<Dual<2>, Slots>{}, [&](const uint index, const Shape_stack<Dual<2>, Slots> stack) __attribute__((always_inline)) {
-            return stack.after(rows[index].shape, offset[0], offset[1]);
+        const auto held = fold(count, Shape_stack<Dual<2>, Slots, Dual<2>>{}, [&](const uint index, const Shape_stack<Dual<2>, Slots, Dual<2>> stack) __attribute__((always_inline)) {
+            return stack.after(rows[index].shape, offset[0], offset[1], No_pictures{}, Dual<2>(rows[index].carried));
         });
-        return seen(held.samples[0].distance, held.samples[0].width, rows[0].carried);
+        return seen(held.samples[0].distance, Shape_contour::of(held.samples[0]), held.carried[0]);
     };
     const auto listed = [&] {
-        const auto found = fold(count, Shape_join<float>{joined, 0.0F}, [&](const uint index, const Shape_join<float> held) __attribute__((always_inline)) {
+        const auto found = fold(count, Shape_join<Dual<2>>{joined, Dual<2>()}, [&](const uint index, const Shape_join<Dual<2>> held) __attribute__((always_inline)) {
             const auto drawn = Shape_stack<Dual<2>, metal::make_integer_sequence<ushort, 2>>{}.after(rows[index].shape, offset[0], offset[1]).samples[0];
-            return held.joined(Shape_contour{drawn.distance.value, drawn.distance.slope, drawn.width}, rows[index].carried);
+            return held.joined(Shape_contour::of(drawn), Dual<2>(rows[index].carried));
         });
         const Shape_contour contour = found.contour();
-        return seen(Dual<2>(contour.distance, contour.slope), contour.width, found.mixed());
+        return seen(Dual<2>(contour.distance, contour.slope), contour, found.mixed());
     };
     const auto drawn = [&] {
         return depth == 0U && figures.count > 1U ? listed()

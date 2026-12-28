@@ -212,11 +212,13 @@ internal sealed class PictureGraph {
 
     private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, Picture input)
         => new(
-            Parameters.Of(new Jpeg_parameters {
-                quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
-                    luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
-                    ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
-            }).Called("imaging_jpeg", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
+            Parameters.Of(new imaging_jpeg_save {
+                coding = new Jpeg_parameters {
+                    quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
+                        luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
+                        ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
+                },
+            }).Called("imaging_jpeg_generation", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
                 Collective = Some(new ThreadgroupShape(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1))),
                 Block = ((int)Jpeg_limit.tile_width, (int)Jpeg_limit.tile_height),
             },
@@ -226,7 +228,7 @@ internal sealed class PictureGraph {
         QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
         static Picture Resized(Picture pass, PixelExtent extent) => new Picture.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
         Picture signal = new Picture.Point(input, jpeg.Encoding.Encode);
-        Picture coded = Range(0, int.Min(jpeg.Generations, (int)Jpeg_limit.generations))
+        Picture coded = Range(0, jpeg.Generations)
             .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new Picture.Quantized(pass, generation));
         Picture shown = jpeg.Coded.Bind(_ => jpeg.Shown).Map(extent => input.Recolored(Resized(coded, extent))).IfNone(coded);
         return new Picture.Point(shown, jpeg.Encoding.Decode);

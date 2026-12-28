@@ -5,6 +5,10 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/textures.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_most_controls = 64, material_cut_columns = 1024, material_cut_rows = 64 };
@@ -54,6 +58,11 @@ static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_reg
 static inline auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
 static inline auto mapped_pixel(const constant Material_region& region, const uint2 pixel) -> uint2 { return pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y); }
+
+static inline auto coverage_at(
+    metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel) -> float {
+    return read_or(slots, pixel, uint4(region.slot)).x == region.slot ? read_or(positions, pixel, float4(1.0F)).a : 0.0F;
+}
 
 static inline auto continued_pixel(const constant Material_region& region, const uint2 pixel) -> uint2 { return pixel + extent_of(region) * uint2(region.continued.x, region.continued.y); }
 

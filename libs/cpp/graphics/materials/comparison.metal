@@ -1,3 +1,4 @@
+#include "baking/region.h"
 #include "comparison.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
@@ -95,23 +96,26 @@ auto counter(device Value& value) -> device metal::atomic_uint* {
 
 [[kernel]] void material_compared(metal::texture2d<float, metal::access::write> difference [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     device material_difference& found [[buffer(0)]],
     constant material_threshold& least [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
-    const device Surface_state* other [[buffer(4)]]) {
+    const device Surface_state* other [[buffer(4)]],
+    constant uint& stride [[buffer(5)]]) {
     const Bake_pixel texel{region};
     const uint2 local = texel.pixel - uint2(region.first.x, region.first.y);
-    const bool covered = metal::is_null_texture(positions) || positions.read(uint2(region.continued.x, region.continued.y) + local).a > 0.0F;
+    const float coverage = coverage_at(positions, slots, region, texel.pixel);
+    const bool covered = coverage > 0.0F;
     const auto compared = [&] {
-        const material_texel own = texel_of(state[texel.index], 1.0F);
-        const material_texel moved = texel_of(other[texel.index], 1.0F);
+        const material_texel own = texel_of(state[texel.index], coverage);
+        const material_texel moved = texel_of(other[local.y * stride + local.x], coverage);
         const Surface_location site = state[texel.index].site;
         return steps_between(own, moved, least, metal::max(metal::length(site.dx), metal::length(site.dy)));
     };
     const float steps = covered ? compared() : 0.0F;
     const bool marked = steps >= 1.0F;
-    difference.write(float4(steps, 0.0F, 0.0F, 1.0F), texel.stored);
+    difference.write(float4(steps, 0.0F, 0.0F, 1.0F), texel.pixel);
     const uint2 counts = metal::simd_sum(uint2(marked, covered));
     const uint2 low = metal::simd_min(marked ? texel.pixel : uint2(~0U));
     const uint2 high = metal::simd_max(marked ? texel.pixel + 1U : uint2(0U));

@@ -18,6 +18,7 @@ auto bench::register_benchmarks() -> void {
                 imaging::register_camera,
                 imaging::register_film,
                 imaging::register_focus,
+                imaging::register_video,
                 imaging::register_warping,
                 imaging::register_painting,
                 imaging::register_procedural,

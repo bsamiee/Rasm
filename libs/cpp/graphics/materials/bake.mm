@@ -5,9 +5,8 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
-#include <iterator>
+#include <functional>
 #include <limits>
 #include <ranges>
 #include <tuple>
@@ -20,20 +19,21 @@
 
 using graphics::materials::alike;
 using graphics::materials::answered;
-using graphics::materials::Bake_step;
 using graphics::materials::borrowed;
 using graphics::materials::Built;
 using graphics::materials::Definition;
 using graphics::materials::Environment;
+using graphics::materials::Forming_task;
 using graphics::materials::got;
 using graphics::materials::Host_object;
 using graphics::materials::independent;
+using graphics::materials::instanced;
 using graphics::materials::Library;
 using graphics::materials::Node;
 using graphics::materials::Output;
+using graphics::materials::owner_of;
 using graphics::materials::parts_of;
 using graphics::materials::Picture_slot;
-using graphics::materials::pixel_type;
 using graphics::materials::Plane;
 using graphics::materials::Program;
 using graphics::materials::Progress;
@@ -41,15 +41,13 @@ using graphics::materials::put;
 using graphics::materials::Range_request;
 using graphics::materials::Seams;
 using graphics::materials::Texels;
+using graphics::materials::unchanged_stages;
 using graphics::materials::weathering_stage;
 using graphics::materials::Window;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Pass;
-using graphics::scheduling::Schedule;
-using graphics::scheduling::stopped;
 using graphics::scheduling::viewed;
 
 namespace {
@@ -61,24 +59,7 @@ constexpr Texels largest_piece{.x = 2048, .y = 2048};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [STEPPING]
-
-template <std::predicate Remains, std::invocable Advance>
-auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> {
-    std::expected<void, Failure> outcome{};
-    while (outcome && std::invoke(remains)) {
-        outcome = std::invoke(advance);
-    }
-    return outcome;
-}
-
-auto work_of(std::span<const Bake_step> steps) -> double { return std::ranges::fold_left(steps | std::views::transform(&Bake_step::work), 0.0, std::plus{}); }
-
 // --- [INSTANCES]
-
-auto owner_of(std::optional<const material_instance&> instance) -> Host_object {
-    return instance ? Host_object{.object = instance->object, .instance = instance->instance, .face = instance->face} : Host_object{};
-}
 
 auto shown(Built made, std::span<void* _Nullable const> textures) -> Built {
     auto slots = std::views::concat(made.nodes, made.fields)
@@ -93,44 +74,9 @@ auto shown(Built made, std::span<void* _Nullable const> textures) -> Built {
     return made;
 }
 
-auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, Failure> {
-    const auto textures = instance ? viewed(instance->textures, instance->texture_count) : std::span<void* _Nullable const>{};
-    const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
-    const auto& library = *program->library;
-    const auto& surfaces = program->surfaces;
-    const auto readable = [&](void* _Nullable texture) { return texture == nullptr || library.accepts(borrowed(texture), MTLTextureUsageShaderRead); };
-    const auto made = [&] {
-        return graphics::materials::composed(*library.catalog, {.nodes = surfaces.nodes, .fields = surfaces.fields, .formed = surfaces.graph.formed}, given)
-            .transform([&](Built built) -> std::shared_ptr<const Program> { return std::make_shared<const Program>(library, shown(std::move(built), textures), program->backing); })
-            .transform_error([](Failure held) static { return held; });
-    };
-    return textures.empty() && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
-           : !textures.empty() && textures.size() != surfaces.images.size()
-               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures.size(), surfaces.images.size()))
-           : !std::ranges::all_of(textures, readable) ? failure(Cause::invalid, "every texture of the instance needs to be readable in 2D on the device of the library")
-                                                      : made();
-}
-
-// --- [EDITS]
-
 auto holds_guide(const Definition& definition) -> bool {
     return std::ranges::contains(definition.parameters, material_parameter_kind_guide, &material_parameter::kind)
            || std::ranges::any_of(definition.parts, [](const Definition* _Nullable part) static { return part != nullptr && holds_guide(*part); });
-}
-
-auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t {
-    const auto alike_until = [](const std::vector<Node>& held, const std::vector<Node>& wanted) static {
-        return static_cast<std::size_t>(std::ranges::distance(held.begin(), std::ranges::mismatch(held, wanted, alike).in1));
-    };
-    const auto& [before, after] = std::tie(earlier.surfaces, later.surfaces);
-    const auto follows = [&](const Node& node) {
-        const auto definition = earlier.library->catalog->record(node.stage);
-        return !node.made.controls.empty() || !definition || holds_guide(*definition);
-    };
-    const bool same = before.fields.size() == after.fields.size() && alike_until(before.fields, after.fields) == after.fields.size();
-    const auto following = same ? before.nodes.size() : static_cast<std::size_t>(std::ranges::distance(before.nodes.begin(), std::ranges::find_if(before.nodes, follows)));
-    const auto equal = std::min(alike_until(before.nodes, after.nodes), following);
-    return before.graph.formed == after.graph.formed ? equal : std::min({equal, before.graph.formed, after.graph.formed});
 }
 
 // --- [VALIDATION]
@@ -206,22 +152,57 @@ auto validate_window(const material_bake& bake, const material_window& window, c
                         && std::max(1UZ, target.height) <= (bounds.height - window.first.y) / reduction;
     std::vector<id<MTLTexture> _Nullable> outputs{output.rows};
     outputs.append_range(output.planes | std::views::transform(&Plane::texture));
-    const auto stated = [&](const material_plane& plane) {
-        const auto channels = std::span{plane.lanes}.first(std::clamp<std::size_t>(plane.lane_count, 1U, material_plane_lanes));
-        return plane.texture != nullptr && plane.lane_count <= material_plane_lanes
-               && std::ranges::all_of(channels, [&](const material_lane& lane) { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); });
-    };
-    const auto writable = [&](const Plane& plane) {
-        return plane.texture.width == target.width && plane.texture.height == target.height && library.accepts(plane.texture, MTLTextureUsageShaderWrite, pixel_type(plane.texture.pixelFormat));
-    };
     return graphics::scheduling::valid(
-        {{.holds = planes.size() == window.plane_count && std::ranges::all_of(planes, stated), .reason = "a plane needs a texture and up to four lanes its properties have, each with a finite range"},
+        {{.holds = planes.size() == window.plane_count && std::ranges::all_of(planes, std::bind_front(graphics::materials::states_lanes, std::cref(library))),
+             .reason = "a plane needs a texture and up to four lanes its properties have, each with a finite range"},
             {.holds = inside && (output.rows != nil || !planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
-            {.holds = std::ranges::all_of(output.planes, writable), .reason = "every plane needs a writable texture on this device at the common output size"},
+            {.holds = std::ranges::all_of(output.planes, [&](const Plane& plane) { return plane.writable(library, target); }),
+                .reason = "every plane needs a writable texture on this device at the common output size"},
             {.holds = library.rows(output.rows, window.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
             {.holds = independent(outputs, bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
+}
+
+// --- [INSTANCES]
+
+auto graphics::materials::owner_of(std::optional<const material_instance&> instance) -> Host_object {
+    return instance ? Host_object{.object = instance->object, .instance = instance->instance, .face = instance->face} : Host_object{};
+}
+
+auto graphics::materials::instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, Failure> {
+    const auto textures = instance ? viewed(instance->textures, instance->texture_count) : std::span<void* _Nullable const>{};
+    const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
+    const auto& library = *program->library;
+    const auto& surfaces = program->surfaces;
+    const auto readable = [&](void* _Nullable texture) { return texture == nullptr || library.accepts(borrowed(texture), MTLTextureUsageShaderRead); };
+    const auto made = [&] {
+        return graphics::materials::composed(*library.catalog, {.nodes = surfaces.nodes, .fields = surfaces.fields, .formed = surfaces.graph.formed}, given)
+            .transform([&](Built built) -> std::shared_ptr<const Program> { return std::make_shared<const Program>(library, shown(std::move(built), textures), program->backing); })
+            .transform_error([](Failure held) static { return held; });
+    };
+    return textures.empty() && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
+           : !textures.empty() && textures.size() != surfaces.images.size()
+               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures.size(), surfaces.images.size()))
+           : !std::ranges::all_of(textures, readable) ? failure(Cause::invalid, "every texture of the instance needs to be readable in 2D on the device of the library")
+                                                      : made();
+}
+
+// --- [EDITS]
+
+auto graphics::materials::unchanged_stages(const Program& earlier, const Program& later) -> std::size_t {
+    const auto alike_until = [](const std::vector<Node>& held, const std::vector<Node>& wanted) static {
+        return static_cast<std::size_t>(std::ranges::distance(held.begin(), std::ranges::mismatch(held, wanted, alike).in1));
+    };
+    const auto& [before, after] = std::tie(earlier.surfaces, later.surfaces);
+    const auto follows = [&](const Node& node) {
+        const auto definition = earlier.library->catalog->record(node.stage);
+        return !node.made.controls.empty() || !definition || holds_guide(*definition);
+    };
+    const bool same = before.fields.size() == after.fields.size() && alike_until(before.fields, after.fields) == after.fields.size();
+    const auto following = same ? before.nodes.size() : static_cast<std::size_t>(std::ranges::distance(before.nodes.begin(), std::ranges::find_if(before.nodes, follows)));
+    const auto equal = std::min(alike_until(before.nodes, after.nodes), following);
+    return before.graph.formed == after.graph.formed ? equal : std::min({equal, before.graph.formed, after.graph.formed});
 }
 
 // --- [LIFETIME]
@@ -237,7 +218,8 @@ material_bake::material_bake(
           std::views::concat(environment.samples(), std::array{borrowed(over.positions), borrowed(over.charts), borrowed(over.slots), borrowed(environment.given.regions)})
           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
           | std::ranges::to<std::vector<id<MTLTexture>>>()
-      } {
+      },
+      steps_{recorder, paced, {.settle = [this] { stages.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}} {
     environment.hold(recorder.storing);
     stages.open(std::move(stated));
     surveys.plan(*stages.program);
@@ -289,20 +271,16 @@ auto material_bake::surveys_over(const Window& window, std::size_t surface) cons
     });
 }
 
-auto material_bake::queue(std::vector<Bake_step> added) -> void {
-    queued_ += work_of(added);
-    steps_.insert(steps_.begin(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
-}
-
-auto material_bake::part_steps(const Window& window, std::size_t surface, bool lasts, const std::function<void(const Window&)>& work) -> std::vector<Bake_step> {
+auto material_bake::part_steps(const Window& window, std::size_t surface, bool lasts, const std::function<void(const Window&)>& work) -> std::vector<Forming_task> {
     return parts_of(window, plan_.part) | std::views::transform([&](const Window& part) {
-        return Bake_step{
+        return Forming_task{
             .run =
                 [=, this] {
                     auto made = measuring_steps(part, surface);
-                    made.append_range(parts_of(part, largest_piece)
-                                      | std::views::transform([&](const Window& piece) { return Bake_step{.run = std::bind_front(work, piece), .work = work_over(piece, surface), .lasts = lasts}; }));
-                    queue(std::move(made));
+                    made.append_range(parts_of(part, largest_piece) | std::views::transform([&](const Window& piece) {
+                        return Forming_task{.run = std::bind_front(work, piece), .work = work_over(piece, surface), .lasts = lasts};
+                    }));
+                    steps_.add(std::move(made));
                 },
             .work = surveys_over(part, surface),
             .expands = true
@@ -310,11 +288,11 @@ auto material_bake::part_steps(const Window& window, std::size_t surface, bool l
     }) | std::ranges::to<std::vector>();
 }
 
-auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::vector<Bake_step> {
+auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::vector<Forming_task> {
     const auto& survey = surveys.held[index];
     const auto over = surveys.window_over(survey, need);
     const auto source = survey.source;
-    std::vector<Bake_step> made{};
+    std::vector<Forming_task> made{};
     made.push_back(
         {.run =
                 [=, this] {
@@ -333,7 +311,7 @@ auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::
     return made;
 }
 
-auto material_bake::measuring_steps(const Window& window, std::size_t surface) -> std::vector<Bake_step> {
+auto material_bake::measuring_steps(const Window& window, std::size_t surface) -> std::vector<Forming_task> {
     const auto needs = surveys.needs_of(*stages.program, window, surface);
     return needs
            | std::views::filter([&](const auto& entry) { return !surveys.covers(surveys.held[entry.first], entry.second); })
@@ -342,9 +320,9 @@ auto material_bake::measuring_steps(const Window& window, std::size_t surface) -
            | std::ranges::to<std::vector>();
 }
 
-auto material_bake::preparing_steps() -> std::vector<Bake_step> {
-    std::vector<Bake_step> made{};
-    const auto added = [&](bool due, Bake_step step) { made.insert(made.end(), due ? 1U : 0U, std::move(step)); };
+auto material_bake::preparing_steps() -> std::vector<Forming_task> {
+    std::vector<Forming_task> made{};
+    const auto added = [&](bool due, Forming_task step) { made.insert(made.end(), due ? 1U : 0U, std::move(step)); };
     added(!stages.placement, {.run = [this] { stages.placement = graphics::materials::place(recorder, environment); }, .work = domain.all().texels(), .lasts = true});
     const auto cuts = seams.found ? std::array<metal_grid_origin, 2U>{} : seams.extents();
     std::ranges::for_each(std::views::indices(std::uint32_t{cuts.size()}), [&](std::uint32_t axis) {
@@ -356,7 +334,7 @@ auto material_bake::preparing_steps() -> std::vector<Bake_step> {
     added(!seams.found || !surveys.measured, {.run = mark(true), .undone = mark(false), .lasts = true});
     std::ranges::for_each(std::views::indices(surveys.held.size()), [&](std::size_t index) {
         const auto& survey = surveys.held[index];
-        made.append_range(surveys.whole(survey) && !surveys.covers(survey, domain.all()) ? survey_steps(index, domain.all()) : std::vector<Bake_step>{});
+        made.append_range(surveys.whole(survey) && !surveys.covers(survey, domain.all()) ? survey_steps(index, domain.all()) : std::vector<Forming_task>{});
     });
     return made;
 }
@@ -368,54 +346,7 @@ auto material_bake::stop() -> void {
     recorder.storing.outcome = {};
 }
 
-auto material_bake::batch(Progress progress) -> std::expected<void, Failure> {
-    const auto& library = *stages.program->library;
-    std::vector<Bake_step> taken{};
-    double work{};
-    const auto told = [&](double most) {
-        const auto share = steps_.empty() ? most : std::min(most, (done_ + work) / std::max(queued_, 1.0));
-        std::ranges::for_each(data::outcomes::borrowed(progress.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
-    };
-    const auto run = [&] {
-        const auto& step = taken.emplace_back(std::move(steps_.front()));
-        steps_.pop_front();
-        queued_ -= step.expands ? step.work : 0.0;
-        step.run();
-        work += step.expands ? 0.0 : step.work;
-        told(std::nextafter(1.0, 0.0));
-        return recorder.storing.outcome;
-    };
-    const auto take = [&] -> std::expected<void, Failure> { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the bake") : run(); };
-    const auto formed = [&] {
-        Schedule schedule{*library.machine, library.queue, pace_, stages.program->backing, {.cancelled = progress.cancelled}};
-        recorder.send = [&](const Pass& pass) { return schedule.run(pass); };
-        const auto piece = work_over({.size = largest_piece}, count());
-        return schedule.finish([&] { return repeated([&] { return !steps_.empty() && work < piece; }, take); });
-    };
-    const auto settle = [&] {
-        std::ranges::for_each(taken | std::views::filter([](const Bake_step& step) static { return static_cast<bool>(step.settled); }), [](const Bake_step& step) static { step.settled(); });
-        stages.settle();
-        done_ += std::exchange(work, 0.0);
-        told(1.0);
-    };
-    const auto refused = [&](const Failure& cause) {
-        const auto restore = [&] {
-            std::ranges::for_each(taken | std::views::filter([](const Bake_step& step) static { return static_cast<bool>(step.undone); }), [](const Bake_step& step) static { step.undone(); });
-            auto again = taken | std::views::filter([](const Bake_step& step) static { return !step.expands; }) | std::ranges::to<std::vector>();
-            stop();
-            steps_.insert(steps_.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
-        };
-        cause.cause == Cause::cancelled ? restore() : forget();
-    };
-    auto outcome = formed();
-    outcome ? settle() : refused(outcome.error());
-    return outcome;
-}
-
-auto material_bake::advance(Progress progress) -> std::expected<void, Failure> {
-    std::uint32_t parts{};
-    return repeated([&] { return !steps_.empty() && (progress.parts == 0U || parts < progress.parts); }, [&] { return batch(progress).transform([&] { ++parts; }); });
-}
+auto material_bake::advance(Progress progress) -> std::expected<void, Failure> { return steps_.advance(*stages.program, work_over({.size = largest_piece}, count()), progress); }
 
 // --- [MEMORY]
 
@@ -457,8 +388,6 @@ auto material_bake::begin_writing(const material_window& window) -> std::expecte
     const auto queued = [&] -> std::expected<void, Failure> {
         stages.keep(wanted.window, wanted.reduction, budget_ - plan_.peak);
         const auto padded = delivery.padded(wanted);
-        steps_.clear();
-        queued_ = done_ = 0.0;
         auto made = preparing_steps();
         made.append_range(part_steps(wanted.window, count(), false, [this, formed = padded ? padded->formed : wanted](const Window& piece) {
             stages.keeping = true;
@@ -479,7 +408,7 @@ auto material_bake::begin_writing(const material_window& window) -> std::expecte
                         stages.finish_keeping();
                         request_ = {};
                     }});
-        queue(std::move(made));
+        steps_.restart(std::move(made));
         request_ = wanted;
         return recorder.storing.outcome;
     };
@@ -501,15 +430,13 @@ auto material_bake::measure(std::uint64_t rows, Progress progress) -> std::expec
         stages.keep_before(count());
         stages.keep(domain.all(), 1U, budget_ - plan_.peak);
         const id<MTLBuffer> range = recorder.storing.copy(std::array{graphics::materials::unmeasured()});
-        steps_.clear();
-        queued_ = done_ = 0.0;
         auto made = preparing_steps();
         made.append_range(part_steps(domain.all(), count(), false, [this, range](const Window& piece) {
             stages.keeping = true;
             delivery.measure(piece, range);
             stages.keeping = false;
         }));
-        queue(std::move(made));
+        steps_.restart(std::move(made));
         range_ = range;
         request_ = wanted;
         return recorder.storing.outcome;
@@ -533,11 +460,9 @@ auto material_bake::measure(std::uint64_t rows, Progress progress) -> std::expec
 
 auto material_bake::survey(const Window& window, Progress progress) -> std::expected<void, Failure> {
     const auto queued = [&] -> std::expected<void, Failure> {
-        steps_.clear();
-        queued_ = done_ = 0.0;
         auto made = preparing_steps();
-        made.push_back({.run = [this, window] { queue(measuring_steps(window, count())); }, .work = surveys_over(window, count()) - work_over(window, count()), .expands = true});
-        queue(std::move(made));
+        made.push_back({.run = [this, window] { steps_.add(measuring_steps(window, count())); }, .work = surveys_over(window, count()) - work_over(window, count()), .expands = true});
+        steps_.restart(std::move(made));
         request_ = window;
         return recorder.storing.outcome;
     };

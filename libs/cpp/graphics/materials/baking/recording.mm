@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "bake.hpp"
-#include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/schedule.hpp"
 
 using graphics::scheduling::Cause;
@@ -28,16 +27,7 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
             passes.push_back(pass);
             return {};
         };
-        return data::outcomes::iterate(steps_.size(), [&](std::size_t) -> std::expected<std::optional<std::size_t>, Failure> {
-            const auto run = [&] {
-                const auto step = std::move(steps_.front());
-                steps_.pop_front();
-                step.run();
-                lasting = lasting || step.lasts;
-                return recorder.storing.outcome.transform([&] { return std::optional{steps_.size()}; });
-            };
-            return steps_.empty() ? std::expected<std::optional<std::size_t>, Failure>{std::nullopt} : run();
-        }).transform([](std::size_t) static {});
+        return steps_.gather().transform([&](bool found) { lasting = found; });
     };
     const auto dispatch = [&](id<MTLComputeCommandEncoder> encoder) {
         const id backing = stages.program->backing;

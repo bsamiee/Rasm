@@ -14,6 +14,7 @@ module MaterialsLayout {
     exclude header "baking/regions.hpp"
     exclude header "baking/seams.hpp"
     exclude header "baking/stages.hpp"
+    exclude header "baking/steps.hpp"
     exclude header "baking/surveys.hpp"
     exclude header "baking/windows.hpp"
     exclude header "catalog.hpp"
@@ -27,6 +28,7 @@ module MaterialsLayout {
     exclude header "parts.hpp"
     exclude header "records.hpp"
     exclude header "scene.hpp"
+    exclude header "spacings.hpp"
     exclude header "unit_lists.hpp"
     export *
 }

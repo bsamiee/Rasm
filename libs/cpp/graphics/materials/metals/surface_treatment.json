@@ -108,22 +108,5 @@
             "haze_spread": 0.3,
             "seed": 1061
         }
-    },
-    "material_treated_metal": {
-        "anodized_black": { "metal": { "alloy": "aluminum", "finish": "bead_blasted" }, "coating": "anodic_black" },
-        "anodized_red": { "metal": { "alloy": "aluminum", "finish": "satin" }, "coating": "anodic_red" },
-        "anodized_gold": { "metal": { "alloy": "aluminum", "finish": "hairline" }, "coating": "anodic_gold" },
-        "enameled_steel": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "white_enamel" },
-        "hot_rolled_steel": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "mill_scale" },
-        "forged_steel": { "metal": { "alloy": "carbon_steel", "finish": "hammered" }, "coating": "forge_scale" },
-        "forging": { "metal": { "alloy": "carbon_steel", "finish": "hammered" }, "coating": "forge_scale", "glow": "forging" },
-        "cherry_steel": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "mill_scale", "glow": "cherry" },
-        "scratched_red": { "metal": { "alloy": "carbon_steel", "finish": "grit_blasted" }, "coating": "chipped_red", "rework": "scoring" },
-        "painted_plate": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "plate_blue", "rework": "scuffing" },
-        "temper_colors": { "metal": { "alloy": "carbon_steel", "finish": "polished_grain" }, "tint": "temper" },
-        "blued_steel": { "metal": { "alloy": "carbon_steel", "finish": "mirror" }, "tint": "blued" },
-        "welded_stainless": { "metal": { "alloy": "stainless_steel", "finish": "satin" }, "tint": "stainless_weld" },
-        "ground_mill_scale": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "mill_scale", "rework": { "base": "belt_80", "tool": { "removal": 1.4e-5, "bridging": 0.02 }, "seed": 1071 } },
-        "engraved_anodized": { "metal": { "alloy": "aluminum", "finish": "bead_blasted" }, "coating": "anodic_black", "rework": "engraving" }
     }
 }

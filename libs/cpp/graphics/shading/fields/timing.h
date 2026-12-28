@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct field_time {
+typedef struct LANES("seconds", "steps", "shutter", "turn") field_time {
     uint32_t clock FIELD("Field whose seconds it moves, counted from 1, 0 for the time of the picture");
     float offset PARAMETER(parameter_unit_second,
         -INFINITY,

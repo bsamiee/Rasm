@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -25,6 +24,7 @@
 #include "placement.hpp"
 #include "seams.hpp"
 #include "stages.hpp"
+#include "steps.hpp"
 #include "surveys.hpp"
 #include "windows.hpp"
 
@@ -34,26 +34,19 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Progress {
-    std::uint32_t parts{};
-    const std::uint32_t* _Nullable cancelled{};
-    double* _Nullable share{};
-};
-
-struct Bake_step {
-    std::function<void()> run;
-    std::function<void()> settled{};
-    std::function<void()> undone{};
-    double work{};
-    bool expands{};
-    bool lasts{};
-};
-
 struct Range_request {
     std::uint64_t rows;
 
     auto operator==(const Range_request&) const -> bool = default;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto owner_of(std::optional<const material_instance&> instance) -> Host_object;
+
+auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
+
+auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t;
 
 }
 
@@ -104,16 +97,14 @@ private:
     auto work_over(const graphics::materials::Window& window, std::size_t surface) const -> double;
     auto surveys_over(const graphics::materials::Window& window, std::size_t surface) const -> double;
     auto part_steps(const graphics::materials::Window& window, std::size_t surface, bool lasts, const std::function<void(const graphics::materials::Window&)>& work)
-        -> std::vector<graphics::materials::Bake_step>;
-    auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Bake_step>;
-    auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Bake_step>;
-    auto preparing_steps() -> std::vector<graphics::materials::Bake_step>;
-    auto queue(std::vector<graphics::materials::Bake_step> added) -> void;
+        -> std::vector<graphics::materials::Forming_task>;
+    auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Forming_task>;
+    auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Forming_task>;
+    auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
 
     auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
     auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, graphics::scheduling::Failure>;
     auto begin_writing(const material_window& window) -> std::expected<void, graphics::scheduling::Failure>;
-    auto batch(graphics::materials::Progress progress) -> std::expected<void, graphics::scheduling::Failure>;
     auto advance(graphics::materials::Progress progress) -> std::expected<void, graphics::scheduling::Failure>;
     auto stop() -> void;
     auto forget() -> void;
@@ -123,10 +114,8 @@ private:
     graphics::materials::Memory_plan plan_{};
     std::vector<id<MTLTexture>> supplied_;
     std::variant<std::monostate, graphics::materials::Output, graphics::materials::Range_request, graphics::materials::Window> request_{};
-    std::deque<graphics::materials::Bake_step> steps_{};
+    graphics::materials::Forming_queue steps_;
     id<MTLBuffer> _Nullable range_{};
-    double queued_{};
-    double done_{};
     mutable std::mutex guard_{};
     material_cost cost_{};
 };

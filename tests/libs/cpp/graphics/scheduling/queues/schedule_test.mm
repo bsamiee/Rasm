@@ -3,6 +3,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
 #include <expected>
@@ -24,6 +25,9 @@
 
 - (void)commit:(const id<MTL4CommandBuffer> _Nonnull __unsafe_unretained* _Nonnull)__unused buffers count:(NSUInteger)count options:(nonnull MTL4CommitOptions*)__unused options {
     self.committed += count;
+}
+
+- (void)signalEvent:(nonnull id<MTLEvent>)__unused event value:(uint64_t)__unused value {
 }
 
 @end
@@ -80,6 +84,20 @@ TEST_CASE("a new setting of a kernel predicts what its neighbor took and starts 
     CHECK(fresh.estimate(work) <= neighbor.estimate(work));
     CHECK_FALSE(fresh.permits(work, budget));
     CHECK(fresh.permits(work / 8.0, budget));
+}
+
+TEST_CASE("a time taken on scratch leaves room to spare, yields to a dearer neighbor and goes with the first real run", "[scheduling]") {
+    constexpr auto work = 1.0e6;
+    constexpr auto tried = 0.0005;
+    constexpr auto real = 0.003;
+    const auto [neighbor, expected] = GENERATE(table<double, double>({{0.0001, 4.0 * tried}, {0.006, 0.006}}));
+    CAPTURE(neighbor);
+    Timing timing{Cost{}.observed(work, neighbor)};
+    timing.update(true, [](const Cost& prior) static { return prior.observed(work, tried); });
+    CHECK_THAT(timing.read().estimate(work), Catch::Matchers::WithinRel(expected));
+    CHECK_FALSE(timing.measured().known());
+    timing.update(false, [](const Cost& prior) static { return prior.observed(work, real); });
+    CHECK_THAT(timing.read().estimate(work), Catch::Matchers::WithinRel(real));
 }
 
 TEST_CASE("work its caller stopped reaches no queue", "[scheduling]") {

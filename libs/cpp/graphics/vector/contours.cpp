@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -88,6 +89,7 @@ auto traceable(const vector_contours& contours, const scheduling_request& reques
         .and_then([&] { return within("smoothness", contours.smoothness, 0.0, 1.0); })
         .and_then([&] { return within("period", contours.period, ruled ? double{std::numeric_limits<float>::min()} : 0.0, widest); })
         .and_then([&] { return within("curve_capacity", contours.curve_capacity, 1.0, vector_curve_limit); })
+        .and_then([&] { return within("least_loop", contours.least_loop, 0.0, widest); })
         .and_then([&] { return within("path_capacity", contours.path_capacity, 1.0, vector_curve_limit); })
         .and_then([&] { return ordered(levels); })
         .and_then([&] {
@@ -98,6 +100,13 @@ auto traceable(const vector_contours& contours, const scheduling_request& reques
 }
 
 // --- [PASSES]
+
+auto crossed(const vector_contours& contours) -> std::uint32_t {
+    constexpr auto pieces_per_pixel = 4 / std::numbers::pi;
+    const auto& rows = contours.frame.rows;
+    const auto pixel = std::sqrt(std::abs(double{rows[0].x} * double{rows[1].y} - double{rows[0].y} * double{rows[1].x}));
+    return static_cast<std::uint32_t>(std::min(std::ceil(pieces_per_pixel * double{contours.least_loop} / std::max(pixel, double{std::numeric_limits<float>::min()})), double{vector_curve_limit}));
+}
 
 auto traced(Plan plan, const vector_contours& contours, const scheduling_request& request) -> Plan {
     const auto picture = plane(scheduling_format_any, request.width, request.height);
@@ -135,7 +144,7 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
     const auto room =
         plan.run({.function = "vector_contour_held", .grid = {1U, 1U, 1U}}, buffer(sizeof(vector_contour_room)), {.resources = {firsts, wrapped}, .records = {Record{cells}, Record{curves}}});
 
-    const auto chains = chained(plan, {.links = links, .count = room, .capacity = curves, .contours = paths, .undirected = ruled});
+    const auto chains = chained(plan, {.links = links, .count = room, .capacity = curves, .contours = paths, .least_loop = crossed(contours), .undirected = ruled});
     const auto closes = scheduling::summed(plan,
         plan.run(scheduling::grouped(plan, paths, scheduling_group_threads, chains.count).over({.function = "vector_contour_closes"}),
             scheduling::counts(paths),
@@ -153,7 +162,7 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
         scheduling::counting({.resources = {chains.places, chains.contours, closes, drawn, marks}, .records = {Record{curved}}}, curves, room));
     plan.run({.function = "vector_contour_totals", .grid = {1U, 1U, 1U}},
         scheduling::as_role(vector_contours_role_counts, buffer(sizeof(vector_contour_counts))),
-        {.resources = {room, chains.starts, closes, chains.count}, .records = {Record{curved}}});
+        {.resources = {room, chains.starts, chains.firsts, closes, chains.count}, .records = {Record{curved}}});
     return plan;
 }
 

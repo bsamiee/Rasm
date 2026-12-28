@@ -443,10 +443,12 @@ struct Field_reader {
 [[kernel]] void vector_contour_totals(device vector_contour_counts& counts [[buffer(0)]],
     const device vector_contour_room& room [[buffer(1)]],
     const device uint* const starts [[buffer(2)]],
-    const device uint* const closes [[buffer(3)]],
-    const device uint& contours [[buffer(4)]],
-    constant uint& curved [[buffer(5)]]) {
-    const uint verbs = contours > 0U ? room.held + contours + closes[contours] : 0U;
-    const uint points = contours > 0U ? contours + (curved != 0U ? 3U : 1U) * room.held : 0U;
+    const device uint* const firsts [[buffer(3)]],
+    const device uint* const closes [[buffer(4)]],
+    const device uint& contours [[buffer(5)]],
+    constant uint& curved [[buffer(6)]]) {
+    const uint joined = contours > 0U ? firsts[contours] : 0U;
+    const uint verbs = contours > 0U ? joined + contours + closes[contours] : 0U;
+    const uint points = contours + (curved != 0U ? 3U : 1U) * joined;
     counts = {room.needed, starts[room.held], verbs, points};
 }

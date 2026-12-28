@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/slots.h"
+#include "graphics/shading/fields/rows.h" // IWYU pragma: export
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -20,20 +20,20 @@ constexpr constant float bond_slack = 0x1p-15F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_axis : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_axis : uint32_t {
     material_axis_up MEANING("Courses, one above another"),
     material_axis_along MEANING("Units of a course"),
     material_axis_through MEANING("Leaves of the wall, from its face inward")
 } material_axis;
 
-typedef enum material_row_cut : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_row_cut : uint32_t {
     material_row_cut_last MEANING("At its last end, the row set out from its first"),
     material_row_cut_middle MEANING("In its middle, the row set out from both ends alike. The last end mirrors the first"),
     material_row_cut_first MEANING("At its first end, the row set out from its last"),
     material_row_cut_ends MEANING("Alike at both ends and never under half a unit, the row set out from its middle")
 } material_row_cut;
 
-typedef enum material_joining : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_joining : uint32_t {
     material_joining_none MEANING("Each place is a piece of its own"),
     material_joining_along MEANING("Places beside each other are one piece"),
     material_joining_up MEANING("Places above each other are one piece"),

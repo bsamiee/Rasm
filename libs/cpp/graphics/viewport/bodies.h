@@ -73,6 +73,15 @@ struct Placement {
     auto outward(const float3 normal) const -> float3 { return (mirrored ? -1.0F : 1.0F) * (facing * normal); }
 };
 
+static inline auto corner_normal(const device viewport_body& body, const uint corner) -> float3 {
+    const float3 stored = body.normals != nullptr ? float3(body.normals[corner]) : float3(0.0F);
+    const auto flat = [&] {
+        const auto place = [&](const uint at) { return float3(body.positions[body.triangles[corner / 3U * 3U + at]]); };
+        return metal::cross(place(1U) - place(0U), place(2U) - place(0U));
+    };
+    return metal::any(stored != 0.0F) ? stored : flat();
+}
+
 static inline auto identity_of(const device viewport_body& body, const uint triangle) -> viewport_identity {
     const uint slot = body.slots != nullptr ? body.slots[triangle] : 0U;
     return {body.object + (body.parts != nullptr ? body.parts[triangle] : 0U), body.materials != nullptr ? body.materials[slot] : body.material + slot, 0U};

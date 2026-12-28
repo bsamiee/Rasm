@@ -20,7 +20,7 @@ typedef struct Chart_padding {
 
 typedef struct imaging_continuation {
     metal_grid_origin at MEANING("Texel past a chart, counted from the corner of the raster");
-    packed_float2 texel MEANING("Column and row where the surface goes on, the center of the first texel at one half. Outside the sources the nearest covered texel stays");
+    packed_float2 texel MEANING("Column and row where the surface goes on, the center of the first texel at one half. Outside the far sources the nearest covered texel stays");
     packed_float2 right MEANING("Texels moved there for one texel to the right here");
     packed_float2 down MEANING("Texels moved there for one texel down here");
 } imaging_continuation;
@@ -45,6 +45,8 @@ typedef struct imaging_carried_lane {
 typedef struct imaging_carried_planes {
     metal_grid_origin source MEANING("Texel of the raster under the first one of the sources");
     metal_grid_origin output MEANING("Texel of the raster under the first one of the outputs");
+    packed_float2 beyond MEANING("Column and row of the raster under the corner of the far sources, those of source where the surface goes on in this tile, and -4096 and 0 in the tile to the left "
+                                 "of one 4,096 wide. Each tile takes a pass of its own");
     uint32_t coverage MEANING("Channel of the picture of coverage. A texel covered in part keeps that share of its own value");
     imaging_carried_lane lanes MEANING("Every channel, four to a plane")[4 * relief_planes];
 } imaging_carried_planes;
@@ -52,7 +54,7 @@ typedef struct imaging_carried_planes {
 static_assert(sizeof(Relief_boundary) == 8U && alignof(Relief_boundary) == 4U);
 static_assert(sizeof(Chart_padding) == 16U && alignof(Chart_padding) == 4U);
 static_assert(sizeof(imaging_continuation) == 32U && alignof(imaging_continuation) == 4U);
-static_assert(sizeof(imaging_carried_lane) == 20U && sizeof(imaging_carried_planes) == 660U);
+static_assert(sizeof(imaging_carried_lane) == 20U && sizeof(imaging_carried_planes) == 668U);
 
 #ifdef __METAL_VERSION__
 

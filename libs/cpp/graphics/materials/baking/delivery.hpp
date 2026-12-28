@@ -1,6 +1,7 @@
 #pragma once
 
 #import <Metal/MTLBuffer.h>
+#import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
 #include <objc/objc.h>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,8 @@ struct Plane {
     auto rows() const -> std::uint64_t;
 
     auto kept() const -> std::uint32_t;
+
+    auto writable(const Library& library, MTLSize size) const -> bool;
 
     auto operator==(const Plane& other) const -> bool { return texture == other.texture && std::ranges::equal(std::as_bytes(std::span{&lanes, 1UZ}), std::as_bytes(std::span{&other.lanes, 1UZ})); }
 };
@@ -100,6 +104,10 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto states_lanes(const Library& library, const material_plane& plane) -> bool;
+
+auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string;
 
 auto unmeasured() -> Texel_range;
 

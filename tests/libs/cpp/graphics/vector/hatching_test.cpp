@@ -1,7 +1,6 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/shading/vectors.h"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/hatching.h"
 #include "graphics/vector/paths.h"
@@ -70,7 +70,7 @@ auto lines_over(const Plate& plate, const vector_hatch& hatch) -> std::vector<st
 }
 
 auto on_outline(simd_double2 at) -> bool {
-    const auto edge = simd_reduce_min(simd_abs(simd_make_double4(at, side - at)));
+    const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - static_cast<double>(side)), std::abs(at.y - static_cast<double>(side))});
     return edge < 1e-3 || std::abs(simd_distance(at, middle) - static_cast<double>(radius)) < 1e-3;
 }
 

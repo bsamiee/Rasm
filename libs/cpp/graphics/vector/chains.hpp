@@ -56,6 +56,7 @@ struct Loose_pieces {
     scheduling::Resource count;
     std::uint32_t capacity;
     std::uint32_t contours;
+    std::uint32_t least_loop;
     bool undirected;
 };
 
@@ -64,6 +65,7 @@ struct Chains {
     scheduling::Resource contours;
     scheduling::Resource count;
     scheduling::Resource starts;
+    scheduling::Resource firsts;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -91,7 +93,7 @@ inline auto chained(scheduling::Plan& plan, const Loose_pieces& pieces) -> Chain
 
     const auto ends = marks();
     const auto flags = marks();
-    plan.update(over("vector_chain_ends"), std::array{ends, flags}, reads({walked, pieces.links}, {ways}));
+    plan.update(over("vector_chain_ends"), std::array{ends, flags}, reads({walked, pieces.links}, {ways, scheduling::Record{pieces.least_loop}}));
     const auto starts = scheduling::summed(plan, flags, pieces.capacity, pieces.count);
     const auto count = plan.run({.function = "vector_chain_count", .grid = {1U, 1U, 1U}}, scheduling::buffer(sizeof(std::uint32_t)), reads({starts}, {scheduling::Record{pieces.contours}}));
 
@@ -99,7 +101,7 @@ inline auto chained(scheduling::Plan& plan, const Loose_pieces& pieces) -> Chain
     const auto firsts = scheduling::summed(plan, sizes, pieces.contours, count);
     const std::array rows{scheduling::buffer(std::uint64_t{pieces.capacity} * sizeof(vector_chain_place)), scheduling::buffer(std::uint64_t{pieces.contours} * sizeof(vector_contour))};
     const auto placed = plan.run(over("vector_chain_places"), rows, reads({walked, ends, starts, firsts, count}, {ways}));
-    return {.places = placed[0], .contours = placed[1], .count = count, .starts = starts};
+    return {.places = placed[0], .contours = placed[1], .count = count, .starts = starts, .firsts = firsts};
 }
 
 }

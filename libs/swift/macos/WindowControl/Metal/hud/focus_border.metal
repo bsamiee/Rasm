@@ -3,61 +3,24 @@
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float squircle_quarter = 1.70716545F;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Border_track {
-    float length;
-    float3 place;
-
-    static auto of(const float2 local, const float2 half_size, const float4 radii) -> Border_track {
-        const float4 corners = metal::clamp(radii * squircle_extent, 0.0F, metal::min(half_size.x, half_size.y));
-        const float4 quarters = half_size.x + half_size.y - corners * (2.0F - squircle_quarter);
-        const float corner = corner_radius(corners, local);
-        const float2 at = metal::abs(local);
-        const float2 arm = at - half_size + corner;
-        const float rate = squircle_quarter * M_2_PI_F * corner;
-        const bool level = arm.y > arm.x;
-        const float3 straight = level ? float3(at.x, 1.0F, 0.0F) : float3(corner_radius(quarters, local) - at.y, 0.0F, -1.0F);
-        const auto curved = [&] { return float3(half_size.x - corner + rate * metal::fast::atan2(arm.x, arm.y), rate * float2(arm.y, -arm.x) / metal::length_squared(arm)); };
-        const float3 reach = metal::min(arm.x, arm.y) > 0.0F ? curved() : straight;
-        const bool2 beyond = local > 0.0F;
-        const float right = quarters.y + quarters.w;
-        const float length = right + quarters.x + quarters.z;
-        const float start = beyond.y ? right : beyond.x ? 0.0F : length;
-        const float sense = beyond.x == beyond.y ? -1.0F : 1.0F;
-        return {length, float3(start + sense * reach.x, sense * metal::copysign(reach.yz, local * reach.yz)) / length};
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto border_wave(const overlay_border_look look, const float3 phase, const float footprint) -> float3 {
-    constexpr float least = 0x1p-12F;
-    const auto grown = [](const float3 share) { return share * share * share * (1.0F - 0.5F * share); };
-    const auto passed = [&](const float3 at) {
-        const float3 share = metal::fract(at);
-        const float3 rising = metal::saturate(share / metal::max(look.rise, FLT_MIN));
-        const float3 falling = metal::saturate((share - look.rise - look.hold) / metal::max(look.fall, FLT_MIN));
-        return metal::floor(at) * (look.hold + 0.5F * (look.rise + look.fall)) + look.rise * grown(rising) + metal::clamp(share - look.rise, 0.0F, look.hold) + look.fall * (falling - grown(falling));
-    };
-    const float3 start = phase + look.rise + 0.5F * look.hold;
-    const float width = metal::max(footprint, least);
-    return metal::saturate((passed(start + 0.5F * width) - passed(start - 0.5F * width)) / width);
-}
-
-static inline auto border_level(
-    const overlay_border_look look, const Overlay_box box, const float2 local, const Shape_contour stroke, const float4 radii, const float thickness, const float phase, const float pixel) -> float3 {
+static inline auto border_level(const overlay_border_look look,
+    const Overlay_box box,
+    const float2 local,
+    const Shape_contour edge,
+    const Shape_contour stroke,
+    const float4 radii,
+    const float thickness,
+    const float phase,
+    const float pixel) -> float3 {
     const float side = 2.0F * metal::max(metal::min(box.half_size.x, box.half_size.y), pixel);
     const float2 inverse = 0.5F / metal::max(box.half_size, pixel);
-    const Border_track track = Border_track::of(local, box.half_size, radii);
+    const Outline_place track = Rounded_rectangle{box.half_size, radii, 1.0F}.place(local, edge);
     const float count = look.period > 0.0F ? metal::max(metal::rint(track.length / metal::max(look.period * thickness, pixel)), 1.0F) : 1.0F;
     const float3 turn(metal::precise::atan2(local.y, local.x), float2(-local.y, local.x) / metal::max(metal::length_squared(local), FLT_MIN));
     const float3 sweep(metal::dot(local * inverse, float2(look.heading)), float2(look.heading) * inverse);
-    const metal::float4x3 places(turn / math_tau, track.place, sweep, float3(stroke.distance, stroke.slope) / thickness);
+    const metal::float4x3 places(turn / math_tau, float3(track.along, track.slope) / metal::max(track.length, pixel), sweep, float3(stroke.distance, stroke.slope) / thickness);
     const auto bent = [&] {
         const float rate = look.grain / side;
         const float4 noise = gradient_noise<float4>(local * rate + bearing(math_tau * phase), 0U);
@@ -65,7 +28,9 @@ static inline auto border_level(
     };
     const float3 wave = places * float4(look.waves.x, look.period > 0.0F ? count : look.waves.y, look.waves.zw) + (look.bend != 0.0F ? bent() : float3(0.0F));
     const float3 split = look.split * float3(-1.0F, 0.0F, 1.0F);
-    const float3 level = metal::mix(look.trough, 1.0F, border_wave(look, wave.x + count * look.drift * phase - look.offset + split, pixel * (metal::abs(wave.y) + metal::abs(wave.z))));
+    const float3 level = metal::mix(look.trough,
+        1.0F,
+        pulse_mean(periodic_pulse{look.rise, look.hold, look.fall}, float3(wave.x + count * look.drift * phase - look.offset + split), pixel * (metal::abs(wave.y) + metal::abs(wave.z))));
     const float2 reach = metal::min(box.half_size, metal::max(box.half_size * look.corner, corner_radius(radii, local) + look.arm * thickness));
     const float2 beyond = box.half_size - metal::abs(local) - reach;
     return look.corner > 0.0F ? level * shape_coverage(metal::max(beyond.x, beyond.y), pixel) : level;
@@ -119,7 +84,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     const float stroke = outline_coverage(middle.distance, border.thickness, band);
 
     const float phase = metal::fract(uniforms.phase + metal::select(uniforms.time * border.animation_speed, 0.0F, (flags & overlay_flags_reduce_motion) != 0U));
-    const float3 level = border_level(look, box, local, middle, border.corner_radii, thickness, phase, pixel);
+    const float3 level = border_level(look, box, local, edge, middle, border.corner_radii, thickness, phase, pixel);
     const metal::float4x3 palette(border.primary_color.rgb, border.secondary_color.rgb, border.glow_color.rgb, float3(1.0F));
     const auto authored = [&] {
         const float4 color = unpremultiply(ramp_sample(colors, 0U, uniforms.ramp_count, 0.0F, level.y));

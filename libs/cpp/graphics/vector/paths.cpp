@@ -11,10 +11,13 @@
 #include <span>
 
 #include "graphics/shading/vectors.h"
+#include "ribbons.h"
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto position(const vector_joint& joint) -> simd_float3 { return simd_make_float3(joint.position.x, joint.position.y, joint.position.z); }
 
 auto met(simd_float2 one, simd_float2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
@@ -222,6 +225,20 @@ void vector_paths_measure(const vector_curve* _Nullable const curves,
             span.previous = closed && span.previous == vector_none ? whole.last : span.previous;
             span.next = next;
             next = extended(path[at]) ? at : next;
+        });
+    });
+}
+
+void vector_ribbons_measure(
+    const vector_joint* _Nullable const joints, const uint32_t joint_count, const vector_ribbon_path* _Nullable const paths, const uint32_t path_count, float* _Nullable const distances) noexcept {
+    const auto placed = std::views::counted(joints, std::ptrdiff_t{joint_count});
+    const auto measured = std::views::counted(distances, std::ptrdiff_t{joint_count});
+    std::ranges::for_each(std::views::counted(paths, std::ptrdiff_t{path_count}), [&](const vector_ribbon_path& path) {
+        double distance = 0.0;
+        std::ranges::for_each(std::views::iota(path.first_joint, path.first_joint + path.joint_count), [&](std::uint32_t at) {
+            const auto before = at > path.first_joint ? at - 1U : at;
+            distance += static_cast<double>(simd_distance(position(placed[at]), position(placed[before])));
+            measured[at] = static_cast<float>(distance);
         });
     });
 }

@@ -1,4 +1,5 @@
 {
+    "material_section": { "rib_shadow": { "corners": [{ "height": 0.0023, "radius": 50.0 }, { "place": 0.5 }], "mirrored": 1 } },
     "material_roughness": { "felted": { "hurst": 0.5, "ductility": 1.0, "stretch": 1.0 } },
     "material_strands": {
         "pulp": { "length": 0.0012, "length_spread": 1.0, "width": 3e-5, "width_spread": 0.6, "depth": 6e-6, "depth_spread": 0.8, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.5, "density_spread": 0.6, "taper": 0.3 },
@@ -35,9 +36,40 @@
         "recycled_board": { "fibers": "softwood_pulp", "color": [0.36, 0.34, 0.3], "weight": 1.25, "density": 625.0, "scattering": 30.0, "formation": 0.03, "floc": 0.012, "mottle": 0.16, "contrast": 0.3 }
     },
     "material_mold": {
-        "antique_laid": { "laid": 0.0011, "chain": 0.027, "mark": 2e-5, "wire": 0.0008, "unevenness": 0.12, "rib": 0.12 },
-        "bamboo_screen": { "laid": 0.0008, "chain": 0.03, "mark": 5e-6, "wire": 0.0005, "unevenness": 0.2 },
-        "forming_wire": { "mesh": 0.00045, "mark": 2e-6, "wire": 0.00013 },
+        "antique_laid": {
+            "source": "Laid and chain spacing from Heritage Science 11:180. Wires and depth estimated",
+            "wires": {
+                "ways": [
+                    { "name": "laid", "section": "wire", "width": 0.0005, "thickness": 0.0005, "pitch": 0.0011, "tolerance": 2.5e-5 },
+                    { "name": "chain", "section": "wire", "width": 0.0004, "thickness": 0.0004, "pitch": 0.027, "tolerance": 0.0005, "direction": 1.5708 }
+                ],
+                "seed": 1
+            },
+            "ribs": { "ways": [{}, { "section": "rib_shadow", "width": 0.009, "pitch": 0.027, "direction": 1.5708, "tolerance": 0.0005 }], "seed": 1 },
+            "kept": 0.04
+        },
+        "bamboo_screen": {
+            "source": "Splints tied with silk or horsehair, estimated",
+            "wires": {
+                "ways": [
+                    { "name": "splints", "section": "wire", "width": 0.00045, "thickness": 0.00045, "pitch": 0.0008, "tolerance": 3e-5 },
+                    { "name": "threads", "section": "wire", "width": 0.00015, "thickness": 0.00015, "pitch": 0.03, "tolerance": 0.0006, "direction": 1.5708 }
+                ],
+                "seed": 1
+            },
+            "kept": 0.011
+        },
+        "forming_wire": {
+            "wires": {
+                "ways": [
+                    { "name": "warp", "section": "wire", "width": 0.00017, "thickness": 0.00017, "pitch": 0.00045, "tolerance": 5e-6, "direction": 1.5708, "crimp": 0.5 },
+                    { "name": "weft", "section": "wire", "width": 0.00017, "thickness": 0.00017, "pitch": 0.00045, "tolerance": 5e-6, "crimp": 0.5 }
+                ],
+                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
+                "seed": 1
+            },
+            "kept": 0.008
+        },
         "deckled": { "base": "antique_laid", "size": [0.42, 0.31], "deckle": 0.008 }
     },
     "material_paper_inclusion": {

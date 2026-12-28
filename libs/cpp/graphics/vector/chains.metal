@@ -77,6 +77,7 @@ auto key_of(const vector_chain_walk walk) -> uint { return walk.link != vector_n
     const device vector_link* const links [[buffer(3)]],
     constant uint& count [[buffer(4)]],
     constant uint& undirected [[buffer(5)]],
+    constant uint& least_loop [[buffer(6)]],
     const uint piece [[thread_position_in_grid]]) {
     const auto ended = [&](const uint way) {
         const vector_chain_walk walk = walks[row_of(way, undirected)];
@@ -89,7 +90,8 @@ auto key_of(const vector_chain_walk walk) -> uint { return walk.link != vector_n
             ends[key >> 1U] = Chain_end{walk.away + 1U, closed, key & 1U}.stored();
             starts[key >> 1U] = 1U;
         };
-        last && (walk.lowest & 1U) == 0U ? named() : void();
+        const bool kept = !closed || walk.away + 1U >= least_loop;
+        last && kept && (walk.lowest & 1U) == 0U ? named() : void();
     };
     piece < count ? each_way(piece, undirected, ended) : void();
 }

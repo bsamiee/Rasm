@@ -106,10 +106,11 @@ auto Library::chain(std::string_view name) const -> std::expected<std::vector<No
 auto Library::program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
     const auto nodes = native_nodes(chain);
     const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
+    std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design;
     material_program* made = nullptr;
-    return accepted(answer([&](const material_error** error) { return material_program_create(&handle(), &graph, &made, error); })).transform([&] {
-        return std::shared_ptr<material_program>{made, material_program_destroy};
-    });
+    return accepted(answer([&](const material_error** error) { return material_design_create(&handle(), &graph, std::out_ptr(design), error); }))
+        .and_then([&] { return accepted(answer([&](const material_error** error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, &made, error); })); })
+        .transform([&] { return std::shared_ptr<material_program>{made, material_program_destroy}; });
 }
 
 // --- [BAKING]
@@ -126,23 +127,20 @@ auto target_for(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
 
 auto bake(material_program& program, Region region, id<MTLTexture> output, const material_environment& environment) -> std::expected<void, Compute_error> {
     const auto wrap = region.tiles ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
-    const material_bake request{
-        .domain =
-            {.placement = {.origin = {.x = region.origin[0], .y = region.origin[1], .z = 0.0F}, .texel = region.texel / static_cast<float>(region.reduction)},
-                .width = region.source_width == 0U ? region.width * region.reduction : region.source_width,
-                .height = region.source_height == 0U ? region.height * region.reduction : region.source_height,
-                .across = wrap,
-                .down = wrap,
-                .overlap = region.overlap,
-                .feather = 0.25F * region.overlap},
-        .environment = environment,
-        .rows = (__bridge void*)output,
-        .row_mask = region.row_mask,
-        .pace = region.pace,
-        .first = region.first,
-        .reduction = region.reduction
+    const material_domain domain{
+        .placement = {.origin = {.x = region.origin[0], .y = region.origin[1], .z = 0.0F}, .texel = region.texel / static_cast<float>(region.reduction)},
+        .width = region.source_width == 0U ? region.width * region.reduction : region.source_width,
+        .height = region.source_height == 0U ? region.height * region.reduction : region.source_height,
+        .across = wrap,
+        .down = wrap,
+        .overlap = region.overlap,
+        .feather = 0.25F * region.overlap
     };
-    return accepted(answer([&](const material_error** error) { return material_program_bake(&program, &request, error); }));
+    const material_window window{.rows = (__bridge void*)output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
+    std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> made;
+    return accepted(answer([&](const material_error** error) { return material_bake_create(&program, nullptr, &domain, &environment, 0.0F, region.pace, std::out_ptr(made), error); })).and_then([&] {
+        return accepted(answer([&](const material_error** error) { return material_bake_write(made.get(), &window, nullptr, 0U, nullptr, nullptr, error); }));
+    });
 }
 
 auto bake(material_program& program, Region region, const material_environment& environment) -> std::expected<Baked, Compute_error> {
@@ -224,7 +222,7 @@ auto note_stall(std::string_view message) -> void {
 }
 
 auto node_of(const material_stage& stage, const material_preset& preset) -> Node {
-    return {.stage = stage.name, .record = span_of(static_cast<const std::byte*>(preset.record), stage.size) | std::ranges::to<std::vector>()};
+    return {.stage = stage.name, .record = span_of(static_cast<const std::byte*>(preset.node->record), preset.node->size) | std::ranges::to<std::vector>()};
 }
 
 auto native_nodes(std::span<const Node> chain) -> std::vector<material_node> {

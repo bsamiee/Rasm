@@ -56,14 +56,14 @@ auto Workloads::append(const Workloads& added) -> void {
     predicted += added.predicted;
 }
 
-auto Workloads::learn(double elapsed) const -> void {
+auto Workloads::learn(double elapsed, bool trial) const -> void {
     const auto whole = std::ranges::fold_left(entries | std::views::values | std::views::transform(&Workload::work), 0.0, std::plus{});
     std::ranges::for_each(entries, [&](const auto& entry) {
         const auto& [timing, workload] = entry;
         const auto count = static_cast<double>(workload.dispatches);
         const bool alone = entries.size() == 1U && workload.dispatches == 1U;
         const auto taken = elapsed * workload.work / whole / count;
-        timing->update([&](const Cost& prior) {
+        timing->update(trial, [&](const Cost& prior) {
             const auto adjusted = [&] { return prior.scaled(std::pow(elapsed / predicted, workload.predicted / predicted), workload.largest); };
             return alone || !prior.known() ? prior.observed(workload.work / count, taken) : std::isfinite(predicted) ? adjusted() : prior;
         });
@@ -320,15 +320,17 @@ struct Need {
     bool unmeasured{};
 };
 
-auto need_of(Pipelines& pipelines, const Pass& pass) -> std::expected<Need, Failure> {
-    const auto& pipeline = *pipelines.known(pass.kernel);
-    return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
-        const auto cost = pipeline.timing(pass.workload)->read();
-        const auto extent = extent_of(pass);
-        const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
-        const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
-        return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !cost.known()};
-    });
+auto need_of(const Pipelines& pipelines, const Pass& pass) -> std::expected<Need, Failure> {
+    const auto compiled = [&](const Pipeline& pipeline) {
+        return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
+            const auto cost = pipeline.cost(pass.workload);
+            const auto extent = extent_of(pass);
+            const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
+            const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
+            return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !cost.known()};
+        });
+    };
+    return pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Need, Failure>{Need{.unmeasured = true}});
 }
 
 auto need_of(const Transfer& transfer, const Cost& cost) -> Need {
@@ -337,8 +339,8 @@ auto need_of(const Transfer& transfer, const Cost& cost) -> Need {
     return {.accesses = storages(transfer.touched), .seconds = cost.known() ? cost.estimate(work) : 0.0, .indivisible = cost.known() ? cost.estimate(work / parts) : 0.0};
 }
 
-auto need_of(Pipelines& pipelines, const Cost& transfers, const Step& step) -> std::expected<Need, Failure> {
-    const auto lent = [](std::span<const Access> touched) static { return Need{.accesses = storages(touched), .unmeasured = true}; };
+auto need_of(const Pipelines& pipelines, const Cost& transfers, const Step& step) -> std::expected<Need, Failure> {
+    const auto lent = [](std::span<const Access> touched) static { return Need{.accesses = storages(touched)}; };
     const auto moved = [&](const Transfer& transfer) { return need_of(transfer, transfers); };
     return step.visit<std::expected<Need, Failure>>(data::outcomes::Overloaded{
         [&](const Pass& pass) { return nonempty(pass) ? need_of(pipelines, pass) : std::expected<Need, Failure>{}; },
@@ -389,7 +391,7 @@ auto priced(const Cost& cost, double work) -> double { return cost.known() ? cos
 auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> double {
     const auto dispatched = [&](const Pipeline& pipeline) {
         const auto work = threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) { return dispatch_work(pipeline.state(), group, extent_of(pass), pass.weight); });
-        return priced(pipeline.timing(pass.workload)->read(), work.value_or(0.0));
+        return priced(pipeline.cost(pass.workload), work.value_or(0.0));
     };
     return nonempty(pass) ? pipelines.known(pass.kernel).transform(dispatched).value_or(0.0) : 0.0;
 }
@@ -406,10 +408,10 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
     });
 }
 
-auto Demand::fits(scheduling_pace pace) const -> bool { return seconds <= std::fmax(static_cast<double>(normalized_pace(pace).command), indivisible); }
+auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(normalized_pace(pace).command), indivisible); }
 
-auto demand(Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure> {
-    return pipelines.prepare(kernels_of(passes_of(steps))).and_then([&] { return summed(steps, [&](const Step& step) { return need_of(pipelines, transfers->read(), step); }); });
+auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure> {
+    return summed(steps, [&, cost = transfers->read()](const Step& step) { return need_of(pipelines, cost, step); });
 }
 
 auto demand(Pipelines& pipelines, std::span<const Pass> passes) -> std::expected<Demand, Failure> {
@@ -505,7 +507,7 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
     };
     const auto countable = [](const Pass& pass) static { return !pass.counted || pass.counted->groups; };
     return valid({{.holds = std::ranges::all_of(passes, countable), .reason = "a Metal 3 encoder reads a count of groups from a buffer, never one of threads"}})
-        .and_then([&] { return pipelines.prepare(kernels_of(passes)); })
+        .and_then([&] { return pipelines.ready(kernels_of(passes)); })
         .and_then([&] {
             return data::outcomes::each(std::views::enumerate(passes), [&](const auto& entry) {
                 const auto& [step, held] = entry;
@@ -573,6 +575,7 @@ auto Command_slot::clear() -> void {
     clock.reset();
     commit_result = {};
     timed_out = false;
+    trial = false;
 }
 
 auto Command_slot::store(std::span<const std::byte> bytes) -> std::expected<MTLGPUAddress, Failure> {

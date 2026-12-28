@@ -26,7 +26,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_repeat : uint32_t
     field_repeat_mirrored MEANING("Runs back, then starts over")
 } field_repeat;
 
-typedef struct field_ramp {
+typedef struct LANES("length", "share") field_ramp {
     field_ramp_shape shape SUBJECT(pattern);
     field_repeat past MEANING("What follows past its ends") SUBJECT(pattern);
     field_basis basis;

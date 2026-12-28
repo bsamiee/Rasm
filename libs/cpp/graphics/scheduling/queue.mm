@@ -215,6 +215,14 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> { return scheduling::demand(machine_->pipelines(), machine_->transfer_cost_, steps); }
 
+auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
+    const auto tried = [&](const Demand& needed) -> std::expected<Demand, Failure> {
+        return needed.unmeasured == 0U ? std::expected<Demand, Failure>{needed}
+                                       : submit([&](Schedule& schedule) { return schedule.attempt(steps); }, submission).and_then([&] { return demand(steps); });
+    };
+    return prepare(kernels_of(passes_of(steps)), data::outcomes::borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
+}
+
 // --- [LENT_COMMANDS] -------------------------------------------------------------------
 
 auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, scheduling_pace pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
@@ -243,22 +251,24 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
         return slot().and_then([&](const std::shared_ptr<Command_slot>& frame) {
             const bool whole = open == nil;
             const id<MTL4CounterHeap> heap = lending->stopwatch.heap();
-            const auto span = whole && heap != nil ? lending->stopwatch.take() : std::nullopt;
-            const auto stamp = [&](NSUInteger offset) { std::ranges::for_each(span, [&](NSUInteger first) { [buffer writeTimestampIntoHeap:heap atIndex:first + offset]; }); };
-            stamp(0U);
+            const auto span = heap != nil ? lending->stopwatch.take() : std::nullopt;
+            const auto stamp = [&](NSUInteger offset) {
+                std::ranges::for_each(span, [&](NSUInteger first) { [frame->encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:heap atIndex:first + offset]; });
+            };
             frame->commands = buffer;
             frame->encoder = whole ? [buffer computeCommandEncoder] : open;
             [frame->encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:every_write];
             [frame->encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
+            stamp(0U);
             const auto recorded = data::outcomes::each(std::views::enumerate(steps), [&](const auto& entry) {
                 const auto& [index, step] = entry;
                 return record(*frame, pipelines, machine_->transfer_cost_, whole, static_cast<std::size_t>(index) + 1U, step);
             });
             [frame->encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
+            stamp(1U);
             [frame->encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
             const id<MTL4ComputeCommandEncoder> closing = whole ? frame->encoder : nil;
             [closing endEncoding];
-            stamp(1U);
             frame->encoder = nil;
             [frame->resident commit];
             [buffer useResidencySet:frame->resident];
@@ -344,10 +354,12 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
     };
     return contain([&] {
         return demand(steps).and_then([&](const Demand& needed) {
-            const auto budget = normalized_pace(pace).command;
-            return needed.fits(pace)
-                       ? recorded()
-                       : failure(Cause::unsupported, std::format("the work is predicted to take {:.1f} ms, longer than one command of {:.1f} ms", needed.seconds * 1.0e3, budget * 1.0e3F));
+            const auto refused = [&] {
+                return needed.unmeasured > 0U
+                           ? std::format("{} passes have no time on this device yet. Prepare them before recording", needed.unmeasured)
+                           : std::format("the work is predicted to take {:.1f} ms, longer than one command of {:.1f} ms", needed.seconds * 1.0e3, normalized_pace(pace).command * 1.0e3F);
+            };
+            return (needed.fits(pace) ? pipelines.ready(kernels_of(passes_of(steps))) : failure(Cause::unsupported, refused())).and_then(recorded);
         });
     });
 }

@@ -32,7 +32,6 @@
 namespace {
 
 using data::outcomes::each;
-using graphics::reconstruction::accepted;
 using graphics::reconstruction::check_texture;
 using graphics::reconstruction::Extent;
 using graphics::scheduling::Cause;
@@ -40,6 +39,7 @@ using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
+using graphics::scheduling::valid;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -206,15 +206,15 @@ auto check_request(const reconstruction_light& request, id<MTLCommandBuffer> _Nu
         Plane{.image = request.motion, .field = "motion", .needed = false}
     };
     const auto positive = [](float weight) static { return std::isfinite(weight) && weight > 0.0F && std::isfinite(1.0F / weight); };
-    return accepted({{.holds = commands != nil && commands.device == device && commands.status <= MTLCommandBufferStatusEnqueued,
-                         .field = "commands",
-                         .reason = "must be a Metal 3 command buffer of the filter's device, still open for encoding"},
-                        {.holds = positive(request.input_scale), .field = "input_scale", .reason = "must be finite and positive"},
-                        {.holds = positive(request.depth_tolerance), .field = "depth_tolerance", .reason = "must be finite and positive"},
-                        {.holds = positive(request.normal_exponent), .field = "normal_exponent", .reason = "must be finite and positive"},
-                        {.holds = positive(request.luminance_tolerance), .field = "luminance_tolerance", .reason = "must be finite and positive"},
-                        {.holds = request.renewal >= 0.0F && request.renewal <= 1.0F, .field = "renewal", .reason = "lies outside 0 to 1"},
-                        {.holds = request.rounds >= 2U && request.rounds <= 16U, .field = "rounds", .reason = "lies outside 2 to 16"}})
+    return valid({{.holds = commands != nil && commands.device == device && commands.status <= MTLCommandBufferStatusEnqueued,
+                      .reason = "must be a Metal 3 command buffer of the filter's device, still open for encoding",
+                      .control = "commands"},
+                     {.holds = positive(request.input_scale), .reason = "must be finite and positive", .control = "input_scale"},
+                     {.holds = positive(request.depth_tolerance), .reason = "must be finite and positive", .control = "depth_tolerance"},
+                     {.holds = positive(request.normal_exponent), .reason = "must be finite and positive", .control = "normal_exponent"},
+                     {.holds = positive(request.luminance_tolerance), .reason = "must be finite and positive", .control = "luminance_tolerance"},
+                     {.holds = request.renewal >= 0.0F && request.renewal <= 1.0F, .reason = "lies outside 0 to 1", .control = "renewal"},
+                     {.holds = request.rounds >= 2U && request.rounds <= 16U, .reason = "lies outside 2 to 16", .control = "rounds"}})
         .and_then([&] { return each(planes, [&](const Plane& plane) { return check_texture(plane.image, device, size, plane.field, plane.needed); }); });
 }
 

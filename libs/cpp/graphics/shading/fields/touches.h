@@ -22,7 +22,7 @@ typedef struct field_touch {
 
 ROWS(field_touch);
 
-typedef struct field_touches {
+typedef struct LANES("ring", "glow", "distance", "seconds") field_touches {
     field_touch_rows touches MEANING("Fingers, drops, steps or blows, in any order");
     field_basis basis;
     uint32_t clock FIELD("Field whose seconds they are timed by, counted from 1, 0 for the time of the picture");

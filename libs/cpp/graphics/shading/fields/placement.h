@@ -46,7 +46,7 @@ inline auto field_placement::operator()(const Field_site at) const -> Field_site
     const auto turned = [&] {
         const float4 attitude = attitude_of(turn);
         const float4 back(-attitude.xyz, attitude.w);
-        return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(moved, rotated(back, moved.point), rotated(back, moved.dx), rotated(back, moved.dy));
+        return with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(moved, rotated(back, moved.point), rotated(back, moved.dx), rotated(back, moved.dy), float3(0.0F));
     };
     return metal::any(float3(turn) != 0.0F) ? turned() : moved;
 }

@@ -1,8 +1,5 @@
 #include "hatching.h"
 
-#include <simd/geometry.h>
-#include <simd/types.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -23,6 +20,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/hatch.h"
+#include "graphics/shading/vectors.h"
 #include "paths.h"
 #include "paths.hpp"
 
@@ -36,7 +34,7 @@ using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Lane : std::uint32_t { lane_gap, lane_turn, lane_drift, lane_start, lane_end, lane_bow, lane_along, lane_across, lane_length, lane_path };
+enum Lane : std::uint32_t { lane_gap, lane_turn, lane_drift, lane_start, lane_end, lane_bow, lane_along, lane_across, lane_length, lane_path, lane_start_clearance, lane_end_clearance };
 
 struct Interval {
     double low;
@@ -121,22 +119,14 @@ auto roots(const std::array<double, 4>& heights, Interval share) -> std::vector<
     return turns == 0 ? std::vector<double>{} : share.length() > 0x1p-40 ? split() : passes ? std::vector{middle} : std::vector<double>{};
 }
 
-auto place_at(const vector_curve& curve, double t) -> simd_double2 {
-    const auto weight = double{curve.weight};
-    const auto s = 1 - t;
-    const std::array shares{s * s * s, 3 * weight * s * s * t, 3 * weight * s * t * t, t * t * t};
-    const auto sum = shares[0] * simd_double(simd_float2(curve.start)) + shares[1] * simd_double(simd_float2(curve.start_control)) + shares[2] * simd_double(simd_float2(curve.end_control))
-                     + shares[3] * simd_double(simd_float2(curve.end));
-    return sum / (shares[0] + shares[1] + shares[2] + shares[3]);
-}
-
 auto crossings(const vector_curve& curve, const Ruled_line& line) -> std::vector<Crossing> {
     const auto weight = double{curve.weight};
     const std::array heights{line.across(curve.start), weight * line.across(curve.start_control), weight * line.across(curve.end_control), line.across(curve.end)};
+    const auto cubic = Cubic::of(curve);
     const auto first = heights.front() >= 0 ? -1 : 1;
     return std::views::enumerate(roots(heights, {.low = 0, .high = 1})) | std::views::transform([&](const auto& root) {
         const auto& [index, t] = root;
-        return Crossing{.along = line.along(place_at(curve, t)), .winding = index % 2 == 0 ? first : -first};
+        return Crossing{.along = line.along(cubic.at(t)), .winding = index % 2 == 0 ? first : -first};
     }) | std::ranges::to<std::vector>();
 }
 
@@ -270,7 +260,11 @@ struct Hatcher {
             const auto& [part, held] = entry;
             const auto index = row + static_cast<std::uint32_t>(part) * 0x9E3779B9U;
             const auto strayed = [&](float share, Lane lane) { return share > 0.0F ? double{share} * held.length() * draws.normal(index, lane) : 0.0; };
-            const Interval drawn{.low = held.low + strayed(hatch.starts, lane_start), .high = held.high + strayed(hatch.ends, lane_end)};
+            const auto cleared = [&](float distance, float spread, Lane lane) { return double{distance} * std::exp(double{spread} * draws.normal(index, lane)); };
+            const Interval drawn{
+                .low = held.low + strayed(hatch.starts, lane_start) + cleared(hatch.clearance.x, hatch.clearance_spread.x, lane_start_clearance),
+                .high = held.high + strayed(hatch.ends, lane_end) - cleared(hatch.clearance.y, hatch.clearance_spread.y, lane_end_clearance)
+            };
             const auto side = draws.unit(index, lane_bow) < double{hatch.same_side} ? 1.0 : -1.0;
             return Bent_line{.line = line, .drawn = drawn, .height = side * double{hatch.bow} * drawn.length()};
         }) | std::views::filter([](const Bent_line& bent) static {
@@ -343,6 +337,10 @@ auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, 
         .and_then([&] { return within("hatches.drift", hatch.drift, 0.0, 0.5, row); })
         .and_then([&] { return within("hatches.starts", hatch.starts, 0.0, 1.0, row); })
         .and_then([&] { return within("hatches.ends", hatch.ends, 0.0, 1.0, row); })
+        .and_then([&] { return within("hatches.clearance.x", hatch.clearance.x, 0.0, widest, row); })
+        .and_then([&] { return within("hatches.clearance.y", hatch.clearance.y, 0.0, widest, row); })
+        .and_then([&] { return within("hatches.clearance_spread.x", hatch.clearance_spread.x, 0.0, 1.0, row); })
+        .and_then([&] { return within("hatches.clearance_spread.y", hatch.clearance_spread.y, 0.0, 1.0, row); })
         .and_then([&] { return within("hatches.bow", hatch.bow, 0.0, 0.5, row); });
 }
 

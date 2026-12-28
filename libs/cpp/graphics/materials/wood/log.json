@@ -9,6 +9,9 @@
         "shaken_oak": { "base": "oak", "defects": { "shakes": "heart" } },
         "spalted_beech": { "wood": "beech", "stem": "broadleaf", "grain": "straight", "defects": { "stain": "spalted" }, "trees": 12 },
         "blue_pine": { "base": "pine", "defects": { "stain": "blue_stain" } },
+        "striped_sapele": { "wood": "sapele", "stem": "tropical", "grain": "broken_stripe", "trees": 12 },
+        "pommele_sapele": { "wood": "sapele", "stem": "tropical", "grain": "pommele", "trees": 12 },
+        "mottled_mahogany": { "wood": "mahogany", "stem": "tropical", "grain": "bees_wing", "trees": 12 },
         "one_limb_oak": { "base": "oak", "stem": "one_limb" },
         "oak_in_bark": { "base": "knotty_oak", "bark": { "color": [0.11, 0.085, 0.06], "roughness": 0.92, "ior": 1.5 }, "bark_thickness": 0.014 },
         "pine_in_bark": { "base": "pine", "bark": { "color": [0.12, 0.07, 0.04], "roughness": 0.92, "ior": 1.5 }, "bark_thickness": 0.008 },
@@ -238,7 +241,7 @@
         },
         "mahogany": {
             "source": "Swietenia macrophylla. Vessels, rays: Richter and Dallwitz melswmac. Color: Bremaud thesis 2006. Interlock: hal-01850456 for its span. Shrinkage: Wood Handbook tables 4-3 and 4-4",
-            "fine_rays": { "pitch": 0.00014, "height": 0.0005, "width": 4e-5, "spread": 1.0 },
+            "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 4e-5, "spread": 0.35, "storied": 0.7 },
             "heartwood": [0.414, 0.183, 0.086],
             "sapwood": [0.62, 0.45, 0.3],
             "extractive": [0.19, 0.065, 0.028],
@@ -294,7 +297,7 @@
         },
         "sapele": {
             "source": "Entandrophragma cylindricum. Vessels, rays: Richter and Dallwitz melencyl. Color: Forests 10(4) 322 2019. Years: PMC4373839. Interlock: hal-01850456 for its span. Shrinkage: Wood Handbook tables 4-3 and 4-4",
-            "fine_rays": { "pitch": 0.00017, "height": 0.0004, "width": 5e-5, "spread": 1.0 },
+            "fine_rays": { "pitch": 0.00017, "height": 0.0004, "width": 5e-5, "spread": 0.5, "storied": 0.5 },
             "heartwood": [0.35, 0.179, 0.117],
             "sapwood": [0.6, 0.44, 0.31],
             "extractive": [0.17, 0.066, 0.04],
@@ -323,7 +326,7 @@
         },
         "wenge": {
             "source": "Millettia laurentii, its years being bands of pale parenchyma. Vessels, rays: Richter and Dallwitz papmilau. Color: Forests 10(4) 322 2019",
-            "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 4e-5, "spread": 1.0 },
+            "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 4e-5, "spread": 0.3, "storied": 1.0 },
             "heartwood": [0.27, 0.17, 0.115],
             "sapwood": [0.6, 0.48, 0.34],
             "extractive": [0.06, 0.034, 0.024],
@@ -380,7 +383,7 @@
         },
         "rosewood": {
             "source": "Dalbergia nigra. Vessels, rays: Richter and Dallwitz papdanig. Color: Bremaud thesis 2006. Density: Wood Handbook GTR-190. Shrinkage: Wood Handbook tables 4-3 and 4-4",
-            "fine_rays": { "pitch": 0.0001, "height": 0.0003, "width": 3e-5, "spread": 1.0 },
+            "fine_rays": { "pitch": 0.0001, "height": 0.0003, "width": 3e-5, "spread": 0.3, "storied": 0.95 },
             "heartwood": [0.27, 0.1, 0.05],
             "sapwood": [0.62, 0.47, 0.31],
             "extractive": [0.03, 0.012, 0.0085],
@@ -602,15 +605,19 @@
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
         "curly": { "waves": { "amplitude": 0.0011, "wavelength": 0.013, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 }, "fibers": "clean" },
         "quilted": { "waves": { "amplitude": 0.0042, "wavelength": 0.045, "hinge": 0.03, "persistence": 0.05, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
+        "fiddleback": { "waves": { "amplitude": 0.0008, "wavelength": 0.009, "hinge": 0.09, "persistence": 0.2, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 }, "fibers": "clean" },
+        "broken_stripe": { "waves": { "amplitude": 0.0012, "wavelength": 0.018, "hinge": 0.07, "persistence": 0.1, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
+        "bees_wing": { "waves": { "amplitude": 0.0009, "wavelength": 0.011, "hinge": 0.016, "persistence": 0.04, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
+        "pommele": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "buds": { "spacing": 0.026, "share": 0.85, "size": 0.021, "depth": 0.0022, "spread": 0.5, "cluster": 0.2, "clustering": 0.5, "stretch": 2.4 }, "fibers": "clean" },
         "birdseye": {
             "waves": { "amplitude": 0.0016, "wavelength": 0.05, "hinge": 0.06, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
-            "buds": { "spacing": 0.011, "share": 0.42, "size": 0.0042, "depth": 0.003, "spread": 0.5, "core": 0.1, "cluster": 0.06, "clustering": 0.6 },
+            "buds": { "spacing": 0.011, "share": 0.42, "size": 0.0042, "depth": 0.003, "spread": 0.5, "core": 0.1, "cluster": 0.06, "clustering": 0.6, "stretch": 1.0 },
             "fibers": "clean"
         },
         "burl": {
             "waves": { "amplitude": 0.005, "wavelength": 0.05, "hinge": 0.045, "persistence": 0.05, "bearing": 1.5708, "roughness": 0.35, "octaves": 3 },
-            "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0078, "depth": 0.0048, "spread": 0.6, "core": 0.32, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.35 },
-            "fibers": "clean",
+            "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0078, "depth": 0.0048, "spread": 0.6, "core": 0.32, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.35, "stretch": 1.0 },
+            "fibers": { "base": "clean", "fray": 0.0009 },
             "direction": 0.8
         }
     },

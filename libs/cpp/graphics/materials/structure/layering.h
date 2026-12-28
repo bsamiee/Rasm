@@ -88,6 +88,15 @@ typedef struct material_seam {
 #endif
 } material_seam;
 
+typedef struct material_terraces {
+    float steepness PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the broken edge of a layer, 0 for layers worn into one slope") USUAL(0.5F, 4.0F);
+    float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a layer lifts") USUAL(0.0F, 0.004F);
+    float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
+#ifdef __METAL_VERSION__
+    auto cut(const struct Layer layer, const struct Strata_point at, const Dual<2> loss) const -> struct Terrace_sample;
+#endif
+} material_terraces;
+
 typedef struct material_rings {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
     float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share each ring is wider by than the one before it") USUAL(0.0F, 0.5F);
@@ -264,6 +273,14 @@ struct Layer {
 struct Seam_sample {
     Dual<2> share;
     Dual<2> depth;
+};
+
+struct Terrace_sample {
+    Dual<2> depth MEANING("Meters gone, every tread leveled over the pixel");
+    Dual<2> broken MEANING("Share of the pixel on broken edges");
+    Dual<2> lift MEANING("Meters the free edge in view stands up");
+    Dual<2> through MEANING("Share of its layer the loss went through, 0 at the top");
+    float light MEANING("Share of the light the edge beside it leaves");
 };
 
 struct Stratigraphy_sample {
@@ -561,6 +578,42 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
         return Seam_sample{share.pulled_back(at.pixel), (host.resolved * max(half_width - abs(distance), 0.0F)).pulled_back(at.pixel)};
     };
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
+}
+
+inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
+    const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
+    const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
+    const Dual<2> place = projected(layer.place);
+    const Dual<2> thickness = projected(layer.span);
+    const Dual<2> stride = M_SQRT1_2_F * length(span(projected(at.along)), span(projected(at.strike)));
+    const Dual<2> grade = stride.value > 0.0F ? span(loss) / stride : Dual<2>();
+    const Dual<2> ramp = steepness > 0.0F ? max(FLT_EPSILON, min(grade / steepness, 1.0F)) : Dual<2>(1.0F);
+    const Dual<2> width = max(span(place), FLT_EPSILON);
+    const Dual<2> left = place.without_unresolved_variance() - 0.5F * width;
+    const Dual<2> start = left - metal::floor(left.value);
+    const Dual<2> end = start + width;
+    const float count = metal::floor(end.value);
+    const Dual<2> tail = min(1.0F - start, ramp);
+    const Dual<2> head = max(end - count - 1.0F + ramp, 0.0F);
+    const Dual<2> run = count > 0.0F ? tail + (count - 1.0F) * ramp + head : min(head, width);
+    const Dual<2> area =
+        count > 0.0F ? tail * (1.0F - 0.5F * tail / ramp) + 0.5F * (count - 1.0F) * (count + ramp) + count * (end - count) + 0.5F * squared(head) / ramp : run * (head - 0.5F * run) / ramp;
+    const Dual<2> broken = saturate(run / width);
+    const float unresolved = broken.value * (1.0F - broken.value) * metal::length_squared(loss.slope) / (ramp.value * ramp.value);
+    const Dual<2> through = place - metal::floor(place.value);
+    const bool lifted = curl * grade.value * curl_reach > 0.0F;
+    const auto curled = [&] { return through * min((1.0F - through) / ramp, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(width) * curl; };
+    const auto shadowed = [&] {
+        const float beyond = through.value * thickness.value / grade.value;
+        return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * layer.resolved.value;
+    };
+    return {
+        .depth = loss + thickness * (area / width - start - 0.5F * width) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved),
+        .broken = broken,
+        .lift = lifted ? curled() : Dual<2>(),
+        .through = through,
+        .light = lifted ? 1.0F - shadowed() : 1.0F
+    };
 }
 
 inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {

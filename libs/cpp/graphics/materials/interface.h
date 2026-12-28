@@ -8,6 +8,7 @@
 #include "materials.h"
 #include "scene.h"
 #include "search.h"
+#include "spacings.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +23,7 @@ extern "C" {
     MATERIAL_DESIGN_OPERATIONS(OPERATION) \
     MATERIAL_SEARCH_OPERATIONS(OPERATION) \
     MATERIAL_PROGRAM_OPERATIONS(OPERATION) \
+    MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
     MATERIAL_UNIT_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)

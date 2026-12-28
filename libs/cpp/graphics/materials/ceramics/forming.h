@@ -44,11 +44,9 @@ typedef struct material_forming {
     material_clay_crack crack;
     float lamination PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the layers an auger or a press left, along which a broken face steps, 0 for clay thrown or molded soft")
         USUAL(0.0F, 0.01F);
-    float skin PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of clay the tool worked smooth, below which a tear, a chip or wear shows the body") USUAL(0.0F, 0.001F);
     uint32_t seed SEED("Draw of the mold");
 #ifdef __METAL_VERSION__
-    auto kept(const Surface_state held) const -> Dual<2>;
-    auto shaped(const Surface_state held, const float cracked = 0.0F) const -> Surface_state;
+    auto shaped(const Surface_state held, const float skin, const float cracked = 0.0F) const -> Surface_state;
 #endif
 } material_forming;
 
@@ -98,15 +96,11 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
-inline auto material_forming::kept(const Surface_state held) const -> Dual<2> {
+inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
+    const Surface_unit unit = held.unit;
     const Dual<2> worn = held.surroundings.worn;
     const Dual<2> left = worn.value > 0.0F ? unit_coverage(worn - metal::max(skin, finest_relief)) : Dual<2>(1.0F);
-    return cut_through(held.unit) ? Dual<2>() : (1.0F - held.unit.broken.field()) * left;
-}
-
-inline auto material_forming::shaped(const Surface_state held, const float cracked) const -> Surface_state {
-    const Surface_unit unit = held.unit;
-    const Dual<2> face = kept(held);
+    const Dual<2> face = cut_through(unit) ? Dual<2>() : (1.0F - unit.broken.field()) * left;
     const auto touched = [&](const uint sides) { return face.value > 0.0F && (sides == 0U || ((sides >> unit.face) & 1U) != 0U); };
     const Dual<2> struck = fold(Steps<field_rows_limit>(marks.count), Dual<2>(), [&](const uint index, const Dual<2> before) {
         const material_clay_mark mark = marks.first[index];

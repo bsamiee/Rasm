@@ -1,6 +1,7 @@
 #include "aging.h"
 #include "finishing.h"
 #include "graphics/materials/program.h"
+#include "graphics/materials/stated_steps.h"
 #include "impression.h"
 #include "marbling.h"
 #include "mounting.h"
@@ -9,6 +10,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_paper);
+MATERIAL_SPACINGS(material_paper);
 MATERIAL_STAGE(material_paper_coating);
 MATERIAL_STAGE(material_calendering);
 MATERIAL_STAGE(material_marbling);

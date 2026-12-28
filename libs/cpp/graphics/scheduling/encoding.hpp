@@ -108,7 +108,7 @@ struct Workloads {
 
     auto add(const std::shared_ptr<Timing>& timing, double work) -> void;
     auto append(const Workloads& added) -> void;
-    auto learn(double elapsed) const -> void;
+    auto learn(double elapsed, bool trial = false) const -> void;
 };
 
 // --- [COMMANDS]
@@ -131,9 +131,10 @@ struct Command_slot {
     Workloads workloads{};
     std::shared_ptr<std::expected<void, Failure>> completion_result{};
     id<MTL4CommandQueue> _Nullable queue{};
+    std::uint64_t place{};
     std::optional<Clock> clock{};
     std::optional<Turn> turn{};
-    id _Nullable backing{};
+    id<NSObject> _Nullable backing{};
     std::chrono::steady_clock::time_point submitted{};
     std::chrono::steady_clock::time_point completed{};
     double occupied{};
@@ -143,6 +144,7 @@ struct Command_slot {
     std::expected<void, Failure> commit_result{};
     scheduling_pace pace{};
     bool timed_out{};
+    bool trial{};
 
     static auto open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure>;
 
@@ -228,7 +230,7 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
 
 auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> double;
 
-auto demand(Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure>;
+auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure>;
 
 auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
     -> std::expected<Workloads, Failure>;

@@ -47,9 +47,7 @@ typedef struct material_bark_scales {
     material_rhythm rhythm MEANING("Layers of cork laid down one under another, a thickness of 0 for bark in one layer");
     material_variation shade MEANING("Change of the depth of color from layer to layer");
     material_fold shedding MEANING("Depth to which scales have fallen, its wavelength running around the stem and its hinge along it");
-    float steepness PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the broken edge of a scale, 0 for scales worn into one slope") USUAL(0.5F, 4.0F);
-    float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a scale lifts") USUAL(0.0F, 0.004F);
-    float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
+    material_terraces steps MEANING("Broken edges the layers leave where the face cuts across them");
     float interval PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time in which one scale leaves the whole of a place") USUAL(0.5F, 10.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Deviation of the logarithm of that interval between scales") USUAL(0.3F, 1.5F);
 #ifdef __METAL_VERSION__
@@ -334,46 +332,21 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
 // --- [SHEDDING]
 
 [[gnu::always_inline]] inline auto material_bark_scales::shed(const Strata_point point, const uint plate, const float turning, const uint field) const -> Shed_bark {
-    const auto projected = [&](const Dual<3> axis) { return along(axis, point.pixel[0], point.pixel[1]); };
-    const Dual<2> loss = projected(point.depth);
+    const Dual<2> loss = along(point.depth, point.pixel[0], point.pixel[1]);
     const auto parted = [&]() -> Shed_bark {
         const Layer scale = layer(rhythm, Layer_grading::of(shade), point, field ^ rhythm.seed);
-        const Dual<2> place = projected(scale.place);
-        const Dual<2> thickness = projected(scale.span);
-        const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
-        const Dual<2> stride = M_SQRT1_2_F * length(span(projected(point.along)), span(projected(point.strike)));
-        const Dual<2> grade = stride.value > 0.0F ? span(loss) / stride : Dual<2>();
-        const Dual<2> ramp = steepness > 0.0F ? max(FLT_EPSILON, min(grade / steepness, 1.0F)) : Dual<2>(1.0F);
-        const Dual<2> width = max(span(place), FLT_EPSILON);
-        const Dual<2> left = place.without_unresolved_variance() - 0.5F * width;
-        const Dual<2> start = left - metal::floor(left.value);
-        const Dual<2> end = start + width;
-        const float count = metal::floor(end.value);
-        const Dual<2> tail = min(1.0F - start, ramp);
-        const Dual<2> head = max(end - count - 1.0F + ramp, 0.0F);
-        const Dual<2> run = count > 0.0F ? tail + (count - 1.0F) * ramp + head : min(head, width);
-        const Dual<2> area =
-            count > 0.0F ? tail * (1.0F - 0.5F * tail / ramp) + 0.5F * (count - 1.0F) * (count + ramp) + count * (end - count) + 0.5F * squared(head) / ramp : run * (head - 0.5F * run) / ramp;
-        const Dual<2> broken = saturate(run / width);
-        const float unresolved = broken.value * (1.0F - broken.value) * metal::length_squared(loss.slope) / (ramp.value * ramp.value);
-        const bool lifted = curl * grade.value * curl_reach > 0.0F;
-        const Dual<2> held = place - metal::floor(place.value);
-        const auto curled = [&] { return held * min((1.0F - held) / ramp, 1.0F) * exp((held - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(width); };
-        const auto shadowed = [&] {
-            const float beyond = held.value * thickness.value / grade.value;
-            return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * scale.resolved.value;
-        };
+        const Terrace_sample step = steps.cut(scale, point, loss);
         const auto draw = unit_draws(uint2(scale.key, plate));
         const float aging = safe_div(interval * lognormal(unevenness, normal_quantile(draw.x)), turning);
         const float kept = metal::exp(-aging);
         const float mean = exprel(-aging, kept);
-        const float gone = aging * (draw.y + held.value);
+        const float gone = aging * (draw.y + step.through.value);
         return {
-            .depth = loss + thickness * (area / width - start - 0.5F * width) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved) - (lifted ? curled() * curl : Dual<2>()),
-            .broken = broken,
+            .depth = step.depth - step.lift,
+            .broken = step.broken,
             .recent = metal::mix(mean * float2(mean, 2.0F * (mean - kept)), metal::exp(-gone) * float2(1.0F, gone), scale.resolved.value),
             .shade = scale.grade[0].value,
-            .seen = lifted ? 1.0F - shadowed() : 1.0F
+            .seen = step.light
         };
     };
     return rhythm.thickness > 0.0F ? parted() : Shed_bark{loss};

@@ -9,7 +9,6 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +23,6 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -61,6 +59,8 @@ struct Shape {
 struct Outcome {
     scheduling_status status;
     std::string message;
+    std::string control;
+    double least;
 };
 
 struct Report {
@@ -97,7 +97,10 @@ auto picture_of(auto sample, NSUInteger width = columns, NSUInteger height = row
 
 auto outcome_of(scheduling_status status, void* error) -> Outcome {
     const NSError* const held = (__bridge_transfer NSError*)error;
-    return {.status = status, .message = held != nil ? std::string{held.localizedDescription.UTF8String} : std::string{}};
+    const auto words = [](NSString* text) static { return text != nil ? std::string{text.UTF8String} : std::string{}; };
+    return {
+        .status = status, .message = words(held.localizedDescription), .control = words(held.userInfo[@SCHEDULING_ERROR_CONTROL_KEY]), .least = [held.userInfo[@SCHEDULING_ERROR_LEAST_KEY] doubleValue]
+    };
 }
 
 struct Fixture {
@@ -123,6 +126,16 @@ struct Fixture {
                                                                : [device newTextureWithDescriptor:descriptor];
         REQUIRE(made != nil);
         [made replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:content.data() bytesPerRow:width * sizeof(std::array<float, 4>)];
+        return made;
+    }
+
+    auto display(MTLPixelFormat format, const std::vector<std::array<std::uint8_t, 4>>& content) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:columns height:content.size() / columns mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
+        REQUIRE(made != nil);
+        [made replaceRegion:MTLRegionMake2D(0U, 0U, made.width, made.height) mipmapLevel:0U withBytes:content.data() bytesPerRow:columns * sizeof(std::array<std::uint8_t, 4>)];
         return made;
     }
 
@@ -371,28 +384,59 @@ TEST_CASE("A stopped request answers as cancelled without a report, and the next
     }
 }
 
-TEST_CASE("A request the filter cannot take is refused by name, without a report or a changed picture", "[abi][denoising]") {
+TEST_CASE("A picture and its guides in the formats of a display are converted both ways", "[gpu][denoising]") {
     @autoreleasepool {
-        const auto [change, reason] = GENERATE(table<void (*)(const Fixture&, denoising_request&), std::string_view>(
-            {{[](const Fixture&, denoising_request& request) static { request.image = nil; }, "needs an image"},
-                {[](const Fixture&, denoising_request& request) static { request.kind = static_cast<denoising_kind>(9U); }, "none this library knows"},
-                {[](const Fixture&, denoising_request& request) static { request.normal = request.image; }, "albedo beside it"},
+        constexpr Shape shape{.encoding = denoising_encoding_srgb, .albedo = true};
+        constexpr auto unit = [](std::uint8_t level) static { return static_cast<float>(static_cast<_Float16>(static_cast<float>(level) / 255.0F)); };
+        const auto units = [&](const std::array<std::uint8_t, 4>& texel) { return std::array{unit(texel[0]), unit(texel[1]), unit(texel[2]), unit(texel[3])}; };
+        const auto levels = [](auto sample) {
+            return picture_of(sample) | std::views::transform([](const std::array<float, 4>& texel) static {
+                const auto level = [&](std::size_t channel) { return static_cast<std::uint8_t>(std::lround(255.0F * texel[channel])); };
+                return std::array{level(0U), level(1U), level(2U), level(3U)};
+            }) | std::ranges::to<std::vector>();
+        };
+        const auto content = levels(noisy);
+        const auto albedo = levels(painted);
+        const Fixture fixture;
+        const auto image = fixture.display(MTLPixelFormatRGBA8Unorm, content);
+        const auto surface = fixture.display(MTLPixelFormatRGBA8Unorm, albedo);
+        auto request = fixture.request(shape, image);
+        request.albedo = surface;
+        const auto outcome = fixture.execute(request);
+        INFO(outcome.message);
+        REQUIRE(outcome.status == scheduling_status_done);
+        std::vector<std::array<std::uint8_t, 4>> cleaned(content.size());
+        [image getBytes:cleaned.data() bytesPerRow:columns * sizeof(std::array<std::uint8_t, 4>) fromRegion:MTLRegionMake2D(0U, 0U, columns, rows) mipmapLevel:0U];
+        const auto expected =
+            fixture.expected(shape, content | std::views::transform(units) | std::ranges::to<std::vector>(), albedo | std::views::transform(units) | std::ranges::to<std::vector>(), {});
+        CHECK(std::ranges::equal(cleaned, content, {}, [](const auto& texel) static { return texel[3]; }, [](const auto& texel) static { return texel[3]; }));
+        CHECK(std::ranges::all_of(std::views::zip(cleaned, expected), [&](const auto& pair) {
+            const auto& [mine, theirs] = pair;
+            return std::ranges::all_of(
+                std::views::indices(3UZ), [&](std::size_t channel) { return std::abs(static_cast<float>(mine[channel]) - 255.0F * std::clamp(theirs[channel], 0.0F, 1.0F)) <= 1.0F; });
+        }));
+    }
+}
+
+TEST_CASE("A request the filter cannot take is refused by the name of its field, without a report or a changed picture", "[abi][denoising]") {
+    @autoreleasepool {
+        const auto [change, control, status] = GENERATE(table<void (*)(const Fixture&, denoising_request&), std::string, scheduling_status>(
+            {{[](const Fixture&, denoising_request& request) static { request.image = nil; }, "image", scheduling_status_missing},
+                {[](const Fixture&, denoising_request& request) static { request.kind = static_cast<denoising_kind>(9U); }, "kind", scheduling_status_invalid},
+                {[](const Fixture&, denoising_request& request) static { request.normal = request.image; }, "albedo", scheduling_status_missing},
                 {[](const Fixture&, denoising_request& request) static {
                      request.kind = denoising_kind_lightmap;
                      request.albedo = request.image;
                  },
-                    "only beauty takes guides"},
+                    "albedo",
+                    scheduling_status_invalid},
                 {[](const Fixture&, denoising_request& request) static {
                      request.kind = denoising_kind_normal;
                      request.encoding = denoising_encoding_srgb;
                  },
-                    "only beauty takes an encoding"},
-                {[](const Fixture&, denoising_request& request) static {
-                     request.kind = denoising_kind_albedo;
-                     request.input_scale = 0.5F;
-                 },
-                    "no input scale"},
-                {[](const Fixture&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::quiet_NaN(); }, "not finite"}}));
+                    "encoding",
+                    scheduling_status_invalid},
+                {[](const Fixture&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::quiet_NaN(); }, "input_scale", scheduling_status_invalid}}));
         const Fixture fixture;
         const auto content = picture_of(noisy);
         const auto image = fixture.texture(content, Storage::buffer);
@@ -402,22 +446,40 @@ TEST_CASE("A request the filter cannot take is refused by name, without a report
         request.context = &report;
         change(fixture, request);
         const auto outcome = fixture.execute(request);
-        CHECK(outcome.status == scheduling_status_invalid);
-        CHECK_THAT(outcome.message, Catch::Matchers::ContainsSubstring(std::string{reason}));
+        CHECK(outcome.status == status);
+        CHECK(outcome.control == control);
         CHECK(report.calls == 0U);
         CHECK(pixels_of(image) == content);
     }
 }
 
-TEST_CASE("A texture of another size, or one Metal does not track, is refused", "[abi][denoising]") {
+TEST_CASE("A texture of another size, or one Metal does not track, is refused by name", "[abi][denoising]") {
     @autoreleasepool {
         const Fixture fixture;
         const auto content = picture_of(noisy);
         const auto image = fixture.texture(content, Storage::buffer);
-        const auto smaller = fixture.request({}, image, fixture.texture(picture_of(noisy, 24U, 17U), Storage::buffer, 24U));
-        const auto untracked = fixture.request({}, image, fixture.texture(content, Storage::texture, columns, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked));
-        CHECK_THAT(fixture.execute(smaller).message, Catch::Matchers::ContainsSubstring("another size"));
-        CHECK_THAT(fixture.execute(untracked).message, Catch::Matchers::ContainsSubstring("does not track"));
+        const auto smaller = fixture.texture(picture_of(noisy, 24U, 17U), Storage::buffer, 24U);
+        const auto untracked = fixture.texture(content, Storage::texture, columns, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
+        CHECK(fixture.execute(fixture.request({}, image, smaller)).control == "output");
+        CHECK(fixture.execute(fixture.request({}, image, untracked)).control == "output");
+    }
+}
+
+TEST_CASE("Memory too small for the copies is refused with the least that holds them, guides counted in half precision", "[abi][denoising]") {
+    @autoreleasepool {
+        constexpr NSUInteger side = 512U;
+        constexpr double mebibyte = 1024.0 * 1024.0;
+        const Fixture fixture;
+        const auto content = picture_of(noisy, side, side);
+        const auto image = fixture.texture(content, Storage::texture, side);
+        const auto albedo = fixture.texture(content, Storage::texture, side);
+        auto request = fixture.request({.memory = 1U << 20U}, image);
+        request.albedo = albedo;
+        const auto outcome = fixture.execute(request);
+        CHECK(outcome.status == scheduling_status_out_of_memory);
+        CHECK(outcome.control == "memory");
+        CHECK(outcome.least == 4.0 * mebibyte + 2.0 * mebibyte + mebibyte);
+        CHECK(pixels_of(image) == content);
     }
 }
 

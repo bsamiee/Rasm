@@ -10,6 +10,8 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/sample.h"
+#include "graphics/shading/fields/site.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
@@ -39,6 +41,18 @@ typedef struct material_lanes {
     auto passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_lanes;
+
+typedef struct ROLE(field, 1.0F) material_wheel_paths {
+    material_lanes lanes;
+    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of a wheel") USUAL(0.15F, 0.7F);
+    uint32_t surface SURFACE("Surface they run over, whose tile they come round with");
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(const Field_site at, const Read read) const -> Field_sample {
+        return lanes.passing(at.location(), width, read.surface().period);
+    }
+#endif
+} material_wheel_paths;
 
 typedef struct material_traffic {
     material_lanes lanes MEANING("Ways taken, their gauge the track of an axle or the distance between left and right prints. The teeth of a rake are lanes close together");
@@ -193,7 +207,7 @@ inline auto material_traffic::pressed(const Surface_location at, const Pattern_p
 
 [[gnu::always_inline]] inline auto material_tracks::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> damp = max(held.moisture.field(), traffic.wetness);
-    const material_bearing ground = material_bearing::met(held.hardness, damp);
+    const material_bearing ground = material_bearing::met(held.hardness, held.moisture.field(), damp);
     const Impression left = traffic.pressed(held.site, held.period, ground, damp, {});
     const Surface_state crushed = breaking.broken(held, left.pressed, [](const Surface_state plate, const Fractured&) { return plate; });
     return traffic.active() ? ground.settled(crushed, left) : held;
