@@ -217,7 +217,7 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
 
 [Description("Mirrors what the picture shows in a polished floor, still water or every surface")]
 public sealed record SurfaceReflection(
-    [property: Description("Share of light mirrored straight on. It rises to all of it at a glancing angle")][property: Range(0f, 1f), Usual(0.02d, 0.1d)] float Reflectance = 0.04f)
+    [property: Description("Share of light mirrored straight on. It rises to all of it at a glancing angle")][property: Range(0f, 1f)] [property: Usual(0.02d, 0.1d)] float Reflectance = 0.04f)
     : IEffect<SurfaceReflection> {
     public static SurfaceReflection Default { get; } = new();
 
@@ -263,9 +263,9 @@ public sealed record SurfaceReflection(
 
 [Description("Lightens edges that stand out, darkens creases and sets back what lies behind, so a plain view reads as form")]
 public sealed record SurfaceRelief(
-    [property: Description("Light an edge that stands out gains")][property: Range(0f, float.MaxValue), Usual(0d, 2d)] float Ridge = 0.4f,
-    [property: Description("Light a crease loses")][property: Range(0f, float.MaxValue), Usual(0d, 2d)] float Valley = 0.7f,
-    [property: Description("Stops lost at a surface twice as far as the neighbor it lies behind")][property: Range(0f, float.MaxValue), Usual(0d, 4d)] float Depth = 1f)
+    [property: Description("Light an edge that stands out gains")][property: Range(0f, float.MaxValue)] [property: Usual(0d, 2d)] float Ridge = 0.4f,
+    [property: Description("Light a crease loses")][property: Range(0f, float.MaxValue)] [property: Usual(0d, 2d)] float Valley = 0.7f,
+    [property: Description("Stops lost at a surface twice as far as the neighbor it lies behind")][property: Range(0f, float.MaxValue)] [property: Usual(0d, 4d)] float Depth = 1f)
     : IEffect<SurfaceRelief> {
     public static SurfaceRelief Default { get; } = new();
     public static Seq<EffectLook<SurfaceRelief>> Looks { get; } = [

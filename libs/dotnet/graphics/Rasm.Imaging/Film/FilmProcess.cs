@@ -45,9 +45,9 @@ public closed record FilmLight {
 public sealed record FilmDodge([property: Description("Where the light changes")] Coverage Where) {
     public static FilmDodge Default { get; } = new(Coverage.Center);
 
-    [Description("Stops of printer light beside what the print gets, below 0 to dodge and above 0 to burn in")][Range(-8d, 8d), Usual(-2d, 2d)] public float Light { get; init; } = -0.5f;
-    [Description("The same of red, green and blue light alone, as a filter over the place gives them")][Range(-8d, 8d), Usual(-1d, 1d)] public Vector3 Filter { get; init; }
-    [Description("Stops of contrast, above 0 as a harder paper gives it")][Range(-4d, 4d), Usual(-1d, 1d)] public float Contrast { get; init; }
+    [Description("Stops of printer light beside what the print gets, below 0 to dodge and above 0 to burn in")][Range(-8d, 8d)] [Usual(-2d, 2d)] public float Light { get; init; } = -0.5f;
+    [Description("The same of red, green and blue light alone, as a filter over the place gives them")][Range(-8d, 8d)] [Usual(-1d, 1d)] public Vector3 Filter { get; init; }
+    [Description("Stops of contrast, above 0 as a harder paper gives it")][Range(-4d, 4d)] [Usual(-1d, 1d)] public float Contrast { get; init; }
 
     [Description("Stops of red, green and blue printer light at each place, then of contrast")]
     internal Fin<Field> Stops(Picture input, EffectContext context) {
@@ -132,10 +132,10 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     [Description("Extra stops of exposure on the first frame as the camera comes up to speed")]
     [Range(-4d, 4d)] [Usual(0d, 1d)] public float Starting { get; init; }
-    [Description("Frames for that extra exposure to fall to a quarter, 0 for one")][Range(0d, 1e5d), Usual(1d, 6d)] public float Settling { get; init; } = 1f;
+    [Description("Frames for that extra exposure to fall to a quarter, 0 for one")][Range(0d, 1e5d)] [Usual(1d, 6d)] public float Settling { get; init; } = 1f;
     [Description("Frames in the shot, 0 for an unknown end")][Range(0, int.MaxValue)] public int Length { get; init; }
-    [Description("Extra stops of exposure on the last frame as the camera slows down")][Range(-4d, 4d), Usual(0d, 1d)] public float Ending { get; init; }
-    [Description("Frames over which that exposure rises, 0 for the last frame alone")][Range(0d, 1e5d), Usual(2d, 12d)] public float Slowing { get; init; } = 5f;
+    [Description("Extra stops of exposure on the last frame as the camera slows down")][Range(-4d, 4d)] [Usual(0d, 1d)] public float Ending { get; init; }
+    [Description("Frames over which that exposure rises, 0 for the last frame alone")][Range(0d, 1e5d)] [Usual(2d, 12d)] public float Slowing { get; init; } = 5f;
 
     [Description("Film that sticks in the projector and stands there. A burn states a stop of its own")] public Option<FilmStop> Stop { get; init; }
     [Description("Film that sticks in the projector and burns. Its gauge and strip are those of the photograph")] public Option<FilmBurn> Burn { get; init; }

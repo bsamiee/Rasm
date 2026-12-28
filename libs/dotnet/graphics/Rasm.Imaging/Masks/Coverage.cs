@@ -100,7 +100,7 @@ public closed record CoverageSource {
     }
 
     [Description("Dust, hairs, scratches and dirt that lie on a scan, a print or a film")]
-    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f), Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
+    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f)] [property: Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
         public static Dust Default { get; } = new();
 
         [Description("Half width of the widest speck, hair or scratch")]

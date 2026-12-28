@@ -31,7 +31,7 @@ public sealed record DrawnIsolines(Isolines Settings, Picture Numbers, ChannelSo
 
 public sealed record Isolines(
     [property: Description("Level interval in meters for elevation or linear light for luminance, and in powers of ten between levels of a like ratio")][property: Range(0f,
-        float.MaxValue, MinimumIsExclusive = true), Usual(0.05d, 5d)] float Interval = 0.1f,
+        float.MaxValue, MinimumIsExclusive = true)] [property: Usual(0.05d, 5d)] float Interval = 0.1f,
     [property: Range(1, int.MaxValue)] int IndexEvery = 5,
     [property: Range(0f, 1f)] float BandFill = 0.5f) : IEffect<Isolines> {
     public static Isolines Default { get; } = new(Interval: 1f) {

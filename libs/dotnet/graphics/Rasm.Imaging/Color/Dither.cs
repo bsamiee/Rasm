@@ -143,9 +143,9 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] [prop
 }
 
 public sealed record Posterize(
-    [property: Description("Levels each color channel rounds to")][property: Range(2d, double.PositiveInfinity), Usual(2d, 24d)] int Levels = 9,
+    [property: Description("Levels each color channel rounds to")][property: Range(2d, double.PositiveInfinity)] [property: Usual(2d, 24d)] int Levels = 9,
     [property: Description("0 posterizes each channel alone, 1 keeps the hue of each light")][property: Range(0f, 1f)] float RetainHue = 0f,
-    [property: Description("Ordered dither added before rounding, in steps of one level")][property: Range(0d, double.PositiveInfinity), Usual(0d, 1d)] float DitherStrength = 0f)
+    [property: Description("Ordered dither added before rounding, in steps of one level")][property: Range(0d, double.PositiveInfinity)] [property: Usual(0d, 1d)] float DitherStrength = 0f)
     : IEffect<Posterize> {
     public static Posterize Default { get; } = new();
 

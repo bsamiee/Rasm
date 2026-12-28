@@ -102,7 +102,7 @@ public sealed partial class ConeKind {
            select response * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / Vector3.Dot(normal, Axis)) * Axis) * inverse;
 }
 
-public sealed record ColorVision(ConeKind Cone, [property: Description("Share of the cone's response lost")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Severity = 1f)
+public sealed record ColorVision(ConeKind Cone, [property: Description("Share of the cone's response lost")][property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Severity = 1f)
     : IEffect<ColorVision> {
     public static ColorVision Default { get; } = new(ConeKind.Medium);
 
