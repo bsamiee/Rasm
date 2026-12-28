@@ -138,7 +138,7 @@ inline auto spreading_light(const Fourier_tiles record, const float4 color) -> f
     output.write(laid.joined(picture.read(position), safe_div(landed.light, landed.total)), position);
 }
 
-[[kernel]] void imaging_fourier_lines(device float4* const lines [[buffer(0)]],
+[[host_name("imaging_fourier_lines")]] [[kernel]] void fourier_lines(device float4* const lines [[buffer(0)]],
     constant imaging_fourier_lines& record [[buffer(1)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
