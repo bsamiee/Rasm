@@ -58,6 +58,7 @@ internal static class QueuePlanning {
             float mapWidth = float.Min(sideBySide ? context.Width / 2f : context.Width, available * (float)KeyPlanSnapshot.Aspect);
             View camera = new KeyPlan(workspace) {
                 Hover = form.State.Hovered,
+                Stations = CameraGuides.Stations(workspace, form.State),
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(mapWidth), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) },
             };
             return new View.Flex(sideBySide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical,

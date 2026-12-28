@@ -26,7 +26,13 @@ namespace Darkroom.Cameras;
 internal sealed record CameraPlayback(Guid Entry, CameraSequence Motion) {
     internal Atom<int> Presented { get; } = Atom(-1);
 
+    internal Atom<Option<MotionHandle>> Moving { get; } = Atom(Option<MotionHandle>.None);
+
     internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Motion.Frame(frame).ToOption() : None;
+
+    internal IO<Unit> Pace(double speed) => Moving.ValueIO.Bind(held => held.Traverse(motion => motion.Pace(speed)).As()).Map(static _ => unit);
+
+    internal IO<Unit> Seek(int frame) => Moving.ValueIO.Bind(held => held.Traverse(motion => motion.Seek(Motion.Track.Length * Motion.Share(frame))).As()).Map(static _ => unit);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,6 +45,7 @@ internal static class CameraNavigation {
     }
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<Option<Visit>>> s_navigation = [];
+    private static readonly Seq<double> s_speeds = [0.25d, 0.5d, 1d, 2d, 4d];
     private static readonly SliderStyle s_frames = new() { Caption = CaptionPlace.Trailing, Band = AxisRange.Validated(0.3f, 0.7f).ThrowIfFail() };
 
     internal static IO<Unit> Start(RhinoDoc doc, string message, IO<Unit> work)
@@ -47,7 +54,10 @@ internal static class CameraNavigation {
                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => Notice.Toast(doc, error.Message))).Bracket(), Wording.Write(LocalText.Culture, message))));
 
     internal static Seq<View> Controls(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview)
-        => Frame(workspace, entry, series, preview).Cons(preview.Match(
+        => Seq(Frame(workspace, entry, series, preview), PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Speed"), workspace.View.CameraSpeed, s_speeds,
+            static speed => Wording.Write(LocalText.Culture, "Camera.SpeedOf", ("speed", speed)),
+            speed => Workspace.Write(workspace.Document, view => view with { CameraSpeed = speed })
+                >> preview.Map(lease => lease.Pace(speed)).IfNone(unitIO))) + preview.Match(
             Some: lease => Seq<View>(new View.Flex(PhysicalAxis.Horizontal,
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Pause"), Some(Navigate(workspace.Document,
                     lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(workspace.Document, entry, frame)).As())))),
@@ -55,7 +65,7 @@ internal static class CameraNavigation {
             None: () => Seq(
                 PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Playback"), workspace.View.CameraLoop, toSeq(Enum.GetValues<CameraLoop>()), LoopName,
                     loop => Workspace.Write(workspace.Document, view => view with { CameraLoop = loop })),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Some(Navigate(workspace.Document, Playing(workspace, entry, series).OnMainThread))))));
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Some(Navigate(workspace.Document, Playing(workspace, entry, series).OnMainThread)))));
 
     private static View.Flex Frame(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview) {
         bool playing = preview.IsSome;
@@ -66,8 +76,8 @@ internal static class CameraNavigation {
         string caption = Wording.Write(LocalText.Culture, "Camera.FrameOf", ("frame", at), ("frames", frames));
         Key key = new Key.Named("Camera.Frame").Under(PanelInterface.KeyOf(entry.Id));
         string name = Wording.Write(LocalText.Culture, "Camera.Frame");
-        Bound<int> bound = (playing || frames < 2 ? Bound.ReadOnly(key, name, at)
-            : Bound.OnCommit(key, name, at, frame => Seek(workspace.Document, entry, frame - 1)))
+        Bound<int> bound = (frames < 2 ? Bound.ReadOnly(key, name, at)
+            : Bound.OnCommit(key, name, at, frame => preview.Map(lease => lease.Seek(frame - 1)).IfNone(() => Seek(workspace.Document, entry, frame - 1))))
             .Within(1d, int.Max(2, frames));
         View head = series.Sequence.Kind is AnimationKind.Keyframes keys
             ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Slider<int>(bound) { Kind = ControlKind.Text }), KeyTimeline(workspace, entry, keys, frames, bound, playing)) {
@@ -223,12 +233,14 @@ internal static class CameraNavigation {
                 from playing in new CameraMove(new ViewportTarget.Active(), _ => lease.Motion.Track) {
                     Clock = DarkroomPlugIn.Clock,
                     FrameRate = series.Rate,
+                    Speed = workspace.View.CameraSpeed,
                     Start = start,
                     Loop = workspace.View.CameraLoop,
                     Rejoin = new CameraRejoin(PanelInterface.Move.Length) { Easing = PanelInterface.Move.Easing },
                     Returns = true,
                     Shown = time => acquired.Presented.SwapIO(_ => lease.Motion.Index(time / lease.Motion.Track.Length)).Map(unit),
                 }.Drive(doc)
+                from moving in acquired.Moving.SwapIO(_ => Some(playing))
                 from ended in playing.Completed
                 select ended).Bracket();
     }

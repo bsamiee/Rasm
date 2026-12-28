@@ -136,7 +136,7 @@ internal static class CameraMotion {
                 .. KeyRows(workspace, entry, series, keys),
             ],
             AnimationKind.Flythrough flight => [
-                .. CameraGuides.RailAt(flight, target: false).Map(rail => PathRow(workspace, entry, rail.Path, target: false, rail.Replace)).ToSeq(),
+                .. CameraGuides.RailAt(flight, target: false).Map(rail => PathRow(workspace, entry, rail, target: false)).ToSeq(),
                 new View.Flex(PhysicalAxis.Horizontal, [
                     CameraRows.Number(entry, "Camera.LookAhead", flight.LookAhead.IfNone(1d / series.Count),
                         Scale.Percent.Within(0.01d, 0.99d), share => ChangedKind(workspace, entry, flight with { LookAhead = Some(share), RecordedTargets = None })),
@@ -145,7 +145,7 @@ internal static class CameraMotion {
                 ]) { Gap = Gap.Inner },
             ],
             AnimationKind.CameraAndTarget rails => s_rails.Choose(target => CameraGuides.RailAt(rails, target)
-                .Map(rail => PathRow(workspace, entry, rail.Path, target, rail.Replace))),
+                .Map(rail => PathRow(workspace, entry, rail, target))),
             AnimationKind.Orbit orbit => OrbitRows(workspace, entry, orbit),
             AnimationKind.Turntable => [new View.Text(Wording.Write(LocalText.Culture, "AddView.Turntable")) { Role = TypeRole.Note }],
             AnimationKind.Sun => [],
@@ -240,8 +240,10 @@ internal static class CameraMotion {
     private static string CueCaption(string name, int frame, double rate, string key)
         => Wording.Write(LocalText.Culture, key, ("name", name), ("time", CueFormat.Write(s_cueTime, frame / rate)));
 
-    private static View PathRow(Workspace workspace, QueuedRender entry, CameraPath path, bool target, Func<CameraPath, AnimationKind> kind) {
+    private static View PathRow(Workspace workspace, QueuedRender entry, (CameraPath Path, Func<CameraPath, AnimationKind> Replace) rail, bool target) {
         RhinoDoc doc = workspace.Document;
+        (CameraPath path, Func<CameraPath, AnimationKind> kind) = CameraGuides.Planned(rail);
+        bool planned = workspace.View.PlanPath.Exists(held => held == (entry.Id, target));
         string title = target ? "Camera.TargetPath" : "Camera.EyePath";
         IO<Unit> Changed(CameraPath next) => ChangedKind(workspace, entry, kind(next));
         IO<Unit> EditLinked(CameraPath.FromCurve path)
@@ -259,12 +261,17 @@ internal static class CameraMotion {
                 CameraPath.FromCurve => Wording.Write(LocalText.Culture, "Camera.LinkedCurve"),
                 CameraPath.FromSamples or CameraPath.AboveGround => Wording.Write(LocalText.Culture, "Camera.RecordedPath"),
             }) { Role = TypeRole.Note },
+            .. path is CameraPath.FromPoints { Points.Count: 1 } ? [] : Ground(workspace, entry, rail),
             new View.Flex(PhysicalAxis.Horizontal, [
                 CameraRows.Button("Camera.ReplacePath", CameraNavigation.Start(doc, title, Rail(doc, target).Bind(Changed))),
                 .. path is CameraPath.FromPoints { Points.Count: 1 } ? [] : Seq(CameraRows.Button("Camera.ReversePath",
                     CameraNavigation.Start(doc, title, Changed(path.ReversedPath())))),
                 .. path switch {
-                    CameraPath.FromPoints => Seq(CameraRows.Button("Camera.EditOnModel", ShowModel(workspace, entry))),
+                    CameraPath.FromPoints points => [
+                        CameraRows.Button("Camera.EditOnModel", ShowModel(workspace, entry)),
+                        .. Conversions.Present(points.Points.Count > 1, CameraRows.Button(planned ? "Camera.EndPlanEdit" : "Camera.EditOnPlan",
+                            Workspace.Write(doc, view => view with { PlanPath = Conversions.Present(!planned, (entry.Id, target)) }))).ToSeq(),
+                    ],
                     CameraPath.FromCurve linked => Seq(CameraRows.Button("Camera.EditLinkedCurve",
                         CameraNavigation.Start(doc, "Camera.EditLinkedCurve", ShowModel(workspace, entry) >> EditLinked(linked)))),
                     CameraPath.FromSamples or CameraPath.AboveGround => [],
@@ -275,6 +282,26 @@ internal static class CameraMotion {
                     smooth => Wording.Write(LocalText.Culture, smooth ? "Camera.PathSmooth" : "Camera.PathStraight"), smooth => Changed(drawn with { Smooth = smooth })),
                 Points(workspace, entry, drawn, target, Changed)) : [],
         ]) with { Key = new Key.Named(title).Under(PanelInterface.KeyOf(entry.Id)) };
+    }
+
+    private static Seq<View> Ground(Workspace workspace, QueuedRender entry, (CameraPath Path, Func<CameraPath, AnimationKind> Replace) rail) {
+        RhinoDoc doc = workspace.Document;
+        LengthUnit unit = doc.ModelUnits;
+        IO<Unit> Changed(CameraPath next) => ChangedKind(workspace, entry, rail.Replace(next));
+        View Chosen(string key, Func<Seq<Guid>, CameraPath> over) => CameraRows.Button(key, CameraNavigation.Start(doc, key, Picking(doc,
+            Prompt.Of(Wording.Write(LocalText.Culture, "Camera.PickGround"), new ObjectRequest(ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.SubD | ObjectType.Mesh) {
+                End = new SelectionEnd.OnEnter(),
+            }).Ask(doc)).Bind(picks => Changed(over(picks.Map(static pick => pick.ObjectId).Distinct().Strict())))));
+        View Measured(string key, double value, Func<double, CameraPath> changed) => CameraRows.Number(entry, key, Quantities.From(value, unit), Scale.Length.Above(double.BitIncrement(0d)),
+            length => Changed(changed(Quantities.As(length, unit))));
+        return rail.Path is CameraPath.AboveGround walk ? [
+            Measured("Camera.EyeHeight", walk.Height, height => walk with { Height = height }),
+            Measured("Camera.StepSmoothing", walk.Stride, stride => walk with { Stride = stride }),
+            new View.Flex(PhysicalAxis.Horizontal,
+                Chosen("Camera.ChangeGround", ground => walk with { Ground = ground }),
+                CameraRows.Button("Camera.LeaveGround", CameraNavigation.Start(doc, "Camera.LeaveGround", Changed(walk.Plan)))) { Gap = Gap.Inner },
+        ] : [Chosen("Camera.WalkOnGround", ground => new CameraPath.AboveGround(rail.Path, ground,
+            Quantities.As(UnitsNet.Length.FromMeters(1.65d), unit), Quantities.As(UnitsNet.Length.FromMeters(0.75d), unit)))];
     }
 
     private static IO<Unit> ShowModel(Workspace workspace, QueuedRender entry)
