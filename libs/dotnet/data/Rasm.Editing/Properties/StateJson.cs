@@ -224,9 +224,10 @@ public static class StateJson {
         Row Held(string name, Key setting, JsonNode? value, Type? type) => new(row.Path.Add(name), row.Setting.Add(setting), value, type);
 
         Row Stated(KeyValuePair<string, JsonNode?> entry, JsonTypeInfo info, JsonPropertyInfo? member)
-            => Held(entry.Key, new Key.Named(member?.AttributeProvider is MemberInfo { Name: var declared } ? declared : entry.Key), entry.Value, member?.PropertyType) with {
+            => Held(member?.Name ?? entry.Key, new Key.Named(member?.AttributeProvider is MemberInfo { Name: var declared } ? declared : entry.Key), entry.Value, member?.PropertyType) with {
                 Known = member is not null || info.Properties.Any(static property => property.IsExtensionData),
-                Needed = member is { IsRequired: true } or { AssociatedParameter: { HasDefaultValue: false, IsNullable: false, ParameterType.IsValueType: false } },
+                Needed = member is { IsRequired: true } || member?.AssociatedParameter is { HasDefaultValue: false } parameter
+                    && (options.RespectRequiredConstructorParameters || parameter is { IsNullable: false, ParameterType.IsValueType: false }),
             };
     }
 

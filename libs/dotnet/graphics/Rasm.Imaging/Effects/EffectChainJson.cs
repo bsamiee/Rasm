@@ -10,9 +10,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Thinktecture.Text.Json.Serialization;
-using UnitsNet.Serialization.SystemTextJson;
-using UnitsNet.Serialization.SystemTextJson.Value;
 
 namespace Rasm.Imaging.Effects;
 
@@ -182,12 +179,7 @@ internal static class EffectChainJson {
                         .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain))),
                 },
             },
-            IncludeFields = true,
-            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             AllowOutOfOrderMetadataProperties = true,
-            Converters = {
-                new ChainConverter(catalog), new VaryingConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(),
-                new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
-            },
+            Converters = { new ChainConverter(catalog), new VaryingConverter(), new RowConverter() },
         }.WithCases().GetTypeInfo(typeof(EffectChain));
 }
