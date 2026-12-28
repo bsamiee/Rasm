@@ -434,10 +434,12 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
     });
 }
 
-auto fill_fields(const ON_TextContent& text, const CRhinoAnnotation& owner) -> void {
-    const bool filled = text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true);
-    const auto wrapped = [&] { return filled && text.TextIsWrapped() ? std::optional{text.FormattingRectangleWidth()} : std::nullopt; };
-    std::ranges::for_each(wrapped(), [&text](double width) { std::ignore = text.WrapText(width); });
+auto fill_fields(ON_TextContent& text, const CRhinoAnnotation& owner) -> void {
+    const auto lay = [&text] {
+        std::ignore = text.TextIsWrapped() && text.WrapText(text.FormattingRectangleWidth());
+        std::ignore = ON_TextContent::MeasureTextContent(&text, true, false);
+    };
+    text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true) ? lay() : void();
 }
 
 auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, std::optional<const CRhinoAnnotation&> owner, const rhino_annotation_preview& settings, rhino_color color)
@@ -453,8 +455,7 @@ auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stat
         });
     };
     return present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory).and_then([&](ON_Annotation& drawn) {
-        std::ranges::for_each(
-            owner, [&drawn](const CRhinoAnnotation& holder) { std::ranges::for_each(borrowed(std::as_const(drawn).Text()), [&holder](const ON_TextContent& text) { fill_fields(text, holder); }); });
+        std::ranges::for_each(owner, [&drawn](const CRhinoAnnotation& holder) { std::ranges::for_each(borrowed(drawn.Text()), [&holder](ON_TextContent& text) { fill_fields(text, holder); }); });
         return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).and_then([&] { return draw_annotation(target, drawn, color, settings.thickness); });
     });
 }
