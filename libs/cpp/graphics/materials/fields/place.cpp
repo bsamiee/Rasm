@@ -21,10 +21,10 @@ using data::outcomes::borrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto stated(const void* setting) -> material_setting {
-    std::array<std::byte, sizeof(material_setting)> bytes{};
-    std::ranges::copy(borrowed(static_cast<const std::byte*>(setting), bytes.size()), bytes.begin());
-    return std::bit_cast<material_setting>(bytes);
+auto stated(std::span<const std::byte> bytes) -> material_setting {
+    std::array<std::byte, sizeof(material_setting)> held{};
+    std::ranges::copy(bytes.first(held.size()), held.begin());
+    return std::bit_cast<material_setting>(held);
 }
 
 auto places_of(const material_setting& held) -> std::span<const material_place> { return borrowed(held.places.first, held.places.count); }
@@ -85,7 +85,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
 // --- [INTERFACE]
 
 auto material_setting_made(const void* const setting, void* _Nullable const bytes) noexcept -> field_made {
-    const auto held = stated(setting);
+    const auto held = stated(borrowed(static_cast<const std::byte*>(setting), sizeof(material_setting)));
     const auto places = places_of(held);
     const auto made = borrowed(static_cast<std::byte*>(bytes), places.size() * sizeof(material_standing));
     std::ranges::for_each(std::views::zip(places | std::views::transform(standing), std::views::indices(made.size() / sizeof(material_standing))), [&](const auto& row) {
@@ -96,7 +96,7 @@ auto material_setting_made(const void* const setting, void* _Nullable const byte
 }
 
 auto material_setting_constant(const void* const setting, const packed_float4* _Nullable, const std::size_t, packed_float4* const value) noexcept -> std::uint32_t {
-    const auto held = stated(setting);
+    const auto held = stated(borrowed(static_cast<const std::byte*>(setting), sizeof(material_setting)));
     const auto places = places_of(held);
     const auto years = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + material_place_years(place.since, place.until, held.span); });
     const bool counts = held.quantity == material_setting_quantity_years;
