@@ -193,13 +193,12 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
             .Map(static transfer => transfer.Range.WhiteLuminance).Match(
                 Some: white => (this with {
-                    Read = region => Read(region).Map(frame => {
+                    Read = region => Read(region).Bind(frame => {
                         (float most, double sum) = frame.Light(region.Top, region.Bottom);
-                        _ = light.Swap(held => (float.Max(held.Most, most), held.Sum + sum));
-                        return frame;
+                        return light.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
                     }),
-                }, IO.lift(() => stated.Levelled(
-                    UnitsNet.Luminance.FromNits(light.Value.Most * white), UnitsNet.Luminance.FromNits(light.Value.Sum * white / ((double)Extent.Width * Extent.Height))))),
+                }, light.ValueIO.Map(level => stated.Levelled(
+                    UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height))))),
                 None: () => (this, IO.pure(stated)));
     }
 
