@@ -55,16 +55,12 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                         .roughness = 0.35F,
                         .relaxation = 0.02F,
                         .crossing = 4.0e-3F}},
-        .plates = plates.data(),
-        .plate_count = plates.size(),
+        .plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())},
         .columns = side,
         .rows = side,
         .rounds = 1U,
         .sheet = {
-            .size = {side * 1.0e-3F, side * 1.0e-3F},
-            .contact = 1.0F,
-            .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
-            .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}
+            .paper = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .contact = 1.0F, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
         }
     };
 }
@@ -93,7 +89,7 @@ TEST_CASE("A flat sheet keeps its color under every lamp", "[gpu][print]") {
         CAPTURE(toward.z, spread);
         const auto plates = faultless(print_plates_offset);
         auto proof = proof_of(plates);
-        proof.sheet.light = {.toward = toward, .ambient = 0.2F, .spread = spread, .polarized = 1.0F};
+        proof.sheet.paper.light = {.toward = toward, .ambient = 0.2F, .spread = spread, .polarized = 1.0F};
         const test::metal::Operation_stage stage{side, side};
         const auto picture = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.6F, 0.3F, 0.2F, 1.0F}; });
         const auto shown = [&](print_role role) {
@@ -109,9 +105,8 @@ TEST_CASE("A sheet without plates shows its back where it turns over and nothing
         constexpr float half = 0.5F * static_cast<float>(width) * 1.0e-3F;
         const Paper_curl curl{.from = {0.0F, -half}, .to = {0.0F, half}, .radius = {1.0e-3F, 1.0e-3F}, .turn = std::numbers::pi_v<float>};
         auto proof = proof_of({});
-        proof.sheet.size = {2.0F * half, 2.0F * half};
-        proof.curls = &curl;
-        proof.curl_count = 1U;
+        proof.sheet.paper.size = {2.0F * half, 2.0F * half};
+        proof.sheet.curls = {.first = &curl, .count = 1U};
         const test::metal::Operation_stage stage{width, width};
         const auto along = [&](print_role role) {
             return stage.picture(imaging_print_plan, proof, role) | std::views::drop(std::size_t{width} * (width / 2U)) | std::views::take(width) | std::ranges::to<std::vector>();
