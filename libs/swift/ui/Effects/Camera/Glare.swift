@@ -49,13 +49,11 @@ internal import SwiftUI
         return (glare, causes, min(reach ?? longest, longest), refusals)
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + record(in: frame).refusals }
-
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (glare, _, reach, _) = record(in: frame)
+        let (glare, _, reach, refusals) = record(in: frame)
         let depth = Varying(1, follows: cause.depth).members(at: \effect_glare.meters, reach: .element)
         let members = Varying(1, follows: from).members(at: \effect_glare.from, reach: .element) + dirt.members(at: \effect_glare.glare.dirt) + depth
-        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true)
+        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true, refusals: refusals)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

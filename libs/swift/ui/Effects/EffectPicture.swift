@@ -137,6 +137,13 @@ extension FieldPicture {
     }
 }
 
+extension [Image?] {
+    internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
+        let shown = compactMap(\.self)
+        return (shown.first.map(FieldPicture.image), shown.allSatisfy { image in image == shown.first } ? nil : .distinctImages)
+    }
+}
+
 extension Field { internal func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
 
 // --- [FIELDS]

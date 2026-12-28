@@ -39,12 +39,11 @@ public import SwiftUI
         return star
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + star(over: frame.bounds.size, in: frame).refusals }
-
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let star = star(over: frame.bounds.size, in: frame).held
+        let stated = star(over: frame.bounds.size, in: frame)
+        let star = stated.held
         let (iris, pixel) = (star.iris, Double(frame.context.pixelLength))
         let rays = iris.rays(most: Int(imaging_diffraction_ray_limit), sharing: spreading)
         let reach = max(frame.points(reach), 0)
@@ -76,7 +75,8 @@ public import SwiftUI
         let samples = profile.enumerated().map { index, energy in SIMD4(energy / total, Float((Double(index) + 0.5) * step)) }
         let record = imaging_diffraction_view(rays: UInt32(rays.count), taps: UInt32(count), threshold: threshold)
         return EffectDraw(
-            record, payload: RecordRows(samples + rays), reach: CGSize(width: across, height: reach), dithers: true, refusal: lens_glass_clear(star.glass) ? nil : .textureInputs)
+            record, payload: RecordRows(samples + rays), reach: CGSize(width: across, height: reach), dithers: true, refusal: lens_glass_clear(star.glass) ? nil : .textureInputs,
+            refusals: stated.refusals)
     }
 
     // --- [TEXTURES]

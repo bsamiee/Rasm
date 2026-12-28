@@ -23,12 +23,11 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
-        let shown = SIMD4<Float>(1, 1, 1, presence.unitShare)
-        let softening = Float(max(0, frame.points(softening))) * presence.unitShare
+        let presence = min(max(Float(presence), 0), 1)
+        let shown = SIMD4<Float>(1, 1, 1, presence)
         let record = effect_spotlight(
-            dim: dim.sRGB(in: frame.context) * shown, rim: rim.sRGB(in: frame.context) * shown, feather: Float(max(0, frame.points(feather))),
-            falloff: max(.leastNormalMagnitude, falloff.nonnegative), width: Float(max(0, frame.points(rimWidth))), muting: desaturation.unitShare * presence.unitShare, softening: softening,
-            source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .square(3 * softening), spread: .zero)
+            dim: dim.sRGB(in: frame.context) * shown, rim: rim.sRGB(in: frame.context) * shown, feather: Float(frame.points(feather)), falloff: Float(falloff),
+            width: Float(frame.points(rimWidth)), muting: Float(desaturation) * presence, softening: Float(frame.points(softening)) * presence, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .square(3 * record.held.softening), spread: .zero)
     }
 }
