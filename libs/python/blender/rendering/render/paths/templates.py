@@ -196,11 +196,14 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
     # --- [SCENE]
 
     @staticmethod
-    def read(scene: bpy.types.Scene, /, *, namespace: str) -> "Outcome[Option[OutputPath]]":
-        """Returns the path `write` gave a scene, a folder named from the open file found from there."""
+    def read(scene: bpy.types.Scene, /, *, namespace: str, file: Path | None = None) -> "Outcome[Option[OutputPath]]":
+        """Returns the path `write` gave a scene, a folder named from the file it is in found from there. `file` is the one a copy was made of, `None` for the open one."""
 
         def found(path: OutputPath) -> OutputPath:
-            return msgspec.structs.replace(path, base=Path(os.path.abspath(bpy.path.abspath(path.root.format())))) if path.root.startswith("//") else path
+            if not path.root.startswith("//"):
+                return path
+            folder = bpy.path.abspath(path.root.format(), start=None if file is None else str(file.parent))
+            return msgspec.structs.replace(path, base=Path(os.path.abspath(folder)))
 
         return _stored(namespace).read(scene).map(lambda held: held.map(found))
 
@@ -350,7 +353,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
         def stated(held: Outputs) -> Outcome[OutputPath]:
             return OutputPath.of(scene, held.template, variable=held.variable if held.use_variable else None, stem=held.stem, version=held.version, file=file, day=day)
 
-        return OutputPath.read(scene, namespace=addon.manifest.id).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
+        return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
