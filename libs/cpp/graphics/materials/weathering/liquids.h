@@ -10,11 +10,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-enum { material_condensation_grades = 10 };
+// --- [VALUES] --------------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/shapes.h"
-#endif
+enum { material_condensation_grades = 10 };
 
 typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constituent : uint32_t {
     material_liquid_constituent_liquid = material_solid_constituent_count,
