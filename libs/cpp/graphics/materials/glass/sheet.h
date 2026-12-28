@@ -13,7 +13,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -335,7 +334,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
         const float reach = 4.0F * net.ways.first[0].pitch;
         const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
         const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
-        const auto wire = with<&metal_surface_properties::anisotropy>(metallic_beneath(held.surface, float3(color), roughness, 0.0F), seen.heading * -anisotropy);
+        const auto wire = with<&metal_surface_properties::anisotropy>(material_constituent{.color = color, .metalness = 1.0F, .roughness = roughness}.surface(held.surface), seen.heading * -anisotropy);
         return behind_glass(held, depth, wire, seen.area, material_glass_constituent_wire);
     };
     return net.ways.count > 0U ? meshed() : held;
@@ -365,7 +364,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
         const Dual<2> left = thickness - held.surroundings.worn;
         const Dual<2> inside = unit_coverage(held.edge) * shape_coverage(-left);
         const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + face(held.site, face.seed) + left, held.coat);
-        const auto below = submerged(held.surface, glass, face.roughness, top.value - held.coat.value);
+        const auto below = glass.over(held.surface, top.value - held.coat.value, face.roughness);
         return held.with<&Surface_state::surface, &Surface_state::coat>(phase_mixed(held.surface, below, inside.value), mix(held.coat, top, inside));
     };
     return thickness > 0.0F ? covered() : held;

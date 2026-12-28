@@ -210,7 +210,7 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     const float parted = piece != 0U ? apart : 0.0F;
     const auto within = with<&material_dispersion::clouds>(content, with<&material_cloud::contrast>(content.clouds, contrast * metal::sqrt(1.0F - parted)));
     const float amount = parted > 0.0F ? share * lognormal(contrast * metal::sqrt(parted), normal_quantile(unit_draws(piece, seed, 9U).x)) : share;
-    const auto laden = [&](const float load) { return mixed<Mixing::intimate>(first, second, -expm1(-amount * load)); };
+    const auto laden = [&](const float load) { return mixed(first, second, -expm1(-amount * load)); };
     const auto layered = [&](const float3 step, const float depth, const float width) {
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;

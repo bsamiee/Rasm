@@ -113,7 +113,6 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
