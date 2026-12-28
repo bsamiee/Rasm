@@ -172,6 +172,7 @@ auto prefer(int& value) -> void;
 auto borrow(int* value) -> std::optional<std::reference_wrapper<int>>;
 auto view(int* buffer, std::size_t count) -> std::span<int>;
 auto misplaced(std::size_t count, int* buffer) -> std::span<int>; // diagnostic
+auto applied(int (*step)(int*), int value) -> int;
 extern "C" auto open(int* input) -> int*;
 extern "C" { struct wire_refusal; }
 namespace reports { struct Refusal; }
@@ -429,6 +430,7 @@ auto prioritize(bool ready) {
 }
 [[gnu::cold]] auto recover() -> void;
 auto count_exact() -> int;
+extern "C" [[nodiscard]] int surface_open(const char* folder);
 `,
     },
     {
