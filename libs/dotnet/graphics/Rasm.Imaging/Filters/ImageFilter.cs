@@ -147,7 +147,7 @@ public closed record ImageFilter {
         [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
     }
     [Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
-    public sealed record Brushwork(Seq<BrushStroke> Strokes) : ImageFilter;
+    public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter;
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
         [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();
