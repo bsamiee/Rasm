@@ -411,7 +411,7 @@ namespace {
 
 auto linear_color(const ON_Color& color, double strength = 1.0) -> packed_float3 {
     const auto linear = [strength](double encoded) { return strength * double{shading_srgb_decoded(static_cast<float>(encoded))}; };
-    return packed(ON_3dVector{linear(color.FractionRed()), linear(color.FractionGreen()), linear(color.FractionBlue())});
+    return viewport::packed(ON_3dVector{linear(color.FractionRed()), linear(color.FractionGreen()), linear(color.FractionBlue())});
 }
 
 struct Lamp_face {
@@ -451,19 +451,19 @@ auto light_row(const ON_Light& light, const ON_Viewport& view, double meters) ->
     const ON_3dVector falloff = light.Attenuation();
     const bool fades = falloff.x + falloff.y + falloff.z > 0.0;
     return {
-        .position = packed(distant ? -heading : meters * away),
+        .position = viewport::packed(distant ? -heading : meters * away),
         .placed = distant ? 0.0F : 1.0F,
-        .heading = packed(heading),
+        .heading = viewport::packed(heading),
         .edge = spot ? static_cast<float>(std::cos(light.SpotAngleRadians())) : everywhere,
         .color = linear_color(light.Diffuse(), light.Intensity()),
         .focus = spot ? static_cast<float>(light.SpotExponent()) : 0.0F,
-        .falloff = packed(fades ? ON_3dVector{falloff.x, falloff.y / meters, falloff.z / (meters * meters)} : ON_3dVector::XAxis),
+        .falloff = viewport::packed(fades ? ON_3dVector{falloff.x, falloff.y / meters, falloff.z / (meters * meters)} : ON_3dVector::XAxis),
         .area = static_cast<float>(face.transform(&Lamp_face::area).value_or(0.0)),
-        .across = packed(turned(face.transform(&Lamp_face::across).value_or(ON_3dVector::ZeroVector))),
+        .across = viewport::packed(turned(face.transform(&Lamp_face::across).value_or(ON_3dVector::ZeroVector))),
         .shape = !face  ? shading_light_shape_distant
                  : flat ? shading_light_shape_rectangle
                         : shading_light_shape_tube,
-        .up = packed(turned(face.transform(&Lamp_face::up).value_or(ON_3dVector::ZeroVector))),
+        .up = viewport::packed(turned(face.transform(&Lamp_face::up).value_or(ON_3dVector::ZeroVector))),
         .reserved = 0U
     };
 }

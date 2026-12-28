@@ -242,21 +242,13 @@ auto triangles_of(const ON_Extrusion& beam, const ON_Mesh& mesh, ON_COMPONENT_IN
 // --- [RECORDS]
 
 auto axes_of(const ON_Xform& xform, double scale = 1.0) -> packed_float3x3 {
-    const auto axis = [&](const ON_3dVector& along) { return packed(scale * (xform * along)); };
+    const auto axis = [&](const ON_3dVector& along) { return viewport::packed(scale * (xform * along)); };
     return {.c0 = axis(ON_3dVector::XAxis), .c1 = axis(ON_3dVector::YAxis), .c2 = axis(ON_3dVector::ZAxis)};
 }
 
 auto rest_of(const ON_3dPoint& point) -> packed_float3 {
-    const auto near = packed(point);
-    return packed(point - ON_3dPoint{static_cast<double>(near.x), static_cast<double>(near.y), static_cast<double>(near.z)});
-}
-
-auto metal_clip(const ON_Xform& to_clip) -> simd_float4x4 {
-    const auto column = [&to_clip](double x, double y, double z, double w) {
-        const ON_4dPoint held = to_clip * ON_4dPoint{x, y, z, w};
-        return simd_float4{static_cast<float>(held.x), static_cast<float>(held.y), static_cast<float>(0.5 * (held.w - held.z)), static_cast<float>(held.w)};
-    };
-    return {.columns = {column(1.0, 0.0, 0.0, 0.0), column(0.0, 1.0, 0.0, 0.0), column(0.0, 0.0, 1.0, 0.0), column(0.0, 0.0, 0.0, 1.0)}};
+    const auto near = viewport::packed(point);
+    return viewport::packed(point - ON_3dPoint{static_cast<double>(near.x), static_cast<double>(near.y), static_cast<double>(near.z)});
 }
 
 // --- [VISIBILITY]
@@ -396,7 +388,9 @@ auto Mesh::of(const graphics::scheduling::Memory& memory, Mesh_source source) ->
     ON_BoundingBox box;
     std::ranges::for_each(made.positions, [&](const ON_3dPoint& position) { box.Set(position, 1); });
     const ON_3dPoint middle = box.Center();
-    const auto vertex = [&middle](const ON_3dPoint& position, const ON_3fVector& normal) { return rhino_shading_vertex{.position = packed(position - middle), .normal = packed(normal)}; };
+    const auto vertex = [&middle](const ON_3dPoint& position, const ON_3fVector& normal) {
+        return rhino_shading_vertex{.position = viewport::packed(position - middle), .normal = viewport::packed(normal)};
+    };
     graphics::scheduling::Storing storing{.memory = memory};
     const auto vertices = storing.copy(std::views::zip_transform(vertex, made.positions, made.normals) | std::ranges::to<std::vector>());
     const auto indices = storing.copy(made.indices);
@@ -460,13 +454,13 @@ auto Mesh::coordinates(const graphics::scheduling::Memory& memory, const ON_Text
     const auto of_mesh = [&](const ON_Mesh& mesh, const ON_Xform& to_object) {
         return filled(ON_SimpleArray<ON_3fPoint>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_3fPoint>& at) {
             return mapping.GetTextureCoordinates(mesh, at, &to_object) && at.Count() == mesh.VertexCount();
-        }).transform([&](const ON_SimpleArray<ON_3fPoint>& at) { return at | std::views::transform(packed) | std::ranges::to<std::vector>(); });
+        }).transform([&](const ON_SimpleArray<ON_3fPoint>& at) { return at | std::views::transform(viewport::packed) | std::ranges::to<std::vector>(); });
     };
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
         return traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
             return filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
                 return mapping.Evaluate(strided(*fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(*fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
-            }).transform(packed);
+            }).transform(viewport::packed);
         });
     };
     const auto found = source.visit<std::expected<std::vector<std::vector<packed_float3>>, values::Rhino_error>>(Overloaded{
@@ -542,7 +536,7 @@ auto placed_in(const Layout& layout, const Layout::Instance& instance, const ON_
     };
     return {
         .ball = {.middle = middle, .radius = std::ranges::max(std::views::indices(4U) | std::views::transform(corner))},
-        .row = {.axes = axes_of(to_document, layout.meters), .origin = packed(origin), .rest = rest_of(origin), .part = instance.part}
+        .row = {.axes = axes_of(to_document, layout.meters), .origin = viewport::packed(origin), .rest = rest_of(origin), .part = instance.part}
     };
 }
 
@@ -606,7 +600,7 @@ auto Layout::of(const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline
         const ON_Xform to_material = coordinates != nil ? surface.to_material : surface.to_material * ON_Xform::TranslationTransformation(mesh.middle - ON_3dPoint::Origin);
         const rhino_shading_part row{
             .material_axes = axes_of(to_material),
-            .material_origin = packed(to_material * ON_3dPoint::Origin),
+            .material_origin = viewport::packed(to_material * ON_3dPoint::Origin),
             .vertices = mesh.vertices.gpuAddress,
             .coordinates = coordinates.gpuAddress,
             .indices = mesh.indices.gpuAddress,
@@ -739,12 +733,13 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
         auto placed_in_view = before && before->scene->layout == scene->layout && before->planes == ids ? before->instances : listed();
         rhino_shading_camera lens{
             .projection =
-                {.to_clip = metal_clip(world_to_clip * ON_Xform::TranslationTransformation(eye - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(1.0 / layout.meters)),
-                    .eye = packed(origin),
+                {.to_clip = std::bit_cast<simd_float4x4>(
+                     viewport::metal_clip(world_to_clip * ON_Xform::TranslationTransformation(eye - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(1.0 / layout.meters))),
+                    .eye = viewport::packed(origin),
                     .perspective = seen.IsPerspectiveProjection() ? 1.0F : 0.0F,
                     .rest = rest_of(origin),
                     .reserved = 0U},
-            .toward = packed(seen.CameraZ()),
+            .toward = viewport::packed(seen.CameraZ()),
             .reserved = 0U,
             .planes = {}
         };

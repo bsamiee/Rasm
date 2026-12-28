@@ -66,6 +66,15 @@ auto Pass::projection() const -> std::optional<ON_Xform> {
     return world_to_clip.IsValid() ? std::optional{world_to_clip} : std::nullopt;
 }
 
+auto metal_clip(const ON_4dPoint& point) -> simd_float4 {
+    return {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(0.5 * (point.w - point.z)), static_cast<float>(point.w)};
+}
+
+auto metal_clip(const ON_Xform& projection) -> packed_float4x4 {
+    const auto column = [&projection](const ON_4dPoint& axis) { return std::bit_cast<packed_float4>(metal_clip(projection * axis)); };
+    return {.rows = {column(ON_4dPoint{1.0, 0.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 1.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 1.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 0.0, 1.0})}};
+}
+
 // --- [PIPELINES]
 
 Pass_pipelines::Pass_pipelines(id<MTLDevice> device)

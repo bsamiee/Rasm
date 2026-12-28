@@ -122,11 +122,12 @@ static inline auto stroke_corner(const uint corner,
     };
 }
 
-static inline auto clip_span(const float2 range, const float2 distances) -> float2 {
+static inline auto clip_span(const float4 range, const float2 distances, const float2 adjacent) -> float4 {
     const bool2 cut = distances < 0.0F;
     const float crossing = safe_div(distances.x, distances.x - distances.y);
     const float2 trimmed(metal::max(range.x, crossing), metal::min(range.y, crossing));
-    return metal::all(cut) ? float2(1.0F, 0.0F) : metal::select(range, trimmed, cut);
+    const bool2 ends = (distances <= 0.0F) & (adjacent < 0.0F);
+    return float4(metal::all(cut) ? float2(1.0F, 0.0F) : metal::select(range.xy, trimmed, cut), metal::select(range.zw, float2(1.0F), ends));
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -154,12 +155,19 @@ static inline auto clip_span(const float2 range, const float2 distances) -> floa
     const auto place = [&](const float4 point) { return float4(point.xyz, 1.0F); };
     const float4 a = projection * place(first);
     const float4 b = projection * place(last);
+    const float4 previous = place(points[segment]);
+    const float4 next = place(points[segment + 3U]);
+    const float4 left = projection * previous;
+    const float4 right = projection * next;
     const float2 near = float2(a.z, b.z);
     const float2 far = float2(a.w, b.w) - near;
-    const float2 depth = clip_span(clip_span(float2(0.0F, 1.0F), near), far);
-    const float2 span = fold(Steps<rhino_widget_path_most_planes>(path.plane_count), depth, [&](const uint index, const float2 held) {
+    const float4 front = clip_span(float4(0.0F, 1.0F, 0.0F, 0.0F), near, float2(left.z, right.z));
+    const float4 depth = clip_span(front, far, float2(left.w - left.z, right.w - right.z));
+    const float4 span = fold(Steps<rhino_widget_path_most_planes>(path.plane_count), depth, [&](const uint index, const float4 held) {
         const float4 plane = float4(path.planes[index]);
-        return clip_span(held, -float2(metal::dot(plane, place(first)), metal::dot(plane, place(last))));
+        const float2 distances = -float2(metal::dot(plane, place(first)), metal::dot(plane, place(last)));
+        const float2 adjacent = metal::any(distances <= 0.0F) ? -float2(metal::dot(plane, previous), metal::dot(plane, next)) : float2(0.0F);
+        return clip_span(held, distances, adjacent);
     });
     const auto screen = [&](const float4 point) { return point.xy / point.w * uniforms.half_viewport; };
     const auto at = [&](const float t) { return t <= 0.0F ? first : t >= 1.0F ? last : metal::mix(first, last, t); };
@@ -175,11 +183,11 @@ static inline auto clip_span(const float2 range, const float2 distances) -> floa
     const auto draw = [&]() {
         const auto start = node(span.x);
         const auto finish = node(span.y);
-        const float4 before = biased * place(points[segment]);
-        const float4 after = biased * place(points[segment + 3U]);
+        const float4 before = biased * previous;
+        const float4 after = biased * next;
         const auto joint = [&](const float4 from, const float4 to) { return metal::length_squared(screen(from) - screen(to)) > FLT_MIN; };
-        const uint opens = span.x > 0.0F || !joint(before, start.clip) ? uint(rhino_widget_stroke_ends_start) : 0U;
-        const uint closes = span.y < 1.0F || !joint(finish.clip, after) ? uint(rhino_widget_stroke_ends_finish) : 0U;
+        const uint opens = span.x > 0.0F || span.z > 0.0F || !joint(before, start.clip) ? uint(rhino_widget_stroke_ends_start) : 0U;
+        const uint closes = span.y < 1.0F || span.w > 0.0F || !joint(finish.clip, after) ? uint(rhino_widget_stroke_ends_finish) : 0U;
         return stroke_corner(corner, start, finish, before, after, opens | closes, uniforms);
     };
     return span.x < span.y ? draw() : Stroke_fragment{};

@@ -58,6 +58,16 @@ using data::outcomes::require;
 
 namespace rhino::widgets {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::size_t window_margin = 3UZ;
+
+constexpr std::size_t window_segments = viewport::inline_bytes / sizeof(rhino_widget_stroke_point) - window_margin;
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Path_vertices {
@@ -72,15 +82,7 @@ struct Path_vertices {
     std::optional<Measure> measured{};
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 namespace {
-
-constexpr std::size_t window_margin = 3UZ;
-
-constexpr std::size_t window_segments = viewport::inline_bytes / sizeof(rhino_widget_stroke_point) - window_margin;
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Trace {
     std::span<const ON_Line> lines;
@@ -352,7 +354,7 @@ auto append_piece(Stroke_path path, const ON_Line& line, const ON_Xform& project
             const auto node = [&](double parameter) {
                 const ON_4dPoint clip = at(parameter);
                 const double phase = path.phase + screen(first).DistanceTo(screen(clip));
-                return Stroke_buffers::Piece::Node{.clip = clipped(clip), .at = point(parameter), .reach = path.distance + parameter * length, .along = static_cast<float>(phase)};
+                return Stroke_buffers::Piece::Node{.clip = viewport::metal_clip(clip), .at = point(parameter), .reach = path.distance + parameter * length, .along = static_cast<float>(phase)};
             };
             const Stroke_buffers::Piece cut{.head = node(interval.Min()), .tail = node(interval.Max())};
             return cut.head.along < cut.tail.along ? std::optional{cut} : std::nullopt;
@@ -374,7 +376,7 @@ auto coord_of(const Trace& trace, const Stroke_buffers::Piece::Node& node, doubl
         return gradient.type == ON_GradientType::Radial && gradient.stops.Count() > 1 ? ON_3dPoint{(node.at - gradient.from) / gradient.from.DistanceTo(gradient.to)}
                                                                                       : ON_3dPoint{trace.fraction.ParameterAt(distance > 0.0 ? node.reach / distance : 0.0), 0.0, 0.0};
     });
-    return packed(coord.value_or(ON_3dPoint::Origin));
+    return viewport::packed(coord.value_or(ON_3dPoint::Origin));
 }
 
 auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2dVector& half, float total, std::span<const rhino_widget_dash_gap> gaps) -> rhino_widget_stroke_uniforms {
@@ -450,13 +452,9 @@ auto path_of(Stroke& stroke, id<MTLDevice> device, const ON_3dPoint& origin) -> 
 
 auto measure_path(Path_vertices& path, std::span<const ON_Line> lines, const ON_Xform& projection, const ON_2dVector& half) -> bool {
     const auto measure = [&] {
-        const auto distances = distances_of(lines, [&](const ON_Line& line) {
-            const auto screen = [&](double t) {
-                const ON_4dPoint clip = projection * ON_4dPoint{line.PointAt(t)};
-                return ON_2dPoint{clip.x / clip.w * half.x, clip.y / clip.w * half.y};
-            };
-            return clip_interval(projection, line).transform([&](const ON_Interval& interval) { return screen(interval.Min()).DistanceTo(screen(interval.Max())); }).value_or(0.0);
-        });
+        const ON_Xform screen = ON_Xform::DiagonalTransformation(half.x, half.y, 1.0) * projection;
+        const auto distances =
+            distances_of(lines, [&screen, clip = std::optional{projection}](const ON_Line& line) { return screen_line(screen, line, clip).transform(&ON_Line::Length).value_or(0.0); });
         const double total = distances.back();
         const auto phases = distances | std::views::transform([](double distance) static { return static_cast<float>(distance); }) | std::ranges::to<std::vector>();
         return total <= static_cast<double>(std::numeric_limits<float>::max())
@@ -496,8 +494,8 @@ auto project_path(const viewport::Pass& pass,
             return packed_float4{static_cast<float>(delta.x), static_cast<float>(delta.y), static_cast<float>(delta.z), static_cast<float>(1.0 / gradient.from.DistanceTo(gradient.to))};
         };
         rhino_widget_path view{
-            .projection = packed(centered),
-            .biased = packed(biased * local),
+            .projection = viewport::metal_clip(centered),
+            .biased = viewport::metal_clip(biased * local),
             .radial = trace.gradient && trace.gradient->type == ON_GradientType::Radial && trace.gradient->stops.Count() > 1 ? radial(*trace.gradient) : packed_float4{},
             .interval = {static_cast<float>(trace.fraction[0]), static_cast<float>(trace.fraction[1])},
             .plane_count = static_cast<std::uint32_t>(planes.size()),
@@ -576,7 +574,7 @@ auto draw_stroke(const Draw_pass& target, Stroke& source, const Trace& trace, co
             const auto draw_runs = [&] {
                 const rhino_widget_stroke_uniforms uniforms = uniforms_of(trace, style, half, static_cast<float>(sampled.phase), dashes);
                 const auto point_of = [&](const Stroke_buffers::Piece::Node& node) {
-                    const auto position = biased ? clipped(bias * (projection * ON_4dPoint{node.at})) : node.clip;
+                    const auto position = biased ? viewport::metal_clip(bias * (projection * ON_4dPoint{node.at})) : node.clip;
                     return rhino_widget_stroke_point{.clip = position, .coord = coord_of(trace, node, sampled.distance), .along = node.along};
                 };
                 const auto joined = [](const Stroke_buffers::Piece& left, const Stroke_buffers::Piece& right) static { return left.tail.at == right.head.at; };

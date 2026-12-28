@@ -207,10 +207,7 @@ auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color&
     const auto upload = [&] {
         const auto width = scale * static_cast<std::size_t>(key.region.Width());
         const auto height = scale * static_cast<std::size_t>(key.region.Height());
-        MTLTextureDescriptor* const layout = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:width height:height mipmapped:NO];
-        layout.storageMode = MTLStorageModeShared;
-        layout.usage = MTLTextureUsageShaderRead;
-        atlas->texture = [device newTextureWithDescriptor:layout];
+        atlas->texture = shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height);
         const auto pixels = atlas->texture != nil ? rasterized(run.lines, scale, key) : nullptr;
         std::ranges::for_each(borrowed(pixels.get()),
             [&](const auto& bytes) { [atlas->texture replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:width * sizeof(Pixel_8888)]; });
@@ -224,12 +221,12 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
         const id<MTLDevice> device = pass.encoder.device;
         const bool curved = !anchor.glyphs.empty();
         const bool held = run.atlas && run.atlas->texture.device == device && run.atlas->ink == ink && run.atlas->accent == accent && run.atlas->curved == curved;
-        run.atlas = held ? run.atlas : atlas_of(run, device, curved, ink, accent);
-        return require(run.atlas && run.atlas->cells.size() == (curved ? anchor.glyphs.size() : 1UZ), values::Rhino_error::unsupported)
+        const auto& atlas = held ? run.atlas : (run.atlas = atlas_of(run, device, curved, ink, accent));
+        return require(atlas && atlas->cells.size() == (curved ? anchor.glyphs.size() : 1UZ), values::Rhino_error::unsupported)
             .and_then([&] { return shaders.pipelines().bind(pass, shaders.letters(), {.shown = target.shown}); })
             .and_then([&] {
                 const auto quad = [&](std::size_t index) {
-                    const auto& [box, column] = run.atlas->cells[index];
+                    const auto& [box, column] = atlas->cells[index];
                     const Placed_glyph glyph = curved ? anchor.glyphs[index] : Placed_glyph{.at = anchor.at, .angle = anchor.angle};
                     const ON_Xform placed = text_xform_of(glyph.at, glyph.angle);
                     const auto vertex = [&](int x, int y) {
@@ -246,8 +243,8 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                     const auto d = vertex(box.right, box.bottom);
                     return std::array{a, b, c, c, b, d};
                 };
-                const auto corners = std::views::indices(run.atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>();
-                [pass.encoder setFragmentTexture:run.atlas->texture atIndex:0U];
+                const auto corners = std::views::indices(atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>();
+                [pass.encoder setFragmentTexture:atlas->texture atIndex:0U];
                 return draw_surface(pass.encoder, MTLPrimitiveTypeTriangle, corners);
             });
     };

@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "frames.h"
 #include "rhino/errors.hxx"
 #include "rhino/threads.hxx"
@@ -94,6 +95,12 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline constexpr auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
+
+auto metal_clip(const ON_4dPoint& point) -> simd_float4;
+
+auto metal_clip(const ON_Xform& projection) -> packed_float4x4;
 
 auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
 

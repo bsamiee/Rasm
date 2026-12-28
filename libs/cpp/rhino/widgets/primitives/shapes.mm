@@ -1015,7 +1015,9 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
             const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
             const auto corner = [&](const ON_2dPoint& at) {
                 const ON_3dPoint world = model * plane.PointAt(at.x, at.y);
-                return rhino_widget_surface_corner{.clip = clipped(projection * ON_4dPoint{world}), .world = packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
+                return rhino_widget_surface_corner{
+                    .clip = viewport::metal_clip(projection * ON_4dPoint{world}), .world = viewport::packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}
+                };
             };
             const auto fan = [first = corner(footprint.front()), &corner](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
             const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
@@ -1206,7 +1208,7 @@ auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xf
     const ON_Plane camera = *values::plane_of(picture.camera);
     const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
     return {
-        .world_to_clip = packed(model_to_clip * placed),
+        .world_to_clip = viewport::metal_clip(model_to_clip * placed),
         .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture, meters)},
         .sheet_depth = static_cast<float>(picture.depth * meters),
         .silhouette_threshold = static_cast<float>(picture.largest_jump),

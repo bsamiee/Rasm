@@ -27,6 +27,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
@@ -127,29 +128,20 @@ auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void
     });
 }
 
+auto shared_texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height) -> id<MTLTexture> {
+    return graphics::scheduling::texture({.device = device}, {.format = format, .extent = MTLSizeMake(width, height, 1U), .usage = MTLTextureUsageShaderRead}, MTLResourceStorageModeShared)
+        .value_or(nil);
+}
+
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
     return viewport::bind_bytes(encoder, std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
 }
 
 // --- [SHADER_VALUES]
 
-auto packed(const ON_3dPoint& point) -> packed_float3 { return {.x = static_cast<float>(point.x), .y = static_cast<float>(point.y), .z = static_cast<float>(point.z)}; }
-
-auto packed(const ON_Xform& to_clip) -> packed_float4x4 {
-    const auto column = [&to_clip](const ON_4dPoint& axis) {
-        const simd_float4 at = clipped(to_clip * axis);
-        return packed_float4{at.x, at.y, at.z, at.w};
-    };
-    return {.rows = {column(ON_4dPoint{1.0, 0.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 1.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 1.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 0.0, 1.0})}};
-}
-
 auto rgba(const ON_Color& color) -> simd_float4 {
     const CColorVec channels{color};
     return simd_float4{channels.x, channels.y, channels.z, 1.0F} * channels.w;
-}
-
-auto clipped(const ON_4dPoint& transformed) -> simd_float4 {
-    return {static_cast<float>(transformed.x), static_cast<float>(transformed.y), static_cast<float>(0.5 * (transformed.w - transformed.z)), static_cast<float>(transformed.w)};
 }
 
 auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {

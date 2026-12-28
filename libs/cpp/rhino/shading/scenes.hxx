@@ -290,8 +290,6 @@ struct View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
-
 auto runs_of(const Layout& layout, std::span<const rhino_shading_visible> rows) -> std::vector<Run>;
 
 }

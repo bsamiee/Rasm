@@ -527,10 +527,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
 auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
     const auto columns = static_cast<NSUInteger>(width);
     const auto rows = static_cast<NSUInteger>(height);
-    MTLTextureDescriptor* const description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:columns height:rows mipmapped:NO];
-    description.storageMode = MTLStorageModeShared;
-    description.usage = MTLTextureUsageShaderRead;
-    const id<MTLTexture> texture = [device newTextureWithDescriptor:description];
+    const id<MTLTexture> texture = shared_texture(device, format, columns, rows);
     [texture replaceRegion:MTLRegionMake2D(0U, 0U, columns, rows) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:stride];
     return texture;
 }

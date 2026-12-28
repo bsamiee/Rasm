@@ -95,15 +95,11 @@ private:
 
 auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
 
+auto shared_texture(id<MTLDevice> _Nonnull device, MTLPixelFormat format, NSUInteger width, NSUInteger height) -> id<MTLTexture> _Nullable;
+
 auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
 
-auto packed(const ON_3dPoint& point) -> packed_float3;
-
-auto packed(const ON_Xform& to_clip) -> packed_float4x4;
-
 auto rgba(const ON_Color& color) -> simd_float4;
-
-auto clipped(const ON_4dPoint& transformed) -> simd_float4;
 
 auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2;
 
