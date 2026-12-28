@@ -87,9 +87,10 @@ public static class Calls {
         };
 
     public static Unit Disposed<T>(Seq<T> values)
-        => toSeq(values.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
-            .Filter(static value => value is not CommonObject { Disposed: true } and not CommonObject { IsDocumentControlled: true })
-            .Iter(static value => value.Dispose());
+        => Each(
+            toSeq(values.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
+                .Filter(static value => value is not CommonObject { Disposed: true } and not CommonObject { IsDocumentControlled: true }),
+            static (value, _) => Try.lift(fun(value.Dispose)).Run()).Map(static _ => unit).ThrowIfFail();
 
     // --- [SCOPES]
 
