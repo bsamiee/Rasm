@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
@@ -44,6 +45,6 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
             from bitmap in use(IO.lift(() => Conversions.Present(
                 content.DynamicIcon(new System.Drawing.Size(size.Width, size.Height), out System.Drawing.Bitmap drawn, DynamicIconUsage.General), drawn)
                 .ToFin(Fault.Of(RhinoReason.Declined, id))))
-            from picture in DrawnIcons.Pixels(bitmap)
+            from picture in BitmapImages.Of(bitmap)
             select picture).Bracket();
 }

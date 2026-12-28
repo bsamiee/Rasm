@@ -1,6 +1,7 @@
 using Eto.Drawing;
 using Rasm.Editing;
 using Rasm.Eto;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -110,7 +111,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
             from seat in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
-            from behind in use(DrawnIcons.Pixels(captured))
+            from behind in use(BitmapImages.Of(captured))
             from picture in Session.Picture(Some(seat.Key), captured.Width / seat.Frame.Width, Some(behind))
             select picture).Bracket().OnMainThread;
 
