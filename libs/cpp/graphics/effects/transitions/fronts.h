@@ -77,9 +77,13 @@ static inline auto travel_of(const effect_transition_flow& flow, const uint seed
         };
         return metal::clamp(central_difference(level, float2(0.0F), flow.gradient_width), -1.0F, 1.0F);
     };
+    const auto carried = [&] {
+        const float3 moved = pictures.motion(at.uv);
+        return flow.carried * moved.z * moved.xy * at.meters();
+    };
     const float2 swayed = rotation(flow.angle)
                           * ((flow.turbulence > 0.0F ? flow.turbulence * stirred() : float2(0.0F)) + (flow.gradient > 0.0F ? flow.gradient * graded() : float2(0.0F))
-                              + (flow.sampled > 0.0F ? flow.sampled * metal::clamp(pictures.motion(at.uv).xy, -1.0F, 1.0F) : float2(0.0F)));
+                              + (flow.carried != 0.0F ? carried() : float2(0.0F)));
     return (metal::any(flow.drift != 0.0F) ? streaked() : float2(0.0F)) - flow.advance * heading + swayed * clearance(at.uv, at.shares(swayed));
 }
 

@@ -12,7 +12,6 @@
 #include "panels.h"
 #include "pictures.h"
 #include "prisms.h"
-#include "sand.h"
 #include "scene.h"
 #include "shatter.h"
 #include "wipe.h"
@@ -91,7 +90,7 @@ template <typename Geometry>
 [[kernel, required_threads_per_threadgroup(effect_transition_limit_lanes, 1U, 1U)]] void effect_prism_picture(const Transition_textures textures,
     const device effect_transition_scene& scene [[buffer(0)]],
     const device effect_transition_prisms& settings [[buffer(1)]],
-    const metal::texture2d<float> delays [[texture(9)]],
+    const metal::texture2d<float> delays [[texture(8)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     const uint width = 1U << sequence_depth(metal::min(metal::max(scene.frame.taps, uint(effect_transition_prisms::least_taps)), uint(effect_transition_limit_lanes)));
@@ -119,36 +118,6 @@ template <typename Geometry>
     const Shatter_transition pane{scene, settings, shards, poses, tiles, geometry, layers, lane};
     const float4 color = textures.sampled(pixel, scene, pane, textures.pictures(scene, software()));
     metal::simd_is_first() ? textures.output.write(color, pixel) : void();
-}
-
-[[kernel]] void effect_sand_picture(const Transition_textures textures,
-    const device uint* const grains [[buffer(0)]],
-    const device effect_transition_scene& scene [[buffer(1)]],
-    const device effect_transition_sand& settings [[buffer(2)]]) {
-    written(textures, scene, Sand_transition{scene, settings, grains});
-}
-
-[[kernel]] void effect_sand_clear(device uint* const grains [[buffer(0)]], const uint index [[thread_position_in_grid]]) { grains[index] = UINT_MAX; }
-
-[[kernel]] void effect_sand_scatter(const Transition_textures textures,
-    device metal::atomic_uint* const grains [[buffer(0)]],
-    const device effect_transition_scene& scene [[buffer(1)]],
-    const device effect_transition_sand& settings [[buffer(2)]],
-    const uint2 cell [[thread_position_in_grid]]) {
-    constexpr uint widest = effect_transition_limit_grain;
-    const float2 extent = textures.extent();
-    const Picture_pair pictures = textures.pictures(scene, software());
-    const auto field = Sand_emission<Picture_pair>::of(scene, settings, extent, pictures);
-    const Grain grain = field.grain(cell);
-    const int2 first = int2(metal::ceil(grain.place - 0.5F * field.width - 0.5F));
-    const uint span = Steps<widest>(metal::ceil(field.width)).count;
-    each(Steps<widest * widest>(grain.flying ? span * span : 0U), [&](const uint index) {
-        const int2 pixel = first + int2(uint2(index % span, index / span));
-        const bool covered = span < 3U || metal::distance_squared(float2(pixel) + 0.5F, grain.place) <= 0.25F * field.width * field.width;
-        const bool inside = metal::all(pixel >= 0) && metal::all(pixel < int2(extent));
-        const auto claimed = [&] { metal::atomic_fetch_min_explicit(&grains[uint(pixel.y) * uint(extent.x) + uint(pixel.x)], field.key(cell, grain.draw.w), metal::memory_order_relaxed); };
-        return covered && inside ? claimed() : void();
-    });
 }
 
 INSTANTIATE("effect_transition_panels", kernel, effect_transition_sheet, effect_transition_panels);

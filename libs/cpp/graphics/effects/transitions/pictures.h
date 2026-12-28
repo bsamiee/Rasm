@@ -4,6 +4,7 @@
 
 #include "exposure.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "scene.h"
@@ -53,11 +54,6 @@ struct Picture {
         return metal::is_null_texture(image) ? float4(0.0F) : smooth ? filled() : image.sample(nearest, at);
     }
 
-    auto moved(const float2 uv) const -> float4 {
-        const float4 motion = value(uv);
-        return float4(mirrored ? -motion.x : motion.x, motion.yzw);
-    }
-
     auto endpoint(const uint2 at, const Transition_location place, const metal_pixel_encoding output) const -> float4 {
         const auto kept = [&] {
             const float4 texel = image.read(at);
@@ -75,20 +71,23 @@ struct Picture {
 struct Picture_pair {
     Picture first;
     Picture second;
-    Picture forward;
-    Picture backward;
-    Picture confidence;
+    shading::Motion_reader forward;
+    shading::Motion_reader backward;
     Picture first_depth;
     Picture second_depth;
     Picture guide;
+    float2 extent;
 
-    auto motion(const float2 uv) const -> float4 { return forward.moved(uv); }
-
-    auto returning(const float2 uv) const -> float4 { return backward.moved(uv); }
+    auto motion(const float2 uv, const bool incoming = false, const float moment = 0.0F) const -> float3 {
+        const float way = incoming ? -1.0F : 1.0F;
+        const shading::Motion_reader own = incoming ? backward : forward;
+        const shading::Motion_reader other = incoming ? forward : backward;
+        const float2 at = first.placed(uv) * extent;
+        const shading::Motion found = metal::is_null_texture(own.picture) ? other(at, way, way * (moment - 1.0F)) : own(at, way, way * moment);
+        return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
+    }
 
     auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(uv, false).x; }
-
-    auto trust(const float2 uv) const -> float { return metal::is_null_texture(confidence.image) ? 1.0F : confidence.value(uv).r; }
 
     auto guided(const float2 light, const float2 uv) const -> float {
         const auto lit = [&] { return (srgb_encoded(float3(luminance(first(uv)))).x - light.x) / (light.y - light.x); };
@@ -102,10 +101,9 @@ struct Transition_textures {
     metal::texture2d<float> second [[texture(2)]];
     metal::texture2d<float> forward [[texture(3)]];
     metal::texture2d<float> backward [[texture(4)]];
-    metal::texture2d<float> confidence [[texture(5)]];
-    metal::texture2d<float> first_depth [[texture(6)]];
-    metal::texture2d<float> second_depth [[texture(7)]];
-    metal::texture2d<float> guide [[texture(8)]];
+    metal::texture2d<float> first_depth [[texture(5)]];
+    metal::texture2d<float> second_depth [[texture(6)]];
+    metal::texture2d<float> guide [[texture(7)]];
 
     auto extent() const -> float2 { return float2(output.get_width(), output.get_height()); }
 
@@ -121,12 +119,12 @@ struct Transition_textures {
         return {
             picture(first, scene.frame.source),
             picture(second, scene.frame.destination),
-            picture(forward),
-            picture(backward),
-            picture(confidence),
+            shading::Motion_reader::over(forward, scene.motion, size),
+            shading::Motion_reader::over(backward, scene.returning, size),
             picture(first_depth),
             picture(second_depth),
-            picture(guide)
+            picture(guide),
+            size
         };
     }
 

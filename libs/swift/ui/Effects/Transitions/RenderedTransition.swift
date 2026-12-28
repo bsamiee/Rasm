@@ -15,7 +15,6 @@ public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPai
     public var guide: (any MTLTexture)? = nil
     public var motion: (any MTLTexture)? = nil
     public var returning: (any MTLTexture)? = nil
-    public var confidence: (any MTLTexture)? = nil
     public var sourceDepth: (any MTLTexture)? = nil
     public var destinationDepth: (any MTLTexture)? = nil
 }
@@ -66,6 +65,8 @@ extension metal_pixel_encoding {
     fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
 }
 
+extension motion_field { fileprivate func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
+
 // --- [PICTURES]
 
 extension PictureTransition: RenderedTransition {
@@ -73,11 +74,13 @@ extension PictureTransition: RenderedTransition {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
         var record = stated(in: stage)
         try RenderingError.require(maps.guide == nil || record.scene.wipe.influence > 0, .effectCase)
-        try RenderingError.require(!stage.changes || Geometry.code != .morph || (maps.motion != nil && maps.returning != nil), .requiredInput)
+        try RenderingError.require(!stage.changes || Geometry.code != .morph || maps.motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
         record.scene.wipe.light = maps.guide == nil ? record.scene.wipe.light : .zero
         let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
         let drift = try maps.motion ?? motion.map { grid throws(RenderingError) in try grid.texture(on: output.device) }
+        record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
+        record.scene.returning = record.scene.returning.stated(over: -1)
         let extent = SIMD2(Float(output.width), Float(output.height))
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
@@ -88,7 +91,7 @@ extension PictureTransition: RenderedTransition {
         let second = try pair.destination.map { image throws(RenderingError) in try filtered(image, pair.pixels.destination, &graph) }
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
         let fields: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .confidence: maps.confidence, .first_depth: maps.sourceDepth,
+            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth,
             .second_depth: maps.destinationDepth, .guide: arriving
         ]
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }

@@ -118,9 +118,9 @@ struct Layer_pair {
     Value_grid guides;
     Packed_lane lane;
 
-    auto motion(const float2 uv) const -> float4 {
+    auto motion(const float2 uv, const bool = false, const float = 0.0F) const -> float3 {
         const float4 moved = moves(float2(first.mirrored ? 1.0F - uv.x : uv.x, uv.y));
-        return float4(first.mirrored ? -moved.x : moved.x, moved.yzw);
+        return float3(first.mirrored ? -moved.x : moved.x, moved.yw);
     }
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }

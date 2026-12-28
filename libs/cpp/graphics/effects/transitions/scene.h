@@ -3,6 +3,7 @@
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/exposure.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -35,16 +36,15 @@ typedef enum __attribute__((enum_extensibility(open))) effect_transition_limit :
     effect_transition_limit_visits = 32768U,
     effect_transition_limit_meetings = 67108864U,
     effect_transition_limit_tile = 32U,
-    effect_transition_limit_grain = 64U,
     effect_transition_limit_lanes = 32U
 } effect_transition_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role : uint32_t {
     effect_transition_role_first MEANING("Picture that leaves, stored as the frame says"),
     effect_transition_role_second MEANING("Picture that arrives"),
-    effect_transition_role_motion MEANING("Motion from the first picture to the second in shares of the frame, right and down, which a morph follows and a flow can"),
-    effect_transition_role_returning MEANING("Motion from the second picture back to the first"),
-    effect_transition_role_confidence MEANING("Share of that motion to trust, in red. Full trust without it"),
+    effect_transition_role_motion
+    MEANING("Motion a morph follows and a flow can, as the scene says of it: a clip's flow, a renderer's vectors, a fluid or a stroke. One picture of it serves both ways"),
+    effect_transition_role_returning MEANING("Motion read by the second picture, where a morph has one of its own back to the first"),
     effect_transition_role_first_depth MEANING("Depth of the first picture from 0 at its nearest point to 1, in red, for the parallax"),
     effect_transition_role_second_depth,
     effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
@@ -162,8 +162,8 @@ typedef struct effect_transition_flow {
     float eddy PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Size of an eddy. 0 for one pixel") USUAL(0.02F, 1.0F);
     float gradient PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Travel up the light of the pictures") USUAL(0.0F, 0.1F);
     float gradient_width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which that light is compared") USUAL(0.0F, 0.05F);
-    float sampled PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Travel along the vectors of the map") USUAL(0.0F, 0.1F);
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the travel by eddies, by light and by map");
+    float carried PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Share of the motion between the pictures a place is carried along") USUAL(0.0F, 2.0F);
+    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the travel by eddies, by light and by motion");
     float turn PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn at the eye of the vortex");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the vortex");
     float falloff PARAMETER(parameter_unit_one, 0.1F, 16.0F, "Power by which the vortex slows toward its rim");
@@ -200,6 +200,8 @@ typedef struct effect_transition_scene {
     effect_transition_wipe wipe MEANING("When each place changes");
     effect_transition_front fronts MEANING("What passes over a place in turn: chars, glows, wets, freezes, opens")[effect_transition_limit_fronts];
     effect_transition_flow flow MEANING("Where a place moves while a front changes it");
+    motion_field motion MEANING("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
+    motion_field returning MEANING("The same for the motion the second picture reads");
     effect_transition_stock stock MEANING("What the first picture is printed on");
     effect_transition_light light;
     COSTS(1U, 64U)
@@ -217,7 +219,6 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_geome
     effect_transition_geometry_genie,
     effect_transition_geometry_container,
     effect_transition_geometry_morph,
-    effect_transition_geometry_sand,
     effect_transition_geometry_shatter
 } effect_transition_geometry;
 
@@ -293,23 +294,11 @@ typedef struct effect_transition_container {
 } effect_transition_container;
 
 typedef struct effect_transition_morph {
-    float consistency PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Disagreement of the two flows at which trust ends, in frames");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the flow followed");
-    float longest PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Longest flow followed, in frames");
+    float consistency PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Disagreement of the motions there and back at which trust ends, in frames");
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the motion followed");
+    float longest PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Longest motion followed, in frames");
     COSTS(1U, 15U)
 } effect_transition_morph;
-
-typedef struct effect_transition_sand {
-    simd_float2 wind PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Air that carries the grains, right and down");
-    float grain PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of a grain, up to 64 pixels. 0 for one pixel") USUAL(0.0005F, 0.01F);
-    float gravity PARAMETER(parameter_unit_meter_per_second_squared, -100.0F, 100.0F, "Pull downward");
-    float settling PARAMETER(parameter_unit_meter_per_second, 0.01F, 100.0F, "Speed at which air holds a grain falling on Earth. 0.5 for dust, 8 for coarse sand");
-    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that speed between grains");
-    float turbulence PARAMETER(parameter_unit_meter_per_second, 0.0F, 10.0F, "Fastest eddies carry a grain aside");
-    float eddy PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of those eddies");
-    float clearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition over which the last grains leave");
-    uint32_t reserved;
-} effect_transition_sand;
 
 typedef struct effect_transition_shatter {
     simd_float2 impact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point struck, in shares of the frame");
@@ -350,7 +339,6 @@ typedef struct effect_transition {
         effect_transition_genie genie;
         effect_transition_container container;
         effect_transition_morph morph;
-        effect_transition_sand sand;
         effect_transition_shatter shatter;
     };
 } effect_transition;
@@ -364,7 +352,7 @@ static_assert(sizeof(effect_transition_front) == 64U && alignof(effect_transitio
 static_assert(sizeof(effect_transition_flow) == 64U && alignof(effect_transition_flow) == 8U);
 static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transition_stock) == 16U);
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
-static_assert(sizeof(effect_transition_scene) == 832U && alignof(effect_transition_scene) == 16U);
+static_assert(sizeof(effect_transition_scene) == 896U && alignof(effect_transition_scene) == 16U);
 static_assert(sizeof(effect_transition_prisms) == 64U && alignof(effect_transition_prisms) == 16U);
 static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
@@ -373,9 +361,8 @@ static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition
 static_assert(sizeof(effect_transition_genie) == 36U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
-static_assert(sizeof(effect_transition_sand) == 40U && alignof(effect_transition_sand) == 8U);
 static_assert(sizeof(effect_transition_shatter) == 72U && alignof(effect_transition_shatter) == 8U);
-static_assert(sizeof(effect_transition) == 928U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 848U);
+static_assert(sizeof(effect_transition) == 992U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
 
 #undef COSTS
 
@@ -669,26 +656,6 @@ PRESET effect_transition effect_transition_dock = {
 PRESET effect_transition effect_transition_motion_morph = {
     .scene = {.timing = {.seconds = 0.8F}}, .geometry = effect_transition_geometry_morph, .morph = {.consistency = 0.015F, .strength = 1.0F, .longest = 0.4F}
 };
-PRESET effect_transition effect_transition_coarse_sand = {
-    .scene =
-        {.frame = {.side = 1.2F},
-            .timing = {.stagger = 0.6F, .seconds = 1.2F},
-            .wipe = {CENTERED, .angle = 0.4F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.24F},
-            .stock = {.roughness = 0.8F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.5F, .shadow = 0.6F}},
-    .geometry = effect_transition_geometry_sand,
-    .sand = {.wind = {1.6F, -0.2F}, .grain = 0.0022F, .gravity = 9.81F, .settling = 3.0F, .variety = 0.8F, .turbulence = 0.12F, .eddy = 0.35F, .clearing = 0.12F}
-};
-PRESET effect_transition effect_transition_dust = {
-    .scene =
-        {.frame = {.side = 1.2F},
-            .timing = {.stagger = 0.62F, .seconds = 1.5F},
-            .wipe = {CENTERED, .angle = 3.1415927F, .corners = 1.0F, .roughness = 0.4F, .grain = 0.3F},
-            .stock = {.roughness = 0.9F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.7F, .shadow = 0.2F}},
-    .geometry = effect_transition_geometry_sand,
-    .sand = {.wind = {2.2F, -0.9F}, .grain = 0.0017F, .gravity = 9.81F, .settling = 0.25F, .variety = 1.0F, .turbulence = 0.35F, .eddy = 0.3F, .clearing = 0.3F}
-};
 PRESET effect_transition effect_transition_breaking_pane = {
     GLASS_PANE(0.0F),
     .geometry = effect_transition_geometry_shatter,
@@ -720,10 +687,10 @@ MEANING("Farthest a place of the finished picture reads from itself, right and d
     const effect_transition_flow* const flow = &scene->flow;
     const float unit = __builtin_fminf(extent.x, extent.y) / (scene->frame.side > 0.0F ? scene->frame.side : 1.0F);
     const bool sheeted = transition->geometry != effect_transition_geometry_flat;
-    const bool traveling = camera->travel.x != 0.0F || camera->travel.y != 0.0F || camera->zoom != 0.0F || camera->roll != 0.0F;
+    const bool traveling = camera->travel.x != 0.0F || camera->travel.y != 0.0F || camera->zoom != 0.0F || camera->roll != 0.0F || flow->carried != 0.0F;
     const float refracted =
         __builtin_fabsf(scene->fronts[0].refraction) + __builtin_fabsf(scene->fronts[1].refraction) + __builtin_fabsf(scene->fronts[2].refraction) + __builtin_fabsf(scene->fronts[3].refraction);
-    const float stirred = __builtin_fabsf(flow->advance) + flow->turbulence + flow->gradient + flow->gradient_width + flow->sampled + (flow->turn != 0.0F ? 2.0F * flow->radius : 0.0F);
+    const float stirred = __builtin_fabsf(flow->advance) + flow->turbulence + flow->gradient + flow->gradient_width + (flow->turn != 0.0F ? 2.0F * flow->radius : 0.0F);
     const float grouped = scene->wipe.influence > 0.0F && scene->wipe.light.x != scene->wipe.light.y ? 1.5F * scene->wipe.cell : 0.0F;
     const float around = camera->defocus + camera->mosaic + refracted + stirred + grouped;
     const packed_float2 near = {
@@ -760,7 +727,6 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     case effect_transition_geometry_curtain:
     case effect_transition_geometry_melt:
     case effect_transition_geometry_morph:
-    case effect_transition_geometry_sand:
     case effect_transition_geometry_shatter:
         return 1.0F;
     }
