@@ -1,6 +1,8 @@
 module ViewportLayout {
     use ImagingLayout
+    use SchedulingLayout
     use ShadingLayout
+    use VectorLayout
     umbrella "."
     export *
 }
