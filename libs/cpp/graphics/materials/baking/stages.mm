@@ -420,7 +420,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
 
 auto Stages::supplied(Pass pass) const -> Pass { return environment.supply(std::move(pass), placement.value_or(Placement_maps{}).relief); }
 
-auto Stages::restates(const Forming_step& step) const -> bool { return step.work == Forming_work::stage && step.node + 1U == program->surfaces.formed && environment.restates(); }
+auto Stages::restates(const Forming_step& step) const -> bool { return step.work == Forming_work::stage && step.node + 1U == program->surfaces.graph.formed && environment.restates(); }
 
 auto Stages::resize(std::uint32_t across) -> void {
     side = across;

@@ -10,6 +10,7 @@ vcpkg_from_github(
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
+vcpkg_replace_string("${SOURCE_PATH}/include/cavc/vector.hpp" "#include <array>" "#include <algorithm>\n#include <array>")
 set(VCPKG_BUILD_TYPE release)
 file(COPY "${SOURCE_PATH}/include/cavc" DESTINATION "${CURRENT_PACKAGES_DIR}/include")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/cavalier-contours-config.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")

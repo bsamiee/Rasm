@@ -154,7 +154,7 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         };
         return found == held.end() ? added() : static_cast<std::size_t>(found - held.begin());
     };
-    const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
+    const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.graph.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
     const auto measured_on = [&](std::size_t source, std::size_t first, const Relief_field& asked) -> std::optional<Measured_place> {
         const auto formed = std::ranges::find_if(held | std::views::drop(first), [=](const Relief_survey& known) { return known.source == source && !known.external; });
         const auto survey = first + static_cast<std::size_t>(formed - (held | std::views::drop(first)).begin());

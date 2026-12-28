@@ -120,6 +120,8 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
 
 private:
     auto taken_in(const Dual<2> down, const float2 spread) const -> Dual<2>;
+
+public:
 #endif
     STAGE
 } material_mail;
