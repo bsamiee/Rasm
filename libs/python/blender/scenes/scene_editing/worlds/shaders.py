@@ -8,9 +8,6 @@ from pathlib import Path
 import bpy
 from expression import NOTHING, Option, option, Some
 import numpy
-from rasm.nodes.expressions.terms import Expr, mixed, Term
-from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
-from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
@@ -20,8 +17,11 @@ from rasm.datablocks.rna.values import Value
 from rasm.lighting.solar import SunPosition
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.terms import Expr, mixed, Term
 from rasm.nodes.graphs.topology import Graph
 from rasm.records.faults import Outcome
+from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
+from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -81,7 +81,9 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
 
     def background(source: Term, backdrop: Backdrop) -> Expr:
         tinted = mixed(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY")
-        return Expr.of(bpy.types.ShaderNodeBackground, tinted, backdrop.strength, socket_type=bpy.types.NodeSocketShader)
+        blackbody = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", backdrop.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
+        color = mixed(1.0, tinted, blackbody, blend="MULTIPLY") if backdrop.use_temperature else tinted
+        return Expr.of(bpy.types.ShaderNodeBackground, color, backdrop.strength, socket_type=bpy.types.NodeSocketShader)
 
     def override(slot: RaySlot, backdrop: Backdrop) -> tuple[Term, Term]:
         source = sourced(slot.source, backdrop)

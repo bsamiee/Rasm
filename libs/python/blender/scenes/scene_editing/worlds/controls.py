@@ -3,14 +3,14 @@
 import bpy
 from expression import Some
 from expression.collections import seq
-from rasm.scene_editing.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
-from rasm.scene_editing.worlds.backdrops import Backdrop, BackdropSource, RaySlot
 
 from rasm.datablocks.rna.paths import Struct
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.names import label
+from rasm.scene_editing.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
+from rasm.scene_editing.worlds.backdrops import Backdrop, BackdropSource, RaySlot
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ def backdrop_section(member: Member, /) -> Section:
 def _draw_backdrop(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
     if not isinstance(holder, Backdrop):
         return
-    seq.iter(lambda member: layout.prop(holder, member))(("source", "strength", "tint"))
+    seq.iter(lambda member: layout.prop(holder, member))(("source", "strength", "tint", "use_temperature", *(("temperature",) if holder.use_temperature else ())))
     match BackdropSource.__members__.get(holder.source):
         case BackdropSource.COLOR:
             layout.prop(holder, "color")

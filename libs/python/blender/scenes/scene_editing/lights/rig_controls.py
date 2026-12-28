@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
+import inspect
 from typing import Annotated
 
 import bpy
@@ -11,9 +12,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.lighting.references.distributions import Gel, ReferenceDistribution
-from rasm.lighting.references.presets import REFERENCES
-from rasm.lighting.rigs.presets import RIGS
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -35,10 +34,10 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.image_data.pixels.conversion import lighting
-from rasm.image_data.sources.tags import Tag
+from rasm.lighting.references.distributions import DISTRIBUTIONS, Gel
 from rasm.lighting.references.images import ReferenceImage
-from rasm.lighting.rigs.layouts import Arranged
+from rasm.lighting.references.presets import REFERENCES
+from rasm.lighting.rigs.presets import RIGS
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -48,10 +47,13 @@ from rasm.records.names import label
 from rasm.scene_editing.lights.rig_placement import RigSetup
 from rasm.scene_editing.lights.rigs import (
     active_rig,
+    CARD_MATERIAL,
+    CARD_MESH,
     LIGHT_DATA,
     place_rig,
     REFERENCE_IMAGE,
     refresh_rig,
+    RIG_CARDS,
     RIG_COLLECTION,
     RIG_EMPTY,
     RIG_LIGHTS,
@@ -60,6 +62,7 @@ from rasm.scene_editing.lights.rigs import (
     rig_target,
     RIG_WORLD,
     RigState,
+    stated_rig,
 )
 from rasm.scene_editing.objects.selection import active_object
 from rasm.scene_editing.worlds.environment import reverted
@@ -70,7 +73,7 @@ from rasm.scene_editing.worlds.environment import reverted
 class RigPick(bpy.types.PropertyGroup):
     """Catalog rig name."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=choices((name, name, "") for name in RIGS))]
+    name: Annotated[str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=choices((name, name, (inspect.getdoc(type(rig)) or "").partition("\n")[0]) for name, rig in RIGS.items()))]
 
 
 class ReferencePick(bpy.types.PropertyGroup):
@@ -82,7 +85,7 @@ class ReferencePick(bpy.types.PropertyGroup):
 class ReferenceDraw(bpy.types.PropertyGroup):
     """Reference seed and color distribution."""
 
-    distribution: Annotated[str, bpy.props.EnumProperty(name="Distribution", items=enum_choices(ReferenceDistribution), default=ReferenceDistribution.BALANCED.name)]
+    distribution: Annotated[str, bpy.props.EnumProperty(name="Distribution", items=choices((name, name, "") for name in DISTRIBUTIONS))]
     seed: Annotated[int, bpy.props.IntProperty(name="Seed", min=0, max=SEED_BOUND)]
 
 
@@ -115,6 +118,9 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 RIG_EMPTY,
                 RIG_LIGHTS,
                 LIGHT_DATA,
+                RIG_CARDS,
+                CARD_MESH,
+                CARD_MATERIAL,
                 RIG_COLLECTION,
                 RIG_WORLD,
                 REFERENCE_IMAGE,
@@ -201,25 +207,14 @@ def rig_place(call: Call[Empty]) -> Outcome[Done]:
 
 @Operator.of(RigPick, invoke=Some(Popup.search()), primary=Some("name"))
 def rig_pick(call: Call[RigPick]) -> Outcome[Done]:
-    """Sets the resolved rig's layout from the catalog."""
+    """Sets the resolved rig from the catalog."""
     return restated(call, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
 
 
 @Operator.of(Empty)
 def rig_arrange(call: Call[Empty]) -> Outcome[Done]:
-    """Converts the resolved rig's matched lights to the arranged lights its reference reading derives."""
-
-    def arranged(rig: bpy.types.Object, setup: RigSetup, state: RigState) -> Outcome[RigState]:
-        if isinstance(state.rig.layout, Arranged):
-            return Ok(state)
-        return (
-            lighting(setup.reference, PyOpenColorIO.GetCurrentConfig())
-            .bind(state.rig.arranged)
-            .bind(lambda arranged: arranged.to_result_with(lambda: Fault.of(Reason.ABSENT, rig, member="reference")))
-            .map(lambda arranged: msgspec.structs.replace(state, rig=msgspec.structs.replace(state.rig, layout=arranged)))
-        )
-
-    return restated(call, arranged)
+    """Replaces the resolved rig's match to its reference with the lamps the match gives."""
+    return restated(call, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
 
 
 @Operator.of(Empty)
@@ -238,11 +233,12 @@ def rig_remove(call: Call[Empty]) -> Outcome[Done]:
                 .bind(
                     lambda _: released((
                         *RIG_LIGHTS.serving(call.identity.manifest.id, rig),
+                        *RIG_CARDS.serving(call.identity.manifest.id, rig),
                         rig,
                         *(held for target in Mark.read(call.identity.manifest.id, rig).bind(lambda mark: mark.of).to_list() for held in RIG_COLLECTION.serving(call.identity.manifest.id, target)),
                     ))
                 )
-                .bind(lambda count: accumulated((LIGHT_DATA.removed(call.identity.manifest.id), REFERENCE_IMAGE.removed(call.identity.manifest.id))).map(lambda counts: count + sum(counts)))
+                .bind(lambda count: accumulated(row.removed(call.identity.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
             )
         )
         .map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
@@ -258,7 +254,7 @@ def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Done]:
 @Operator.of(ReferenceDraw, invoke=Some(Popup.properties()))
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Done]:
     """Draws a seeded reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: ReferenceImage.drawn(ReferenceDistribution[call.properties.distribution], call.properties.seed), identity=call.identity))
+    return restated(call, partial(referenced_image, lambda _: ReferenceImage.from_seed(DISTRIBUTIONS[call.properties.distribution], call.properties.seed), identity=call.identity))
 
 
 @Operator.of(GelPick, invoke=Some(Popup.search()), primary=Some("name"))
