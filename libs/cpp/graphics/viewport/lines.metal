@@ -364,10 +364,11 @@ template <typename Visit>
     const uint exit = found.steps.exit(step);
     const float3 start = crossing((entry + 1U) % 3U, entry);
     const float3 end = crossing(exit, (exit + 1U) % 3U);
+    const uint2 ends(found.sides[entry], found.sides[exit]);
     return {
         start,
         end,
-        left_by(section, start, end, level.cut),
+        ends.x == ends.y ? float4(0.0F) : left_by(section, start, end, level.cut),
         0.0F,
         found.slack,
         level.kind,
@@ -379,7 +380,7 @@ template <typename Visit>
         row,
         uint(step),
         viewport_none,
-        {found.sides[entry], found.sides[exit]}
+        {ends.x, ends.y}
     };
 }
 
@@ -414,10 +415,12 @@ static inline auto stroke_of(const viewport_pen pen, const viewport_line_state s
     }
 }
 
-static inline auto cut_state(const uint object, const viewport_identity left, const viewport_identity under, const viewport_identity right) -> viewport_line_state {
+static inline auto cut_state(const uint2 names, const viewport_identity left, const viewport_identity under, const viewport_identity right) -> viewport_line_state {
+    const auto shows = [&](const uint name) { return name == left.object || name == under.object || name == right.object; };
+    const uint object = shows(names.x) ? names.x : names.y;
     const bool touching = left.cut != 0U && right.cut != 0U && left.object != right.object;
     const bool alone = left.cut == 0U && right.cut == 0U;
-    const bool drawn = touching ? object == metal::min(left.object, right.object) : alone || object == left.object || object == under.object || object == right.object;
+    const bool drawn = touching ? object == metal::min(left.object, right.object) : alone || shows(object);
     return !drawn ? viewport_line_state_gone : touching && left.material == right.material ? viewport_line_state_within : viewport_line_state_shown;
 }
 
@@ -619,9 +622,10 @@ static inline auto station_values(const float distance, const viewport_line_samp
     const device viewport_segment* const segments [[buffer(1)]],
     const device uint* const starts [[buffer(2)]],
     constant uint& rows [[buffer(3)]],
-    constant uint& count [[buffer(4)]],
-    constant viewport_section& section [[buffer(5)]],
-    constant viewport_lines& lines [[buffer(6)]],
+    const device viewport_body* const bodies [[buffer(4)]],
+    constant uint& count [[buffer(5)]],
+    constant viewport_section& section [[buffer(6)]],
+    constant viewport_lines& lines [[buffer(7)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> identities [[texture(1)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(2)]],
@@ -649,7 +653,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const float4 kept(segment.kept);
         const bool left = part.seen() && ((share >= kept.x && share < kept.y) || (share >= kept.z && share < kept.w));
         const bool bounds = segment.kinds == viewport_line_flags_cut && !metal::is_null_texture(identities);
-        const viewport_line_state seen = bounds ? cut_state(segment.object, named(-1.0F), named(0.0F), named(1.0F)) : viewport_line_state_shown;
+        const viewport_line_state seen = bounds ? cut_state(uint2(segment.object, bodies[segment.body].object), named(-1.0F), named(0.0F), named(1.0F)) : viewport_line_state_shown;
         const bool hidden = behind < -(lines.bias * distance + segment.slack);
         const viewport_line_state state = !left ? viewport_line_state_gone : hidden ? viewport_line_state_hidden : seen;
         samples[index] = {distance, behind, state, uint(place == 0U && part.shares.x > 0.0F)};
