@@ -367,7 +367,7 @@ struct Masks {
             const auto pictured = [&] {
                 constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat, metal::max_anisotropy(16));
                 constexpr metal::sampler rimmed(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
-                const float2 size(texture_extent(mask.picture));
+                const float2 size = float2(texture_extent(mask.picture));
                 const float texel = metal::sqrt(metal::max(crossing.texels, 1.0F));
                 const float2 heading = metal::any(travel != 0.0F) ? metal::normalize(travel * size) : float2(1.0F, 0.0F);
                 const metal::gradient2d steps((metal::length(travel * size) + texel) * heading / size, texel * float2(-heading.y, heading.x) / size);
