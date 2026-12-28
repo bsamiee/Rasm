@@ -241,7 +241,7 @@ class PreparedStages:
             return (write(live, {"use_multiview": True, "views_format": "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
         def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
-            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), use=tagged, check_existing=False, scope=self.staging.scope)
+            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), check_existing=False, scope=self.staging.scope).bind(tagged)
 
         return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
 

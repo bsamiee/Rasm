@@ -23,11 +23,11 @@ from rasm.records.transactions import unwrap
 class FileJob[T]:
     """Work on a file, advanced a step at a time on Blender's main thread.
 
-    A script calls `wait`. An add-on hands the job to its scheduler, as a window session renders asset previews and downloads assets only while its event loop runs.
+    `steps` yields the share done. A script calls `wait`. An add-on hands the job to its scheduler, as a window session renders asset previews and downloads assets only while its event loop runs.
     """
 
     target: Path
-    steps: Generator[None, None, Outcome[T]]
+    steps: Generator[float, None, Outcome[T]]
     abandoned: Callable[[], None] = lambda: None
 
     def advanced(self) -> Outcome[Option[Self]]:
@@ -37,7 +37,8 @@ class FileJob[T]:
     def close(self) -> None:
         """Cancels work that has not ended."""
         if getgeneratorstate(self.steps) != GEN_CLOSED:
-            self._cancel()
+            self.steps.close()
+            self.abandoned()
 
     def wait(self, *, timeout: timedelta | None = None, interval: timedelta = timedelta(milliseconds=20)) -> Outcome[T]:
         """Runs the work to its end, sleeping `interval` between steps and canceling it after `timeout`."""
@@ -52,20 +53,17 @@ class FileJob[T]:
     def then[R](self, finished: Callable[[Outcome[T]], Outcome[R]], /) -> "FileJob[R]":
         """Returns the job that ends in what `finished` answers. It takes this job's outcome, a cancellation included."""
 
-        def continued() -> Generator[None, None, Outcome[R]]:
+        def continued() -> Generator[float, None, Outcome[R]]:
             return finished((yield from self.steps))
 
         def abandoned() -> None:
-            self._cancel()
+            self.steps.close()
+            self.abandoned()
             cancelled = Fault.of(BlenderReason.CANCELLED, self.target)
             if (answer := finished(Error(cancelled))) != Error(cancelled):
                 unwrap(answer)
 
         return FileJob(target=self.target, steps=continued(), abandoned=abandoned)
-
-    def _cancel(self) -> None:
-        self.steps.close()
-        self.abandoned()
 
     def _ended(self) -> Outcome[T] | None:
         """Runs one step and returns the outcome of the last."""

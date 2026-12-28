@@ -2,22 +2,27 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+import struct
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import bpy
+from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blend_files.assets.libraries import AssetLibrary
-from rasm.blend_files.libraries import LibraryFile
-from rasm.blend_files.paths import relocate_paths
+from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
+from rasm.blend_files.libraries import create_override, LibraryFile, resync_overrides
+from rasm.blend_files.paths import find_missing_files, missing_data, relocate_paths
 from rasm.blend_files.projects import Project
 from rasm.blend_files.registration import ExtensionLibrary
+from rasm.blend_files.session import open_blend
 from rasm.blender_host.plugin import BlendFile, Extension
-from rasm.records.faults import Reason, shown
+from rasm.image_data.images import load_image
+from rasm.records.faults import Outcome, Reason, shown
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -43,6 +48,81 @@ def test_a_library_gives_assets_in_the_order_asked_with_what_they_depend_on(tmp_
         assert settled(library.append(selection, data=data, assets_only=True)) == (data.materials["Oak"], data.objects["Chair"])
         assert data.objects["Chair"].data == data.meshes["Chair mesh"]
         refused(library.append({bpy.types.Material: ("Scrap",)}, data=data, assets_only=True), Reason.ABSENT, subject=str(path))
+
+
+def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_path: Path, blend_file: BlendFile) -> None:
+    """A file holds a chair and a table of one wood. An artist who linked the chair changes a copy of it, whose mesh and wood still come from that file."""
+    wood, folder = bpy.data.materials.new("Wood"), tmp_path / "library"
+
+    def published(blocks: tuple[bpy.types.ID, ...], *, replace: bool = False) -> Outcome[Path]:
+        for block in blocks:
+            block.preview_ensure().is_image_custom = True
+        return settled(publish_assets(folder, "furniture", dict.fromkeys(blocks, AssetMetadata(catalog="Furniture")), namespace="studio", replace=replace)).wait()
+
+    def furniture(name: str) -> bpy.types.Object:
+        mesh = bpy.data.meshes.new(name)
+        mesh.materials.append(wood)
+        return bpy.data.objects.new(name, mesh)
+
+    path = settled(published((furniture("Chair"), furniture("Table"))))
+    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    blend_file.save()
+    chair = settled(LibraryFile(path).link({bpy.types.Object: ("Chair",)}))[0].copy()
+    chair.name = "Chair"
+
+    faults = refused(published((chair,)), Reason.UNMET, subject=str(path))
+    assert [fault.member for fault in faults] == ["objects Table"]
+    settled(published((chair,), replace=True))
+
+    held = settled(LibraryFile(path).contents())
+    assert (held.libraries, held.names(bpy.types.Object), held.names(bpy.types.Material)) == ((), ("Chair",), ("Wood",))
+    assert [library.filepath for library in bpy.data.libraries] == [str(path)]
+
+
+def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_path: Path, blend_file: BlendFile, scene: bpy.types.Scene) -> None:
+    """The chairs and the wood were moved, and a newer Blender saved the lamps. The artist's change of the chair stands throughout."""
+    props, moved = tmp_path / "props", tmp_path / "archive" / "props"
+    props.mkdir()
+    bpy.data.libraries.write(str(props / "chairs.blend"), {bpy.data.objects.new("Seat", bpy.data.meshes.new("Seat"))})
+    bpy.data.libraries.write(str(props / "lamps.blend"), {bpy.data.materials.new("Brass")})
+    tile = bpy.data.images.new("Tile", width=2, height=2)
+    for number in (1001, 1002):
+        tile.save(filepath=str(props / f"wood.{number}.png"), save_copy=True)
+    blend_file.save()
+
+    chair = settled(create_override(settled(LibraryFile(props / "chairs.blend").link({bpy.types.Object: ("Seat",)}, relative=True))[0]))
+    chair.name, chair.location.x = "Chair", 3.0
+    mesh = bpy.data.meshes.new("Rail")
+    mesh.materials.append(settled(LibraryFile(props / "lamps.blend").link({bpy.types.Material: ("Brass",)}))[0])
+    seq.iter(scene.collection.objects.link)((chair, bpy.data.objects.new("Rail", mesh)))
+    wood = settled(load_image("//props/wood.<UDIM>.png"))
+    wood.name, wood.use_fake_user = "Wood", True
+    blend_file.save()
+
+    lamps = bytearray((props / "lamps.blend").read_bytes())
+    struct.pack_into("<h", lamps, lamps.index(b"GLOB") + 32 + 6, 9900)
+    (props / "lamps.blend").write_bytes(lamps)
+    moved.mkdir(parents=True)
+    for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"):
+        (props / name).rename(moved / name)
+
+    def lacking() -> set[tuple[str, str]]:
+        return {(fault.reason.name, fault.member or fault.subject) for fault in missing_data()}
+
+    unread = ("UNREADABLE", str(props / "lamps.blend"))
+    settled(open_blend(blend_file.path))
+    assert lacking() == {unread, *(("ABSENT", str(props / name)) for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"))}
+
+    settled(resync_overrides(bpy.data.scenes[0]))
+    assert find_missing_files(tmp_path / "archive").refused == ()
+    assert lacking() == {unread}
+    own = bpy.data.objects["Chair"].override_library
+    assert own is not None
+    assert own.reference is not None
+    assert not own.reference.is_missing
+    assert bpy.data.objects["Chair"].location.x == 3.0
+    assert bpy.data.images["Wood"].filepath == "//archive/props/wood.<UDIM>.png"
+    assert {library.filepath for library in bpy.data.libraries} == {"//archive/props/chairs.blend", str(props / "lamps.blend")}
 
 
 def test_an_extension_lists_its_asset_library_while_it_is_enabled(extension: Extension, addon: Addon) -> None:

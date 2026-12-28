@@ -58,12 +58,9 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
             members = (("source", self.source), (_COLORSPACE, space), ("alpha_mode", self.alpha_mode), ("use_view_as_render", self.use_view_as_render))
             return {path: value for path, value in members if value is not None}
 
-        match self.colorspace:
-            case None:
-                return Ok(stated(None))
-            case name:
-                config = called(PyOpenColorIO.GetCurrentConfig, name)
-                return config.bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
+        if (name := self.colorspace) is None:
+            return Ok(stated(None))
+        return called(PyOpenColorIO.GetCurrentConfig, name).bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

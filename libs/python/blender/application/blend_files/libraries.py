@@ -1,4 +1,4 @@
-"""Linked .blend files: what they hold, reloading them, and overrides of what they link."""
+"""Linked .blend files: what they hold, data-blocks linked or appended from them, and overrides of what they link."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -6,18 +6,18 @@ from functools import partial
 from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, Self, TypeIs
+from typing import Protocol, Self, TypedDict, TypeIs, Unpack
 
 import bpy
 from expression import Error, Ok, option
 import msgspec
 
-from rasm.blend_files.paths import absolute_path
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import owning_id
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -25,11 +25,30 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 class _Source(Protocol):
     """What Blender states about a file while loading from it."""
 
-    @property
-    def version(self) -> tuple[int, int, int]: ...
+    version: tuple[int, int, int]
+    libraries: Sequence[tuple[str, bool]]
 
-    @property
-    def libraries(self) -> Sequence[tuple[str, bool]]: ...
+
+class _Linking(TypedDict, total=False):
+    """Options of `bpy.data.libraries.load` for data-blocks that stay linked."""
+
+    assets_only: bool
+    relative: bool
+    pack: bool
+    create_liboverrides: bool
+    reuse_liboverrides: bool
+    create_liboverrides_runtime: bool
+
+
+class _Appending(TypedDict, total=False):
+    """Options of `bpy.data.libraries.load` for data-blocks that become local."""
+
+    assets_only: bool
+    set_fake: bool
+    recursive: bool
+    allow_local_references: bool
+    reuse_local_id: bool
+    clear_asset_data: bool
 
 
 class LibraryContents(msgspec.Struct, frozen=True, kw_only=True):
@@ -45,7 +64,10 @@ class LibraryContents(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class LibraryFile(msgspec.Struct, frozen=True):
-    """Blend file on disk that data-blocks are linked or appended from."""
+    """Blend file on disk that data-blocks are linked or appended from.
+
+    `link` and `append` load the named data-blocks at once under the options of `bpy.data.libraries.load` and return them in the order named, with a fault for each the file lacks.
+    """
 
     path: Path
 
@@ -55,78 +77,27 @@ class LibraryFile(msgspec.Struct, frozen=True):
         try:
             with bpy.data.temp_data(filepath="") as data, _library(data.libraries.load, str(path), assets_only=assets_only) as (source, _):
                 offered = set(dir(source)).intersection(ID_COLLECTIONS.values()) - {collection_name(bpy.types.Library)}
-                return Ok(
-                    LibraryContents(
-                        version=source.version,
-                        libraries=tuple((Path(bpy.path.abspath(name, start=str(path.parent))).absolute(), archive) for name, archive in source.libraries),
-                        collections=MappingProxyType({name: tuple(getattr(source, name)) for name in sorted(offered)}),
-                    )
-                )
+                links = tuple((Path(bpy.path.abspath(name, start=str(path.parent))).absolute(), archive) for name, archive in source.libraries)
+                names = {store: tuple(getattr(source, store)) for store in sorted(offered)}
+                return Ok(LibraryContents(version=source.version, libraries=links, collections=MappingProxyType(names)))
         except (OSError, RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error))
 
-    def link[T: bpy.types.ID](
-        self,
-        selection: Mapping[type[T], Iterable[str]],
-        /,
-        *,
-        data: bpy.types.BlendData | None = None,
-        assets_only: bool = False,
-        relative: bool = False,
-        pack: bool = False,
-        create_liboverrides: bool = False,
-        reuse_liboverrides: bool = False,
-        create_liboverrides_runtime: bool = False,
-    ) -> Outcome[tuple[T, ...]]:
-        """Links the named data-blocks in one load, returning them in the order named, a fault for each the file lacks. Options are those of `bpy.data.libraries.load`."""
-        return self._loaded(
-            selection,
-            data,
-            link=True,
-            assets_only=assets_only,
-            relative=relative,
-            pack=pack,
-            create_liboverrides=create_liboverrides,
-            reuse_liboverrides=reuse_liboverrides,
-            create_liboverrides_runtime=create_liboverrides_runtime,
-        )
+    def link[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Linking]) -> Outcome[tuple[T, ...]]:
+        """Links data-blocks, which follow the file from then on."""
+        return self._loaded(selection, data, link=True, **options)
 
-    def append[T: bpy.types.ID](
-        self,
-        selection: Mapping[type[T], Iterable[str]],
-        /,
-        *,
-        data: bpy.types.BlendData | None = None,
-        assets_only: bool = False,
-        set_fake: bool = False,
-        recursive: bool = False,
-        allow_local_references: bool = False,
-        reuse_local_id: bool = False,
-        clear_asset_data: bool = False,
-    ) -> Outcome[tuple[T, ...]]:
-        """Appends the named data-blocks in one load, returning them in the order named, a fault for each the file lacks. Options are those of `bpy.data.libraries.load`."""
-        return self._loaded(
-            selection,
-            data,
-            link=False,
-            assets_only=assets_only,
-            set_fake=set_fake,
-            recursive=recursive,
-            allow_local_references=allow_local_references,
-            reuse_local_id=reuse_local_id,
-            clear_asset_data=clear_asset_data,
-        )
+    def append[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Appending]) -> Outcome[tuple[T, ...]]:
+        """Copies data-blocks into the open file."""
+        return self._loaded(selection, data, link=False, **options)
 
     @contextmanager
     def opened(self) -> Generator[Outcome[bpy.types.BlendData]]:
         """Yields everything the file holds in a database of its own, freed when the scope closes."""
         file = LibraryFile(self._resolved(bpy.data))
-
-        def everything(contents: LibraryContents) -> dict[type[bpy.types.ID], tuple[str, ...]]:
-            return {kind: contents.names(kind) for kind in ID_COLLECTIONS if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace)}
-
+        kinds = tuple(kind for kind in ID_COLLECTIONS if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace))
         with bpy.data.temp_data(filepath="") as data:
-            yield file.contents().bind(lambda contents: file.link(everything(contents), data=data)).map(lambda _: data)
+            yield file.contents().bind(lambda contents: file.link({kind: contents.names(kind) for kind in kinds}, data=data)).map(lambda _: data)
 
     def _resolved(self, data: bpy.types.BlendData, /) -> Path:
         return Path(bpy.path.abspath(str(self.path), start=str(Path(data.filepath).parent))).absolute()
@@ -136,17 +107,16 @@ class LibraryFile(msgspec.Struct, frozen=True):
         path = self._resolved(data)
         absent = partial(Fault.of, Reason.ABSENT, path)
         wanted = tuple((kind, collection_name(kind), name) for kind, names in selection.items() for name in names)
-        requests = {store: tuple(dict.fromkeys(name for _, held, name in wanted if held == store)) for store in dict.fromkeys(store for _, store, _ in wanted)}
-        refused = frozenset(map(collection_name, (bpy.types.Library, *((bpy.types.WorkSpace,) if options["link"] else ()))))
+        requests = {store: tuple(dict.fromkeys(names)) for store, names in grouped((store, name) for _, store, name in wanted).items()}
         try:
             with _library(data.libraries.load, str(path), **options) as (source, target):
-                offered = {store: frozenset(getattr(source, store)) for store in requests.keys() & set(dir(source)) - refused}
-                missing = tuple(name for store, names in requests.items() for name in ((name for name in names if name not in offered[store]) if store in offered else (store,)))
+                offered = {store: frozenset(getattr(source, store, ())) for store in requests}
+                missing = tuple(name for store, names in requests.items() for name in names if name not in offered[store])
                 if missing:
                     return accumulated(Error(absent(member=name)) for name in missing)
                 for store, names in requests.items():
                     setattr(target, store, list(names))
-            blocks: dict[tuple[str, str], bpy.types.ID | None] = {(store, name): block for store, names in requests.items() for name, block in zip(names, getattr(target, store), strict=True)}
+            blocks: dict[tuple[str, str], object] = {(store, name): block for store, names in requests.items() for name, block in zip(names, getattr(target, store), strict=True)}
         except (OSError, RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error))
         return accumulated(Ok(block) if isinstance(block := blocks[store, name], kind) else Error(absent(member=name)) for kind, store, name in wanted)
@@ -182,37 +152,22 @@ def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple
     return isinstance(value, AbstractContextManager)
 
 
-def reload_library(library: bpy.types.Library, path: Path | None = None, /) -> Outcome[bpy.types.Library]:
-    """Reads a library's linked data again, from its own file or from the one at `path`, returning the library that stands for it afterwards."""
-    original = library.filepath
-    request = original if path is None else str(path)
-    destination = absolute_path(library, request)
-    archive = library.is_archive
-    try:
-        if request != original:
-            library.filepath = request
-        library.reload()
-    except (OSError, RuntimeError, ValueError) as error:
-        if request != original:
-            library.filepath = original
-        return Error(Fault.of(BlenderReason.REFUSED, request, error))
-    found = next((held for held in bpy.data.libraries if held.is_archive == archive and absolute_path(held, held.filepath) == destination), None)
-    return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, request, member=bpy.types.Library.__name__))
+# --- [OVERRIDES]
 
 
 def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]:
     """Overrides one linked data-block. `remap_local_usages` points local users of the linked one at the override."""
-    return _created(block, lambda: block.override_create(remap_local_usages=remap_local_usages))
+    return _created(block, bpy_call(block, block.override_create, remap_local_usages=remap_local_usages))
 
 
 def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]:
     """Overrides a linked object or collection with what it depends on and places it in a view layer, beside `reference` when given."""
     scene = owning_id(view_layer, bpy.types.Scene).to_result_with(lambda: Fault.of(Reason.ABSENT, view_layer, member="scene"))
-    return scene.bind(lambda held: _created(block, lambda: block.override_hierarchy_create(held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
+    return scene.bind(lambda held: _created(block, bpy_call(block, block.override_hierarchy_create, held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
 
 
-def _created[T: bpy.types.ID](block: T, create: Callable[[], bpy.types.ID | None], /) -> Outcome[T]:
-    return bpy_call(block, create).bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
+def _created[T: bpy.types.ID](block: T, override: Outcome[bpy.types.ID | None], /) -> Outcome[T]:
+    return override.bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
 
 
 def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:
@@ -230,25 +185,26 @@ def resync_overrides(
     do_hierarchy_enforce: bool = False,
     do_whole_hierarchy: bool = False,
 ) -> Outcome[OverrideResync]:
-    """Rebuilds the hierarchies below the given overrides from their libraries, keeping the changes made to them, by default every one in the file.
+    """Rebuilds the hierarchies below the given overrides from their libraries, keeping the changes made to them.
 
+    Without blocks, every hierarchy of the file is rebuilt whose library Blender could read. The others keep their overrides until it can.
     Options are those of `bpy.types.IDOverrideLibrary.resync`. Rebuilding replaces the data-blocks, so hold them by `IdReference`.
 
     Returns:
         What a person still has to settle, or a fault for each hierarchy that was not rebuilt, the others done.
     """
-    local = (block.override_library for block in bpy.data.all_ids if block.library is None)
-    roots = {root: None for held in local if held is not None and (root := held.hierarchy_root) is not None and root.library is None} if blocks is None else blocks
+    local = (held for block in bpy.data.all_ids if block.library is None and (held := block.override_library) is not None and held.is_in_hierarchy)
+    whole = dict.fromkeys(root for held in local if (root := held.hierarchy_root) is not None and root.library is None)
+    readable = (root for root in whole if (own := root.override_library) is not None and own.reference is not None and not own.reference.is_missing)
 
-    def resynced(name: str, reference: IdReference[bpy.types.ID]) -> Outcome[bool]:
-        def rebuilt(held: bpy.types.IDOverrideLibrary) -> bool:
-            return held.resync(scene, view_layer=view_layer, residual_storage=residual_storage, do_hierarchy_enforce=do_hierarchy_enforce, do_whole_hierarchy=do_whole_hierarchy)
+    def resynced(name: str, root: IdReference[bpy.types.ID]) -> Outcome[bool]:
+        def rebuilt(held: bpy.types.IDOverrideLibrary) -> Outcome[bool]:
+            return bpy_call(name, held.resync, scene, view_layer=view_layer, residual_storage=residual_storage, do_hierarchy_enforce=do_hierarchy_enforce, do_whole_hierarchy=do_whole_hierarchy)
 
-        found = reference.resolve().bind(_override).bind(lambda held: bpy_call(name, rebuilt, held))
-        return found.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, name, member="linked reference"))
+        return root.resolve().bind(_override).bind(rebuilt).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, name, member="linked reference"))
 
-    held_roots = tuple((root.name_full, IdReference.of(root)) for root in roots)
-    return accumulated(starmap(resynced, held_roots)).map(lambda _: OverrideResync.current())
+    roots = tuple((root.name_full, IdReference.of(root)) for root in (readable if blocks is None else blocks))
+    return accumulated(starmap(resynced, roots)).map(lambda _: OverrideResync.current())
 
 
 def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
@@ -257,4 +213,4 @@ def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LibraryContents", "LibraryFile", "OverrideResync", "create_override", "create_override_hierarchy", "overridden_properties", "reload_library", "resync_overrides"]
+__all__ = ["LibraryContents", "LibraryFile", "OverrideResync", "create_override", "create_override_hierarchy", "overridden_properties", "resync_overrides"]

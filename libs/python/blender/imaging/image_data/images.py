@@ -1,11 +1,10 @@
 """Images from files, and any image read in a known color space."""
 
-from collections.abc import Callable
 from contextlib import ExitStack
-from itertools import chain, starmap
+from itertools import starmap
 import os
 from pathlib import Path
-from typing import Final, overload
+from typing import Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
@@ -16,6 +15,7 @@ import PyOpenColorIO
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
@@ -29,6 +29,7 @@ from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
 _ORIGINAL: Final = "original_filepath"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -36,52 +37,33 @@ _ORIGINAL: Final = "original_filepath"
 # --- [LOADING]
 
 
-@overload
-def load_image(path: str | Path, settings: ImageSettings | None = ..., /, *, check_existing: bool = ..., scope: ExitStack | None = ...) -> Outcome[bpy.types.Image]: ...
-
-
-@overload
-def load_image[T](
-    path: str | Path, settings: ImageSettings | None = ..., /, *, use: Callable[[bpy.types.Image], Outcome[T]], check_existing: bool = ..., scope: ExitStack | None = ...
-) -> Outcome[T]: ...
-
-
-def load_image[T](
-    path: str | Path, settings: ImageSettings | None = None, /, *, use: Callable[[bpy.types.Image], Outcome[T]] | None = None, check_existing: bool = True, scope: ExitStack | None = None
-) -> Outcome[T | bpy.types.Image]:
+def load_image(path: str | Path, settings: ImageSettings | None = None, /, *, check_existing: bool = True, scope: ExitStack | None = None) -> Outcome[bpy.types.Image]:
     """Loads a file, or every tile of a `<UDIM>` path, under the settings given.
 
     Args:
         path: File to load, relative to the blend file when it starts with `//`. That of a sequence can still be missing, and each of its frames shows once its file is there.
         settings: Color space, alpha and source to give it.
-        use: Work on the image, whose answer is returned. A new image is removed again when it fails.
         check_existing: Whether an unedited image that already reads the file alike serves in place of a new one.
-        scope: Scope a new image belongs to, removed when it unwinds. Without one the image stays.
+        scope: Scope a new image belongs to, removed when it unwinds, as when a later step fails. Without one the image stays.
 
     Returns:
-        The answer of `use`, else the image.
+        The image, or the fault of the file or a setting.
     """
-    consume: Callable[[bpy.types.Image], Outcome[T | bpy.types.Image]] = Ok if use is None else use
     place, stated = os.fspath(path), ImageSettings() if settings is None else settings
 
-    def exclusive(image: bpy.types.Image) -> Outcome[T | bpy.types.Image]:
+    def exclusive(image: bpy.types.Image) -> bpy.types.Image:
         image["exclusive"] = True
-        return consume(image)
+        return image
 
     if not check_existing:
-        return _created(place, stated, exclusive, scope)
-
+        return _created(place, stated, scope).map(exclusive)
     with ExitStack() as rollback:
-
-        def shared(image: bpy.types.Image) -> Outcome[T | bpy.types.Image]:
-            match _existing(image):
-                case None:
-                    return commit(consume(image), rollback, scope)
-                case held:
-                    rollback.close()
-                    return consume(held)
-
-        return _created(place, stated, Ok, rollback).bind(shared)
+        made = _created(place, stated, rollback)
+        match made.map(_existing):
+            case Ok(bpy.types.Image() as held):
+                return Ok(held)
+            case _:
+                return commit(made, rollback, scope)
 
 
 def _existing(image: bpy.types.Image, /) -> bpy.types.Image | None:
@@ -96,54 +78,32 @@ def _existing(image: bpy.types.Image, /) -> bpy.types.Image | None:
         and path_key(held.filepath) == path
         and not (held.library or held.override_library or held.asset_data or held.is_runtime_data or any(held.keys()) or held.packed_files or held.is_dirty)
     )
-    first = next(candidates, None)
-    reading = _reading(image) if first is not None else None
-    return next((held for held in chain((first,), candidates) if held is not None and _reading(held) == reading), None) if reading is not None else None
+    return next((held for held in candidates if has_colorspace(image) and has_colorspace(held) and _reading(held) == _reading(image)), None)
 
 
-def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
-    settings = image.colorspace_settings
-    return (
-        (
-            settings.name,
-            settings.interop_id,
-            image.alpha_mode,
-            image.use_view_as_render,
-            image.use_multiview,
-            image.views_format,
-            image.is_multiview,
-            image.use_deinterlace,
-            tuple(tile.number for tile in image.tiles),
-        )
-        if has_colorspace(image)
-        else None
-    )
+def _reading(image: bpy.types.Image, /) -> tuple[object, ...]:
+    colors = image.colorspace_settings.name, image.colorspace_settings.interop_id, image.alpha_mode, image.use_view_as_render
+    return (*colors, image.use_multiview, image.views_format, image.is_multiview, image.use_deinterlace, *(tile.number for tile in image.tiles))
 
 
-def _created[T](path: str, settings: ImageSettings, use: Callable[[bpy.types.Image], Outcome[T]], scope: ExitStack | None, /) -> Outcome[T]:
-    if not is_tiled(path):
-        awaited = settings.source is not None and not Path(bpy.path.abspath(path)).is_file()
-        made = bpy_call(path, bpy.data.images.new, bpy.path.basename(path), 1, 1) if awaited else _opened(bpy.data, path)
-        return build_id(made, lambda image: write(image, {"filepath_raw": path} if awaited else {}).bind(lambda _: settings.apply(image)).bind(lambda _: use(image)), scope)
-    if settings.source is not None:
+def _created(path: str, settings: ImageSettings, scope: ExitStack | None, /) -> Outcome[bpy.types.Image]:
+    """Makes the image. Blender learns color space and alpha from the file it loads, the first tile for a path with a placeholder, which names no file, and nothing for a sequence whose file is still to come."""
+    tiled, sequence = is_tiled(path), settings.source is not None
+    if tiled and sequence:
         return Error(Fault.of(Reason.OUTSIDE, path, settings.source, member="tiles"))
-
-    def configured(image: bpy.types.Image) -> Outcome[T]:
-        """Blender learned color space and alpha from the first tile, as a path with a placeholder names no file."""
-        return write(image, {"filepath_raw": path, "source": "TILED"}).bind(lambda _: settings.apply(image)).bind(lambda _: use(image))
-
-    return build_id(_tiles(path).bind(lambda held: _opened(bpy.data, str(held[1][0]))), configured, scope)
-
-
-def _opened(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
-    return bpy_call(path, data.images.load, path)
+    awaited = sequence and not Path(bpy.path.abspath(path)).is_file()
+    members: dict[str, Value] = {"filepath_raw": path, "source": "TILED"} if tiled else {"filepath_raw": path} if awaited else {}
+    first = _tiles(path).map(lambda held: str(held[1][0])) if tiled else Ok(path)
+    made = bpy_call(path, bpy.data.images.new, bpy.path.basename(path), 1, 1) if awaited else first.bind(lambda file: bpy_call(file, bpy.data.images.load, file))
+    return build_id(made, lambda image: write(image, members).bind(lambda _: settings.apply(image)).map(lambda _: image), scope)
 
 
 def _tiles(path: str, /) -> Outcome[tuple[str, tuple[Path, ...]]]:
     """Returns the `<UDIM>` path of a tile, or of a path with a placeholder, and the files beside it that it covers."""
     with bpy.data.temp_data() as data:
-        opened = _opened(data, bpy.path.abspath(path)).bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: (image.filepath, image_files(image, data=data))))
-        return opened.filter_with(lambda held: bool(held[1]), lambda _: Fault.of(Reason.ABSENT, path, member="tiles"))
+        loaded = bpy_call(path, data.images.load, bpy.path.abspath(path))
+        covered = loaded.bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: (image.filepath, image_files(image, data=data))))
+        return covered.filter_with(lambda held: bool(held[1]), lambda _: Fault.of(Reason.ABSENT, path, member="tiles"))
 
 
 def udim_path(first: Path, *others: Path) -> Outcome[str]:
@@ -206,7 +166,7 @@ def read_image(
     linear = working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
 
     def converted(file: ImageFile) -> Outcome[ImageFile]:
-        if holds_data(file, config):
+        if _holds_data(file, config):
             return Ok(file)
         target = (linear if working is None else color_space(config, working)).map(PyOpenColorIO.ColorSpace.getName)
         return target.bind(lambda name: space_processor(config, file.colorspace, name).map(lambda cpu: file.transformed(cpu, name, straight=image.alpha_mode == "CHANNEL_PACKED")))
@@ -223,7 +183,7 @@ def read_image(
     disk = source_file(image, image_user=image_user) if image_user is not None or not image.has_data else NOTHING
     if image_user is not None and image.source in {"SEQUENCE", "TILED"} and disk.is_none():
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath_from_user(image_user=image_user)))
-    return disk.map(lambda path: decoded_file(path, image, config)).default_with(lambda: image_colorspace(image, config).bind(held)).bind(converted)
+    return disk.map(lambda path: _decoded(path, image, config)).default_with(lambda: image_colorspace(image, config).bind(held)).bind(converted)
 
 
 def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | None = None) -> Option[Path]:
@@ -237,24 +197,24 @@ def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | 
     )
 
 
-def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
+def _decoded(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
     """Reads a file as associated pixels under an image's color space and alpha mode."""
 
     def associated(file: ImageFile) -> ImageFile:
         alpha = file.header.alpha_channel
-        match image.alpha_mode:
-            case "NONE" if alpha >= 0 and not holds_data(file, config):
+        match image.alpha_mode if alpha >= 0 and not _holds_data(file, config) else None:
+            case "STRAIGHT":
+                return msgspec.structs.replace(file, pixels=premultiplied(file.pixels, alpha_channel=alpha))
+            case "NONE":
                 file.pixels[..., alpha] = 1.0
                 return file
-            case "STRAIGHT" if alpha >= 0 and not holds_data(file, config):
-                return msgspec.structs.replace(file, pixels=premultiplied(file.pixels, alpha_channel=alpha))
             case _:
                 return file
 
     return image_colorspace(image, config).bind(lambda space: read_file(path, config, colorspace=space.getName(), straight=True)).map(associated)
 
 
-def holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:
+def _holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:
     """Whether pixels are data, which no conversion or alpha changes."""
     return color_space(config, file.colorspace).map(PyOpenColorIO.ColorSpace.isData).default_value(value=False)
 
@@ -275,8 +235,8 @@ def use_proxy(image: bpy.types.Image, longest_side: int, config: PyOpenColorIO.C
     source = Path(bpy.path.abspath(original, library=image.library))
     folder, target = f"{longest_side}px", source.parent / f"{longest_side}px" / source.name
 
-    def size(path: Path) -> Outcome[tuple[int, int]]:
-        return opened(path, lambda reader: Ok((reader.spec().width, reader.spec().height)))
+    def measured(path: Path) -> Outcome[tuple[Path, tuple[int, int]]]:
+        return opened(path, lambda reader: Ok((path, (reader.spec().width, reader.spec().height))))
 
     def copied(path: Path, extent: tuple[int, int]) -> Outcome[Path]:
         copy, longest = path.parent / folder / path.name, max(*extent, longest_side)
@@ -285,21 +245,20 @@ def use_proxy(image: bpy.types.Image, longest_side: int, config: PyOpenColorIO.C
         width, height = ((side * longest_side + longest - 1) // longest for side in extent)
 
         def shrunk(row: Format, file: ImageFile) -> Outcome[Path]:
-            data = holds_data(file, config)
+            data = _holds_data(file, config)
             straight = data or image.alpha_mode in {"CHANNEL_PACKED", "NONE"}
             depth = Depth.UINT8 if file.header.format.basetype == OpenImageIO.UINT8 and Depth.UINT8 in row.depths else row.depths[-1]
 
             def converted(held: ImageFile, name: str) -> Outcome[ImageFile]:
                 return Ok(held) if data else space_processor(config, held.colorspace, name).map(lambda cpu: held.transformed(cpu, name, straight=straight))
 
-            return (
-                converted(file, PyOpenColorIO.ROLE_SCENE_LINEAR)
-                .bind(lambda held: fitted(held.pixels, (width, height), exact=True).map(lambda pixels: msgspec.structs.replace(held, pixels=pixels)))
-                .bind(lambda held: converted(held, file.colorspace))
-                .bind(lambda held: held.written(copy, Storage(depth=depth), {}, config, straight=straight))
-            )
+            def resized(held: ImageFile) -> Outcome[ImageFile]:
+                return fitted(held.pixels, (width, height), exact=True).map(lambda pixels: msgspec.structs.replace(held, pixels=pixels))
 
-        return combined(Format.of(path), decoded_file(path, image, config)).bind(shrunk)
+            light = converted(file, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(resized)
+            return light.bind(lambda held: converted(held, file.colorspace)).bind(lambda held: held.written(copy, Storage(depth=depth), {}, config, straight=straight))
+
+        return combined(Format.of(path), _decoded(path, image, config)).bind(shrunk)
 
     def linked(sizes: tuple[tuple[Path, tuple[int, int]], ...], undo: ExitStack) -> Outcome[Path | None]:
         if all(max(extent) <= longest_side for _, extent in sizes):
@@ -309,8 +268,7 @@ def use_proxy(image: bpy.types.Image, longest_side: int, config: PyOpenColorIO.C
 
     with ExitStack() as undo:
         files = write(image, {"filepath": original}, scope=undo).map(lambda _: image_files(image)).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, image, member=original))
-        sizes = files.bind(lambda paths: accumulated(size(path).map(lambda extent, path=path: (path, extent)) for path in paths))
-        return commit(sizes.bind(lambda rows: linked(rows, undo)), undo)
+        return commit(files.bind(lambda paths: accumulated(map(measured, paths))).bind(lambda sizes: linked(sizes, undo)), undo)
 
 
 def use_original(image: bpy.types.Image, /) -> Outcome[None]:
@@ -324,4 +282,4 @@ def use_original(image: bpy.types.Image, /) -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path", "use_original", "use_proxy"]
+__all__ = ["IMAGE_EXTENSIONS", "image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path", "use_original", "use_proxy"]

@@ -83,14 +83,8 @@ class PackReport(BATPackReporter):
             case () if packer.is_aborted:
                 return Error(Fault.of(BlenderReason.CANCELLED, source))
             case _:
-                return Ok(
-                    Pack(
-                        blend=packer.blendfile_location_abspath(),
-                        files=tuple(sorted(self.copied)),
-                        skipped=tuple(fault for skipped, fault in missing if skipped),
-                        transferred=packer.num_files_to_transfer(),
-                    )
-                )
+                absent = tuple(fault for skipped, fault in missing if skipped)
+                return Ok(Pack(blend=packer.blendfile_location_abspath(), files=tuple(sorted(self.copied)), skipped=absent, transferred=packer.num_files_to_transfer()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -110,7 +104,7 @@ def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None,
     """
     session = BlendFile.current()
 
-    def copying(source: Path) -> Generator[None, None, Outcome[Pack]]:
+    def copying(source: Path) -> Generator[float, None, Outcome[Pack]]:
         root, report = Path(os.path.abspath(project or session.project or source.parent)), PackReport()
         destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
         try:
@@ -119,7 +113,8 @@ def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None,
                 abandoned.callback(packer.abort)
                 packer.start()
                 while packer.step():
-                    yield
+                    total, copied = packer.num_files_to_transfer()
+                    yield copied / total if total > 0 else 0.0
                 abandoned.pop_all()
         except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.FAILED, source, error))

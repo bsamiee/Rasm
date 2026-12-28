@@ -26,6 +26,7 @@ from rasm.nodes.settings.contents import NodeSettings, stamped_mark
 from rasm.nodes.trees.links import socket_at
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.hashes import ContentHash
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,7 +73,9 @@ class FileImage(NodeSettings, frozen=True, kw_only=True):
         def packed(image: bpy.types.Image) -> Outcome[None]:
             return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, image)).bind(lambda _: shown(image))
 
-        return load_image(self.path, self.settings, use=packed if self.packed else shown, check_existing=not self.packed, scope=scope)
+        with ExitStack() as loading:
+            loaded = load_image(self.path, self.settings, check_existing=not self.packed, scope=loading)
+            return commit(loaded.bind(packed if self.packed else shown), loading, scope)
 
 
 class GeneratedImageSettings(NodeSettings, frozen=True, kw_only=True):
