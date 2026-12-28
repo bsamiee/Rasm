@@ -357,6 +357,10 @@ private:
     auto entered(const Section& section, std::vector<Step>& steps) const -> std::expected<void, Failure>;
     auto pass_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Step, Failure>;
 
+    auto lasting(const Operation& operation, const scheduling_resource& content, MTLTextureUsage usage) const -> std::expected<id<MTLResource>, Failure> {
+        return operation.allocate ? operation.allocate(content, shape_of(content, usage)) : allocated(queue_.memory(), content, usage);
+    }
+
     static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> {
         return role < operation.resources.size() ? std::optional<Bound&>{operation.resources[role]} : std::nullopt;
     }
@@ -469,7 +473,7 @@ auto Executor::Lowering::supplied(const Operation& operation, const scheduling_r
         });
     };
     const auto made = [&] {
-        return allocated(queue_.memory(), content, use.usage).transform([&](id<MTLResource> resource) {
+        return lasting(operation, content, use.usage).transform([&](id<MTLResource> resource) {
             handed_.push_back({.bound = *given, .resource = resource});
             return Placed{.resource = resource};
         });
@@ -517,10 +521,10 @@ auto Executor::Lowering::advanced(const Operation& operation, const scheduling_p
     const auto keep = [&](id<MTLResource> next) {
         auto& working = streams_[operation.stream];
         std::erase_if(working, [&](const Stream::Pair& pair) { return pair.content.pair == content.pair; });
-        working.push_back({.content = content, .held = next, .spare = same ? before->held : nil});
+        working.push_back({.content = content, .held = next, .spare = same && !operation.allocate ? before->held : nil});
         return Placed{.resource = next};
     };
-    const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : allocated(queue_.memory(), content, every_usage)).transform(keep); };
+    const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : lasting(operation, content, every_usage)).transform(keep); };
     const auto alone = [&] {
         const bool wanted = ((operation.request.wanted >> content.role) & 1U) != 0U;
         const auto given = served(operation, plan, content).transform([&](const Bound& stated) { return stated.resource != nil || (wanted && stated.passed == 0U); }).value_or(false);
@@ -644,7 +648,7 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
     const auto arguments = viewed(stated.arguments, stated.argument_count);
     const auto resource_of = [&](std::uint32_t place) { return place != 0U ? section.placed[place - 1U] : Placed{}; };
     auto records = arguments | std::views::filter([](const scheduling_argument& argument) static {
-        return argument.kind == scheduling_argument_kind_record;
+        return argument.kind == scheduling_argument_kind_record && argument.stage == scheduling_stage_main;
     }) | std::views::transform([](const scheduling_argument& argument) static {
         return std::pair{argument.slot, viewed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
     }) | std::ranges::to<std::map>();
@@ -769,6 +773,28 @@ auto predicted(const Queue& queue, std::span<const Step> steps) -> std::expected
 
 }
 
+namespace {
+
+struct Recorded {
+    NSMutableArray<id<NSObject>>* objects{[NSMutableArray new]};
+    id<MTLBuffer> _Nullable mark{};
+    std::function<void(bool)> retire{[](bool) static {}};
+    bool ended{};
+
+    auto proved(const Memory& memory, bool wanted, std::vector<Step> steps) -> std::expected<std::vector<Step>, Failure> {
+        const auto place = [&](id<MTLBuffer> made) {
+            *static_cast<std::uint32_t*>(made.contents) = 0U;
+            mark = made;
+            steps.push_back(Fill{.range = {.buffer = made}, .value = 1U});
+        };
+        return (wanted ? buffer(memory, sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(place) : std::expected<void, Failure>{}).transform([&] { return std::move(steps); });
+    }
+
+    ~Recorded() { retire(ended || (mark != nil && *static_cast<const std::uint32_t*>(mark.contents) != 0U)); }
+};
+
+}
+
 auto Executor::prepare(std::span<const Operation> operations) const -> std::expected<double, Failure> {
     return lowered(operations, true).and_then([&](const std::shared_ptr<Lowering>& lowering) {
         const auto made = [&] {
@@ -805,17 +831,22 @@ auto Executor::run(std::span<const Operation> operations, const Submission& subm
     });
 }
 
-namespace {
-
-struct Recorded {
-    NSMutableArray<id<NSObject>>* objects{[NSMutableArray new]};
-    id<MTLBuffer> _Nullable mark{};
-    std::function<void(bool)> retire{[](bool) static {}};
-    bool ended{};
-
-    ~Recorded() { retire(ended || (mark != nil && *static_cast<const std::uint32_t*>(mark.contents) != 0U)); }
-};
-
+auto Executor::run(std::span<const Operation> operations, Schedule& schedule) const -> std::expected<std::shared_ptr<const void>, Failure> {
+    return lowered(operations, false).and_then([&](const std::shared_ptr<Lowering>& lowering) {
+        const auto recorded = std::make_shared<Recorded>();
+        recorded->retire = [lowering](bool proven) { lowering->retire(proven); };
+        return lowering->steps()
+            .and_then([&](std::vector<Step> steps) { return recorded->proved(queue_->memory(), lowering->prepares(), std::move(steps)); })
+            .and_then([&](const std::vector<Step>& steps) { return schedule.run(steps); })
+            .transform([&] {
+                lowering->commit();
+                return std::shared_ptr<const void>{recorded};
+            })
+            .transform_error([&](Failure failure) {
+                lowering->abandon();
+                return failure;
+            });
+    });
 }
 
 auto Executor::record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure> {
@@ -861,15 +892,7 @@ auto Executor::record(std::span<const Operation> operations, scheduling_commands
         }).and_then([&] { return encode(steps.subspan(first)); });
     };
     return lowered(operations, false).and_then([&](const std::shared_ptr<Lowering>& lowering) {
-        const auto marked = [&](std::vector<Step> steps) {
-            const auto mark = [&](id<MTLBuffer> made) {
-                *static_cast<std::uint32_t*>(made.contents) = 0U;
-                recorded->mark = made;
-                steps.push_back(Fill{.range = {.buffer = made}, .value = 1U});
-            };
-            const auto proved = [&] { return buffer(queue_->memory(), sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(mark); };
-            return (lowering->prepares() && latest ? proved() : std::expected<void, Failure>{}).transform([&] { return std::move(steps); });
-        };
+        const auto marked = [&](std::vector<Step> steps) { return recorded->proved(queue_->memory(), lowering->prepares() && latest, std::move(steps)); };
         recorded->retire = [lowering](bool proven) { lowering->retire(proven); };
         return lowering->steps()
             .and_then(marked)

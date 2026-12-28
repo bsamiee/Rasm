@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -16,6 +17,8 @@
 #include "outcome.hpp"
 #include "plan.h"
 #include "queue.hpp"
+#include "schedule.hpp"
+#include "transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -62,6 +65,7 @@ struct Operation {
     std::span<Bound> resources{};
     std::vector<id<MTLAllocation>> reached{};
     Stream* _Nullable stream{};
+    std::function<std::expected<id<MTLResource>, Failure>(const scheduling_resource&, const Shape&)> allocate{};
 };
 
 // --- [EXECUTION]
@@ -74,6 +78,7 @@ public:
 
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
     auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
+    auto run(std::span<const Operation> operations, Schedule& schedule) const -> std::expected<std::shared_ptr<const void>, Failure>;
     auto record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure>;
 
 private:
