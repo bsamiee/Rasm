@@ -16,7 +16,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
-from rasm.compositing.color.baking import extension, Writing
+from rasm.compositing.color.baking import CorrectionFile
 from rasm.compositing.color.luts import reloaded
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -71,7 +71,7 @@ class Imported(Named):
     correction: Annotated[str, bpy.props.EnumProperty(name="Correction", items=())]
 
 
-class Exported(Writing):
+class Exported(CorrectionFile):
     """Correction written to a file, alone or between its conversions."""
 
     name: Annotated[str, bpy.props.StringProperty(name="Entry", description="Compositor entry name")]
@@ -129,7 +129,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
         .bind(lambda scene: cdl.named(call.addon, scene, properties.name))
         .bind(lambda entry: cdl.read(call.addon, entry))
         .bind(lambda held: operations(held.record))
-        .bind(lambda built: properties.writer.written({call.paths[0]: built}))
+        .bind(lambda built: CorrectionFile.output(properties).written({call.paths[0]: built}))
         .map(Finished.wrote)
     )
 
@@ -150,7 +150,7 @@ cdl: Final = CompositorEffect(
             invoke=OpenFiles[Imported](extensions=lambda _properties: (".cdl", ".ccc", ".cc")),
             callbacks=lambda addon: {"correction": PropertyCallbacks[Imported](items=partial(_offered, addon))},
         ),
-        Operator(form=Exported, run=export_cdl, label="Export CDL", invoke=SaveFile[Exported](extensions=extension), options=frozenset()),
+        Operator(form=Exported, run=export_cdl, label="Export CDL", invoke=SaveFile[Exported](extensions=CorrectionFile.extensions), options=frozenset()),
     ),
 )
 

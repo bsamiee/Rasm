@@ -1,17 +1,16 @@
-"""Look-up tables in the compositor: transforms sampled into node tables, stacks of effects sampled into lattices, and files read again once they change."""
+"""Look-up tables in the compositor: transforms sampled into node tables, and files read again once they change."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from functools import partial
 import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
-from typing import Annotated, Final, Self
+from typing import Annotated, Final
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import Ok, Some
 from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
@@ -20,9 +19,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.color.transforms import AXES, space_item
-from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.ids.references import IdReference
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.matrices import combine_matrix, transform_point
@@ -32,76 +29,11 @@ from rasm.nodes.settings.curves import Points
 from rasm.nodes.settings.images import image_texture
 from rasm.rasters.color.lattices import Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, processor
-from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.scene import PreviewScene
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Sampling:
-    """Ordered compositor inputs at a captured scene position and OCIO context."""
-
-    scene: IdReference[bpy.types.Scene]
-    entries: tuple[tuple[str, Option[ContentHash]], ...]
-    view: Option[DisplayView]
-    frame: SceneFrame
-    timing: tuple[int, float, int, int]
-    config_key: str
-    config: PyOpenColorIO.Config = field(compare=False, repr=False)
-
-    @classmethod
-    def of(cls, config: PyOpenColorIO.Config, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], view: Option[DisplayView]) -> Outcome[Self]:
-        """Returns the sampling of the entries at the scene's current frame, faulting where an entry's content fails to capture."""
-        return content_fingerprint(entries).map(
-            lambda content: cls(
-                scene=IdReference.of(scene),
-                entries=tuple(zip((entry.name for entry in entries), content, strict=True)),
-                view=view,
-                frame=SceneFrame.of(scene),
-                timing=cls.clock(scene),
-                config_key=config.getCacheID(config.getCurrentContext()),
-                config=config,
-            )
-        )
-
-    @property
-    def cached(self) -> bool:
-        """Whether every entry's content hashed, so an equal later sampling reuses the published result."""
-        return all(key.is_some() for _, key in self.entries)
-
-    @staticmethod
-    def clock(scene: bpy.types.Scene) -> tuple[int, float, int, int]:
-        """Returns the native frame rate and time remapping parameters."""
-        render = scene.render
-        return render.fps, render.fps_base, render.frame_map_old, render.frame_map_new
-
-    def sampled(self, addon: Addon, pixels: NDArray[numpy.float32], *, preview: PreviewScene | None = None) -> Outcome[NDArray[numpy.float32]]:
-        """Renders the pixels through the entries and closes them through the view."""
-        runner, config = preview or PreviewScene(), PyOpenColorIO.GetCurrentConfig()
-
-        def resolved(scene: bpy.types.Scene) -> Outcome[NDArray[numpy.float32]]:
-            entries = accumulated(
-                option.of_optional(scene.compositor_effects.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name)) for name, _ in self.entries
-            )
-
-            def current(chosen: tuple[bpy.types.SceneCompositorEffect, ...]) -> Outcome[NDArray[numpy.float32]]:
-                return (
-                    content_fingerprint(chosen)
-                    .filter_with(lambda keys: keys == tuple(key for _, key in self.entries), lambda _: Fault.of(Reason.UNMET, scene, member="captured compositor entries"))
-                    .bind(lambda _: runner.sampled(addon, scene, chosen, pixels, time=self.frame))
-                )
-
-            return entries.filter_with(
-                lambda _: self.timing == self.clock(scene) and self.config_key == config.getCacheID(config.getCurrentContext()),
-                lambda _: Fault.of(Reason.UNMET, scene, member="captured scene timing and color configuration"),
-            ).bind(current)
-
-        return self.scene.resolve().bind(resolved).bind(lambda values: self.view.map(lambda view: view.form(self.config, values)).default_value(Ok(values)))
 
 
 class LutSession:
@@ -257,4 +189,4 @@ STAMPS: Final = Resource[LutSession](made=lut_session)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TILES", "Sampling", "curved", "latticed", "reloaded", "tabled"]
+__all__ = ["TILES", "curved", "latticed", "reloaded", "tabled"]

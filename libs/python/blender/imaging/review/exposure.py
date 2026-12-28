@@ -1,10 +1,9 @@
 """Exposure metered from an effect's input or a live 3D viewport and written into that effect."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from functools import partial
-from itertools import chain
+from functools import cached_property, partial
 import math
 from typing import Annotated, ClassVar, Final, Protocol, Self
 
@@ -28,7 +27,7 @@ from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.quads import QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics, Spacing
-from rasm.compositing.color.luts import Sampling
+from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
@@ -50,11 +49,8 @@ from rasm.records.faults import accumulated, combined, converted_value, Outcome,
 from rasm.records.fields import Identifier
 from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
-from rasm.render.previews.cache import PreviewCache
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.revisions import REVISIONS
-from rasm.render.previews.scene import PreviewScene
 from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram, LuminanceReducer
 from rasm.review.readings import RETICLE
 from rasm.review.viewport import CameraProjection, capture_projection, viewport_texture
@@ -65,7 +61,6 @@ VIEWPORTS: Final = AreaQuery(
     space=bpy.types.SpaceView3D,
     shows=Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, owner="shading", prop=bpy.types.View3DShading.bl_rna.properties["type"]), accepted=("MATERIAL", "RENDERED")),
 )
-INVERSES: Final = Resource[PreviewCache[int, Sampling, PyOpenColorIO.CPUProcessor]](made=lambda _addon: nullcontext(PreviewCache()))
 CHANGED: Final = Resource[RedrawSignal](made=lambda _addon: nullcontext(RedrawSignal()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -156,8 +151,8 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
         scale = min(1.0, LuminanceReducer.sampled_side / max(1, width, height))
         return Offscreen(width=max(1, round(width * scale)), height=max(1, round(height * scale)), format="RGBA16F")
 
-    def observed(self, addon: Addon, metering: Metering) -> "Observation":
-        """Returns the measurement that what the viewport shows now asks for."""
+    def observed(self, addon: Addon, metering: Metering, inverse: Option[PyOpenColorIO.CPUProcessor]) -> "Observation":
+        """Returns the measurement that what the viewport shows now asks for, `inverse` undoing the compositor's color."""
         shading, projection = self.space.shading, self.projection
         digest = (
             REVISIONS[addon].fingerprint(self.scene),
@@ -171,6 +166,7 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
             self.region.height,
             metering.meter,
             metering.bias,
+            inverse,
         )
         return Observation(IdReference.of(self.scene), self.target, digest)
 
@@ -240,7 +236,7 @@ class Measurements:
 MEASUREMENTS: Final = Resource[Measurements](made=lambda _addon: nullcontext(Measurements()), renewed=Measurements.renewed)
 
 
-class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Meters the input of the `exposure` effect into its `stops`, or keeps them at what a viewport shows."""
 
     rows: SceneEffects
@@ -249,9 +245,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     gain: Gain
     title: str = "Meter Exposure"
     attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment, MEASUREMENTS, CHANGED, RENDERS, OFFSCREENS, LUMINANCE_REDUCERS, PreviewQueue())
 
     # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """The meter's settings, its readings, and what they are measured with."""
+        return self.attachment, MEASUREMENTS, CHANGED, RENDERS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
@@ -281,7 +281,6 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with (
             addon.scheduler.deferred(partial(self.stepped, addon)) as step,
             Scheduler(addon.log.record, min_interval=0.12) as meter_scheduler,
-            PreviewCache.invalidating(addon, INVERSES, lambda request, _scene: not request.cached, CHANGED[addon].fired) as lifecycle,
             meter_scheduler.deferred(measure, abandon=MEASUREMENTS[addon].dropped) as schedule,
         ):
 
@@ -298,10 +297,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
             yield self.attachment.bound(addon).map(
                 lambda attached: (
-                    *lifecycle,
                     READ,
-                    PreviewScene(),
-                    PreviewFeed(feed=self.jobs),
                     Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), on_scene)),
                     Handler(bpy.app.handlers.frame_change_pre, framed_pre),
                     Handler(bpy.app.handlers.frame_change_post, on_scene),
@@ -314,7 +310,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     ),
                     Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), on_settings_change),
                     Subscription(bpy.types.View3DShading, ("type", "use_compositor"), on_settings_change),
-                    Overlay(area=VIEWPORTS, read=partial(self.shown, addon, schedule), draw=draw_exposure, triggers=(CHANGED[addon],)),
+                    Overlay(area=VIEWPORTS, read=partial(self.shown, addon, schedule), draw=draw_exposure, triggers=(CHANGED[addon], self.inverses.changed(addon))),
                     QuadHandles(key="meter_region", read=read_region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
                 )
             )
@@ -360,28 +356,42 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [FORMATION]
 
-    def viewport_entries(self, addon: Addon, scene: bpy.types.Scene) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-        """Returns the shown entries that color each pixel alone, which one lattice can undo."""
-        return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview and self.rows.row(addon, entry).filter(lambda row: row is not self.exposure and row.pointwise).is_some())
+    @cached_property
+    def chain(self) -> ColorChain:
+        """The effects a viewport shows besides the exposure."""
+        return ColorChain(rows=self.rows, kinds=frozenset(row.kind for row in self.rows.rows) - {self.exposure.kind}, enabled=Enabled.PREVIEW)
 
-    @staticmethod
-    def inverted(addon: Addon, request: Sampling, token: object) -> Outcome[None]:
-        """Samples what the compositor does to color and keeps the way back while it is wanted."""
-        lattice = Lattice(shaper=Logarithmic())
+    @cached_property
+    def inverses(self) -> PictureFeed[int, ColorState, PyOpenColorIO.CPUProcessor]:
+        """Ways back from the color the compositor gives each followed scene."""
+        return PictureFeed(wanted=self.composited, make=self.inverted)
 
-        def publish(built: PyOpenColorIO.Processor) -> Outcome[None]:
-            changed = INVERSES[addon].published(request.scene.uid, token, built.getDefaultCPUProcessor())
-            if changed:
-                MEASUREMENTS[addon].expired(request.scene)
-            return CHANGED[addon].fired(changed=changed)
+    def composited(self, addon: Addon, _context: bpy.types.Context) -> Outcome[Mapping[int, ColorState]]:
+        """Asks for the way back in each followed scene whose compositor a viewport shows, and forgets viewports nobody follows."""
 
+        def asked(steps: ColorSteps) -> Outcome[tuple[int, ColorState]]:
+            return steps.state().map(lambda state: (steps.scene.session_uid, state))
+
+        def wanted(viewports: tuple[Viewport, ...]) -> Outcome[Mapping[int, ColorState]]:
+            MEASUREMENTS[addon].retained(frozenset((view.scene.session_uid, view.target) for view in viewports), frozenset(IdReference.of(view.scene) for view in viewports))
+            chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(view.scene for view in viewports if view.composited))
+            return accumulated(asked(steps) for steps in chains if steps.entries).map(dict)
+
+        return self.followed(addon).bind(wanted)
+
+    def inverted(self, addon: Addon, _scene: int, state: ColorState) -> Outcome[PyOpenColorIO.CPUProcessor]:
+        """Samples what the compositor does to color and turns it around."""
         return (
-            lattice
-            .samples()
-            .bind(partial(request.sampled, addon))
-            .bind(lambda formed: processor(request.config, PyOpenColorIO.GroupTransform([lattice.transform(formed)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
-            .bind(publish)
+            state.scene
+            .resolve()
+            .bind(lambda scene: self.chain.steps(addon, scene).transform(addon, Lattice(shaper=Logarithmic())))
+            .bind(lambda table: processor(PyOpenColorIO.GetCurrentConfig(), PyOpenColorIO.GroupTransform([table], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
+            .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
         )
+
+    def inverse(self, addon: Addon, viewport: Viewport) -> Option[PyOpenColorIO.CPUProcessor]:
+        """Returns the way back from the color a viewport shows, absent until it is ready and without a compositor."""
+        return self.inverses.shown(addon, viewport.scene.session_uid).bind(lambda made: made.to_option()) if viewport.composited else NOTHING
 
     def followed(self, addon: Addon) -> Outcome[tuple[Viewport, ...]]:
         """Returns the rendered viewports whose scenes follow them, reading each scene once."""
@@ -399,36 +409,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             )
         )
 
-    def jobs(self, addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Queues the way back from the compositor's color for each followed scene that lacks it."""
-        inverses, config = INVERSES[addon], PyOpenColorIO.GetCurrentConfig()
-
-        def queued(request: Sampling) -> tuple[PreviewJob, ...]:
-            _, token, cached = inverses.wanting(request.scene.uid, request, same=lambda prior, wanted: prior == wanted and wanted.cached)
-            return () if cached.is_some() else (PreviewJob(place=request.scene.uid, key=token, rank=PreviewPriority.SHOWN, run=partial(self.inverted, addon, request, token)),)
-
-        def wanted(viewports: tuple[Viewport, ...]) -> Outcome[tuple[PreviewJob, ...]]:
-            MEASUREMENTS[addon].retained(frozenset((view.scene.session_uid, view.target) for view in viewports), frozenset(IdReference.of(view.scene) for view in viewports))
-            sources = dict.fromkeys(view.scene for view in viewports if view.composited)
-            active = {scene: entries for scene in sources if (entries := self.viewport_entries(addon, scene))}
-            sampled = frozenset(IdReference.of(scene) for scene in active)
-            return (
-                CHANGED[addon]
-                .fired(changed=inverses.cleared(lambda request: request.scene not in sampled))
-                .bind(lambda _: accumulated(Sampling.of(config, scene, entries, Some(display_view(scene))).map(queued) for scene, entries in active.items()))
-                .map(lambda batches: tuple(chain.from_iterable(batches)))
-            )
-
-        return self.followed(addon).bind(wanted)
-
     # --- [MEASUREMENT]
 
     def measured(self, addon: Addon, viewport: Viewport, meter: Meter) -> Outcome[Option[Option[float]]]:
         """Meters what a viewport shows before its exposure effect, absent while the compositor's color cannot be undone yet."""
         at, scene, surface, view = viewport.at, viewport.scene, viewport.surface, display_view(viewport.scene)
         config = PyOpenColorIO.GetCurrentConfig()
-        entries = self.viewport_entries(addon, scene) if viewport.composited else ()
-        managed = bool(entries)
+        managed = viewport.composited and bool(self.chain.steps(addon, scene).entries)
         with at.override:
             graph = typed(bpy.types.Depsgraph, at.window.view_layer, at.window.view_layer.depsgraph)
 
@@ -455,9 +442,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 .bind(lambda histogram: undoing.map(partial(scored, histogram)))
             )
 
-        inverse = Sampling.of(config, scene, entries, Some(view)).map(lambda request: INVERSES[addon].value(scene.session_uid, request)) if managed else Ok(NOTHING)
         compensation = self.gain(addon, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if viewport.composited else Ok(1.0)
-        return combined(graph, inverse, compensation, (luma if managed else view.luma)(config, working_space()).map(lambda row: (float(row[0]), float(row[1]), float(row[2])))).bind(captured)
+        return combined(
+            graph,
+            Ok(self.inverse(addon, viewport) if managed else NOTHING),
+            compensation,
+            (luma if managed else view.luma)(config, working_space()).map(lambda row: (float(row[0]), float(row[1]), float(row[2]))),
+        ).bind(captured)
 
     @staticmethod
     def record_reading(
@@ -506,7 +497,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return VIEWPORTS.largest(where=lambda at: at.window.scene == scene).bind(EditorArea.within).to_option().bind(Viewport.of)
 
         def sampled(metering: Metering, viewport: Viewport) -> Outcome[None]:
-            wanted = viewport.observed(addon, metering)
+            wanted = viewport.observed(addon, metering, self.inverse(addon, viewport))
             if not (held.pending.get(wanted.key) is request if isinstance(request, Observation) else held.needs(wanted)):
                 return Ok(None)
             held.pending[wanted.key] = wanted
@@ -540,7 +531,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def read(viewport: Viewport, metering: Metering) -> Option[tuple[Option[float], Option[Rect]]]:
             if not metering.use_follow:
                 return NOTHING
-            held, wanted = MEASUREMENTS[addon], viewport.observed(addon, metering)
+            held, wanted = MEASUREMENTS[addon], viewport.observed(addon, metering, self.inverse(addon, viewport))
             if held.needs(wanted):
                 scheduled(addon, schedule, wanted)
             return Some((option.of_optional(held.readings.get(wanted.scene)).map(lambda reading: reading.stops), metering.bounds))

@@ -8,7 +8,7 @@ from typing import Annotated, Final
 from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -19,16 +19,15 @@ from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import icon_view, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.color.baking import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
-from rasm.compositing.effects.color.colorspace import LUT, lut
+from rasm.compositing.color.baking import ColorChain, LutExport
 from rasm.compositing.effects.color.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
+from rasm.compositing.effects.color.colorspace import LUT, lut
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import Entry
@@ -39,7 +38,7 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
-from rasm.image_data.color import ConfigView, display_view, NO_LOOK, UserConfig, working_space
+from rasm.image_data.color import ConfigView, display_view, NO_LOOK, UserConfig
 from rasm.image_data.registration import ConfigCommands
 from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.film import Film
@@ -52,7 +51,6 @@ from ..catalog import effect_chain, tones
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TONE_KINDS: Final[frozenset[Identifier]] = frozenset(row.kind for row in tones)
-RESPONSE_KINDS: Final[frozenset[Identifier]] = TONE_KINDS | {view_transform.kind}
 LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types.ColorManagedViewSettings.bl_rna.properties["look"])
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -129,20 +127,6 @@ def _current_look(addon: Addon, owner: BpyStruct) -> int:
     return owning_id(owner, bpy.types.Scene).map(lambda scene: number(_look_holder(addon, scene).view_settings)).default_value(0)
 
 
-# --- [TONES]
-
-
-def _offered_tones(addon: Addon, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
-    entries = (held for scene in scenes for held in effect_chain.rows.owned(addon, scene) if held.row.kind in TONE_KINDS)
-    return enum_items((held.entry.name, held.entry.name, held.row.title) for held in entries)
-
-
-def _selected_tone_entries(addon: Addon, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]:
-    entries, faults = selected(effect_chain.rows, addon, scene, Some(RESPONSE_KINDS))
-    return entries, bool(faults)
-
-
 # --- [COMMANDS]
 
 
@@ -183,40 +167,6 @@ def open_look(call: Call) -> Outcome[OperatorResult]:
     return look_files.read(call.addon, path).bind(opened)
 
 
-@Operator.of(Baking, condition=~JobRunning(kind="RENDER"), invoke=SaveFile[Baking](extensions=extension), options=frozenset(), label="Color LUT")
-def bake_chain(call: Call[Baking]) -> Outcome[OperatorResult]:
-    """Bake the color effects of this scene and its view into a LUT file."""
-    return bake_chain_lut(effect_chain.rows, call, formation_kind=view_transform.kind, preview=effect_chain.tiles.preview)
-
-
-@Operator.of(
-    ToneView,
-    condition=~JobRunning(kind="RENDER"),
-    callbacks=lambda addon: {"entry": PropertyCallbacks[ToneView](items=partial(_offered_tones, addon))},
-    invoke=Popup.dialog(),
-    options=frozenset(),
-    label="Install Tone Mapping as View",
-)
-def install_tone_view(call: Call[ToneView]) -> Outcome[OperatorResult]:
-    """Add a tone mapper of this scene to Blender's own views, which the viewport and image editors offer after a restart."""
-    addon, settings = call.addon, call.properties
-
-    def installed(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
-        lattice, space = ToneView.lattice(settings), working_space()
-        sampled = partial(effect_chain.tiles.preview.sampled, addon, scene)
-        return (
-            effect_chain.rows
-            .found(addon, scene, settings.entry)
-            .bind(lambda held: effect_chain.rows.pointwise(addon, held.entry).map(lambda _: held.entry))
-            .bind(lambda entry: lattice.samples().bind(partial(sampled, (entry,))))
-            .map(lattice.transform)
-            .bind(lambda transform: UserConfig(views=(ConfigView(name=settings.view, description=settings.description, transform=partial(Ok, transform), space=space),)).install(addon.manifest.id))
-            .map(lambda path: Finished(reports=(("INFO", f"Exported OCIO view {settings.view} into {path}"),)))
-        )
-
-    return context_member(call.context, bpy.types.Scene).bind(installed)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 film_install: Final = ConfigCommands(
@@ -225,8 +175,9 @@ film_install: Final = ConfigCommands(
 film_controls: Final = Layout.row(*(Button(OperatorCall(apply_film_stock, {"stock": name}), text=name) for name in STOCKS), align=True)
 LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=_look_callbacks)
 look_files: Final = LookFiles(chain=effect_chain)
-lut_export: Final = LutExport()
-tone_response: Final = ToneResponse(select=_selected_tone_entries, closing=partial(closing, effect_chain.rows, formation_kind=view_transform.kind), encoding=encoding)
+colors: Final = ColorChain(rows=effect_chain.rows, forming=view_transform, preview=effect_chain.tiles.preview)
+lut_export: Final = LutExport(chain=colors, viewed=TONE_KINDS)
+tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=TONE_KINDS | {view_transform.kind}), encoding=encoding)
 declarations: Final = (
     lut_export,
     tone_response,
@@ -234,7 +185,7 @@ declarations: Final = (
     look_files,
     FileHandler(key="look", extensions=(LookFiles.suffix,), importing=open_look, drop=frozenset({"IMAGE_EDITOR", "NODE_EDITOR", "VIEW_3D"}), exclusive=True),
     Append(target=TOPBAR_MT_file_import, items=(Button(open_look, text="Look (.clf)"),)),
-    Append(target=TOPBAR_MT_file_export, items=(Button(save_look, text="Look (.clf)"), Button(bake_chain, text="Color LUT (.cube, .clf)"), Button(lut_export.strip_baking))),
+    Append(target=TOPBAR_MT_file_export, items=(Button(save_look, text="Look (.clf)"), Button(lut_export.baking, text="Color LUT (.cube, .clf)"), Button(lut_export.strip_baking))),
     Panel(
         key="image_formation",
         items=(
@@ -244,7 +195,7 @@ declarations: Final = (
             Panel(
                 key="ocio_config_export",
                 title="System OCIO Config Export",
-                items=(Layout.row(Button(film_install.installing), Button(install_tone_view), Button(film_install.removing), align=True),),
+                items=(Layout.row(Button(film_install.installing), Button(lut_export.installing), Button(film_install.removing), align=True),),
                 default_closed=True,
             ),
         ),

@@ -103,9 +103,6 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     settled(offered.moved(active, scene, tail_entry.name, NOTHING))
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, rival_entry.name, tail_entry.name]
 
-    settled(offered.pointwise(active, first_entry))
-    refused(offered.pointwise(active, tail_entry), Reason.OUTSIDE)
-
     second_tail = settled(offered.placed(active, scene, tail, Entry(_TailEffect())))
     settled(offered.removed(active, scene, tail_entry.name))
     assert scene.render.film_transparent is True

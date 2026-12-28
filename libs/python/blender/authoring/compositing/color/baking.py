@@ -1,6 +1,6 @@
-"""Bakes native strip modifiers and compositor effects into LUT files."""
+"""Effects that color each pixel by itself as one transform, and the commands that write LUT files."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Generator, Hashable, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial
 from pathlib import Path
@@ -9,30 +9,36 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.luts import STAMPS
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import Count, JobRunning
+from rasm.datablocks.rna.conditions import Condition, Count, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color import display_view, working_space
+from rasm.image_data.color import ConfigView, display_view, UserConfig, working_space
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
 from rasm.rasters.color.viewing import DisplayView
@@ -43,6 +49,8 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.files import exr_format
 from rasm.render.capture.results import RENDERS
+from rasm.render.compositor_effects import Enabled
+from rasm.render.previews.fingerprints import content_fingerprint
 from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -51,63 +59,219 @@ FORMATS: Final = MappingProxyType({row.name: row for row in (*LutFormat.writable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [EFFECTS]
+
+
+class ColorState(msgspec.Struct, frozen=True, kw_only=True):
+    """What the colors of a scene's effects depend on, equal for as long as they stay the same."""
+
+    scene: IdReference[bpy.types.Scene]
+    content: tuple[Hashable, ...]
+
+
+class ColorSteps(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Effects of a scene that color each pixel by itself, in stack order, and the view that shows their result.
+
+    `view` is `None` once an effect formed the picture for a display. `left` says why each other effect is not among them.
+    """
+
+    preview: PreviewScene
+    scene: bpy.types.Scene
+    entries: tuple[bpy.types.SceneCompositorEffect, ...]
+    view: DisplayView | None = None
+    left: tuple[Fault, ...] = ()
+
+    def state(self) -> Outcome[ColorState]:
+        """Reads what the colors depend on. An effect whose content no hash covers makes each state its own."""
+        render, config = self.scene.render, PyOpenColorIO.GetCurrentConfig()
+        timing = SceneFrame.of(self.scene), render.fps, render.fps_base, render.frame_map_old, render.frame_map_new
+        color = config.getCacheID(config.getCurrentContext()), bpy.data.colorspace.working_space, self.view
+        contents = content_fingerprint(self.entries).map(lambda keys: tuple(key.to_optional() or object() for key in keys))
+        return contents.map(lambda keys: ColorState(scene=IdReference.of(self.scene), content=(*timing, *color, *keys)))
+
+    def sampled(self, addon: Addon, pixels: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
+        """Renders working-space pixels through the effects and the view."""
+        view = self.view
+        rendered = self.preview.sampled(addon, self.scene, self.entries, pixels)
+        return rendered if view is None else rendered.bind(lambda values: view.form(PyOpenColorIO.GetCurrentConfig(), values, working_space()))
+
+    def transform(self, addon: Addon, lattice: Lattice, /) -> Outcome[PyOpenColorIO.GroupTransform]:
+        """Samples the colors at the nodes of a lattice into a table."""
+        return lattice.samples().bind(partial(self.sampled, addon)).map(lattice.transform)
+
+
+class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
+    """Finds the effects of a scene that one LUT can hold: those that color each pixel by itself, under no mask.
+
+    `enabled` takes the effects that run in renders or those that run in previews, and `kinds` narrows them. `forming` is the effect that forms the picture for a display in place of the scene's view.
+    """
+
+    rows: SceneEffects
+    kinds: frozenset[Identifier] | None = None
+    enabled: Enabled = Enabled.RENDER
+    forming: CompositorEffect | None = None
+    preview: PreviewScene = PreviewScene()
+
+    def steps(self, addon: Addon, scene: bpy.types.Scene, /) -> ColorSteps:
+        """Reads the effects a scene runs now."""
+        checked = tuple((entry, self.check(addon, entry)) for entry in scene.compositor_effects if self.enabled in Enabled.read(entry) and self._wanted(addon, entry))
+        entries = tuple(entry for entry, found in checked if found.is_ok())
+        forming = self.forming
+        formed = forming is not None and any(self.rows.row(addon, entry).filter(lambda row: row.kind == forming.kind).is_some() for entry in entries)
+        left = tuple(fault for _, found in checked for fault in found.swap().default_value(()))
+        return ColorSteps(preview=self.preview, scene=scene, entries=entries, view=None if formed else display_view(scene), left=left)
+
+    def check(self, addon: Addon, entry: bpy.types.SceneCompositorEffect, /) -> Outcome[bpy.types.SceneCompositorEffect]:
+        """Refuses an effect a LUT cannot hold."""
+
+        def unmasked(row: CompositorEffect) -> Outcome[Entry]:
+            return row.structure(addon, entry).filter_with(lambda held: not held.blend.masks, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", f"the masks of {entry.name}", member="unmasked effects"))
+
+        return (
+            self.rows
+            .row(addon, entry)
+            .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
+            .filter_with(lambda row: row.pointwise, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", entry.name, member="effects that color each pixel by itself"))
+            .bind(unmasked)
+            .map(lambda _: entry)
+        )
+
+    def _wanted(self, addon: Addon, entry: bpy.types.SceneCompositorEffect, /) -> bool:
+        kinds = self.kinds
+        if kinds is not None:
+            return self.rows.row(addon, entry).filter(lambda row: row.kind in kinds).is_some()
+        pinned = frozenset(held.ownership.key for held in self.rows.pinned)
+        return option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in pinned).is_none()
+
+
+# --- [FORMS]
+
+
+def _formats(rows: Iterable[LutFormat], /) -> tuple[EnumItem, ...]:
+    return enum_items((row.name, f"{row.name} (.{row.extension})", "") for row in rows)
+
 
 class LatticeFields(bpy.types.PropertyGroup):
-    """Lattice size and node spacing of bake and view install forms."""
+    """Size and spacing of the colors a table is sampled at.
 
-    size: Annotated[int, bpy.props.IntProperty(name="Size", description="Nodes along each axis", min=LATTICE_SIZES.start, max=LATTICE_SIZES[-1], default=Lattice().size)]
-    spacing: Annotated[str, bpy.props.EnumProperty(name="Shaper", description="Encoding before table", items=enum_items(Shaper), default=type(Lattice().shaper).__name__)]
+    Blender gives an operator its settings without the methods of their form, so what a form works out is a function of the settings.
+    """
 
-    def lattice(self) -> Lattice:
-        """The lattice described by these fields in its native OCIO shaper."""
-        return Lattice(size=self.size, shaper=msgspec.convert({"kind": self.spacing}, Shaper.__value__))
+    size: Annotated[int, bpy.props.IntProperty(name="Size", description="Colors sampled along each axis", min=LATTICE_SIZES.start, max=LATTICE_SIZES[-1], default=Lattice().size)]
+    spacing: Annotated[str, bpy.props.EnumProperty(name="Shaper", description="Encoding ahead of the table", items=enum_items(Shaper), default=type(Lattice().shaper).__name__)]
 
-
-class Baking(LatticeFields):
-    """Native bake format and its sampled lattice."""
-
-    format: Annotated[str, bpy.props.EnumProperty(name="Format", items=enum_items((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.bakeable()))]
-
-    def writer(self, lattice: Lattice | None = None) -> LutOutput:
-        """Returns a writer sampling at the supplied or selected lattice where the native format needs one."""
-        form = FORMATS[self.format]
-        return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(self) if lattice is None else lattice))
-
-    def baked(self, path: Path, sample: Callable[[NDArray[numpy.float32]], Outcome[NDArray[numpy.float32]]], /) -> Outcome[tuple[Path, ...]]:
-        """Writes the selected LUT from an operation sampled over the form's lattice."""
-        lattice = Baking.lattice(self)
-        return lattice.samples().bind(sample).bind(lambda values: Baking.writer(self, lattice).written({path: lattice.transform(values)}))
+    @staticmethod
+    def lattice(settings: "LatticeFields", /) -> Lattice:
+        """Returns the lattice of the settings."""
+        return Lattice(size=settings.size, shaper=msgspec.convert({"kind": settings.spacing}, Shaper.__value__))
 
 
-class Writing(bpy.types.PropertyGroup):
-    """Exact transform output in a native matrix-capable format."""
+class LutFile(LatticeFields):
+    """LUT file to write, in a format that holds a table. A format that holds the operations themselves keeps them exact."""
 
-    format: Annotated[str, bpy.props.EnumProperty(name="Format", items=enum_items((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.writable()))]
+    format: Annotated[str, bpy.props.EnumProperty(name="Format", items=_formats(LutFormat.bakeable()))]
 
-    @property
-    def writer(self) -> LutOutput:
-        """The selected exact transform writer."""
-        return LutOutput(format=FORMATS[self.format])
+    @staticmethod
+    def extensions(settings: "LutFile", /) -> tuple[str]:
+        """Returns the suffix of the chosen format."""
+        return (f".{FORMATS[settings.format].extension}",)
+
+    @staticmethod
+    def output(settings: "LutFile", /) -> LutOutput:
+        """Returns the writer of the chosen format, sampling at the lattice where the format cannot hold the operations."""
+        form = FORMATS[settings.format]
+        return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(settings)))
 
 
-class ToneView(LatticeFields):
-    """Tone entry sampled into a named installed view over a tetrahedral lattice."""
+class CorrectionFile(LutFile):
+    """File of one ASC color correction, which its own formats hold as well."""
 
-    entry: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Tone entry to sample, the first in stack order by default", items=())]
-    view: Annotated[str, bpy.props.StringProperty(name="View", description="Name of the installed view")]
+    format: Annotated[str, bpy.props.EnumProperty(name="Format", items=_formats(FORMATS.values()))]
+
+
+class EffectView(LatticeFields):
+    """Effect to install as a view of Blender's own."""
+
+    entry: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Effect to sample, the first in stack order by default", items=())]
+    view: Annotated[str, bpy.props.StringProperty(name="View", description="Name of the installed view, the effect's own when empty")]
     description: Annotated[str, bpy.props.StringProperty(name="Description", description="Description of the installed view")]
 
 
-class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Strip LUT outputs baked from the active strip's modifiers in its sequencer space."""
+# --- [COMMANDS]
 
+
+class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Writes the colors of a scene's effects or of the active strip's modifiers to LUT files, and installs an effect as a view.
+
+    `viewed` are the kinds of effects offered as a view.
+    """
+
+    chain: ColorChain
+    viewed: frozenset[Identifier] = frozenset()
     lattices: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="lattice", persistence=Persistence.RUNTIME, single=False)
     modifiers: ClassVar[Descriptor] = Descriptor(root=bpy.types.WorkSpace, owner="sequencer_scene.sequence_editor.active_strip", prop=bpy.types.Strip.bl_rna.properties["modifiers"])
+    idle: ClassVar[Condition] = ~JobRunning(kind="RENDER")
 
     @cached_property
-    def strip_baking(self) -> Operator[Baking]:
-        """Command baking the active strip's modifiers."""
-        return Operator(form=Baking, run=self.bake_strip, condition=Count(collection=self.modifiers) & ~JobRunning(kind="RENDER"), invoke=SaveFile[Baking](extensions=extension), options=frozenset())
+    def baking(self) -> Operator[LutFile]:
+        """Command writing the color effects of the scene."""
+        return Operator(form=LutFile, run=self.bake_effects, label="Color LUT", condition=self.idle, invoke=SaveFile[LutFile](extensions=LutFile.extensions), options=frozenset())
+
+    @cached_property
+    def strip_baking(self) -> Operator[LutFile]:
+        """Command writing the active strip's modifiers."""
+        return Operator(form=LutFile, run=self.bake_strip, condition=Count(collection=self.modifiers) & self.idle, invoke=SaveFile[LutFile](extensions=LutFile.extensions), options=frozenset())
+
+    @cached_property
+    def installing(self) -> Operator[EffectView]:
+        """Command adding an effect to Blender's own views."""
+        return Operator(
+            form=EffectView,
+            run=self.install_view,
+            label="Install Effect as View",
+            condition=self.idle,
+            callbacks=lambda addon: {"entry": PropertyCallbacks[EffectView](items=partial(self._viewable, addon))},
+            invoke=Popup.dialog(),
+            options=frozenset(),
+        )
+
+    # --- [EFFECTS]
+
+    def bake_effects(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
+        """Bake the color effects of this scene and its view into a LUT file."""
+
+        def baked(steps: ColorSteps) -> Outcome[OperatorResult]:
+            written = steps.transform(call.addon, LatticeFields.lattice(call.properties)).bind(partial(_written, call))
+            return written.map(lambda finished: msgspec.structs.replace(finished, skipped=steps.left))
+
+        return context_member(call.context, bpy.types.Scene).map(partial(self.chain.steps, call.addon)).bind(baked)
+
+    def install_view(self, call: Call[EffectView]) -> Outcome[OperatorResult]:
+        """Add an effect of this scene to Blender's own views, which the viewport and image editors offer after a restart."""
+        addon, settings, chain = call.addon, call.properties, self.chain
+
+        def configured(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[OperatorResult]:
+            name = settings.view or entry.name
+            steps = ColorSteps(preview=chain.preview, scene=scene, entries=(entry,))
+            return (
+                steps
+                .transform(addon, LatticeFields.lattice(settings))
+                .bind(
+                    lambda transform: UserConfig(views=(ConfigView(name=name, description=settings.description, transform=partial(Ok, transform), space=working_space()),)).install(addon.manifest.id)
+                )
+                .map(lambda path: Finished(reports=(("INFO", f"Added the view {name} to {path}"),)))
+            )
+
+        def found(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+            return chain.rows.found(addon, scene, settings.entry).bind(lambda held: chain.check(addon, held.entry)).bind(partial(configured, scene))
+
+        return context_member(call.context, bpy.types.Scene).bind(found)
+
+    def _viewable(self, addon: Addon, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
+        return enum_items((held.entry.name, held.entry.name, held.row.title) for scene in scenes for held in self.chain.rows.owned(addon, scene) if held.row.kind in self.viewed)
+
+    # --- [STRIPS]
 
     @contextmanager
     def staged(self, addon: Addon) -> Generator[Outcome[bpy.types.Scene]]:
@@ -122,7 +286,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     pass
             yield built
 
-    def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Finished]:
+    def sequenced(self, call: Call[LutFile], active: bpy.types.Strip, space: str) -> Outcome[OperatorResult]:
         """Samples strip modifiers in one sequencer render over their native space."""
         config = PyOpenColorIO.GetCurrentConfig()
 
@@ -161,10 +325,11 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 
+        lattice = LatticeFields.lattice(call.properties)
         with self.staged(call.addon) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
-            return built.bind(lambda scene: Baking.baked(call.properties, call.paths[0], partial(rendered, Path(folder), scene))).map(Finished.wrote)
+            return built.bind(lambda scene: lattice.samples().bind(partial(rendered, Path(folder), scene))).map(lattice.transform).bind(partial(_written, call))
 
-    def bake_strip(self, call: Call[Baking]) -> Outcome[Finished]:
+    def bake_strip(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
         """Bake active strip modifiers in sequencer space."""
         match self.modifiers.owner_of(call.context).to_optional():
             case bpy.types.Strip(id_data=bpy.types.Scene(sequencer_colorspace_settings=bpy.types.ColorManagedSequencerColorspaceSettings(name=space))) as active:
@@ -172,58 +337,25 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=self.modifiers.owner))
 
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> Declarations:
+        """The preview that samples the effects, and what a strip is sampled in."""
+        return self.chain.preview, self.lattices, STAMPS, RENDERS
+
     def declarations(self, _addon: Addon) -> Declarations:
-        """Returns lattice ownership, read stamps, and the strip bake command."""
-        return self.lattices, STAMPS, RENDERS, self.strip_baking
+        """Returns the commands."""
+        return self.baking, self.strip_baking, self.installing
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def extension(properties: Baking | Writing) -> tuple[str]:
-    """Returns the chosen format's file extension."""
-    return (f".{FORMATS[properties.format].extension}",)
-
-
-def selected(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, kinds: Option[frozenset[Identifier]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
-    """Returns render-enabled pointwise entries matching `kinds` (all non-pinned entries when unset) and faults of skipped entries."""
-    pinned = frozenset(held.ownership.key for held in rows.pinned)
-
-    def wanted(entry: bpy.types.SceneCompositorEffect) -> bool:
-        unpinned = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in pinned).is_none()
-        return unpinned and kinds.map(lambda held: rows.row(addon, entry).filter(lambda row: row.kind in held).is_some()).default_value(value=True)
-
-    checked = tuple((entry, rows.pointwise(addon, entry)) for entry in scene.compositor_effects if entry.enable_for_render and wanted(entry))
-    return tuple(entry for entry, read_out in checked if read_out.is_ok()), tuple(fault for _, read_out in checked for fault in read_out.swap().default_value(()))
-
-
-def closing(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Identifier | None = None) -> Option[DisplayView]:
-    """Returns the scene view closing `entries` when none already performs display formation."""
-    has_formation = formation_kind is not None and any(rows.row(addon, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
-    return NOTHING if has_formation else Some(display_view(scene))
-
-
-def bake_chain_lut(
-    rows: SceneEffects, call: Call[Baking], *, formation_kind: Identifier | None = None, kinds: Option[frozenset[Identifier]] = NOTHING, preview: PreviewScene | None = None
-) -> Outcome[Finished]:
-    """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
-    sampler = preview if preview is not None else PreviewScene()
-
-    def baked(scene: bpy.types.Scene) -> Outcome[Finished]:
-        entries, left = selected(rows, call.addon, scene, kinds)
-        view = closing(rows, call.addon, scene, entries, formation_kind=formation_kind)
-        config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
-
-        def form_values(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-            return view.map(lambda held: held.form(config, values, working)).default_value(Ok(values))
-
-        return Baking.baked(call.properties, call.paths[0], lambda plane: sampler.sampled(call.addon, scene, entries, plane).bind(form_values)).map(
-            lambda paths: msgspec.structs.replace(Finished.wrote(paths), skipped=left)
-        )
-
-    return context_member(call.context, bpy.types.Scene).bind(baked)
+def _written(call: Call[LutFile], transform: PyOpenColorIO.GroupTransform, /) -> Outcome[Finished]:
+    return LutFile.output(call.properties).written({call.paths[0]: transform}).map(Finished.wrote)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Baking", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "selected"]
+__all__ = ["ColorChain", "ColorState", "ColorSteps", "CorrectionFile", "LutExport", "LutFile"]

@@ -21,7 +21,7 @@ from rasm.compositing.effects.graph_inputs import PreviewFrame
 from rasm.compositing.effects.inputs import captured, entered, entry_input, restored, valued
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
-from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
+from rasm.compositing.operations.blending import BLEND
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.values import Value
@@ -158,23 +158,6 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns effects holding an entry in the scene, in declaration order."""
         kinds = frozenset(held.row.kind for held in self.owned(addon, scene))
         return tuple(row for row in self.rows if row.kind in kinds)
-
-    def pointwise(self, addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[CompositorEffect, Entry, Mapping[Identifier, Value]]]:
-        """Reads an owned entry of a pointwise effect replacing its input or blending under no mask at the plain mode and full opacity."""
-
-        def plain(row: CompositorEffect, record: Entry, values: Mapping[Identifier, Value]) -> Outcome[tuple[CompositorEffect, Entry, Mapping[Identifier, Value]]]:
-            unmixed = row.mix is Mix.REPLACE or (not record.blend.masks and all(values.get(item_key(BLEND, socket.key)) == socket.default_value for socket in (MODE, OPACITY)))
-            return combined(
-                Ok(None) if row.pointwise else Error(Fault.of(Reason.OUTSIDE, entry.name, row.kind, member="pointwise effects")),
-                Ok(None) if unmixed else Error(Fault.of(Reason.OUTSIDE, entry.name, record.blend, member=f"plain {BLEND}")),
-            ).map(lambda *_: (row, record, values))
-
-        return (
-            self
-            .row(addon, entry)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
-            .bind(lambda row: combined(row.read(addon, entry), captured(addon, entry)).bind(lambda record, capture: plain(row, record, valued(capture))))
-        )
 
     # --- [PLACEMENT]
 

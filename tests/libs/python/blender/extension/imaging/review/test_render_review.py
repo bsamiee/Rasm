@@ -4,7 +4,7 @@ import datetime
 from pathlib import Path
 
 import bpy
-from expression import Error, NOTHING, Ok, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -18,10 +18,12 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render.capture.frames import CompletedRender
+from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.fingerprints import content_fingerprint
 from rasm.render.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
+from rasm.render.previews.queue import PreviewQueue
 from rasm.render.previews.revisions import SceneRevisions
 from rasm.review.calibration.charts import Aim, ChartCalibration
 from rasm.review.calibration.editing import ChartEditing
@@ -210,3 +212,36 @@ def test_hot_fingerprint_backlog_cancellation_and_tone_window_fallback(scene: bp
     assert [job for _, job in backlog.runnable(playing=False)] == [edited, peer]
 
     assert compositing_log_window(PyOpenColorIO.Config.CreateRaw()) == DEFAULT_TONE_WINDOW == (-8.0, 6.0)
+
+
+def test_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(registered: Registered) -> None:
+    """A feed makes a request once however many places share it, keeps what is on screen past its limit, and shows nothing once its requests are refused."""
+    asked, made = {"left": 1, "right": 1}, list[int]()
+
+    def wanted(_addon: Addon, _context: bpy.types.Context) -> Outcome[dict[str, int]]:
+        return Ok(dict(asked)) if asked else Error(Fault.of(Reason.UNMET, "The feed", member="a picture"))
+
+    def make(_addon: Addon, _place: str, request: int) -> Outcome[int]:
+        made.append(request)
+        return Ok(request * 10)
+
+    feed = PictureFeed(wanted=wanted, make=make)
+    active = registered((PreferencesPage(), feed))
+
+    def shown(**places: int) -> tuple[Option[Outcome[int]], ...]:
+        asked.clear()
+        asked.update(places)
+        feed.refresh(active)
+        PreviewQueue().ticked(active)
+        return feed.shown(active, "left"), feed.shown(active, "right")
+
+    assert shown(left=1, right=1) == (Some(Ok(10)), Some(Ok(10)))
+    assert made == [1]
+    assert shown(left=1, right=2) == (Some(Ok(10)), Some(Ok(20)))
+    assert shown(left=1, right=2) == (Some(Ok(10)), Some(Ok(20)))
+    assert made == [1, 2]
+
+    asked.clear()
+    (producer,) = feed.declarations(active)
+    refused(producer.feed(active, bpy.context), Reason.UNMET)
+    assert feed.shown(active, "left") == NOTHING
