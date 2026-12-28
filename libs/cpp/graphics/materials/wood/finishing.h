@@ -105,7 +105,7 @@ struct Weathered_wood {
 // --- [MACHINING]
 
 [[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state held) const -> Worked_relief {
-    return worked_by(tools, Tool_contact(Worked_relief::found(held)).grained(held), worked_frame(held), branch(seed, held.element));
+    return worked_by(tools, held, Tool_contact(Worked_relief::found(held)).grained(held), worked_frame(held), branch(seed, held.element));
 }
 
 [[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Dual<2> { return Wood_sample::met(held).softness() * proud - held.recess - worked(held).height; }

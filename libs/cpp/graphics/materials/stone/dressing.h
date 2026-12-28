@@ -106,7 +106,8 @@ static inline auto arris_angle(const Surface_location at, const Dual<2> edge) ->
         const bool struck = depth > 0.0F;
         const bool parted = broken && !struck;
         const bool faced = struck || broken || blades.count > 0U;
-        const Worked_relief scores = worked_by(inside ? blades : margin.blades, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
+        const Worked_relief scores =
+            worked_by(inside ? blades : margin.blades, held, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
         const Dual<2> burst = broken ? breaking(at, branch(seed, breaks)) * panel : Dual<2>();
         const Dual<2> standing = struck ? held.coat - face_line(held) + depth : Dual<2>();
         const Dual<2> cut = standing + band * margin.depth - scores.height * abs(panel * 2.0F - 1.0F) - burst;

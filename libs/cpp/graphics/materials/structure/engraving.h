@@ -47,7 +47,7 @@ struct Engraved_face {
 
 // --- [CROSSINGS]
 
-[[gnu::always_inline]] static inline auto running_out(const material_lay lay, const Drawn_way way, const Surface_location at, const float reach) -> Dual<2> {
+[[gnu::always_inline]] static inline auto running_out(const material_lay lay, const Drawn_stroke way, const Surface_location at, const float reach) -> Dual<2> {
     const Path_tree tree = lay.path.tree();
     const field_nearest own = way.line;
     const float3 point = way.seen.point;
@@ -89,12 +89,12 @@ struct Engraved_face {
     const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
     const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
     const auto cutting = [&]() -> Engraved_face {
-        const Drawn_way way = drawn ? drawn_way(lay, tools.first[0U].cut, led(0U).depth(), at, beside) : Drawn_way{.edge = figure(at)};
+        const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : Drawn_stroke{.edge = figure(at)};
         const auto engraved = [&]() -> Engraved_face {
             const Engraved_face made = fold(passes, Engraved_face{.relief = Worked_relief::found(held)}, [&](const uint index, const Engraved_face before) -> Engraved_face {
                 const material_tool_marks tool = led(index);
                 const auto passed = [&]() -> Engraved_face {
-                    const Worked_face worked = tool.over(Tool_contact(before.relief).whole(held), drawn_path(way, tool.cut, tool.depth(), at, branch(seed, index)), at);
+                    const Worked_face worked = tool.over(Tool_contact(before.relief).whole(held), tool.along(way, at, branch(seed, index)), at);
                     return {.relief = worked.relief, .area = metal::max(before.area, worked.area)};
                 };
                 return tool.share > 0.0F ? passed() : before;
@@ -103,7 +103,7 @@ struct Engraved_face {
             const Dual<2> taken = met - made.relief.height;
             const Dual<2> gone = chipping && drawn && breakout > 0.0F ? running_out(lay, way, at, 2.0F * breakout) * breakout : Dual<2>();
             const Chipped broken = chipping ? chips.lost(gone - way.edge, shape_coverage(-way.edge), at, seed) : Chipped{};
-            const Dual<2> depth = chipping ? max(taken, broken.loss * brittle) : taken;
+            const Dual<2> depth = chipping ? max(taken, broken.loss * (brittle * way.upright)) : taken;
             return {
                 .relief = with<&Worked_relief::height>(made.relief, met - depth), .depth = depth, .edge = way.edge, .area = metal::max(made.area, broken.share.value * brittle), .brittle = brittle
             };

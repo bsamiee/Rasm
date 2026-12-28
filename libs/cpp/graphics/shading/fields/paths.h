@@ -322,24 +322,34 @@ struct Path_tree {
         return joined && place.ended() && best.ended() && metal::any(up != 0.0F) ? cornered() : leaner();
     }
 
-    auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
-        const float seam = held->seam;
-        const Space_arc arc = Space_arc::of(leaf);
-        const float t = arc.closest(point);
-        const Quadratic_sample<float3> place = arc.at(t, point);
-        const float gone = metal::length(place.position);
-        const float distance = gone - search.body * metal::mix(leaf.widths.x, leaf.widths.y, t);
-        const float gap = distance - best.distance;
-        const auto compared = [&] {
-            const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
-            const float3 heading = arc.heading(place.tangent);
-            const Path_place reached{distance, 0.0F, metal::sign(metal::dot(metal::cross(heading, place.position), up)), t, index};
-            const Path_place found = reached.ended() ? with<&Path_place::leaning>(reached, safe_div(metal::abs(metal::dot(heading, place.position)), gone)) : reached;
-            const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
-            const bool contested = best.found() && metal::abs(gap) <= seam;
-            return hidden ? best : contested ? preferred(point, found, best) : gap < 0.0F ? found : best;
+    MEANING("Whether a piece was drawn on another side of the body than the one that looks out this way") auto turned_away(const field_tree_leaf leaf, const float3 outward) const -> bool {
+        constexpr float upright = 0x1p-10F;
+        const auto beyond = [&] {
+            const float3 up = facing(leaf, 0.5F * (leaf.shares.x + leaf.shares.y));
+            return metal::any(up != 0.0F) && metal::dot(up, outward) <= upright;
         };
-        return gap <= seam && leaf.source != field_none ? compared() : best;
+        return metal::any(outward != 0.0F) && beyond();
+    }
+
+    auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
+        const auto met = [&] {
+            const float seam = held->seam;
+            const Space_arc arc = Space_arc::of(leaf);
+            const float t = arc.closest(point);
+            const Quadratic_sample<float3> place = arc.at(t, point);
+            const float gone = metal::length(place.position);
+            const float distance = gone - search.body * metal::mix(leaf.widths.x, leaf.widths.y, t);
+            const float gap = distance - best.distance;
+            const auto compared = [&] {
+                const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
+                const float3 heading = arc.heading(place.tangent);
+                const Path_place reached{distance, 0.0F, metal::sign(metal::dot(metal::cross(heading, place.position), up)), t, index};
+                const Path_place found = reached.ended() ? with<&Path_place::leaning>(reached, safe_div(metal::abs(metal::dot(heading, place.position)), gone)) : reached;
+                return best.found() && metal::abs(gap) <= seam ? preferred(point, found, best) : gap < 0.0F ? found : best;
+            };
+            return gap <= seam ? compared() : best;
+        };
+        return leaf.source == field_none || turned_away(leaf, search.facing) ? best : met();
     }
 
     auto nearest(const float3 point, const Path_search search, const Path_place start) const -> Path_place {
@@ -397,6 +407,17 @@ struct Stroke_place {
     Path_place place;
 };
 
+struct Drawn_stroke {
+    Dual<2> edge MEANING("Units past the edge of what is drawn, below 0 inside it") = INFINITY;
+    Dual<2> across MEANING("Units from the line to its right") = 0.0F;
+    Dual<2> along = 0.0F;
+    Dual<2> breadth MEANING("Half the width of the stroke, infinite for what a closed one encloses") = INFINITY;
+    Dual<2> pressure = 1.0F;
+    float upright MEANING("Cosine between the way out of the body here and where it was drawn, 1 for a stroke drawn on no surface") = 1.0F;
+    Stroke_place seen{};
+    field_nearest line{};
+};
+
 #endif
 
 // --- [FIELD]
@@ -408,6 +429,8 @@ typedef struct SUBJECT(form) field_stroke {
     float corner PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Least turn that counts as a corner") USUAL(0.1F, 1.0F);
     packed_float2 period PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the tile the strokes repeat on, 0 for none");
     field_stroke_reading reading;
+    uint32_t enclosed PARAMETER(parameter_unit_one, 0, 1, "1 for what closed strokes have on their left, as a letter drawn by its outline, 0 for the strokes themselves");
+    uint32_t reserved;
 
 #ifdef __METAL_VERSION__
     auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(waypoints.first)}; }
@@ -430,40 +453,50 @@ typedef struct SUBJECT(form) field_stroke {
             });
     }
 
+    [[gnu::always_inline]] auto drawn(const Path_tree tree, const Surface_location at, const float within) const -> Drawn_stroke {
+        const bool enclosing = enclosed != 0U;
+        const float3 outward = at.normal();
+        const Stroke_place seen = nearest(tree, at.point, outward, enclosing ? INFINITY : within);
+        const auto found = [&]() __attribute__((always_inline)) -> Drawn_stroke {
+            const field_nearest line = tree.answer(seen.point, seen.place);
+            const float2 change = tree.swelling(seen.place);
+            const float2 run = at.differential(float3(line.heading));
+            const Dual<2> across(line.distance, at.differential(float3(line.direction)));
+            const Dual<2> half_width(width * line.width, (width * change.x) * run);
+            const float3 up = safe_normalize(tree.facing(tree.leaves()[seen.place.leaf], line.share));
+            return {
+                .edge = enclosing ? across : abs(across) - half_width,
+                .across = across,
+                .along = Dual<2>(line.along, run),
+                .breadth = enclosing ? Dual<2>(INFINITY) : half_width,
+                .pressure = Dual<2>(line.pressure, change.y * run),
+                .upright = metal::any(up != 0.0F) && metal::any(outward != 0.0F) ? metal::saturate(metal::dot(up, outward)) : 1.0F,
+                .seen = seen,
+                .line = line
+            };
+        };
+        return seen.place.found() ? found() : Drawn_stroke{.edge = within, .seen = seen};
+    }
+
     template <typename Read>
     [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
         const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
-        const auto searched = [&]() __attribute__((always_inline)) { return nearest(tree, at.point, at.location().normal(), reach); };
-        const bool hidden = width <= 0.0F && tree.widest() > 0.0F;
-        const Stroke_place seen = hidden ? Stroke_place{at.point, Path_place::beyond(reach)} : searched();
-        const field_nearest found = tree.answer(seen.point, seen.place);
-        const auto lanes = [&](const float4 value, const float3 x, const float3 y, const float3 z, const float3 w) {
-            const auto rate = [&](const float3 moved) { return float4(metal::dot(x, moved), metal::dot(y, moved), metal::dot(z, moved), metal::dot(w, moved)); };
-            return Field_sample(value, metal::float2x4(rate(at.dx), rate(at.dy)));
-        };
-        const float3 heading(found.heading);
+        const bool hidden = enclosed == 0U && width <= 0.0F && tree.widest() > 0.0F;
+        const Drawn_stroke stroke = hidden ? Drawn_stroke{.seen = {at.point, Path_place::beyond(reach)}} : drawn(tree, at.location(), reach);
         const auto placed = [&] {
-            const float half_width = width * found.width;
-            const float across = safe_div(found.distance, half_width);
-            const float3 outward = (found.distance < 0.0F ? -1.0F : 1.0F) * float3(found.direction);
-            return lanes(float4(metal::abs(found.distance) - half_width, found.along, found.pressure, metal::clamp(across, -1.0F, 1.0F)),
-                outward,
-                heading,
-                float3(0.0F),
-                float3(found.direction) * (metal::abs(across) < 1.0F ? safe_div(1.0F, half_width) : 0.0F));
+            const Dual<2> beside = safe_div(stroke.across, stroke.breadth);
+            return Field_sample(min(stroke.edge, reach), stroke.along, stroke.pressure, max(min(beside, 1.0F), -1.0F));
         };
         const auto extended = [&] {
-            const field_path_extent extent = tree.extents()[found.source];
-            const float2 before(extent.before);
-            const float2 after(extent.after);
-            const float2 gap(found.along - before.x, after.x - found.along);
+            const field_path_extent extent = tree.extents()[stroke.line.source];
+            const float2 gap(stroke.line.along - extent.before.x, extent.after.x - stroke.line.along);
             const bool behind = gap.x <= gap.y;
             const float nearest = behind ? gap.x : gap.y;
-            return lanes(float4(extent.length, extent.length - found.along, metal::min(nearest, extent.length), nearest < extent.length ? (behind ? before.y : after.y) : 0.0F),
-                float3(0.0F),
-                -heading,
-                nearest < extent.length ? (behind ? heading : -heading) : float3(0.0F),
-                float3(0.0F));
+            const bool cornered = nearest < extent.length;
+            return Field_sample(Dual<2>(extent.length),
+                extent.length - stroke.along,
+                Dual<2>(cornered ? nearest : extent.length, stroke.along.slope * (cornered ? (behind ? 1.0F : -1.0F) : 0.0F)),
+                Dual<2>(cornered ? (behind ? extent.before.y : extent.after.y) : 0.0F));
         };
         const auto answered = [&] {
             switch (reading) {
@@ -472,15 +505,15 @@ typedef struct SUBJECT(form) field_stroke {
             case field_stroke_reading_extent:
                 return extended();
             case field_stroke_reading_heading:
-                return Field_sample(float4(heading, float(found.contour)));
+                return Field_sample(float4(float3(stroke.line.heading), float(stroke.line.contour)));
             }
         };
-        return seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
+        return stroke.seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
     }
 #endif
 } field_stroke;
 
-static_assert(sizeof(field_stroke) == 40U && alignof(field_stroke) == 8U && __builtin_offsetof(field_stroke, period) == 28U);
+static_assert(sizeof(field_stroke) == 48U && alignof(field_stroke) == 8U && __builtin_offsetof(field_stroke, period) == 28U && __builtin_offsetof(field_stroke, enclosed) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
