@@ -1,6 +1,6 @@
 """Isolate test logging and OpenTelemetry state."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import ExitStack
 from functools import partial
 import logging
@@ -22,8 +22,8 @@ QUIET_OTEL_ENV = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none
 
 
 @pytest.fixture(autouse=True)
-def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
-    """Yield access to the current root handlers with isolated providers and telemetry context."""
+def isolated_telemetry() -> Iterator[list[logging.Handler]]:
+    """Gives each case its own root handlers, which it yields, and its own OpenTelemetry providers, context and variables, and puts back what the session had."""
     root = logging.getLogger()
     with (
         patch.dict(os.environ, {name: value for name, value in os.environ.items() if not name.startswith("OTEL_") and name not in {"TRACEPARENT", "BAGGAGE"}}, clear=True),
@@ -39,7 +39,7 @@ def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
         structlog.reset_defaults()
         clear_contextvars()
         _isolate_providers(restore)
-        yield lambda: root.handlers
+        yield root.handlers
 
 
 def _isolate_providers(restore: ExitStack, /) -> None:
@@ -56,12 +56,10 @@ def _isolate_providers(restore: ExitStack, /) -> None:
 
 
 @pytest.fixture
-def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> Iterator[Callable[[], list[logging.Handler]]]:
-    """Yield access to the current handlers with exporters and system metrics disabled."""
-    with pytest.MonkeyPatch.context() as environment:
-        for name, value in QUIET_OTEL_ENV.items():
-            environment.setenv(name, value)
-        yield isolated_telemetry
+def quiet_telemetry() -> Iterator[None]:
+    """Turns exporters and system metrics off for a case that starts telemetry."""
+    with patch.dict(os.environ, QUIET_OTEL_ENV):
+        yield
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """Entries of `rasm.telemetry`: the level check of a filtered call, one entry formatted into a JSON line with its credentials redacted and its trace context, and another program's output as entries."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import closing, ExitStack
 from functools import partial
 import io
@@ -88,33 +88,33 @@ def log_output() -> Iterator[tuple[logging.StreamHandler[TextIO], io.StringIO]]:
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_logger_disabled(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], isolated_telemetry: Callable[[], list[logging.Handler]]) -> None:
-    """Level check of a `debug` entry a `warning` threshold filters, context merge included, the cost every disabled entry pays."""
+def test_logger_disabled(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], isolated_telemetry: list[logging.Handler]) -> None:
+    """`debug` entries a `warning` threshold filters, 4,096 in a round, as one alone takes less than the time a comparison ignores."""
     handler, stream = log_output
     log = logger("bench.disabled")
     log.setLevel(logging.WARNING)
     handler.setStream(stream)
-    isolated_telemetry()[:] = [handler]
-    skipped = partial(log.debug, "Frame skipped", frame=12)
+    isolated_telemetry[:] = [handler]
+
+    def skipped() -> None:
+        for frame in range(4096):
+            log.debug("Frame skipped", frame=frame)
+
     assert benchmark(skipped) is None
-    benchmark.extra_info |= counted(skipped, calls=4096)
+    benchmark.extra_info |= counted(skipped, calls=4)
     log.warning("Frame late", frame=12)
     assert tuple((line.body, line.attributes["frame"]) for line in msgspec.json.Decoder(_Line).decode_lines(stream.getvalue())) == (("Frame late", 12),)
 
 
 @pytest.mark.parametrize("fields, masked", _NESTING)
 def test_handler_formatted(
-    benchmark: BenchmarkFixture,
-    log_output: tuple[logging.StreamHandler[TextIO], io.StringIO],
-    isolated_telemetry: Callable[[], list[logging.Handler]],
-    fields: dict[str, object],
-    masked: dict[str, object],
+    benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], isolated_telemetry: list[logging.Handler], fields: dict[str, object], masked: dict[str, object]
 ) -> None:
     """One `info` entry through the logger chain into a JSON line: call site, credentials redacted at any depth, the current span's trace context, and resource."""
     handler, stream = log_output
     log = logger("bench.formatted")
     log.setLevel(logging.INFO)
-    isolated_telemetry()[:] = [handler]
+    isolated_telemetry[:] = [handler]
     entered = partial(log.info, "Frame rendered", **fields)
     with ExitStack() as scope:
         provider = TracerProvider(shutdown_on_exit=False)

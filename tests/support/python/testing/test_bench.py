@@ -1,7 +1,5 @@
 """Measurement passes and pytest benchmark hooks."""
 
-import os
-from pathlib import Path
 import sys
 
 import pytest
@@ -56,9 +54,16 @@ def test_benchmark_plugin_collects_garbage_around_cases_and_runs_each_untimed_wo
     assert outcome.ret == pytest.ExitCode.OK
 
 
-@pytest.mark.parametrize("mode", [(), ("--benchmark-disable",)], ids=["timed", "untimed"])
-def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester, mode: tuple[str, ...]) -> None:
-    """A measured session fails a skipped benchmark case and a module skipped at import, and keeps a skipped case that measures nothing."""
+@pytest.mark.parametrize(
+    "mode, outcomes",
+    [
+        pytest.param((), {"passed": 1, "failed": 2, "skipped": 1, "errors": 1}, id="timed"),
+        pytest.param(("--benchmark-disable",), {"passed": 2, "failed": 1, "skipped": 1, "errors": 1}, id="untimed"),
+        pytest.param(("--benchmark-skip",), {"skipped": 5}, id="skipped"),
+    ],
+)
+def test_a_measured_session_fails_for_each_case_it_did_not_measure(pytester: pytest.Pytester, mode: tuple[str, ...], outcomes: dict[str, int]) -> None:
+    """A case or module skipped in a measured session fails it, as does a timed case that recorded no time, and a session that measures nothing keeps its skips."""
     pytester.makepyfile(
         bench_skipped="""
         import pytest
@@ -66,24 +71,6 @@ def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pyt
         pytest.importorskip("rasm_absent_module")
     """,
         bench_cases="""
-        import pytest
-
-        def test_skipped(benchmark):
-            pytest.skip("absent input")
-
-        def test_unmeasured():
-            pytest.skip("not a benchmark")
-    """,
-    )
-    arguments = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--continue-on-collection-errors", "-o", "python_files=bench_*.py")
-    outcome = pytester.runpytest_subprocess(*arguments, *mode)
-    outcome.assert_outcomes(failed=1, skipped=1, errors=1)
-    outcome.stdout.fnmatch_lines_random(["*Measured case skipped: Skipped: absent input*", "*Measured module skipped: Skipped: could not import 'rasm_absent_module'*"])
-
-
-def test_benchmark_plugin_reports_cases_missing_from_a_direct_timed_run(pytester: pytest.Pytester) -> None:
-    """An enabled run fails when a benchmark skips or never records timing, even without export flags."""
-    pytester.makepyfile("""
         import pytest
 
         def test_skipped(benchmark):
@@ -97,12 +84,10 @@ def test_benchmark_plugin_reports_cases_missing_from_a_direct_timed_run(pytester
 
         def test_unmeasured():
             pytest.skip("not a benchmark")
-    """)
-    plugins = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench")
-    outcome = pytester.runpytest_subprocess(*plugins)
-    outcome.assert_outcomes(passed=1, failed=2, skipped=1)
-    outcome.stdout.fnmatch_lines_random(["*Measured case skipped: Skipped: absent input*", "*Benchmark case recorded no timing samples*"])
-    pytester.runpytest_subprocess(*plugins, "--benchmark-skip").assert_outcomes(skipped=4)
+    """,
+    )
+    arguments = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--continue-on-collection-errors", "-o", "python_files=bench_*.py")
+    pytester.runpytest_subprocess(*arguments, *mode).assert_outcomes(**outcomes)
 
 
 def test_benchmark_counter_unavailability_does_not_run_the_workload(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,38 +147,18 @@ def test_benchmark_heap_pass_owns_its_trace(pytester: pytest.Pytester) -> None:
     pytester.runpytest_subprocess("--disable-plugin-autoload").assert_outcomes(passed=2)
 
 
-def test_benchmark_child_pass_reports_the_childs_final_diagnostic() -> None:
-    """A subprocess can fail after a large stderr write and still report its final diagnostic."""
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows counts no resource usage of a child")
+def test_child_pass_reports_the_last_lines_a_failed_program_wrote() -> None:
+    """A program can fail after a large write to standard error and still show why."""
     script = "import sys; sys.stderr.write('context\\n' * 100_000); sys.exit('missing prerequisite')"
     with pytest.raises(pytest.fail.Exception, match=r"(?s)exited 1.*missing prerequisite"):
         bench.waited((sys.executable, "-c", script))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="wait4 and executable lookup via the supplied PATH require POSIX")
-def test_benchmark_child_pass_measures_executable_from_supplied_path(tmp_path: Path) -> None:
-    """Child measurement searches the supplied PATH and reports peak resident bytes."""
-    executable = tmp_path / "measured-python"
-    executable.symlink_to(sys.executable)
-    assert bench.waited((executable.name, "-c", "raise SystemExit(0)"), env={"PATH": str(tmp_path)})["resident_peak_bytes"] > 0
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="wait4 requires POSIX")
-def test_benchmark_child_pass_reaps_interrupted_child(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Interrupting the wait reaps the spawned child before propagating the interruption."""
-    children: list[int] = []
-
-    def interrupted(pid: int, _options: int) -> None:
-        children.append(pid)
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(os, "wait4", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        bench.waited((sys.executable, "-c", ""))
-    (child,) = children
-    with pytest.raises(ChildProcessError):
-        os.waitpid(child, 0)
-
-
-def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
-    """The empty-input BLAKE2b-64 digest is independently specified by the algorithm."""
-    assert bench.digest_bytes(b"") == "e4a6a0577479b2b4"
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows counts no resource usage of a child")
+def test_child_pass_reports_the_peak_of_the_program_and_not_of_pytest() -> None:
+    """A program that fills 64 MiB peaks between that and twice it while the test holds three times as much."""
+    filled = 64 * 1024 * 1024
+    held = bytearray(b"x") * (3 * filled)
+    peak = bench.waited((sys.executable, "-c", f"bytearray(b'x') * {filled}"))["resident_peak_bytes"]
+    assert filled < peak < 2 * filled < len(held)

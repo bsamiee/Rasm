@@ -1,4 +1,4 @@
-"""Tree edits at two densities, their application, and value updates with their reversals."""
+"""Edits between two trees, their application, and value updates with their reversals, over deep trees and over one long list of siblings."""
 
 from collections.abc import Mapping
 from functools import partial
@@ -14,7 +14,8 @@ from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_EDIT_DENSITY = pytest.mark.parametrize("edited", [100, 4], ids=lambda stride: f"edited={1 / stride:.0%}")
+_SHAPES = pytest.mark.parametrize("node_tree", [(100, 4), (10_000, 4), (10_000, 10_000)], indirect=True, ids=lambda shape: f"nodes={shape[0]}-children={shape[1]}")
+_DEEP = pytest.mark.parametrize("node_tree", [(10_000, 4)], indirect=True, ids=("nodes=10000",))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -43,10 +44,11 @@ def _builtin(value: object, /) -> object:
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-@pytest.fixture(params=(100, 10_000), ids=lambda count: f"nodes={count}")
+@pytest.fixture
 def node_tree(request: pytest.FixtureRequest) -> Tree[int, str, str]:
-    """Builds the shared breadth-first topology with four values and up to four children per node."""
-    keys = tuple(f"n{index:05d}" for index in range(request.param))
+    """Builds a breadth-first tree of a count of nodes with four values each and up to a count of children."""
+    nodes, fanout = request.param
+    keys = tuple(f"n{index:05d}" for index in range(nodes))
     source = numpy.random.default_rng(137)
     return Tree(
         roots=keys[:1],
@@ -55,7 +57,7 @@ def node_tree(request: pytest.FixtureRequest) -> Tree[int, str, str]:
                 key,
                 Node(
                     rows=(("x", int(source.integers(-10_000, 10_001))), ("y", int(source.integers(-10_000, 10_001))), ("z", int(source.integers(4096))), ("rank", index)),
-                    children=keys[index * 4 + 1 : index * 4 + 5],
+                    children=keys[index * fanout + 1 : (index + 1) * fanout + 1],
                 ),
             )
             for index, key in enumerate(keys)
@@ -89,26 +91,27 @@ def _edited_tree(before: Tree[int, str, str], /, *, stride: int) -> Tree[int, st
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@_EDIT_DENSITY
-def test_tree_diff(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str], edited: int) -> None:
+@_SHAPES
+def test_tree_diff(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str]) -> None:
     """`diff` of a tree against its edit: deletions, value changes, reordered siblings, and inserted children."""
-    after = _edited_tree(node_tree, stride=edited)
+    after = _edited_tree(node_tree, stride=4)
     drawn = partial(node_tree.diff, after)
     edits = benchmark(drawn)
     assert canonical(node_tree.patched(edits)) == canonical(after)
-    benchmark.extra_info |= {"digest": digest(tuple((type(edit).__name__, edit) for edit in edits)), **counted(drawn, calls=16), **traced(drawn)}
+    benchmark.extra_info |= {"digest": digest(tuple((type(edit).__name__, edit) for edit in edits)), **counted(drawn, calls=4), **traced(drawn)}
 
 
-@_EDIT_DENSITY
-def test_tree_patched(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str], edited: int) -> None:
+@_SHAPES
+def test_tree_patched(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str]) -> None:
     """`patched` with the edits `diff` draws, which rebuilds the edited tree."""
-    after = _edited_tree(node_tree, stride=edited)
+    after = _edited_tree(node_tree, stride=4)
     applied = partial(node_tree.patched, node_tree.diff(after))
     merged = benchmark(applied)
     assert canonical(merged) == canonical(after)
-    benchmark.extra_info |= {"digest": digest(canonical(merged)), **counted(applied, calls=16), **traced(applied)}
+    benchmark.extra_info |= {"digest": digest(canonical(merged)), **counted(applied, calls=4), **traced(applied)}
 
 
+@_DEEP
 def test_tree_updates_from(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str]) -> None:
     """`updates_from` a source tree over the nodes and names both hold."""
     source = _edited_tree(node_tree, stride=3)
@@ -117,9 +120,10 @@ def test_tree_updates_from(benchmark: BenchmarkFixture, node_tree: Tree[int, str
     incoming = {key: dict(node.rows) for key, node in source.rows}
     expected = {key: ({name: incoming.get(key, {}).get(name, value) for name, value in node.rows}, node.children) for key, node in node_tree.rows}
     assert canonical(node_tree.patched(applied)) == (node_tree.roots, expected)
-    benchmark.extra_info |= {"digest": digest(applied), **counted(updating, calls=16), **traced(updating)}
+    benchmark.extra_info |= {"digest": digest(applied), **counted(updating, calls=4), **traced(updating)}
 
 
+@_DEEP
 def test_tree_reversals(benchmark: BenchmarkFixture, node_tree: Tree[int, str, str]) -> None:
     """`reversals` of value updates, which restore the target tree."""
     target = node_tree
@@ -129,4 +133,4 @@ def test_tree_reversals(benchmark: BenchmarkFixture, node_tree: Tree[int, str, s
     undone = benchmark(reverted)
     assert canonical(updated) != canonical(target)
     assert canonical(updated.patched(undone)) == canonical(target)
-    benchmark.extra_info |= {"digest": digest(undone), **counted(reverted, calls=16), **traced(reverted)}
+    benchmark.extra_info |= {"digest": digest(undone), **counted(reverted, calls=4), **traced(reverted)}

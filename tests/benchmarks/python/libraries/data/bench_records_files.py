@@ -72,7 +72,7 @@ def record_file(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[RecordF
 
 
 def test_record_file_write(benchmark: BenchmarkFixture, record_file: tuple[RecordFile[Batch], Batch]) -> None:
-    """Atomic write of a batch over its held file: deterministic encode, a staged file synced past the drive cache, `os.replace`, and the folder synced."""
+    """Atomic write of a batch over its held file. The drive's sync takes most of the round at 100 records and the encoding a visible share at 10,000."""
     store, batch = record_file
     previous = msgspec.structs.replace(batch, revision=batch.revision + 1)
     settled(store.write(previous))
@@ -94,4 +94,4 @@ def test_record_file_read(benchmark: BenchmarkFixture, record_file: tuple[Record
     store.path.write_bytes(msgspec.json.encode(batch, order="deterministic"))
     read = settled(benchmark(store.read))
     assert read == batch
-    benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(read, order="deterministic")), **counted(store.read, calls=16), **traced(store.read), **allocated(store.read, calls=4)}
+    benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(read, order="deterministic")), **counted(store.read, calls=4), **traced(store.read), **allocated(store.read, calls=4)}

@@ -4,9 +4,11 @@ from pathlib import Path
 import re
 import subprocess
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "nx.json").exists())
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def material_listing(target: Path, /) -> Path:

@@ -1,4 +1,4 @@
-"""Content hashes of records across key orders, of image planes across element widths and layouts, and of files."""
+"""Content hashes of one record and of many, of image planes, and of files."""
 
 from datetime import datetime, timedelta, UTC
 from functools import partial
@@ -19,7 +19,6 @@ from rasm.testing.outcomes import settled
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
-_RECORDS = (100, 10_000)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,33 +56,31 @@ def _entries(records: int, /) -> tuple[Entry, ...]:
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("records", _RECORDS, ids=lambda count: f"records={count}")
-@pytest.mark.parametrize("rotation", [pytest.param(0, id="keys=ordered"), pytest.param(1, id="keys=shuffled")])
-def test_content_hash(benchmark: BenchmarkFixture, records: int, rotation: int) -> None:
-    """Framed BLAKE2b hash of a batch's entries, one digest whatever order their tags were inserted in."""
+@pytest.mark.parametrize("records", [1, 10_000], ids="records={}".format)
+def test_content_hash(benchmark: BenchmarkFixture, records: int) -> None:
+    """Hash of entries whose tags were inserted in another order each, the digest of the same entries with their tags in one order."""
     ordered = _entries(records)
     entries = tuple(
         msgspec.structs.replace(entry, tags=frozendict((*tags[turn:], *tags[:turn])))
         for index, entry in enumerate(ordered)
         for tags in (tuple(entry.tags.items()),)
-        for turn in (index * rotation % len(tags),)
+        for turn in ((index + 1) % len(tags),)
     )
     run = partial(content_hash, Entry, *entries)
     hashed = benchmark(run)
     assert hashed == content_hash(Entry, *ordered)
     assert hashed != content_hash(Entry, *entries[:-1])
-    benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=16), **traced(run)}
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=4), **traced(run)}
 
 
-@pytest.mark.parametrize("size", [(256, 256), (2160, 3840)], ids=lambda size: f"size={size[1]}x{size[0]}")
-@pytest.mark.parametrize("width", [numpy.float16, numpy.float32], ids=lambda dtype: f"dtype={numpy.dtype(dtype).name}")
-def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.float16 | numpy.float32]) -> None:
-    """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
-    held = numpy.random.default_rng(seed=42).random(size, dtype=numpy.float32).astype(width)
-    run = partial(content_hash, numpy.ndarray, arrays=(held,))
+@pytest.mark.parametrize("held, wide", [(numpy.uint8, numpy.int64), (numpy.float32, numpy.float64)], ids=("dtype=uint8", "dtype=float32"))
+def test_content_hash_arrays(benchmark: BenchmarkFixture, held: type[numpy.uint8 | numpy.float32], wide: type[numpy.int64 | numpy.float64]) -> None:
+    """Hash of a 3840 by 2160 plane widened chunk by chunk, the digest of the plane held wide and of the plane in Fortran order."""
+    plane = (numpy.random.default_rng(seed=42).random((2160, 3840), dtype=numpy.float32) * 255.0).astype(held)
+    run = partial(content_hash, numpy.ndarray, arrays=(plane,))
     hashed = benchmark(run)
-    assert hashed == content_hash(numpy.ndarray, arrays=(held.astype(numpy.float64),)) == content_hash(numpy.ndarray, arrays=(numpy.asfortranarray(held),))
-    assert hashed != content_hash(numpy.ndarray, arrays=(numpy.roll(held, 1),))
+    assert hashed == content_hash(numpy.ndarray, arrays=(plane.astype(wide),)) == content_hash(numpy.ndarray, arrays=(numpy.asfortranarray(plane),))
+    assert hashed != content_hash(numpy.ndarray, arrays=(numpy.roll(plane, 1),))
     benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=4), **traced(run)}
 
 

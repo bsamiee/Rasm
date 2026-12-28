@@ -1,6 +1,4 @@
-"""Results read together, over the short calls most programs make and over long lists."""
-
-from functools import partial
+"""Results read together, as the many short reads a program makes and as one long one."""
 
 from expression import Error, Ok
 import pytest
@@ -10,31 +8,42 @@ from rasm.testing.bench import BenchmarkFixture, counted, traced
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_RESULTS = pytest.mark.parametrize("results", [4, 100_000], ids=lambda count: f"results={count}")
+_READS = pytest.mark.parametrize("reads, results", [(25_000, 4), (1, 100_000)], ids=("reads=25000-results=4", "reads=1-results=100000"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@_RESULTS
-def test_accumulated(benchmark: BenchmarkFixture, results: int) -> None:
+@_READS
+def test_accumulated(benchmark: BenchmarkFixture, reads: int, results: int) -> None:
     """Values of results that all succeeded, in order."""
-    run = partial(accumulated, tuple(map(Ok, range(results))))
-    assert benchmark(run) == Ok(tuple(range(results)))
-    benchmark.extra_info |= {**counted(run, calls=16), **traced(run)}
+    groups = tuple(tuple(map(Ok, range(start, start + results))) for start in range(0, reads * results, results))
+
+    def run() -> tuple[object, ...]:
+        return tuple(map(accumulated, groups))
+
+    assert benchmark(run) == tuple(Ok(tuple(range(start, start + results))) for start in range(0, reads * results, results))
+    benchmark.extra_info |= {**counted(run, calls=4), **traced(run)}
 
 
-@pytest.mark.parametrize("results", [100_000], ids=lambda count: f"results={count}")
-def test_accumulated_faults(benchmark: BenchmarkFixture, results: int) -> None:
-    """Every fault of results where one in ten failed, in order."""
-    refused = tuple(Fault.of(Reason.INVALID, str(index)) for index in range(0, results, 10))
-    run = partial(accumulated, tuple(Error(refused[index // 10]) if index % 10 == 0 else Ok(index) for index in range(results)))
+def test_accumulated_faults(benchmark: BenchmarkFixture) -> None:
+    """Every fault of 100,000 results where one in ten failed, in order."""
+    refused = tuple(Fault.of(Reason.INVALID, str(index)) for index in range(10_000))
+    held = tuple(Error(refused[index // 10]) if index % 10 == 0 else Ok(index) for index in range(100_000))
+
+    def run() -> object:
+        return accumulated(held)
+
     assert benchmark(run) == Error(tuple(fault for faults in refused for fault in faults))
-    benchmark.extra_info |= {**counted(run, calls=16), **traced(run)}
+    benchmark.extra_info |= {**counted(run, calls=4), **traced(run)}
 
 
-@_RESULTS
-def test_completed(benchmark: BenchmarkFixture, results: int) -> None:
+@_READS
+def test_completed(benchmark: BenchmarkFixture, reads: int, results: int) -> None:
     """Values of results read one after another until the first fault, which never comes."""
-    run = partial(completed, tuple(map(Ok, range(results))))
-    assert benchmark(run) == Ok(tuple(range(results)))
-    benchmark.extra_info |= {**counted(run, calls=16), **traced(run)}
+    groups = tuple(tuple(map(Ok, range(start, start + results))) for start in range(0, reads * results, results))
+
+    def run() -> tuple[object, ...]:
+        return tuple(map(completed, groups))
+
+    assert benchmark(run) == tuple(Ok(tuple(range(start, start + results))) for start in range(0, reads * results, results))
+    benchmark.extra_info |= {**counted(run, calls=4), **traced(run)}
