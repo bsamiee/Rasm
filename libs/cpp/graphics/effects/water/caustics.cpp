@@ -67,7 +67,7 @@ auto thrown(const effect_light_net& net, double seconds, float side) -> effect_c
         const auto& [place, wave] = row;
         const auto run = crests(wave);
         const auto angle = net.heading + (std::numbers::pi_v<float> * wave.turn);
-        const auto turns = wave.rate * net.speed * seconds / (2.0 * std::numbers::pi);
+        const auto turns = wave.rate * double{net.speed} * seconds / (2.0 * std::numbers::pi);
         record.across[place] = run * std::cos(angle);
         record.down[place] = run * std::sin(angle);
         record.phase[place] = static_cast<float>(2.0 * (turns - std::floor(turns))) + (drawn * wave.apart);
