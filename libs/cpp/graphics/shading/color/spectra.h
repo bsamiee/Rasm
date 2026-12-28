@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "spaces.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "bodies.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/viewport/bodies.h"
-#include "graphics/viewport/sections.h"
-#include "graphics/viewport/view.h"
+#include "sections.h"
+#include "view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

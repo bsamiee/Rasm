@@ -18,10 +18,10 @@
 
 #include "data/outcomes/traversal.hpp"
 #include "domain.h"
-#include "fluids/flow.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/simulation/fluids/flow.h"
 #include "library.hpp"
 
 #pragma clang assume_nonnull begin

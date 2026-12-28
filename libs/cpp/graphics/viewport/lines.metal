@@ -1,14 +1,14 @@
 #include <metal_stdlib>
 
+#include "bodies.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/viewport/bodies.h"
-#include "graphics/viewport/lines.h"
-#include "graphics/viewport/measures.h"
-#include "graphics/viewport/sections.h"
-#include "graphics/viewport/view.h"
+#include "lines.h"
+#include "measures.h"
+#include "sections.h"
+#include "view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
