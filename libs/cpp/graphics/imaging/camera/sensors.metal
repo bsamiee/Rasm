@@ -43,12 +43,12 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     metal::texture2d<float, metal::access::read> infrared [[texture(2)]],
     metal::texture2d<float, metal::access::read> lamp [[texture(3)]],
     metal::texture2d<float, metal::access::read> columns [[texture(4)]],
-    constant Sensor_capture& parameters [[buffer(0)]]) {
+    constant imaging_sensor_capture& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    const Sensor_capture capture = parameters;
-    const Sensor sensor = capture.sensor;
-    const Sensor_scale scale = sensor_scale(capture);
+    const imaging_sensor_capture capture = parameters;
+    const imaging_sensor sensor = capture.sensor;
+    const imaging_sensor_scale scale = sensor_scale(capture);
     const uint2 sensel = position + uint2(capture.origin.x, capture.origin.y);
     const float seconds = capture.exposure.seconds;
 
@@ -60,7 +60,7 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
         const float3 rgb = gamut_conversion(capture.working, rec709_gamut) * smeared;
         const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.infrared), rgb), 0.0F) : placed_average(infrared, position, extent).r);
         const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), light); };
-        return sensor.quantity == sensor_quantity_heat ? float3(heat_glow(stored.r)) : float3(seen(0), seen(1), seen(2));
+        return sensor.quantity == imaging_sensor_quantity_heat ? float3(heat_glow(stored.r)) : float3(seen(0), seen(1), seen(2));
     };
 
     const uint flaws = seeded({capture.seed.seed, 0U, capture.seed.stream});
@@ -89,18 +89,18 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     };
     const float3 signal = lit();
     const auto layered = [&] { return float3(reading(signal.r, 0), reading(signal.g, 1), reading(signal.b, 2)); };
-    output.write(float4(sensor.filter == sensor_filter_layered ? layered() : float3(reading(signal[sensor_color(sensor.filter, sensel)], 0)), 1.0F), position);
+    output.write(float4(sensor.filter == imaging_sensor_filter_layered ? layered() : float3(reading(signal[sensor_color(sensor.filter, sensel)], 0)), 1.0F), position);
 }
 
 [[kernel]] void imaging_sensor_develop(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> raw [[texture(1)]],
     metal::texture2d<float, metal::access::read> scene [[texture(2)]],
-    constant Sensor_capture& parameters [[buffer(0)]]) {
+    constant imaging_sensor_capture& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(raw);
-    const Sensor_capture capture = parameters;
-    const Sensor sensor = capture.sensor;
-    const Sensor_scale scale = sensor_scale(capture);
+    const imaging_sensor_capture capture = parameters;
+    const imaging_sensor sensor = capture.sensor;
+    const imaging_sensor_scale scale = sensor_scale(capture);
     const uint2 origin(capture.origin.x, capture.origin.y);
     const float3 whites = sensor_whites(sensor);
     const float3 balance = safe_div(float3(scale.full), scale.unit * whites);
@@ -133,24 +133,24 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     };
     const auto toned = [&](const float light) {
         const float2 span(capture.development.span);
-        return sensor.quantity == sensor_quantity_heat ? metal::saturate((heat_kelvin(light) - span.x) / (span.y - span.x)) : light;
+        return sensor.quantity == imaging_sensor_quantity_heat ? metal::saturate((heat_kelvin(light) - span.x) / (span.y - span.x)) : light;
     };
     const auto single = [&] { return float3(capture.development.screen) * toned(balanced(raw.read(position).r, balance.g)); };
     const auto layered = [&] { return colored(balanced(raw.read(position).rgb, balance)); };
     const auto seen = [&] {
         switch (sensor.filter) {
-        case sensor_filter_bayer:
-        case sensor_filter_quad_bayer:
-        case sensor_filter_x_trans:
+        case imaging_sensor_filter_bayer:
+        case imaging_sensor_filter_quad_bayer:
+        case imaging_sensor_filter_x_trans:
             return colored(between());
-        case sensor_filter_layered:
+        case imaging_sensor_filter_layered:
             return layered();
-        case sensor_filter_none:
+        case imaging_sensor_filter_none:
             return single();
         }
     };
     const float3 rgb = seen();
-    const bool covered = metal::is_null_texture(scene) || sensor.quantity == sensor_quantity_heat;
+    const bool covered = metal::is_null_texture(scene) || sensor.quantity == imaging_sensor_quantity_heat;
     const float alpha = covered ? 1.0F : placed_average(scene, position, extent).a;
     output.write(float4(alpha > 0.0F ? gamut_conversion(rec709_gamut, capture.working) * rgb : float3(0.0F), alpha), position);
 }

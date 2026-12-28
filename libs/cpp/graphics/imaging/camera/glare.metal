@@ -33,9 +33,9 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float, metal::access::read> coverage [[texture(2)]],
     metal::texture2d<float, metal::access::read> distances [[texture(3)]],
-    constant Glare& parameters [[buffer(0)]]) {
+    constant imaging_glare& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Glare glare = parameters;
+    const imaging_glare glare = parameters;
     const float share = read_or(coverage, position, float4(1.0F)).r;
     const float3 light = share > 0.0F ? metal::min(share * glare.light(display_decoded_premultiplied(picture.read(position), glare.source)), float(HALF_MAX)) : float3(0.0F);
     const bool placed = !metal::is_null_texture(distances);
@@ -46,15 +46,15 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
 [[kernel]] void imaging_glare_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> finer [[texture(1)]],
     metal::texture2d<float, metal::access::sample> wider [[texture(2)]],
-    constant Glare& parameters [[buffer(0)]],
-    constant Glare_level& level [[buffer(1)]]) {
+    constant imaging_glare& parameters [[buffer(0)]],
+    constant imaging_glare_level& level [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Glare glare = parameters;
+    const imaging_glare glare = parameters;
     const float texel = level.texel;
     const float2 scale = float2(texture_extent(wider)) / float2(texture_extent(output));
     const float4 beyond = cubic_bspline(wider, (float2(position) + 0.5F) * scale, scale != 1.0F);
-    const float4 gathered = level.widest != 0U ? lane_share(glare_moved(glare, 2.0F * texel, true)) * beyond : beyond;
-    output.write(texel > 1.0F ? metal::fma(lane_share(glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
+    const float4 gathered = level.widest != 0U ? lane_share(imaging_glare_moved(glare, 2.0F * texel, true)) * beyond : beyond;
+    output.write(texel > 1.0F ? metal::fma(lane_share(imaging_glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
 }
 
 [[kernel]] void imaging_glare_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -63,9 +63,9 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     metal::texture2d<float, metal::access::read> source [[texture(3)]],
     metal::texture2d<float, metal::access::read> distances [[texture(4)]],
     metal::texture2d<float, metal::access::sample> dirt [[texture(5)]],
-    constant Glare& parameters [[buffer(0)]]) {
+    constant imaging_glare& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Glare glare = parameters;
+    const imaging_glare glare = parameters;
     const float4 light = spread.read(position);
     const bool placed = !metal::is_null_texture(distances);
     const auto before = [&] {
@@ -74,7 +74,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     };
     const auto soiled = [&] { return 1.0F + glare.dirt * dirt.sample(stretched, (float2(position) + 0.5F) / float2(texture_extent(picture))).r; };
     const float share = (placed ? before() : 1.0F) * (metal::is_null_texture(dirt) ? 1.0F : soiled());
-    const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : glare_taken(glare) * source.read(position).rgb;
-    const float4 joined = glare_joined(glare, display_decoded_premultiplied(picture.read(position), glare.source), share * light.rgb, moved, placed ? 0.0F : light.a);
+    const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : imaging_glare_taken(glare) * source.read(position).rgb;
+    const float4 joined = imaging_glare_joined(glare, display_decoded_premultiplied(picture.read(position), glare.source), share * light.rgb, moved, placed ? 0.0F : light.a);
     output.write(display_encoded_premultiplied(joined, glare.destination), position);
 }

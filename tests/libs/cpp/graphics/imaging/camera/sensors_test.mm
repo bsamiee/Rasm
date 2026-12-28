@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/camera/sensors.h"
@@ -32,8 +32,8 @@ constexpr float pitch = 2.0F;
 constexpr float efficiency = 0.5F;
 constexpr double daylight_photons = 10821.0;
 
-auto quiet(sensor_filter filter, NSUInteger rows) -> Sensor_capture {
-    auto sensor = sensor_full_frame;
+auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capture {
+    auto sensor = imaging_sensor_full_frame;
     sensor.filter = filter;
     sensor.pitch = pitch;
     sensor.efficiency = efficiency;
@@ -44,7 +44,7 @@ auto quiet(sensor_filter filter, NSUInteger rows) -> Sensor_capture {
     return {
         .sensor = sensor,
         .flicker = {},
-        .development = sensor_development_camera,
+        .development = imaging_sensor_development_camera,
         .exposure = {.seconds = 0.01F, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .bias = 0.0F,
@@ -56,7 +56,7 @@ auto quiet(sensor_filter filter, NSUInteger rows) -> Sensor_capture {
     };
 }
 
-auto passes(const Sensor_capture& capture, std::uint64_t held) -> std::vector<std::string> {
+auto passes(const imaging_sensor_capture& capture, std::uint64_t held) -> std::vector<std::string> {
     const scheduling_request request{.width = 96U, .height = 64U, .held = held};
     std::vector<std::max_align_t> storage(imaging_sensor_plan(&capture, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_sensor_plan(&capture, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
@@ -76,7 +76,7 @@ TEST_CASE("An even card varies from sensel to sensel by its photons and by the n
     constexpr NSUInteger width = 128;
     constexpr NSUInteger height = 96;
     with_image(width, height, [&](const Image& image) {
-        auto capture = quiet(sensor_filter_none, height);
+        auto capture = quiet(imaging_sensor_filter_none, height);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
         capture.sensor.well = 1.0e+5F;
         capture.sensor.read = read;
@@ -100,7 +100,7 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
     constexpr double cycles = 100.0;
     constexpr double line = 1.0e-4;
     with_image(1, rows, [&](const Image& image) {
-        auto capture = quiet(sensor_filter_none, rows);
+        auto capture = quiet(imaging_sensor_filter_none, rows);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
         capture.sensor.line = static_cast<float>(line);
         capture.exposure.seconds = seconds;
@@ -120,7 +120,7 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
 }
 
 TEST_CASE("An even color comes back from every filter array as it was", "[gpu][camera]") {
-    const auto filter = GENERATE(sensor_filter_bayer, sensor_filter_quad_bayer, sensor_filter_x_trans, sensor_filter_layered);
+    const auto filter = GENERATE(imaging_sensor_filter_bayer, imaging_sensor_filter_quad_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered);
     const auto detail = GENERATE(0.0F, 1.0F);
     CAPTURE(int(filter), detail);
     constexpr NSUInteger side = 18;
@@ -138,9 +138,9 @@ TEST_CASE("An even color comes back from every filter array as it was", "[gpu][c
 }
 
 TEST_CASE("A raw picture a maker supplies is developed without an exposure", "[camera]") {
-    const auto capture = quiet(sensor_filter_bayer, 64U);
-    CHECK(passes(capture, 1ULL << sensor_role_scene) == std::vector<std::string>{"imaging_sensor_expose", "imaging_sensor_develop"});
-    CHECK(passes(capture, 1ULL << sensor_role_raw) == std::vector<std::string>{"imaging_sensor_develop"});
+    const auto capture = quiet(imaging_sensor_filter_bayer, 64U);
+    CHECK(passes(capture, 1ULL << imaging_sensor_role_scene) == std::vector<std::string>{"imaging_sensor_expose", "imaging_sensor_develop"});
+    CHECK(passes(capture, 1ULL << imaging_sensor_role_raw) == std::vector<std::string>{"imaging_sensor_develop"});
 }
 
 }

@@ -34,7 +34,7 @@ using test::metal::Step;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> glare_halvings{4, 8};
-constexpr std::array<std::int64_t, 3> sensor_filters{sensor_filter_bayer, sensor_filter_x_trans, sensor_filter_layered};
+constexpr std::array<std::int64_t, 3> sensor_filters{imaging_sensor_filter_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -48,8 +48,8 @@ auto glare_workload(const Compute_harness& harness, const benchmark::State& stat
     };
     const packed_float3 share{.x = 0.12F, .y = 0.1F, .z = 0.08F};
     const packed_float3 reach{.x = 0.5F, .y = 0.5F, .z = 0.5F};
-    const Glare glare{
-        .spread = glare_halo(share, reach, 0.001F, 0.25F, static_cast<float>(extent.height)),
+    const imaging_glare glare{
+        .spread = imaging_glare_halo(share, reach, 0.001F, 0.25F, static_cast<float>(extent.height)),
         .air = {.extinction = {}, .distance = 1.0F, .asymmetry = 0.9F, .scale = 1.0F},
         .threshold = 0.0F,
         .knee = 0.0F,
@@ -62,7 +62,7 @@ auto glare_workload(const Compute_harness& harness, const benchmark::State& stat
         .destination = metal_display_encoding_linear_srgb
     };
     const auto steps = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t level) {
-        return harness.upload(std::views::single(Glare_level{.texel = std::exp2(static_cast<float>(level)), .widest = level + 1U == levels ? 1U : 0U}));
+        return harness.upload(std::views::single(imaging_glare_level{.texel = std::exp2(static_cast<float>(level)), .widest = level + 1U == levels ? 1U : 0U}));
     }));
     return lift(
         [&](id<MTLBuffer> record,
@@ -98,13 +98,13 @@ auto glare_workload(const Compute_harness& harness, const benchmark::State& stat
 
 auto sensor_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    auto sensor = sensor_full_frame;
-    sensor.filter = static_cast<sensor_filter>(state.range(2));
-    const auto held = sensor.filter == sensor_filter_layered ? MTLPixelFormatRGBA32Float : MTLPixelFormatR32Float;
-    const Sensor_capture capture{
+    auto sensor = imaging_sensor_full_frame;
+    sensor.filter = static_cast<imaging_sensor_filter>(state.range(2));
+    const auto held = sensor.filter == imaging_sensor_filter_layered ? MTLPixelFormatRGBA32Float : MTLPixelFormatR32Float;
+    const imaging_sensor_capture capture{
         .sensor = sensor,
         .flicker = {.depth = {.x = 0.6F, .y = 0.5F, .z = 0.8F}, .frequency = 100.0F, .duty = 0.0F, .start = 0.0F},
-        .development = sensor_development_camera,
+        .development = imaging_sensor_development_camera,
         .exposure = {.seconds = 0.004F, .sensitivity = 6400.0F, .transmission = 1.0F},
         .height = 0.024F,
         .bias = 0.0F,
