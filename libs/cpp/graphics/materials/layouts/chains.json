@@ -589,7 +589,7 @@
                                     { "base": "headers", "name": "stretcher_and_headers", "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "headers", "name": "bat_and_headers", "first": [{ "base": "three_quarter_bat", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "stretchers", "name": "string", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }] },
-                                    { "base": "stretchers", "name": "bevels", "cut": "last", "endings": [], "units": [{ "base": "stretcher", "kind": "bevel" }] },
+                                    { "base": "stretchers", "name": "bevels", "cut": "last", "first": [{ "base": "three_quarter_bat", "kind": "bevel" }], "endings": [], "units": [{ "base": "stretcher", "kind": "bevel" }], "last": [{ "base": "three_quarter_bat", "kind": "bevel" }] },
                                     { "base": "stretchers", "name": "ogees", "cut": "last", "endings": [], "units": [{ "base": "stretcher", "kind": "cut_ogee" }] },
                                     { "base": "stretchers", "name": "bullnoses", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "small_bullnose" }] }
                                 ]

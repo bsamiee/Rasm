@@ -58,7 +58,8 @@ internal import ShadingLayout
     fileprivate func solid(over covered: Bool) -> Self {
         with { group in
             group.layer.surface = (covered || picture != nil) && layer.degradesOnReduceTransparency ? nil : layer.withoutTransparency.surface
-            group.layer.styles = (layer.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + layer.styles.map(\.solid)
+            let filled: [LayerStyle] = layer.styles.contains(where: \.fillsRegion) ? [.fill()] : []
+            group.layer.styles = filled + layer.styles.map(\.solid)
             group.picture = picture?.withoutTransparency
         }
     }

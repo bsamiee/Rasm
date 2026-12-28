@@ -77,7 +77,19 @@ typedef struct SUBJECT(pattern) imaging_paint_water {
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
     float fall PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction downhill on the sheet, from the right toward the bottom") USUAL(-3.1415927F, 3.1415927F);
     uint32_t seed SEED("Draw of the ways water takes");
+    float running PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between the runs in which paint too deep to hang leaves a tilted sheet. 0 for paint that stays within its edge")
+        USUAL(0.0F, 0.03F);
+    float run_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a run below its root") USUAL(1.0e-3F, 5.0e-3F);
+    float run_depth PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Depth of a run over that of the film that hangs still") USUAL(1.0F, 4.0F);
 } imaging_paint_water;
+
+typedef struct imaging_paint_lanes {
+    packed_float2 first MEANING("Meters downhill and across to the first lane, from the corner of the sheet");
+    float lane MEANING("Width of a lane, meters");
+    float stride MEANING("Meters downhill from row to row");
+    float hanging MEANING("Depth of the film that hangs still, meters");
+    float farthest MEANING("Longest way a run goes before it dries, meters");
+} imaging_paint_lanes;
 
 typedef struct SUBJECT(color) imaging_paint_medium {
     imaging_paint_palette palette;
@@ -221,7 +233,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U
               && alignof(imaging_paint_palette) == 4U);
 static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes && imaging_paint_table_rows == imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U);
-static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U
+static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 24U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
               && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray)

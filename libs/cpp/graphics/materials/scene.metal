@@ -219,7 +219,7 @@ struct Exciting_light {
     static auto arriving(const Mirror_lobe) -> float3 { return float3(0.0F); }
 
     template <typename Response>
-    static auto gathered(const float, const Response) -> float3 {
+    static auto gathered(const Response) -> float3 {
         return float3(0.0F);
     }
 };

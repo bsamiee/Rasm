@@ -463,7 +463,7 @@ auto lamps_of(const light_rig& rig, const light_daylight& daylight) -> std::vect
         lamp.azimuth *= side;
         return lamp;
     };
-    return std::views::concat(own | std::views::transform(sided), std::views::single(sun) | std::views::take(sunlit ? 1 : 0)) | std::ranges::to<std::vector>();
+    return std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
 }
 
 auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents) -> std::vector<light_rig_lamp> {
@@ -484,9 +484,9 @@ auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, cons
         case light_rig_role_key:
             return stood(lamp, way, 0.0F, light.key);
         case light_rig_role_fill:
-            return stood(lamp, {-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
+            return stood(lamp, simd_float3{-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
         case light_rig_role_rim:
-            return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, {-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)} : std::nullopt;
+            return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, simd_float3{-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)} : std::nullopt;
         case light_rig_role_top:
             return lamp;
         case light_rig_role_accent:
@@ -498,7 +498,7 @@ auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, cons
         accents | std::views::filter([](const imaging_light_accent& accent) static { return brightest(accent.color) > 0.0F; }) | std::views::transform([&](const imaging_light_accent& accent) {
             constexpr auto narrow = 0.296706F;
             const auto form = in_role(light_rig_role_accent).or_else([&] { return in_role(light_rig_role_rim); });
-            auto lamp = form ? *form : light_lamp_of({0.0F, 0.0F}, 0.0F, {.x = 1.0F, .y = 1.0F, .z = 1.0F});
+            auto lamp = form ? *form : light_lamp_of(packed_float2{0.0F, 0.0F}, 0.0F, {.x = 1.0F, .y = 1.0F, .z = 1.0F});
             const auto raised = form && form->role == light_rig_role_accent ? form->stops - level : 0.0F;
             const auto across = half_turn * (accent.place.x - 0.5F);
             const auto up = half_turn * (0.5F - accent.place.y);
@@ -506,7 +506,7 @@ auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, cons
             lamp.size = form ? form->size : narrow;
             lamp.focus = form ? form->focus : 0.0F;
             return stood(lamp,
-                {std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)},
+                simd_float3{std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)},
                 raised + stops_between(shading_luminance(accent.color), shading_luminance(light.key)),
                 accent.color);
         });

@@ -92,7 +92,10 @@ extension ComputeEffectSession {
             return try evolve(owner, for: key, over: extent, keeping: parts, clock: clock, to: time, retakes: retakes, decidedBy: past, into: &graph, make: make, step: step)
         case false: ()
         }
-        storage.held.withLock { held in held.evolved = (isOpen ? held.evolved : []) + (again ? [] : [(scope: own.scope, run: run)]) }
+        storage.held.withLock { held in
+            let earlier: [(scope: ComputeEffectSession.Identity, run: SolverRun)] = isOpen ? held.evolved : []
+            held.evolved = again ? earlier : earlier + [(scope: own.scope, run: run)]
+        }
         graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
         graph.onSubmission(of: run) { run.courses.withLock { courses in courses.submitted = courses.recorded } }
         let isStill = !again && course.aim == goal

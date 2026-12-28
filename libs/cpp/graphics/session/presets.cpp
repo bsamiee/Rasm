@@ -5,6 +5,7 @@
 #include <span>
 #include <string_view>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/presets.h"
 #include "graphics/vector/presets.h"
@@ -31,7 +32,8 @@ auto graphics_presets_read(const char* _Nullable record, const graphics_preset* 
     }();
 #undef GRAPHICS_PRESET
     const std::span<const graphics_preset> every{shipped};
-    const auto found = record != nullptr ? std::span{std::ranges::equal_range(every, std::string_view{record}, {}, record_of)} : every;
+    const auto of_record = [every](const char& first) { return std::span{std::ranges::equal_range(every, std::string_view{&first}, {}, record_of)}; };
+    const auto found = data::outcomes::borrowed(record).transform(of_record).value_or(every);
     *presets = found.data();
     return found.size();
 }

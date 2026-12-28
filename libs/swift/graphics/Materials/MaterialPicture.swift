@@ -5,6 +5,7 @@ internal import ImageIO
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------

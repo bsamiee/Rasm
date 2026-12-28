@@ -44,6 +44,7 @@ typedef struct SUBJECT(pattern) material_ring {
     uint32_t kind WORD("Name of the kind its voussoirs are");
     uint32_t key WORD("Name of the kind its key is, however many bricks it takes, where an odd count leaves one, that of the others where none is stated");
     uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
+    uint32_t alternate WORD("Name of the kind every second voussoir is, counted from its left foot, that of the others where none is stated");
     uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs, that of the wall where none is stated");
 } material_ring;
 
@@ -219,7 +220,7 @@ struct Zone_rings {
     MEANING("Name of the kind a voussoir is. A ring that closes has no key and no springers") auto kind(const uint ring, const uint voussoir, const uint count) const -> uint {
         const material_ring own = zone.rings.first[ring];
         const uint apart = zone.closed != 0U ? 0U : 2U * voussoir + 1U == count ? own.key : voussoir == 0U || voussoir + 1U == count ? own.springers : 0U;
-        return apart != 0U ? apart : own.kind;
+        return apart != 0U ? apart : voussoir % 2U == 1U && own.alternate != 0U ? own.alternate : own.kind;
     }
 
     auto headers(const uint ring) const -> uint { return metal::max(zone.rings.first[ring].headers, 1U); }

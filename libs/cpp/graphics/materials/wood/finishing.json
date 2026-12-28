@@ -145,6 +145,7 @@
     },
     "material_greying": {
         "silver": {
+            "synonyms": ["weathered", "weathered wood", "gray wood"],
             "source": "Oak over two years on a rack in Prague, 45 degrees to the south, which gets 1.6 of open daylight and 0.37 m of rain: 1.4 CIELAB units off five dates, and one brown for five species. Forests 9(9) 557 2018. Erosion of Douglas-fir over 16 years on a wall to the south in Wisconsin at 1.45 of that light, 1.4 mm of its soft wood and 0.5 of its dense: Wood Handbook, chapter 16",
             "checks": { "base": "drying_checks", "spacing": 0.06, "length": 0.14, "depth": 0.004, "aperture": 0.001 },
             "color": [0.56, 0.48, 0.414],
@@ -166,6 +167,8 @@
             "unevenness": 0.35
         },
         "oak": {
+            "title": "Weathered oak",
+            "synonyms": ["silvered oak", "gray oak", "weathered oak wood"],
             "source": "The rack in Prague by the sun and rain of each of its two months: Forests 9(9) 557 2018, tables 2 and 4 to 6. Fitted for five woods to 3, 6, 12 and 24 months, this one within 1.8 CIELAB units",
             "base": "silver",
             "browned": [0.264, 0.113, 0.052],
@@ -173,10 +176,19 @@
             "washing": 0.014,
             "settling": 0.3
         },
-        "locust": { "synonyms": ["robinia"], "source": "The same rack, within 3.5 units. It reddens first", "base": "silver", "browned": [0.289, 0.119, 0.078], "lifetime": 0.78, "washing": 0.07, "settling": 0.25 },
-        "poplar": { "source": "The same rack, within 2.7 units", "base": "silver", "browned": [0.31, 0.14, 0.06], "lifetime": 1.44, "washing": 0.042, "settling": 0.2 },
-        "alder": { "source": "The same rack, within 1.7 units in its first year and 4.3 after two", "base": "silver", "browned": [0.211, 0.097, 0.037], "lifetime": 1.46, "washing": 0.029, "settling": 0.15 },
-        "maple": { "source": "The same rack, within 3.8 units after three months and 2.2 later. It stays pale for half a year", "base": "silver", "browned": [0.234, 0.092, 0.031], "lifetime": 0.7, "washing": 0.018, "settling": 0.32 },
+        "locust": { "title": "Weathered locust", "synonyms": ["silvered locust", "weathered robinia"], "source": "The same rack, within 3.5 units. It reddens first", "base": "silver", "browned": [0.289, 0.119, 0.078], "lifetime": 0.78, "washing": 0.07, "settling": 0.25 },
+        "poplar": { "title": "Weathered poplar", "synonyms": ["silvered poplar"], "source": "The same rack, within 2.7 units", "base": "silver", "browned": [0.31, 0.14, 0.06], "lifetime": 1.44, "washing": 0.042, "settling": 0.2 },
+        "alder": { "title": "Weathered alder", "synonyms": ["silvered alder"], "source": "The same rack, within 1.7 units in its first year and 4.3 after two", "base": "silver", "browned": [0.211, 0.097, 0.037], "lifetime": 1.46, "washing": 0.029, "settling": 0.15 },
+        "maple": {
+            "title": "Weathered maple",
+            "synonyms": ["silvered maple", "gray maple", "weathered maple wood"],
+            "source": "The same rack, within 3.8 units after three months and 2.2 later. It stays pale for half a year",
+            "base": "silver",
+            "browned": [0.234, 0.092, 0.031],
+            "lifetime": 0.7,
+            "washing": 0.018,
+            "settling": 0.32
+        },
         "south": { "source": "Wall in London by its climate, and pine after two years on the coast of Portugal, L* 49 to the south and 35 to the north: Buildings 16(13) 2620", "base": "silver", "years": 10.0, "brightness": 1.18, "rain": 0.38, "wet": 0.49, "mildew_share": 0.2 },
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },

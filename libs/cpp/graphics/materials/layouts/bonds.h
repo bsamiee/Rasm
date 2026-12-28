@@ -64,7 +64,8 @@ typedef struct SUBJECT(form) material_unit_kind {
     float turn PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn about its height, right end inward, one arris left in the face, as a brick set cornerwise in a dogtooth course")
         USUAL(0.0F, 0.7854F);
     material_lot_rows lots MEANING("Lots it comes from, those of the layout where none is stated");
-    field_section section MEANING("Section up its face from half its height below the middle to half above it, over that height, as a plinth bevel, a bullnose or a cut ogee. Heights below 0 lie "
+    field_section section MEANING("Section up its face from half its height below the middle to half above it, over that height, as a plinth bevel, a bullnose or a cut ogee. In a ring it runs from "
+                                  "the soffit to the back. Heights below 0 lie "
                                   "behind the face, and the ends and the top of the wall show them cut away");
 } material_unit_kind;
 

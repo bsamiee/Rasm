@@ -58,7 +58,8 @@ internal import SwiftUI
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
         let crowded = RenderingError.Refusal(.outside(0...Double(most)), at: "causes", stating: "The causes of a glare make \(lobes) lobes, and one glare holds \(most)")
-        return (glare, stated.map(\.cause), min(reach, longest), stated.flatMap(\.refusals) + (lobes > most ? [crowded] : []))
+        let refusals: [RenderingError.Refusal] = stated.flatMap(\.refusals)
+        return (glare, stated.map(\.cause), min(reach, longest), lobes > most ? refusals + [crowded] : refusals)
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {

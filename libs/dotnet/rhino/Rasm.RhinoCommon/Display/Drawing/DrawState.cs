@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,6 +21,8 @@ public sealed record DrawState {
     public Option<Seq<Light>> Lights { get; init; }
     public Option<bool> ClipTesting { get; init; }
     public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
+    [Description("The object this is drawn in place of, after the instances that lead to it from the outside in. A clipping plane that spares the object spares the drawing too")]
+    public Seq<Guid> StandsFor { get; init; }
     public DepthClearing DepthClearing { get; init; }
     public bool BackBuffer { get; init; }
     public bool ColorLocked { get; init; }
@@ -41,7 +44,7 @@ public sealed record DrawState {
             | (Attributes.IsEmpty ? rhino_frame_push_flags.none : rhino_frame_push_flags.saves_attributes);
 
     private Seq<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Pushes => (Seq(
-        Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
+        Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
         Conversions.Present(!Attributes.IsEmpty, Pushed(
             pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
         Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),
@@ -81,14 +84,18 @@ public sealed record DrawState {
 
     private unsafe Fin<nint> PushFrame(DisplayPipeline pipeline) {
         nint[] replacement = Lights.Map(Pointers).IfNone([]);
+        Guid[] path = [.. StandsFor];
         return Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
-            fixed (nint* lights = replacement) {
+            fixed (nint* lights = replacement)
+            fixed (Guid* standing = path) {
                 rhino_frame_projection change = new() {
                     projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                     lights = (ON_Light**)lights,
                     light_count = (nuint)Lights.Map(static held => held.Count).IfNone(0),
                     clipping = clipping,
                     side = side,
+                    stands_for_outermost_first = standing,
+                    stands_for_count = (nuint)path.Length,
                     flags = Flags,
                 };
                 return HostNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);

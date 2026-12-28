@@ -327,7 +327,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
             const auto listed = [&](const uint voussoir, const uint brick) {
                 const Unit_wedge wedge = own.rings.brick(ring, voussoir, voussoirs, brick, metal::float2x2(1.0F));
-                const Unit_place place{.address = own.rings.address(nearest.apart(index), ring, voussoir, voussoirs, brick), .zone = nearest.numbered(index)};
+                const Unit_place place = laid.voussoir(nearest, index, own.rings, ring, voussoir, voussoirs, brick);
                 const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * Unit_layout<Unit_distortion>::parted(wedge.axis, joint), finest_relief);
                 frame.holds(wedge.middle) ? rows.outlined(search,

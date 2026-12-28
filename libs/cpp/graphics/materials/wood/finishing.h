@@ -39,7 +39,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_tooling {
         USUAL(0.0F, 0.05F);
     uint32_t seed SEED("Draw of the marks");
 #ifdef __METAL_VERSION__
-    auto worked(const Surface_state held) const -> struct Tooled_wood;
+    auto worked(const Surface_state held, const Dual<2> taken = 0.0F) const -> struct Tooled_wood;
 #endif
     WEAR
 } material_tooling;
@@ -118,7 +118,7 @@ struct Grain_split {
 };
 
 struct Splintered {
-    Dual<2> depth MEANING("Meters it lies under the face around it") = 0.0F;
+    Dual<2> depth MEANING("Meters it lies under the furrows of the face it came off") = 0.0F;
     Dual<2> share = 0.0F;
     float age MEANING("Years since it came off, over those of the face") = 1.0F;
 };
@@ -136,11 +136,11 @@ struct Weathered_wood {
 
 // --- [MACHINING]
 
-[[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state held) const -> Tooled_wood {
+[[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state held, const Dual<2> taken) const -> Tooled_wood {
     const Surface_location face = worked_frame(held);
     const uint field = branch(seed, held.element);
     const Wood_sample wood = Wood_sample::met(held);
-    const Worked_relief cut = worked_by(tools, held, Tool_contact(Worked_relief::found(held)).grained(held), face, field);
+    const Worked_relief cut = worked_by(tools, held, Tool_contact(Worked_relief::found(held)).grained(restored(held, taken)), face, field);
     const float3 dive = reciprocal_steps(face) * held.constituent_cleavage.slope;
     const float clean = metal::sin(clean_angle);
     const float lifting = metal::smoothstep(clean, 2.0F * clean + FLT_EPSILON, metal::dot(dive, float3(bearing(heading), 0.0F))) * metal::saturate(1.0F - metal::length_squared(dive));
@@ -160,8 +160,8 @@ struct Weathered_wood {
 
 [[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Surface_loss { return -held.recess - worked(held).marks.height; }
 
-[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
-    const Tooled_wood own = worked(held);
+[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const Tooled_wood own = worked(held, taken);
     const Surface_state cut = own.marks.left(held);
     const float whole = metal::min(1.0F - fuzz, 1.0F - own.split.share.value);
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze>(
@@ -243,9 +243,11 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(own * (1.0F + browning * brown), black, coal); });
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
-        const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
-        return Wood_sample{firm, wood.pore}.in(toned).with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility, &Surface_state::rind, &Surface_state::core_hardness>(
-            face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, cracked(held).slot.light, degree), Differential(max(left, 0.0F)), Differential(held.hardness));
+        const auto weakened = [&](const float share) { return max(held.hardness * (1.0F - weakening * share), wood_hardness.x); };
+        const Dual<2> firm = saturate((weakened(coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
+        const Surface_rind rind = front.value > 0.0F ? Surface_rind{Differential(weakened(1.0F)), Differential(held.hardness), Differential(held.taken.field() + front)} : held.rind;
+        return Wood_sample{firm, wood.pore}.in(toned).with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility, &Surface_state::rind>(
+            face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, cracked(held).slot.light, degree), rind);
     };
     return degree > 0.0F ? burnt() : held;
 }
@@ -268,8 +270,11 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         return Splintered{-slab.height, slab.area(), metal::mix(0.5F, unit_draws(slab.element).x, seen)};
     };
     const Splintered slab = splinters.active() && !face.end ? shed() : Splintered{};
-    const Dual<2> elapsed = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * (metal::min(years, held.age) * (1.0F - slab.share * (1.0F - slab.age)));
-    const Dual<2> sunned = elapsed * (brightness * metal::saturate(around.visibility.value * held.local_visibility));
+    const Dual<2> bared = 1.0F - slab.share * (1.0F - slab.age);
+    const Dual<2> outdoors = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * metal::min(years, held.age);
+    const Dual<2> elapsed = outdoors * bared;
+    const float light = brightness * metal::saturate(around.visibility.value * held.local_visibility);
+    const Dual<2> sunned = elapsed * light;
     const float rinsed = safe_div(rain * (around.rain + around.splash), washing);
     const float soaked = soaked_share(held, 0.0F).value;
     const float coal = charcoal(held.heat);
@@ -285,7 +290,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         spent * -expm1(elapsed * -rinsed),
         settled * metal::mix(mildew_share * (0.5F + soft.value + cloud.value) + wood.pore.share.value, 1.0F, soaked),
         split,
-        soft * sunned * (erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round + slab.depth
+        (1.0F - bared * (1.0F - soft)) * outdoors * (light * erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round + slab.depth
     };
 }
 

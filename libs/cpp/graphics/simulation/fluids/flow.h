@@ -30,10 +30,10 @@ typedef struct SUBJECT(motion) simulation_mouth {
     float rim PARAMETER(parameter_unit_meter,
         0.0F,
         __FLT_MAX__,
-        "Width in from its outline over which the velocity rises from nothing, as walls hold a stream back. Half the width of the mouth gives the parabola of a slow "
+        "Width in from its outline over which the velocity rises from nothing to the one stated, as walls hold a stream back. Half the width of the mouth gives the parabola of a slow "
         "stream through a pipe, and 0 one velocity all across") USUAL(0.0F, 0.1F);
-    float unsteadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the velocity over its mean, in eddies the stream carries out. 0.05 for a pipe and 0.2 and more past a grille or a bend")
-        USUAL(0.0F, 0.3F);
+    float unsteadiness PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Deviation of the velocity over the one stated, in eddies the stream carries out. 0.05 for a pipe and 0.2 and more past a grille or a bend") USUAL(0.0F, 0.3F);
     float eddy PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance along the stream from one such eddy to the next. 0 for the width of the mouth") USUAL(0.0F, 0.5F);
     uint32_t seed SEED("Draw of the eddies");
 } simulation_mouth;

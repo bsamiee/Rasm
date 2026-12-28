@@ -30,7 +30,7 @@
                 "size": [0.005, 0.183],
                 "joint": [0.0004, 0],
                 "depth": 0.006,
-                "bond": { "base": "third", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
+                "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
                 "tolerance": { "shift": [0.002, 0.03], "size": [0.001, 0.048], "tilt": [0.15, 0.03], "turn": 0.08, "thickness": 0.004, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.02, "span": 0.6 },
                 "edge": { "width": 0.0015, "depth": 0.001, "fullness": 2, "corner": 0.001 },
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },

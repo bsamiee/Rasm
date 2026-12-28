@@ -219,7 +219,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "waterstruck",
-                "units": { "bond": { "base": "third", "divisions": { "stretchers": { "advance": [0.375, 0.0, 0.0] } } }, "size": [0.0907, 0.127], "joint": [0.0028, 0.003], "depth": 0.006 },
+                "units": { "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.375, 0.0, 0.0] } } }, "size": [0.0907, 0.127], "joint": [0.0028, 0.003], "depth": 0.006 },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.249, 0.096, 0.066] } } } } }
             },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.24, 0.125, 0.075] } } }, "smear": 0.05 }

@@ -109,7 +109,7 @@
             "endings": [{ "name": "squint", "units": ["squint_header", "queen_closer"] }],
             "units": ["header"]
         },
-        "wild": { "base": "stretchers", "name": "wild", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] },
+        "wild": { "base": "stretchers", "name": "wild", "cut": "last", "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] },
         "leaves": { "name": "leaves", "axis": "through", "joint": "collar", "units": [{ "span": [0, 0, 1] }] },
         "hollow": { "base": "trap", "name": "hollow", "first": [{ "span": [0, 0, 1] }], "last": [{ "span": [0, 0, 1] }] },
         "trap": { "name": "trap", "axis": "through", "joint": "tight", "first": [{ "span": [0, 1, 0] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 1, 0] }] },
@@ -148,12 +148,80 @@
             "kinds": { "[6]": "plain" },
             "divisions": { "courses": { "units": ["stretching_course", { "base": "stretching_course", "kind": "plain" }, "lapped_course", { "base": "lapped_course", "kind": "plain" }] } }
         },
-        "third": {
+        "raking": {
             "base": "running",
-            "synonyms": ["raking third bond"],
+            "source": "Every course a third of a unit on from the one below, or as far as its advance says, for boards, planks and shingles that turn no corner",
             "divisions": [
                 { "base": "courses", "units": ["stretching_course"] },
                 { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0], "endings": [] }
+            ]
+        },
+        "third": {
+            "base": "running",
+            "synonyms": ["raking third bond"],
+            "source": "Its corner follows from a lap of a quarter length or more in all six courses, by a search of every way to cut them: the one with the fewest cut bricks",
+            "divisions": [
+                { "base": "courses", "units": ["stretching_course", { "span": [0, 1, 0], "inside": "third_stopped" }, { "span": [0, 1, 0], "inside": "two_thirds_on" }, { "span": [0, 1, 0], "inside": "stopped" }, { "span": [0, 1, 0], "inside": "third_on" }, { "span": [0, 1, 0], "inside": "two_thirds_stopped" }] },
+                { "base": "stretchers", "cut": "last", "first": ["stretcher"], "last": ["stretcher"], "endings": [] },
+                {
+                    "base": "stretchers",
+                    "name": "third_stopped",
+                    "cut": "last",
+                    "shift": [0.33333334, 0, 0],
+                    "first": ["quoin_header", { "base": "stretcher", "span": [0.8333333, 0, 0] }],
+                    "last": ["quoin_header", "queen_closer", "stretcher", { "base": "stretcher", "span": [0.9166667, 0, 0] }],
+                    "endings": [
+                        { "name": "stopped_left", "units": [{ "base": "stretcher", "span": [0.33333334, 0, 0] }] },
+                        { "name": "stopped_right", "units": [{ "base": "stretcher", "span": [0.6666667, 0, 0] }] }
+                    ]
+                },
+                {
+                    "base": "stretchers",
+                    "name": "two_thirds_on",
+                    "cut": "last",
+                    "shift": [0.6666667, 0, 0],
+                    "first": ["stretcher", { "base": "stretcher", "span": [0.6666667, 0, 0] }],
+                    "last": ["stretcher", "half_bat", { "base": "stretcher", "span": [0.8333333, 0, 0] }],
+                    "endings": [
+                        { "name": "stopped_left", "units": [{ "base": "stretcher", "span": [0.6666667, 0, 0] }] },
+                        { "name": "stopped_right", "units": [{ "base": "stretcher", "span": [0.33333334, 0, 0] }] }
+                    ]
+                },
+                {
+                    "base": "stretchers",
+                    "name": "stopped",
+                    "cut": "last",
+                    "first": ["quoin_header", "three_quarter_bat", "three_quarter_bat"],
+                    "last": ["quoin_header", "three_quarter_bat", "three_quarter_bat"],
+                    "endings": [
+                        { "name": "stopped_left", "units": ["stretcher"] },
+                        { "name": "stopped_right", "units": ["stretcher"] }
+                    ]
+                },
+                {
+                    "base": "stretchers",
+                    "name": "third_on",
+                    "cut": "last",
+                    "shift": [0.33333334, 0, 0],
+                    "first": ["stretcher", "half_bat", { "base": "stretcher", "span": [0.8333333, 0, 0] }],
+                    "last": ["stretcher", { "base": "stretcher", "span": [0.6666667, 0, 0] }],
+                    "endings": [
+                        { "name": "stopped_left", "units": [{ "base": "stretcher", "span": [0.33333334, 0, 0] }] },
+                        { "name": "stopped_right", "units": [{ "base": "stretcher", "span": [0.6666667, 0, 0] }] }
+                    ]
+                },
+                {
+                    "base": "stretchers",
+                    "name": "two_thirds_stopped",
+                    "cut": "last",
+                    "shift": [0.6666667, 0, 0],
+                    "first": ["quoin_header", "queen_closer", "stretcher", { "base": "stretcher", "span": [0.9166667, 0, 0] }],
+                    "last": ["quoin_header", { "base": "stretcher", "span": [0.8333333, 0, 0] }],
+                    "endings": [
+                        { "name": "stopped_left", "units": [{ "base": "stretcher", "span": [0.6666667, 0, 0] }] },
+                        { "name": "stopped_right", "units": [{ "base": "stretcher", "span": [0.33333334, 0, 0] }] }
+                    ]
+                }
             ]
         },
         "quarter_raking": {
@@ -219,7 +287,7 @@
                 }
             }
         },
-        "stack": { "base": "third", "synonyms": ["stacked bond"], "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
+        "stack": { "base": "raking", "synonyms": ["stacked bond"], "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
         "header": {
             "base": "running",
             "synonyms": ["heading bond"],
@@ -324,10 +392,10 @@
             "source": "KNB info sheet 32, April 2013, https://www.knb-keramiek.nl/media/159185/knb_infoblad_32_wildverband_metselwerk.pdf: stretchers, three-quarter bats and headers with laps of a quarter or more, no joints in line nor steps over more than six courses, and corners begun with a stretcher, a three-quarter bat or a header",
             "divisions": [
                 { "base": "courses", "units": ["stretching_course", "lapped_course", { "span": [0, 1, 0], "inside": "paired" }, { "span": [0, 1, 0], "inside": "tripled" }] },
-                { "base": "wild", "name": "stretchers", "first": ["stretcher"] },
-                { "base": "wild", "name": "lapped", "first": ["quoin_header", "three_quarter_bat"] },
-                { "base": "wild", "name": "paired", "first": ["stretcher", "header"] },
-                { "base": "wild", "name": "tripled", "first": ["quoin_header", "three_quarter_bat", "header"] }
+                { "base": "wild", "name": "stretchers", "first": ["stretcher"], "last": ["stretcher"] },
+                { "base": "wild", "name": "lapped", "shift": [1.25, 0, 0], "first": ["quoin_header", "three_quarter_bat"], "last": ["quoin_header", "three_quarter_bat"] },
+                { "base": "wild", "name": "paired", "shift": [2.5, 0, 0], "first": ["stretcher", "header"], "last": ["stretcher", "header"] },
+                { "base": "wild", "name": "tripled", "shift": [3.75, 0, 0], "first": ["quoin_header", "three_quarter_bat", "header"], "last": ["quoin_header", "three_quarter_bat", "header"] }
             ]
         },
         "soldier_band": {
@@ -481,7 +549,7 @@
             "base": "rat_trap",
             "title": "Silverlock's bond",
             "synonyms": ["Dearne's bond"],
-            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 E, for the courses and the three-quarter bat at a jamb. The second pair of courses, which stops at a corner where the first runs to it, follows from the lap",
+            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 E, for the courses and the three-quarter bat at a jamb. The second pair of courses, which stops at a corner where the first runs to it, follows from the lap, its stretcher on edge cut so that the perpends stand over those of the first",
             "kinds": { "[4]": "header", "[5]": "queen_closer" },
             "divisions": [
                 { "base": "courses", "units": [{ "span": [0, 0, 1], "inside": "stretchers" }, "lapped_course", { "span": [0, 0, 1], "inside": "stopped" }, { "span": [0, 1, 0], "inside": "closed" }] },
@@ -492,7 +560,7 @@
                     "name": "stopped",
                     "first": [
                         { "base": "rowlock", "around": [1, 0, 0] },
-                        { "base": "three_quarter_bat", "inside": "trap" }
+                        { "base": "shiner", "span": [0.6666667, 0, 0], "inside": "trap" }
                     ],
                     "endings": [],
                     "units": [{ "base": "shiner", "inside": "trap" }]

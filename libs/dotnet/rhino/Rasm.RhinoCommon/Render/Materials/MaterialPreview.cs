@@ -143,9 +143,10 @@ public sealed class MaterialPreview {
         => toSeq(rows.DistinctBy(static row => (row.Placed.Object.RuntimeSerialNumber, row.Faces)))
             .MapM(row => Drawable(row, laid.Find(row.Placed.Object.Id)).Map(shapes => ((row.Placed.Object.RuntimeSerialNumber, row.Faces), shapes)))
             .Map(static drawn => toHashMap(drawn))
-            .Map(shapes => toSeq(rows.GroupBy(static row => row.Placed.Placement)).Map(placed => {
+            .Map(shapes => toSeq(rows.GroupBy(static row => (row.Placed.Placement, row.Placed.Path))).Map(placed => {
                 Graphic graphic = new Graphic.Geometry(shading, toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict());
-                return placed.Key.IsIdentity ? graphic : new Graphic.Held(new DrawState { ModelTransform = placed.Key }, [graphic]);
+                (Transform placement, Seq<Guid> path) = placed.Key;
+                return (Graphic)new Graphic.Held(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
             }).Strict());
 
     private static IO<Seq<GeometryBase>> Drawable(ReachedSurface row, Option<TexturePlacement> mapping)

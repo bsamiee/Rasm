@@ -89,7 +89,7 @@ auto priced(Formation& formation, const Memory_plan& plan) -> material_cost {
 
 auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t {
     const auto alike_until = [](const std::vector<Node>& held, const std::vector<Node>& wanted) static {
-        return static_cast<std::size_t>(std::ranges::distance(held.begin(), std::ranges::mismatch(held, wanted, alike).in1));
+        return static_cast<std::size_t>(std::ranges::distance(held.begin(), std::ranges::mismatch(held, wanted, [](const Node& one, const Node& other) static { return alike(one, other); }).in1));
     };
     const auto& [before, after] = std::tie(earlier.surfaces, later.surfaces);
     const auto follows = [&](const Node& node) {

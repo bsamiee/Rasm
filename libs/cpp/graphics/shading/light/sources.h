@@ -395,12 +395,15 @@ struct Masks {
         });
     }
 
-    auto passed(const float3 point, const float3 covered, const float3 offset, const float3 half_run = float3(0.0F)) const -> float3 {
+    MEANING("Light they let through from a place on the lamp to a point. One of the two can run on both ways, the point before a lamp that stands, or the place on the lamp before a point that "
+            "does") auto
+    passed(const float3 point, const float3 covered, const float3 offset, const float3 half_run = float3(0.0F), const float3 half_sweep = float3(0.0F)) const -> float3 {
         const auto through = [&](const uint index, const float3 kept) {
             const light_mask mask = held[index];
             const Crossing crossing = crossed(mask, point, covered, offset);
-            const auto place = [&](const float3 step) { return crossed(mask, point + step, covered, endless ? offset : offset - step).place; };
-            const float2 travel = metal::any(half_run != 0.0F) ? place(half_run) - place(-half_run) : float2(0.0F);
+            const float3 turning = half_sweep - (endless ? float3(0.0F) : half_run);
+            const auto place = [&](const float side) { return crossed(mask, point + side * half_run, covered, offset + side * turning).place; };
+            const float2 travel = metal::any(half_run != 0.0F || half_sweep != 0.0F) ? place(1.0F) - place(-1.0F) : float2(0.0F);
             const auto pictured = [&] {
                 constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat, metal::max_anisotropy(16));
                 constexpr metal::sampler rimmed(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
@@ -574,7 +577,7 @@ struct Light {
             const float3 half_run = 0.5F * (ends.y - ends.x) * face.along(own.to - own.from);
             const float slimness = metal::min(safe_div(share * metal::length(whole), 4.0F * metal::length_squared(half_run), 1.0F), 1.0F);
             const float seen = share * facing * (nearness(offset - half_run) + 4.0F * nearness(offset) + nearness(offset + half_run)) / 6.0F;
-            const float3 passed = seen * patterned(face, middle, share) * masks().passed(point, share * slimness * whole, offset, half_run);
+            const float3 passed = seen * patterned(face, middle, share) * masks().passed(point, share * slimness * whole, offset, float3(0.0F), half_run);
             const float3 toward = metal::normalize(offset);
             const float across = metal::dot(response.axis - metal::dot(response.axis, toward) * toward, face.along(own.step)) / metal::length(offset);
             const Directions_run run{metal::normalize(offset - half_run), toward, metal::normalize(offset + half_run), across};

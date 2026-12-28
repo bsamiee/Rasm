@@ -114,16 +114,18 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
         case .zone(_, let state):
             let isActive = state != .resting
             let (fill, edge): (EffectColor, EffectColor) = isActive ? (.theme(\.selection), .theme(\.accent)) : (.theme(\.panel), .theme(\.border))
-            let (light, gain) = (lighting ?? OverlayLighting(), isActive ? 1 + hdrBoost : 1)
-            let glow: [LayerStyle] = isActive && glowRadius > 0 ? [.glow(radius: 3 * CGFloat(glowRadius), opacity: gain)] : []
-            let wash: [LayerStyle] = isActive || appearance == .custom ? [.stroke(.wash(toward: light.angle), color: .theme(\.accent), opacity: gain)] : []
-            let paint = LayerBody(surface: nil, styles: [.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut] + glow + [.fill(fill, opacity: gain)] + wash)
+            let (light, gain): (OverlayLighting, Float) = (lighting ?? OverlayLighting(), isActive ? 1 + hdrBoost : 1)
+            let shadow = LayerStyle.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut
+            let glow: LayerStyle? = isActive && glowRadius > 0 ? .glow(radius: 3 * CGFloat(glowRadius), opacity: gain) : nil
+            let wash: LayerStyle? = isActive || appearance == .custom ? .stroke(.wash(toward: light.angle), color: .theme(\.accent), opacity: gain) : nil
+            let styles: [LayerStyle?] = [shadow, glow, .fill(fill, opacity: gain), wash]
+            let paint = LayerBody(surface: nil, styles: styles.compactMap(\.self))
             let isGlass = appearance == .glass
             let line = isGlass ? RegionLine.lit(from: light.angle, shade: light.shade(or: 0.35), thickness: width, side: -1) : RegionLine(thickness: width, side: -1)
             return [paint, LayerBody(surface: isGlass ? light.glass(thickness: clampedHUDMetric(glassThickness ?? 6), strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
         case .drop(_, let isChosen):
-            let fill: [LayerStyle] = isChosen ? [.fill(.theme(\.border), opacity: 0.45)] : []
-            return [LayerBody(surface: nil, styles: fill + [.stroke(RegionLine(thickness: width), color: .theme(\.accent))])]
+            let styles: [LayerStyle?] = [isChosen ? .fill(.theme(\.border), opacity: 0.45) : nil, .stroke(RegionLine(thickness: width), color: .theme(\.accent))]
+            return [LayerBody(surface: nil, styles: styles.compactMap(\.self))]
         }
     }
 
@@ -249,7 +251,7 @@ struct ZonePreviewOverlayView: View {
 extension ZonePreviewSnapshot {
     func groups(placing zone: CGRect, in canvas: CGRect, _ configuration: ZonePreviewConfiguration, looks: OverlayLooks = .standard) -> [RegionGroup] {
         let target = target
-        let (width, height) = (target.width > 0 ? zone.width / target.width : 1, target.height > 0 ? zone.height / target.height : 1)
+        let (width, height): (CGFloat, CGFloat) = (target.width > 0 ? zone.width / target.width : 1, target.height > 0 ? zone.height / target.height : 1)
         let still = CGAffineTransform(translationX: -canvas.minX, y: -canvas.minY)
         let moved = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width, ty: zone.minY - target.minY * height).concatenating(still)
         let radii = (configuration.matchesWindowCornerRadii ? windowCornerRadii : nil) ?? configuration.cornerRadii
@@ -267,12 +269,13 @@ extension ZonePreviewSnapshot {
         let sides = guide?.sides(inset: CGFloat(configuration.borderWidth) / 2, radii: radii, placed: still).flatMap { side in
             looks.zone(.drop(side.edge, isChosen: side.isChosen), configuration).map { layer in RegionGroup(side.region, layer: layer) }
         }
-        return single + (together ?? []) + (sides ?? [])
+        let shown: [[RegionGroup]?] = [single, together, sides]
+        return shown.flatMap { groups in groups ?? [] }
     }
 
     fileprivate func spread(_ configuration: ZonePreviewConfiguration, looks: OverlayLooks) -> CGFloat {
-        let thrown = groups(placing: target, in: .zero, configuration, looks: looks).map { group in group.spread() }.max() ?? 0
-        return thrown + (spannedIndices.count > 1 ? CGFloat(configuration.mergeDistance) : 0)
+        let thrown: CGFloat = groups(placing: target, in: .zero, configuration, looks: looks).map { group in group.spread() }.max() ?? 0
+        return spannedIndices.count > 1 ? thrown + CGFloat(configuration.mergeDistance) : thrown
     }
 }
 
@@ -291,7 +294,9 @@ extension DragDropTarget {
             (.up, (.degrees(-90), upright)), (.right, (.zero, level)), (.down, (.degrees(90), upright)),
             (.left, (.degrees(180), level))
         ]
-        let middle = effect_layer_region(frame.insetBy(dx: frame.width * (1 - hole) / 2, dy: frame.height * (1 - hole) / 2), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
-        return arcs.map { edge, arc in (edge, chosen == edge, effect_layer_region(frame, radii: outer, hole: hole, arc: arc)) } + [(nil, chosen == nil, middle)]
+        let inward: CGFloat = (1 - hole) / 2
+        let middle = effect_layer_region(frame.insetBy(dx: frame.width * inward, dy: frame.height * inward), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
+        let rim: [(edge: Direction?, isChosen: Bool, region: effect_layer_region)] = arcs.map { edge, arc in (edge, chosen == edge, effect_layer_region(frame, radii: outer, hole: hole, arc: arc)) }
+        return rim + [(nil, chosen == nil, middle)]
     }
 }

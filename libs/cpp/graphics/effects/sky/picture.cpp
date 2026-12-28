@@ -353,7 +353,8 @@ auto bodied(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected<v
             return entry_within_limits<&effect_cloud_deck::streaks>(streaks, row, streaks.spacing, streaks.radius, streaks.roll, streaks.strand);
         });
     case effect_cloud_body_volume:
-        return entry_within_limits<&effect_cloud_deck::volume>(volume, row, volume.size, volume.lane, volume.scale, volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
+        return entry_within_limits<&effect_cloud_deck::volume>(
+            volume, row, volume.size, volume.lane, volume.scale, volume.z_up, volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
     case effect_cloud_body_noise:
         return entry_within_limits<&effect_cloud_deck::noise>(deck.noise, row, deck.noise.scale, deck.noise.softness);
     }

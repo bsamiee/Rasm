@@ -63,7 +63,8 @@ internal import ShadingLayout
 
     private func reach(in frame: EffectFrame, halved halvings: Int, holdsFar: Bool = false, makesFar: Bool = false) throws(RenderingError) -> PictureWindows.Reach {
         let read: [imaging_defocus_role: Bool] = [.scene: true, .depth: amount.meters != nil, .aperture: opening != nil, .behind: behind != nil, .grain: grain != nil]
-        let roles: [imaging_defocus_role] = Array(read.filter { _, isRead in isRead }.keys) + (holdsFar ? Array(Self.far.keys) : [])
+        let given: [imaging_defocus_role] = Array(read.filter { _, isRead in isRead }.keys)
+        let roles: [imaging_defocus_role] = holdsFar ? given + Array(Self.far.keys) : given
         let record = record(over: frame.bounds.size, in: frame).held
         return try record.plan(size: frame.pixels, reading: .expected(roles), halved: halvings, making: makesFar ? Set(Self.far.keys) : []).reach
     }

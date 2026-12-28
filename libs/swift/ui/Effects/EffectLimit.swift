@@ -25,7 +25,8 @@ public struct Limited<Base: Effect>: EffectGroup {
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        base.refusals(in: frame) + effect_placement.refusals(of: limit.mix.value, at: \.mix) + (limit.mix.follows?.field.refusals ?? [])
+        let (own, followed) = (effect_placement.refusals(of: limit.mix.value, at: \.mix), limit.mix.follows?.field.refusals ?? [])
+        return base.refusals(in: frame) + own + followed
     }
 }
 

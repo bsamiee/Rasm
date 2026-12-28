@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <string_view>
+#include <string>
 
 extern "C" {
 #include "graphics/scheduling/plan.h"
@@ -17,17 +17,19 @@ extern "C" {
 #include "graphics/viewport/visibility.h"
 }
 
+#include "graphics/scheduling/plan.hpp"
+
 namespace viewport {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 namespace {
 
-auto refused(auto planner, const auto& record) -> std::string_view {
+auto refused(auto planner, const auto& record) -> std::string {
     const scheduling_request request{.width = 32, .height = 32, .kept = 0, .held = 0, .wanted = 0};
-    scheduling_refusal refusal{.control = ""};
+    scheduling_refusal refusal{};
     CHECK(planner(&record, &request, nullptr, 0, &refusal) == 0);
-    return refusal.control;
+    return graphics::scheduling::spelled(refusal.control);
 }
 
 }

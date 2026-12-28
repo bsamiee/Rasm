@@ -15,7 +15,7 @@
         "handled": { "synonyms": ["copper tray after a year"], "dulling": 0.2, "matter": "cuprite", "age": 2.0, "thickness": 0.022, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2 },
         "patinated_copper": { "matter": { "base": "brochantite", "burial": 0.0002 }, "age": 60.0, "thickness": 6.0, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 9 },
         "brass": { "matter": "brass_oxide", "thickness": 0.0016, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 3 },
-        "aged_brass": { "dulling": 0.22, "matter": "brass_oxide", "age": 6.0, "thickness": 0.026, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4 },
+        "aged_brass": { "synonyms": ["antique brass"], "dulling": 0.22, "matter": "brass_oxide", "age": 6.0, "thickness": 0.026, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4 },
         "passive_titanium": { "matter": "titania", "thickness": 0.005, "spread": 0.05, "size": 0.08, "seed": 6 },
         "anodic_purple": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 22 V", "synonyms": ["violet titanium"], "base": "passive_titanium", "thickness": 0.05 },
         "anodic_blue": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 36 to 40 V", "synonyms": ["blue titanium", "anodized"], "base": "passive_titanium", "thickness": 0.066 },

@@ -21,6 +21,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/strokes.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/vectors.h"
 #include "graphics/shading/vectors.hpp"
 #include "paths.h"
@@ -37,6 +38,7 @@ using scheduling::greatest_finite;
 using scheduling::kept_within;
 using scheduling::least_normal;
 using scheduling::within;
+using shading::bisected;
 using shading::limits_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -145,7 +147,7 @@ struct Exposure {
             int side;
         };
 
-        constexpr auto halvings = 40;
+        constexpr auto halvings = 40U;
         const auto probes = crowded(edge) ? 32 : 1;
         const auto place = [&](int probe) { return (probe + 0.5) / probes; };
         std::vector<Quadratic> kept{};
@@ -156,11 +158,7 @@ struct Exposure {
         const auto last = std::ranges::fold_left(std::views::iota(1, probes), Run{.from = 0, .side = side(edge, place(0))}, [&](const Run& open, int probe) {
             const auto next = side(edge, place(probe));
             const auto turned = [&] {
-                const auto [low, high] = std::ranges::fold_left(std::views::repeat(0, halvings), std::pair{place(probe - 1), place(probe)}, [&](const std::pair<double, double>& between, int) {
-                    const auto middle = std::midpoint(between.first, between.second);
-                    return side(edge, middle) == open.side ? std::pair{middle, between.second} : std::pair{between.first, middle};
-                });
-                const auto at = std::midpoint(low, high);
+                const auto at = bisected<halvings>(shading::Bisection{place(probe - 1), place(probe)}, [&](double middle) { return side(edge, middle) == open.side; }).middle();
                 close(open, at);
                 return Run{.from = at, .side = next};
             };

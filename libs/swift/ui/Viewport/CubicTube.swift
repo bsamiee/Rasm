@@ -115,9 +115,9 @@ extension ViewportMesh {
             product(0..<(stations.count - 1), 0..<sides).flatMap { station, side -> [UInt32] in
                 let (low, high) = ((first + station) * sides, (first + station + 1) * sides)
                 let next = (side + 1) % sides
-                let (one, other) = ([low + side, low + next, high + next], [low + side, high + next, high + side])
-                let corners: [Int] = (stations[station].radius > 0 ? one : []) + (stations[station + 1].radius > 0 ? other : [])
-                return corners.map { corner in UInt32(corner) }
+                let one: [Int] = stations[station].radius > 0 ? [low + side, low + next, high + next] : []
+                let other: [Int] = stations[station + 1].radius > 0 ? [low + side, high + next, high + side] : []
+                return (one + other).map { corner in UInt32(corner) }
             }
         }
         let isPlain = tubes.allSatisfy { tube in tube.color == .one }

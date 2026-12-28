@@ -173,7 +173,7 @@ struct Listed {
 };
 
 struct Json_member {
-    Json_member(std::string_view called, std::optional<glz::generic> held)
+    Json_member(std::string_view called [[clang::lifetimebound]], std::optional<glz::generic> held)
         : name{called}, value{std::move(held)} {}
 
     std::string_view name;

@@ -90,7 +90,8 @@ public struct EffectContext: Editable, Equatable, Sendable {
         self.init(
             appearance: environment.resolvedAppearance, interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), isRTL: environment.layoutDirection == .rightToLeft,
             lighting: lighting)
-        let stated = Set((colors + authoredColors + (lighting?.colors ?? [])).lazy.flatMap(\.stated))
+        let asked: [EffectColor] = [colors, authoredColors, lighting?.colors ?? []].flatMap(\.self)
+        let stated = Set(asked.flatMap(\.stated))
         resolvedColors = Dictionary(uniqueKeysWithValues: stated.lazy.map { color in (color, ResolvedColor(color.resolvedHDR(in: environment))) })
         let context = self
         self.colors = colors.map { color in color.displayP3(in: context) }
