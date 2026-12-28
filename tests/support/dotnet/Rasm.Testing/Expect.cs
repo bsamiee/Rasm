@@ -15,13 +15,11 @@ public static class Expect {
     // --- [FAILURES]
 
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason
-        => (result is Fin<T>.Fail { Error: var failure }
-                ? FailureLeaves<Fault<TReason>>(failure, fault => fault.Reason == Some(expected)).FirstOrDefault()
-                : null)
-            ?? throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}");
+        => (result is Fin<T>.Fail { Error: var failure } ? failure.FindFault(expected) : None)
+            .IfNone(() => throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}"));
 
     public static Fault<TReason> FailedReason<TReason>(bool created, Fault<TReason>? fault, TReason expected) where TReason : IFaultReason
-        => !created && fault is { } refused && refused.Reason == Some(expected)
+        => !created && fault is { } refused && refused.HasReason(expected)
             ? refused
             : throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, creation gave {created} with {fault}");
 
@@ -49,23 +47,22 @@ public static class Expect {
             };
 
         public Seq<TError> Failures<TError>() where TError : Error
-            => FailureLeaves<TError>(failure).Strict() is { IsEmpty: false } matches
-                ? matches : throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}");
+            => Leaves<TError>(failure) switch {
+                { IsEmpty: true } => throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}"),
+                var matches => matches,
+            };
     }
 
-    private static Seq<TError> FailureLeaves<TError>(Error failure, Func<TError, bool>? accepts = null) where TError : Error {
-        bool Matches(TError candidate) => !candidate.IsEmpty && (accepts?.Invoke(candidate) ?? true);
-
-        Seq<TError> direct = failure.FoldM(error => error is TError matched && Matches(matched) ? Seq(matched) : Seq<TError>()).As();
-        return direct.IsEmpty ? toSeq(failure.CausalChain().OfType<TError>().Where(Matches)) : direct;
+    private static Seq<TError> Leaves<TError>(Error failure) where TError : Error {
+        Seq<TError> direct = failure.FoldM(static error => error is TError { IsEmpty: false } matched ? Seq(matched) : Seq<TError>()).As();
+        return direct.IsEmpty ? toSeq(failure.CausalChain().OfType<TError>()).Strict() : direct;
     }
 
     // --- [CLOSENESS]
 
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
-        RequireTolerance(tolerance);
         double error = distance(expected, actual);
-        _ = error >= 0d && error <= tolerance ? unit : throw FailException.ForFailure(
+        _ = error >= 0d && error <= tolerance && double.IsFinite(tolerance) ? unit : throw FailException.ForFailure(
             string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
     }
 
@@ -73,15 +70,13 @@ public static class Expect {
         => Close(expected, actual, tolerance, static (left, right) => Complex.Abs(left - right), context);
 
     public static void Close(Vector2 expected, Vector2 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
-        => Close(expected, actual, tolerance, static (left, right) => double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), context);
+        => Close(expected, actual, tolerance, static (left, right) => Distance(left.AsVector4(), right.AsVector4()), context);
 
     public static void Close(Vector3 expected, Vector3 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
-        => Close(expected, actual, tolerance, static (left, right) =>
-            double.Hypot(double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), (double)left.Z - right.Z), context);
+        => Close(expected, actual, tolerance, static (left, right) => Distance(left.AsVector4(), right.AsVector4()), context);
 
     public static void Close(Vector4 expected, Vector4 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
-        => Close(expected, actual, tolerance, static (left, right) =>
-            double.Hypot(double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), double.Hypot((double)left.Z - right.Z, (double)left.W - right.W)), context);
+        => Close(expected, actual, tolerance, Distance, context);
 
     public static void Close(ReadOnlySpan<Vector4> expected, ReadOnlySpan<Vector4> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => CloseChannels(MemoryMarshal.Cast<Vector4, float>(expected), MemoryMarshal.Cast<Vector4, float>(actual), tolerance, PixelSamples.Channels, context);
@@ -89,23 +84,14 @@ public static class Expect {
     public static void Close(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => CloseChannels(expected, actual, tolerance, 1, context);
 
+    private static double Distance(Vector4 left, Vector4 right)
+        => double.Hypot(double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), double.Hypot((double)left.Z - right.Z, (double)left.W - right.W));
+
     private static void CloseChannels(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, int channels, string context) {
-        RequireTolerance(tolerance);
         int index = expected.Length == actual.Length
-            ? expected.CommonPrefixLength(actual, EqualityComparer<float>.Create((left, right) => WithinTolerance(left, right, tolerance)))
+            ? expected.CommonPrefixLength(actual, EqualityComparer<float>.Create((left, right) => double.Abs((double)left - right) <= tolerance && float.IsFinite(tolerance)))
             : throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected.Length / channels} elements, got {actual.Length / channels}"));
         _ = index == expected.Length ? unit : throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture,
             $"{context}[{index / channels}]{(channels is 1 ? "" : $"[{index % channels}]")} expected {expected[index]}, got {actual[index]}, tolerance {tolerance}"));
-    }
-
-    private static bool WithinTolerance(float left, float right, double tolerance) {
-        double distance = double.Abs((double)left - right);
-        (double smaller, double larger) = left < right ? (left, right) : (right, left);
-        return distance < tolerance || (distance.CompareTo(tolerance) is 0 && larger - tolerance <= smaller && smaller + tolerance >= larger);
-    }
-
-    private static void RequireTolerance<T>(T tolerance) where T : IFloatingPointIeee754<T> {
-        if (!T.IsFinite(tolerance) || tolerance < T.Zero)
-            throw new ArgumentOutOfRangeException(nameof(tolerance), tolerance, "Expected a finite nonnegative tolerance.");
     }
 }
