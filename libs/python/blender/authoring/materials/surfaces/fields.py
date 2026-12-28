@@ -270,7 +270,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             mesh_height=mesh_height,
             geometry_normal=facing,
             geometry_coat_normal=value_or(outer, flat),
-            bumped=facing is None,
+            bumped="geometry_normal" not in held,
             coat_bumped="geometry_coat_normal" not in held,
             controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
         )

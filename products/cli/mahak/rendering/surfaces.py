@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import batched
 import math
 from pathlib import Path
+from typing import Final
 
 import msgspec
 import numpy
@@ -17,10 +18,14 @@ from rasm.mahak.views.shots import Channel
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.listing import Listing, Plane
-from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
+from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+WITHIN: Final = ("transmission_depth", "scattering", "transmission_scatter_anisotropy", "dispersion")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -93,7 +98,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Surface:
     """Forms a surface at any place and pitch, so an area of it holds the texels the whole would. A texel of a coarse one is as wide as the narrower side of a cell, the middle of the first on the first vertex."""
     (x, y), (columns, rows), first = window.origin, window.texels, window.frames[0]
-    shading = *OpenPBR.properties(former.listing), "color"
+    shading = *OpenPBR.properties(former.listing), "slope", "coat_slope", "color"
 
     def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
         return unwrap(former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp"), origin=(x + right, y + down)))
@@ -101,7 +106,7 @@ def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Sur
     def coarse() -> MaterialMaps:
         pitch = min(window.across) / CELLS
         wide, high = (round(span / pitch) for span in window.across)
-        return picked(unwrap(raster(pitch, (high + 1, wide + 1), -0.5 * pitch, -0.5 * pitch).maps(shading)), (high, wide), 0.5)
+        return picked(faced(unwrap(raster(pitch, (high + 1, wide + 1), -0.5 * pitch, -0.5 * pitch).maps(shading))), (high, wide), 0.5)
 
     def moved() -> dict[str, float]:
         """Measures what a closing camera changes: the mean color of one area between texels of 0.25, 1 and 4 mm, in shares of it, and the lightness of a texel over 16 shifts of a sixteenth of its width."""
@@ -118,7 +123,7 @@ def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Sur
         shape=window.texels,
         covered=window.across,
         plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
-        baked=lambda area, names: unwrap(whole.maps(names or shading, window=windowed(area))),
+        baked=lambda area, names: unwrap(whole.maps(names, window=windowed(area))) if names else faced(unwrap(whole.maps(shading, window=windowed(area)))),
         coarse=coarse,
         found=lambda surveys: Report(faults=tuple(voids(former.listing, surveys)), motion=moved() if first.moving and first.index in {None, 0} else {}),
     )
@@ -150,6 +155,35 @@ def windowed(area: Box, /) -> Window:
     return Window(left, top, right - left, bottom - top)
 
 
+def faced(maps: MaterialMaps, /) -> MaterialMaps:
+    """States the way the body and what lies on it face by the slopes they have at each texel, in place of the steps between the heights of two."""
+    facings = {name: maps[name] for name in ("geometry_normal", "geometry_coat_normal")}
+    return msgspec.structs.replace(maps, values={**{name: plane for name, plane in maps.values.items() if name not in {"slope", "coat_slope"}}, **facings})
+
+
+def settled(maps: MaterialMaps, /) -> MaterialMaps:
+    """States the clean face of the same matter, one texel of it: every property at its median, and what light crosses inside at that of the texels that pass at least half as much as the clearest."""
+    thinned = 2 * (slice(None, None, max(1, 4 * min(maps.extent) // CELLS)),)
+    color = maps["transmission_color"][thinned]
+    clear = color[..., 3] >= 0.5 * color[..., 3].max()
+
+    def middle(plane: Plane, among: NDArray[numpy.bool], /) -> Plane:
+        extent = numpy.broadcast_shapes(plane.shape[:2], among.shape)
+        return numpy.median(numpy.broadcast_to(plane, (*extent, plane.shape[-1]))[numpy.broadcast_to(among, extent)], 0).astype(numpy.float32)[None, None]
+
+    whole = {name: middle(plane[thinned], numpy.ones((1, 1), numpy.bool)) for name, plane in maps.varying.items()}
+    inside = {name: middle(maps[name][thinned], clear) for name in WITHIN}
+    crossed = beside(middle(color, clear)[..., :3], middle(color, numpy.ones((1, 1), numpy.bool))[..., 3:])
+    return msgspec.structs.replace(maps, values={**maps.values, **whole, **inside, "transmission_color": crossed}, shape=None)
+
+
+def steeped(maps: MaterialMaps, clean: MaterialMaps, /) -> MaterialMaps:
+    """Takes the inside of a body as its clean face states it, as a renderer reads no picture in there. One without depth keeps the tint of each texel."""
+    deep, tint = clean["transmission_depth"].max() > 0.0, maps["transmission_color"]
+    inside = {**{name: clean[name] for name in WITHIN}, "transmission_color": beside(clean["transmission_color"][..., :3], tint[..., 3:])} if deep else {"dispersion": clean["dispersion"]}
+    return msgspec.structs.replace(maps, values={**maps.values, **inside})
+
+
 def picked(maps: MaterialMaps, counts: tuple[int, int], lead: float, /) -> MaterialMaps:
     """Takes one texel for each vertex of a mesh laid over some rows and columns, its corner some texels into the first."""
     under = numpy.ix_(*(numpy.minimum((numpy.arange(CELLS + 1) * count / CELLS + lead).astype(numpy.intp), most - 1) for count, most in zip(counts, maps.extent, strict=True)))
@@ -160,13 +194,18 @@ def plotted(channel: Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
     """Shows one plane as a picture: color through the sRGB curve, roughness as it is and height from its lowest to its highest."""
     match channel:
         case Channel.COLOR:
-            shown = srgb_oetf(numpy.clip(plane, 0.0, 1.0))
+            return coded(plane)
         case Channel.ROUGHNESS:
-            shown = numpy.clip(plane, 0.0, 1.0)
+            shown = plane
         case Channel.HEIGHT:
             low, high = numpy.percentile(plane, (0.5, 99.5))
-            shown = numpy.clip((plane - low) / max(float(high - low), 1e-12), 0.0, 1.0)
-    return numpy.broadcast_to(numpy.rint(255.0 * shown).astype(numpy.uint8).reshape(*plane.shape[:2], -1), (*plane.shape[:2], 3))
+            shown = (plane - low) / max(float(high - low), 1e-12)
+    return numpy.repeat(numpy.rint(255.0 * numpy.clip(shown, 0.0, 1.0)).astype(numpy.uint8)[..., None], 3, -1)
+
+
+def coded(light: Plane, /) -> NDArray[numpy.uint8]:
+    """Codes light in linear Rec.709 for an sRGB display, what is brighter than its white cut off."""
+    return numpy.rint(255.0 * srgb_oetf(numpy.clip(light, 0.0, 1.0))).astype(numpy.uint8)
 
 
 # --- [FAULTS]
