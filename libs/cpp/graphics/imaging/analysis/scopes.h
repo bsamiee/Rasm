@@ -1,27 +1,43 @@
 #pragma once
 
 #include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "measurement.h"
+#ifndef __METAL_VERSION__
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_scope_planes = 4, imaging_scope_most_marks = 256, imaging_scope_most_overlap = 8 };
+enum { imaging_scope_planes = 4, imaging_scope_most_marks = 256, imaging_scope_most_overlap = 8, imaging_scope_most_bins = 65536 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_scope_role : uint32_t {
+    imaging_scope_role_picture,
+    imaging_scope_role_selection MEANING("Share of the pixels at each place that count, in red, from a picture of any size"),
+    imaging_scope_role_tallies MEANING("Buffer of whole counts, plane by plane, row by row"),
+    imaging_scope_role_drawing
+} imaging_scope_role;
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_scope_kind : uint32_t {
-    imaging_scope_kind_histogram MEANING("Levels across in one row of bins, a plane each for red, green, blue and light"),
-    imaging_scope_kind_waveform MEANING("Place in the picture across and levels up, a plane each for red, green, blue and light"),
-    imaging_scope_kind_plane MEANING("Colors where a map puts them, as in a vectorscope or a chromaticity diagram")
+    imaging_scope_kind_histogram MEANING("Levels across in one row of bins, a plane for each measure"),
+    imaging_scope_kind_waveform MEANING("Place in the picture across and levels up, a plane for each measure"),
+    imaging_scope_kind_plane MEANING("Colors where a map puts them, as in a vectorscope or a chromaticity diagram, all in one plane")
 } imaging_scope_kind;
 
 typedef struct imaging_scope_levels {
-    uint32_t stops MEANING("1 to lay light out by its stops above the start, 0 by its stored value above it, as for a picture held in a code");
+    uint32_t stops MEANING("1 to lay a measure out by its stops above the start, 0 by its value above it, as for a picture held in a code");
     float start MEANING("Value at the low end, above 0 where levels are stops");
-    float bins MEANING("Bins for each stop, or for each unit of a stored value");
-    float toe MEANING("Stops given to the light from 0 up to the start, laid out evenly");
+    float bins MEANING("Bins for each stop, or for each unit of a value");
+    float toe MEANING("Stops given to what lies from 0 up to the start, laid out evenly");
 } imaging_scope_levels;
 
 typedef struct imaging_scope {
@@ -29,6 +45,8 @@ typedef struct imaging_scope {
     metal_pixel_alpha alpha MEANING("How the picture holds color. Levels are read from straight light");
     uint32_t columns MEANING("Bins across");
     uint32_t rows MEANING("Bins up, 1 for a histogram");
+    uint32_t planes MEANING("Measures counted, from the first on, at most 4. 1 for a map");
+    imaging_measures measures MEANING("Measure each plane counts");
     Light_weights light;
     imaging_scope_levels levels;
     metal_packed_float4x4 to_plane MEANING("Red, green, blue and 1 to a place on the plane, across and up from 0 to 1 after division by the last component");
@@ -52,9 +70,18 @@ typedef struct imaging_scope_drawing {
     float width MEANING("Pixels across the curve of a histogram");
     uint32_t apart MEANING("1 for a panel to each inked plane side by side, 0 to lay the planes over each other");
     uint32_t marks MEANING("Marks to draw, at most 256");
-    packed_float4 inks MEANING("Light a full trace of red, green, blue and light adds, premultiplied. One with no coverage leaves its plane out")[4];
+    packed_float4 inks MEANING("Light a full trace of each plane adds, premultiplied. One with no coverage leaves its plane out")[4];
     packed_float4 ground MEANING("Light behind the plot, premultiplied");
 } imaging_scope_drawing;
+
+#ifndef __METAL_VERSION__
+typedef struct imaging_scope_view {
+    imaging_scope_drawing drawing MEANING("Its pixels and marks follow from the region and the list below");
+    const imaging_scope_mark* _Nullable marks MEANING("Graticule, skin line and gamut edges, drawn in order");
+    size_t mark_count;
+    Sample_region region MEANING("Pixels of the picture that are counted");
+} imaging_scope_view;
+#endif
 
 typedef struct Histogram_accumulate {
     packed_float3 luminance;
@@ -83,14 +110,17 @@ static_assert(sizeof(Histogram_accumulate) == 40U && alignof(Histogram_accumulat
 static_assert(sizeof(Waveform_parameters) == 20U && alignof(Waveform_parameters) == 4U);
 static_assert(sizeof(Plane_scope) == 72U && alignof(Plane_scope) == 4U);
 static_assert(sizeof(imaging_scope_levels) == 16U && alignof(imaging_scope_levels) == 4U);
-static_assert(sizeof(imaging_scope) == 112U && alignof(imaging_scope) == 4U);
+static_assert(sizeof(imaging_scope) == 132U && alignof(imaging_scope) == 4U);
 static_assert(sizeof(imaging_scope_mark) == 60U && alignof(imaging_scope_mark) == 4U);
-static_assert(sizeof(imaging_scope_drawing) == 216U && alignof(imaging_scope_drawing) == 4U);
+static_assert(sizeof(imaging_scope_drawing) == 236U && alignof(imaging_scope_drawing) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-static inline uint32_t imaging_scope_bytes(const imaging_scope scope) { return scope.columns * scope.rows * imaging_scope_planes * 4U; }
+[[gnu::nothrow]] MEANING("Passes that count a picture into a histogram, a waveform or a map of colors and draw it with its marks") size_t
+    imaging_scope_plan(const imaging_scope_view* _Nonnull view, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+static inline uint32_t imaging_scope_bytes(const imaging_scope scope) { return scope.columns * scope.rows * scope.planes * 4U; }
 
 static inline imaging_scope_mark imaging_scope_level(const float level, const float width, const packed_float4 ink) {
     const imaging_scope_mark mark = {
@@ -134,4 +164,8 @@ static inline imaging_scope_mark imaging_scope_skin(const float gray, const floa
     };
     return mark;
 }
+
+#ifdef __cplusplus
+}
+#endif
 #endif

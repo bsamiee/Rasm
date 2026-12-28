@@ -1,3 +1,4 @@
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -19,17 +20,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto scope_color(const thread imaging_scope& scope, const float4 stored) -> float4 {
-    switch (scope.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return unpremultiply(stored);
-    case metal_pixel_alpha_straight:
-        return stored;
-    case metal_pixel_alpha_opaque:
-        return float4(stored.rgb, 1.0F);
-    }
-}
-
 auto scope_level(const imaging_scope_levels levels, const float value) -> float {
     const auto logarithmic = [&] {
         const float positive = metal::max(value, 0.0F);
@@ -38,11 +28,13 @@ auto scope_level(const imaging_scope_levels levels, const float value) -> float 
     return present(levels.bins * (levels.stops != 0U ? logarithmic() : value - levels.start), !metal::isnan(value));
 }
 
-auto scope_place(const thread imaging_scope& scope, const float3 color, const float2 share, const uint plane) -> float2 {
+auto scope_measures(const thread imaging_scope& scope, const float4 color) -> float4 { return measured(scope.measures, scope.light, color); }
+
+auto scope_place(const thread imaging_scope& scope, const float4 color, const float value, const float2 share) -> float2 {
     const float2 bins(uint2(scope.columns, scope.rows));
-    const float level = scope_level(scope.levels, plane < 3U ? color[plane] : scope.light(color));
+    const float level = scope_level(scope.levels, value);
     const auto mapped = [&] {
-        const float4 at = transform(scope.to_plane) * float4(color, 1.0F);
+        const float4 at = transform(scope.to_plane) * float4(color.rgb, 1.0F);
         return present(bins * at.xy / at.w, at.w > 0.0F);
     };
     switch (scope.kind) {
@@ -55,10 +47,10 @@ auto scope_place(const thread imaging_scope& scope, const float3 color, const fl
     }
 }
 
-auto scope_bin(const thread imaging_scope& scope, const float4 color, const float2 share, const uint plane) -> int {
+auto scope_bin(const thread imaging_scope& scope, const float4 color, const float4 values, const float2 share, const uint plane) -> int {
     const float2 bins(uint2(scope.columns, scope.rows));
-    const float2 place = color.a > 0.0F ? scope_place(scope, color.rgb, share, plane) : float2(NAN);
-    const bool plotted = !metal::any(metal::isnan(place)) && (scope.kind != imaging_scope_kind_plane || (plane == 0U && metal::all(place >= 0.0F && place <= bins)));
+    const float2 place = color.a > 0.0F ? scope_place(scope, color, values[plane], share) : float2(NAN);
+    const bool plotted = plane < scope.planes && !metal::any(metal::isnan(place)) && (scope.kind != imaging_scope_kind_plane || metal::all(place >= 0.0F && place <= bins));
     const uint2 bin = plotted ? uint2(metal::clamp(metal::floor(place), float2(0.0F), bins - 1.0F)) : uint2(0U);
     return plotted ? int(bin.y * scope.columns + bin.x) : -1;
 }
@@ -80,17 +72,18 @@ auto scope_bin(const thread imaging_scope& scope, const float4 color, const floa
     const imaging_scope scope = settings;
     const uint2 position = grid_position();
     const float2 share = shading::sample_position(position) / float2(texture_extent(picture));
-    const float4 color = scope_color(scope, picture.read(position));
+    const float4 color = straight_color(picture.read(position), scope.alpha);
+    const float4 values = scope_measures(scope, color);
     const float kept = metal::is_null_texture(selection) ? 1.0F : selection.sample(linear, share).r;
     const bool counted = metal::isfinite(color.a) && kept > unit_draws(position.x, position.y, scope.seed).x;
     const uint cells = scope.columns * scope.rows;
     const auto voted = [&](const auto tallies) {
-        return each(Steps<scope_planes>(), [&](const uint plane) {
-            const int bin = counted ? scope_bin(scope, color, share, plane) : -1;
+        return each(Steps<scope_planes>(scope.planes), [&](const uint plane) {
+            const int bin = counted ? scope_bin(scope, color, values, share, plane) : -1;
             return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), 1U) : 0U;
         });
     };
-    scope_planes* cells <= grouped_bins ? add_tallies(bins, held, scope_planes * cells, {index, size.x * size.y}, voted) : voted(bins);
+    scope.planes* cells <= grouped_bins ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
 }
 
 [[kernel]] void imaging_scope_cells(
@@ -98,17 +91,18 @@ auto scope_bin(const thread imaging_scope& scope, const float4 color, const floa
     const uint2 position = grid_position();
     const imaging_scope scope = settings;
     const float2 share = shading::sample_position(position) / float2(texture_extent(picture));
-    const float4 color = scope_color(scope, picture.read(position));
-    const auto cell = [&](const uint plane) { return float(scope_bin(scope, color, share, plane)); };
+    const float4 color = straight_color(picture.read(position), scope.alpha);
+    const float4 values = scope_measures(scope, color);
+    const auto cell = [&](const uint plane) { return float(scope_bin(scope, color, values, share, plane)); };
     output.write(float4(cell(0U), cell(1U), cell(2U), cell(3U)), position);
 }
 
 template <typename Channel>
 [[kernel]] void scope_tallies(metal::texture2d<Channel, metal::access::write> output [[texture(0)]], constant imaging_scope& scope [[buffer(0)]], const device uint* const bins [[buffer(2)]]) {
     const uint2 position = grid_position();
-    const uint4 slots = uint4(0U, 1U, 2U, 3U) * (scope.columns * scope.rows) + position.y * scope.columns + position.x;
-    const uint4 tallies(bins[slots.x], bins[slots.y], bins[slots.z], bins[slots.w]);
-    output.write(metal::vec<Channel, 4>(tallies), position);
+    const uint cell = position.y * scope.columns + position.x;
+    const auto tally = [&](const uint plane) { return plane < scope.planes ? bins[plane * scope.columns * scope.rows + cell] : 0U; };
+    output.write(metal::vec<Channel, 4>(uint4(tally(0U), tally(1U), tally(2U), tally(3U))), position);
 }
 
 INSTANTIATE("imaging_scope_tallies", kernel, scope_tallies, float);
@@ -125,7 +119,7 @@ INSTANTIATE("imaging_scope_integer_tallies", kernel, scope_tallies, uint);
     const uint2 position = grid_position();
     const uint2 bins(scope.columns, scope.rows);
     const uint cells = bins.x * bins.y;
-    const uint planes = scope.kind == imaging_scope_kind_plane ? 1U : scope_planes;
+    const uint planes = metal::min(scope.planes, scope_planes);
     const auto inked = [&](const uint plane) { return plane < planes && drawing.inks[plane][3] > 0.0F; };
     const uint4 used(uint(inked(0U)), uint(inked(1U)), uint(inked(2U)), uint(inked(3U)));
     const uint4 before(0U, used.x, used.x + used.y, used.x + used.y + used.z);
@@ -165,12 +159,13 @@ INSTANTIATE("imaging_scope_integer_tallies", kernel, scope_tallies, uint);
         return shown ? added(held, (scope.kind == imaging_scope_kind_histogram ? curved(plane) : traced(plane)) * float4(drawing.inks[plane])) : held;
     });
     const uint own = drawing.apart != 0U
-                         ? fold(Steps<scope_planes>(planes), scope_planes - 1U, [&](const uint plane, const uint held) { return inked(plane) && before[plane] == place ? plane : held; })
-                         : scope_planes - 1U;
+                         ? fold(Steps<scope_planes>(planes), metal::max(planes, 1U) - 1U, [&](const uint plane, const uint held) { return inked(plane) && before[plane] == place ? plane : held; })
+                         : metal::max(planes, 1U) - 1U;
     const auto marked = [&](const uint index, const float4 under) {
         const imaging_scope_mark mark = marks[index];
-        const float2 from = scope_place(scope, float3(mark.from), float2(mark.from_place), own) / density;
-        const float2 to = scope_place(scope, float3(mark.to), float2(mark.to_place), own) / density;
+        const auto placed = [&](const float3 color, const float2 share) { return scope_place(scope, float4(color, 1.0F), scope_measures(scope, float4(color, 1.0F))[own], share) / density; };
+        const float2 from = placed(float3(mark.from), float2(mark.from_place));
+        const float2 to = placed(float3(mark.to), float2(mark.to_place));
         const float reach = 0.5F * mark.width - metal::length(segment_offset(inside, from, to));
         const float covered = present(from) && present(to) ? metal::saturate(metal::min(reach + 0.5F, mark.width)) : 0.0F;
         return over(under, covered * float4(mark.ink));

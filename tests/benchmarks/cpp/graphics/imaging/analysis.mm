@@ -51,7 +51,7 @@ auto measured(const test::metal::Compute_harness& harness, const benchmark::Stat
     constexpr Extent table{.width = measured_columns, .height = 1U};
     const auto extent = extent_of(state);
     const Imaging_measured parameters{
-        .quantity = measured_quantity_color,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
         .alpha = metal_pixel_alpha_premultiplied,
         .light = {.rgb = rec709_luminance},
         .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(extent.width), .bottom = static_cast<std::int32_t>(extent.height)},
@@ -124,6 +124,8 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
         .alpha = metal_pixel_alpha_straight,
         .columns = 256U,
         .rows = 1U,
+        .planes = 4U,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
         .light = {.rgb = rec709_luminance},
         .levels = {.stops = 1U, .start = 1.0F, .bins = 32.0F, .toe = 1.0F},
         .to_plane = {},
@@ -134,6 +136,8 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
         .alpha = metal_pixel_alpha_straight,
         .columns = 512U,
         .rows = 256U,
+        .planes = 4U,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
         .light = {.rgb = rec709_luminance},
         .levels = {.stops = 0U, .start = 0.0F, .bins = 256.0F, .toe = 0.0F},
         .to_plane = {},
