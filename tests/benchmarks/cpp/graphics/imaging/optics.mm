@@ -466,7 +466,7 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
             id<MTLTexture> output) {
             const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
                 return {
-                    kernel({.entry = "structure_tensor"}, extent, tensor, {source}),
+                    kernel({.entry = "imaging_structure_tensor"}, extent, tensor, {source}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
                     kernel({.entry = "kuwahara_sectors", .constants = {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}}},

@@ -267,7 +267,7 @@ internal static class Filtering {
                 let radius = sectors.Radius with { Value = sectors.Radius.Value * ratio }
                 from tensor in target.Scope.Scratch(reduced.Extent)
                 from structure in target.Scope.Scratch(reduced.Extent)
-                from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [reduced.Image], 9L)
+                from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [reduced.Image], 9L)
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
                 from side in IO.lift(Kuwahara.SectorWidth(radius, sectors.Eccentricity))
@@ -306,7 +306,7 @@ internal static class Filtering {
     internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)
         => from tensor in target.Scratch
            from structure in target.Scratch
-           from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
+           from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [target.Source], 9L)
            from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
            select structure;
 

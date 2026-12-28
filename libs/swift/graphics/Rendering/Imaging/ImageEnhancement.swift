@@ -36,7 +36,7 @@ extension Coherent_lines: ImageKernel {
         try validate(into: target)
         try ImageGPU.match([source], target)
         let (tensor, response) = (try ImageGPU.surface(source), try ImageGPU.surface(source))
-        return try [ImageGPU.kernel("structure_tensor", into: tensor, reading: [source])] + ImageConvolution.smooth(smoothing, in: tensor) + [
+        return try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [source])] + ImageConvolution.smooth(smoothing, in: tensor) + [
             ImageGPU.kernel("line_response", into: response, reading: [source, tensor], buffers: [.value(self)]),
             ImageGPU.kernel(Self.function, into: target, reading: [source, response], buffers: [.value(self)])
         ]

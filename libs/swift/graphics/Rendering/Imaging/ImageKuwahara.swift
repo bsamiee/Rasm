@@ -39,7 +39,7 @@ internal import ShadingLayout
         let ratio = Float(min(picture.width, picture.height)) / Float(min(source.width, source.height))
         let isDirect = halvings == 0 && impasto == 0
         let tensor = try ImageGPU.surface(picture)
-        let structure = try [ImageGPU.kernel("structure_tensor", into: tensor, reading: [picture])] + ImageConvolution.smooth(Double(uniformity * ratio), in: tensor)
+        let structure = try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [picture])] + ImageConvolution.smooth(Double(uniformity * ratio), in: tensor)
         let settings = ImageGPU.attach(
             Kuwahara_sectors_parameters(radius: .init(coverage: .init(), value: radius * ratio, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: isDirect ? finish : .init()),
             [(\.radius.coverage, coverage)])
