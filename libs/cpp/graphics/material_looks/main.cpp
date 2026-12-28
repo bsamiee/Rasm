@@ -1,4 +1,5 @@
 #include <glaze/core/context.hpp>
+#include <glaze/core/read.hpp>
 #include <glaze/core/write.hpp>
 #include <glaze/file/file_ops.hpp>
 #include <glaze/json/generic_fwd.hpp>
@@ -304,16 +305,19 @@ auto main(int count, char** const words) -> int {
     const auto run = [&] -> std::expected<int, graphics::scheduling::Failure> {
         const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
         std::string shaders;
-        const bool read = glz::file_to_buffer(shaders, arguments[2]) == glz::error_code::none;
+        const bool read = arguments.size() >= 3U && glz::file_to_buffer(shaders, arguments[2]) == glz::error_code::none;
         const auto library = graphics::materials::made_by<material_library_destroy, material_library>(
             [](material_library** opened, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, opened, error); });
-        constexpr std::array<std::ptrdiff_t, 2U> whole{0, 1};
-        const bool shared = arguments.size() >= 5U && std::string_view{arguments[3]} == "--share";
-        const auto [first, stride] = shared ? glz::read_json<std::array<std::ptrdiff_t, 2U>>(std::string_view{arguments[4]}).value_or(whole) : whole;
-        const auto chosen = arguments.subspan(shared ? 5U : 3U) | std::ranges::to<std::vector<std::string>>();
-        const auto refused = !read     ? std::vector{std::format("{} was not read", arguments[2])}
-                             : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen, first, stride)
-                                       : std::vector{library.error()};
+        const bool shared = arguments.size() > 3U && std::string_view{arguments[3]} == "--share";
+        std::array<std::ptrdiff_t, 2U> part{};
+        const bool parsed = !shared || (arguments.size() >= 5U && !glz::read<glz::opts_validate{}>(part, std::string_view{arguments[4]}));
+        const auto [first, stride] = shared ? part : std::array<std::ptrdiff_t, 2U>{0, 1};
+        const auto chosen = arguments | std::views::drop(shared ? 5 : 3) | std::ranges::to<std::vector<std::string>>();
+        const auto refused = arguments.size() < 3U                     ? std::vector<std::string>{"Expected a catalog path and a shader digest file"}
+                             : !parsed || first < 0 || first >= stride ? std::vector<std::string>{"--share expects [index,count] with 0 <= index < count"}
+                             : !read                                   ? std::vector{std::format("{} was not read", arguments[2])}
+                             : library                                 ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen, first, stride)
+                                                                       : std::vector{library.error()};
         std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
         return refused.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
     };
