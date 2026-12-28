@@ -221,6 +221,20 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """One link that carries the whole surface."""
         return {"surface": combine_bundle(self)}
 
+    @property
+    def condition(self) -> dict[str, Input]:
+        """What its history left of a place, for a bake to keep and a control to follow."""
+        return {
+            "edge_distance": self.edge_distance,
+            "hardness": self.hardness,
+            "heat": self.heat,
+            "age": self.age,
+            "pores": self.pores,
+            "moisture": self.moisture,
+            "water": self.water,
+            "deposit": self.deposit,
+        }
+
     # --- [PIECES]
 
     @property

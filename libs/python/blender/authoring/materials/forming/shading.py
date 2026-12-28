@@ -109,18 +109,7 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
         conductor_ior=held.refractive_index,
         conductor_extinction=held.extinction,
         conductor_share=(held.refractive_index["X"] > 0.0) * dry.metalness * uncovered * (1.0 - coated),
-        controls={
-            "element": WhiteNoise(noise_dimensions="4D").node(held.element, held.object),
-            "edge_distance": held.edge_distance,
-            "hardness": held.hardness,
-            "heat": held.heat,
-            "age": held.age,
-            "pores": held.pores,
-            "moisture": held.moisture,
-            "water": held.water,
-            "wetness": wet,
-            "deposit": held.deposit,
-        },
+        controls={"element": WhiteNoise(noise_dimensions="4D").node(held.element, held.object), "wetness": wet, **held.condition},
     )
     return fields.outputs(held.meters_per_unit)
 
@@ -147,7 +136,6 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         "draw": combine_xyz(marks["Red"], marks["Green"], marks["Blue"]),
         "part": held.part,
         "lot": held.lot,
-        "edge_distance": held.edge_distance,
         "height": held.coat_height,
         "hollow": held.hollow,
         "facing": held.facing,
@@ -155,13 +143,7 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         "convexity": 1.0 - AmbientOcclusion(samples=8, inside=True, distance=distance).node(),
         "color": shown.color,
         "roughness": shown.roughness,
-        "hardness": held.hardness,
-        "heat": held.heat,
-        "age": held.age,
-        "pores": held.pores,
-        "moisture": held.moisture,
-        "water": held.water,
-        "deposit": held.deposit,
+        **held.condition,
     }
 
 
