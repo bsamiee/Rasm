@@ -63,7 +63,8 @@ internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key>
 
         Seq<CollectionItem<T>> Ordered(Seq<CollectionItem<T>> items)
             => !orders.IsEmpty ? toSeq(orders.Tail.Fold(orders[0](items), static (held, order) => order(held))).Strict()
-                : items.Exists(static held => held.Match.IsSome) ? items.Ranked(static held => held.Match) : items;
+                : items.Exists(static held => held.Match.IsSome)
+                    ? toSeq(items.OrderByDescending(static held => held.Match.Map(static match => (float)match.Score).IfNone(float.NegativeInfinity))).Strict() : items;
 
         Option<(Option<Key> Group, string Name)> Headed(CollectionItem<T> root)
             => Grouped.Map(of => of(root.Item)).Map<(Option<Key> Group, string Name)>(static key => (Some(key), key.Identifier))

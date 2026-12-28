@@ -65,9 +65,8 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
         });
 
     internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
-        => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward)
-            .Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
-            .Head.Map(static held => held.Item);
+        => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (Item: Some(candidate.Item), Distance: distance)))
+            .DefaultIfEmpty().MinBy(static held => held.Distance).Item;
 
     private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
         => stop.Find(static node => node.Selected) || sign switch {

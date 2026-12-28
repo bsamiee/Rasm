@@ -183,10 +183,10 @@ public sealed record PlotFrame {
 
     internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) {
         SKPoint position = Point(raw);
-        return toSeq(Points(detents)
-            .Map((at, index) => (Index: index, Distance: double.Hypot((double)at.X - position.X, (double)at.Y - position.Y)))
-            .Filter(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
-            .OrderBy(static detent => detent.Distance)).Head.Map(static detent => detent.Index);
+        return Placed(detents)
+            .Select((at, index) => (Index: Some(index), Distance: double.Hypot((double)at.X - position.X, (double)at.Y - position.Y)))
+            .Where(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
+            .DefaultIfEmpty().MinBy(static detent => detent.Distance).Index;
     }
 }
 

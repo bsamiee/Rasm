@@ -42,13 +42,6 @@ internal static class SearchMatches {
                 });
     }
 
-    // --- [RANKING]
-
-    extension<T>(Seq<T> items) {
-        internal Seq<T> Ranked(Func<T, Option<SearchMatch>> matched)
-            => toSeq(items.OrderByDescending(item => matched(item).Map(static match => (float)match.Score).IfNone(float.NegativeInfinity))).Strict();
-    }
-
     // --- [FACTS]
 
     extension(SearchMatch match) {

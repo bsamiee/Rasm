@@ -210,8 +210,9 @@ internal sealed record PaneTree {
 
     internal Seq<Seq<Key>> WithLabel(Seq<Key> path)
         => path.Cons(Index.Find(path).Bind(static layout => layout.View.Accessibility.LabelledBy).Bind(label =>
-            toSeq(toSeq(Index.Keys).Filter(held => held != path && label.Ends(held))
-                .OrderByDescending(held => path.AsSpan().CommonPrefixLength(held.AsSpan()))).Head).ToSeq()).Strict();
+            toSeq(Index.Keys).Filter(held => held != path && label.Ends(held))
+                .Map(held => (Path: Some(held), Shared: path.AsSpan().CommonPrefixLength(held.AsSpan())))
+                .DefaultIfEmpty().MaxBy(static held => held.Shared).Path).ToSeq()).Strict();
 
     internal Seq<(SKRect Frame, Corners Corners, Touches Takes)> Touching() {
         return Within(Layout);
