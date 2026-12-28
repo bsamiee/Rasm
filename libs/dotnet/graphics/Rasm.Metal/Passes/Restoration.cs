@@ -7,7 +7,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -19,14 +18,15 @@ internal static class Restoration {
     [Description("Largest picture a plan is asked about, where its reach is the same for any size")]
     private static readonly PixelExtent s_widest = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
 
-    // --- [FINISHING]
+    // --- [GAINS]
 
-    internal static Work Encoded(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
+    internal static PlannedOperation Stated(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
 
-    internal static Work Decoded(Finishing.DecodeGain decode) => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u }, decode.Standard, decode.Gain);
+    internal static PlannedOperation Stated(Finishing.DecodeGain decode)
+        => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u, origin = decode.Window.Corner, whole = decode.Window.Size }, decode.Standard, decode.Gain);
 
-    private static Work.Kernel Mapped(imaging_gain_map map, Picture standard, Picture other)
-        => new(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), [standard, other]);
+    private static PlannedOperation Mapped(imaging_gain_map map, Picture standard, Picture other)
+        => PlannedOperation.Of(nameof(Planners.imaging_gain_map_plan), map, imaging_gain_map_role.mapped, [(imaging_gain_map_role.standard, standard), (imaging_gain_map_role.other, other)]);
 
     private static imaging_gain_map Gains(GainMap map, Vector3 luminance) {
         Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);

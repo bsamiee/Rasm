@@ -252,6 +252,8 @@ internal static class PictureOperations {
                 deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored },
                 output = deband.Curve.Parameters(deband.Working), origin = deband.Origin.Parameters(),
             }, imaging_restoration_role.restored, [(imaging_restoration_role.picture, deband.Picture)]),
+            Finishing.EncodeGain encode => Restoration.Stated(encode),
+            Finishing.DecodeGain decode => Restoration.Stated(decode),
             SurfacePicture drawn => Surfaces.Stated(drawn, textures),
             ProceduralField.DepthVeil veil => LocalContrast.Stated(veil),
             ProceduralField.FilmTable table => PlannedOperation.Of(nameof(Planners.imaging_film_table_plan), table.Process.Parameters(table.Working), imaging_film_role.table),
@@ -285,7 +287,7 @@ internal static class PictureOperations {
             ProceduralField.NoiseMask mask => PlannedOperation.Of(nameof(Planners.imaging_noise_mask_plan), new imaging_noise_mask {
                 domain = mask.Domain, frames = (uint)mask.Frames, seed = mask.Seed, spread = mask.Deviation, persistence = mask.Persistence,
             }, imaging_noise_mask_role.mask),
-            Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthMeters or ProceduralField.UnitNormals
+            DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthMeters or ProceduralField.UnitNormals
                 or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
                 or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap or SurfacePlane => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };

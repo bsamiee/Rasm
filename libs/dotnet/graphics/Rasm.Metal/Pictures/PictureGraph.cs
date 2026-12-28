@@ -459,8 +459,6 @@ internal sealed class PictureGraph {
             ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
             ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             Reprojection.Velocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
-            Finishing.EncodeGain encode => Restoration.Encoded(encode),
-            Finishing.DecodeGain decode => Restoration.Decoded(decode),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),

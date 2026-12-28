@@ -472,5 +472,8 @@ public closed record Finishing : ProceduralField {
 
     public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
     public sealed record EncodeGain(Picture Standard, Picture Alternate, GainMap Map, Gamut Gamut) : Finishing;
-    public sealed record DecodeGain(Picture Standard, Picture Gain, GainMap Map, float Weight) : Finishing;
+    public sealed record DecodeGain(Picture Standard, Picture Gain, GainMap Map, float Weight) : Finishing {
+        [Description("Size of the whole picture, which the map lies over, and the first pixel of this part in it")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    }
 }

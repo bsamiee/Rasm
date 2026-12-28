@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
@@ -47,19 +48,23 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
     public Fin<Picture> Encode(Picture standard, Picture alternate, Gamut gamut, PixelExtent extent)
         => Valid.Map(Picture (_) => new Picture.Generated(extent, new Finishing.EncodeGain(standard, alternate, this, gamut)));
 
-    public Fin<Picture> Decode(Picture standard, Picture gain, float displayHeadroom, PixelExtent extent)
+    [Description("The standard picture for a display with headroom. The map lies over all of the picture, whose size and place of the first pixel a part of it states")]
+    public Fin<Picture> Decode(Picture standard, Picture gain, float displayHeadroom, PixelExtent extent, Option<(PixelExtent Extent, Point Origin)> window = default)
         => from valid in Valid
            from headroom in Fault.Unless(displayHeadroom is >= 1f and < float.PositiveInfinity, ImagingReason.Range, displayHeadroom)
            let low = double.Log2(StandardHeadroom)
            let weight = (float)double.Clamp((double.Log2(displayHeadroom) - low) / (double.Log2(AlternateHeadroom) - low), 0d, 1d)
-           select weight is 0f ? standard : new Picture.Generated(extent, new Finishing.DecodeGain(standard, gain, this, weight));
+           select weight is 0f ? standard : new Picture.Generated(extent, new Finishing.DecodeGain(standard, gain, this, weight) { Window = window });
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => reads(new Finishing.DecodeGain(new Picture.Frame(), new Picture.Frame(), this, 1f) { Window = context.Window }).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Map.Traverse(path =>
             from map in context.Image(path)
             let headroom = DisplayHeadroom.IfNone(context.Display.Headroom)
             let light = context.Decoded(input)
-            from adjusted in Decode(light, Picture.Of(map), headroom, context.Extent)
+            from adjusted in Decode(light, Picture.Of(map), headroom, context.Extent, context.Window)
             select ReferenceEquals(light, adjusted) ? Option<EffectResult>.None
                 : Some<EffectResult>(context.Encoded(adjusted)))
             .As().Map(static result => result.Flatten());
