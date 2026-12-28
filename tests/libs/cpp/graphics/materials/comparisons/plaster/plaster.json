@@ -1,0 +1,225 @@
+[
+    {
+        "name": "polyhaven-beige-wall-001",
+        "reference": "Beige Wall 001_Poly Haven",
+        "formed": [
+            {
+                "stage": "material_drywall",
+                "base": "taped",
+                "coats": [
+                    { "name": "taping", "build": 0.0 },
+                    { "name": "filling", "build": 0.0 },
+                    { "name": "finishing", "build": 0.0 }
+                ],
+                "fixings": { "spacing": [0.0, 0.0] }
+            },
+            { "stage": "material_paint", "base": "rolled", "coats": { "color": { "film": { "roughness": 0.62 }, "pigments": { "colorants": [{ "name": "titanium_white" }, { "name": "ivory_black", "share": 0.019 }, { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }] } } } }
+        ]
+    },
+    {
+        "name": "troweled-yellow",
+        "reference": "Painted Troweled Plaster Wall, Yellow_12521_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "skip_trowel",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] } } } },
+                    "finish": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] }, "relief": 0.0012, "pitch": 0.25 } }, "thickness": 0.006, "struck": 1.4, "tear": 0.003, "tool": { "bead": 0.0025, "missed": 0.0 } }
+                }
+            }
+        ]
+    },
+    {
+        "name": "striated-white",
+        "reference": "Striated Plaster Wall, White_12874_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.412, 0.3553, 0.2781] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4944, 0.4017] } } }, "struck": 1.2, "thickness": 0.0035 } } }]
+    },
+    {
+        "name": "polyhaven-cracked-concrete-wall",
+        "reference": "Cracked Concrete Wall_Poly Haven",
+        "formed": [
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.571, 0.495, 0.39] } } } } } },
+            { "stage": "material_paint", "base": "flaking_limewash" },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.2, "length": 0.3, "aperture": 0.0015, "share": 0.5 } }
+        ]
+    },
+    {
+        "name": "peeling-paint",
+        "reference": "Peeling Painted Plaster, White_12243_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_plaster", "base": "sand_float" },
+            { "stage": "material_paint", "base": "peeling_plaster" }
+        ]
+    },
+    {
+        "name": "ambientcg-painted-plaster-017",
+        "reference": "Painted Plaster 017_ambientCG#scan",
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "stucco_fine",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.5315, 0.5377, 0.515] } } } },
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.53, 0.535, 0.515], "roughness": 0.55 } },
+                            "aggregate": {
+                                "base": "thrown_lumps",
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.009, "passing": 1 },
+                                            { "opening": 0.00225, "passing": 0 }
+                                        ]
+                                    },
+                                    "volume": 0.6
+                                }
+                            },
+                            "exposure": { "recess": 0.00153, "proud": 1.0 }
+                        },
+                        "struck": 0.26
+                    }
+                }
+            }
+        ]
+    },
+    { "name": "polyhaven-painted-plaster-wall", "reference": "Painted Plaster Wall_Poly Haven", "formed": [{ "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.1, "patch": 0.35 } } } } }] },
+    {
+        "name": "painted-blue",
+        "reference": "Painted Plaster, Blue Grey_12522_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": [
+                    { "name": "undercoat", "mix": { "matrix": { "body": { "color": [0.0927, 0.1597, 0.242] } } } },
+                    {
+                        "name": "finish",
+                        "base": "skimmed",
+                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.08, "patch": 0.3, "relief": 0.0009, "pitch": 0.35, "hurst": 0.74, "seed": 71 } },
+                        "thickness": 0.0012,
+                        "tool": { "pass": [0.45, 0.25], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.03, "load": 0.35, "missed": 0.06, "seed": 72 }
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "dragged-stucco",
+        "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "dragged_stucco",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.1442, 0.1318, 0.0999] } } } },
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.1627, 0.1493, 0.1133] } },
+                            "aggregate": {
+                                "base": "plaster_sand",
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.0015, "passing": 1 },
+                                            { "opening": 0.000188, "passing": 0 }
+                                        ]
+                                    },
+                                    "volume": 0.6
+                                }
+                            },
+                            "exposure": { "recess": 0.00015 }
+                        },
+                        "struck": 0.7,
+                        "thickness": 0.0025
+                    }
+                }
+            }
+        ]
+    },
+    {
+        "name": "rough-cast",
+        "reference": "Rough Cast Plaster, Off White_12514_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "rough_cast",
+                "coats": {
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.479, 0.4511, 0.4305] } },
+                            "aggregate": {
+                                "base": "thrown_mix",
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.011, "passing": 1 },
+                                            { "opening": 0.00275, "passing": 0.5 },
+                                            { "opening": 0.00025, "passing": 0 }
+                                        ]
+                                    },
+                                    "volume": 0.72
+                                }
+                            },
+                            "exposure": { "recess": 0.00187, "proud": 1.0 }
+                        }
+                    }
+                }
+            }
+        ]
+    },
+    {
+        "name": "skip-trowel",
+        "reference": "Swirled Skip Trowel Stucco Wall, Golden Yellow_12215_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_plaster", "base": "skip_trowel", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.6365, 0.4697, 0.2513] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.6489, 0.479, 0.2575] }, "relief": 0.0016, "pitch": 0.4 } }, "tear": 0.006 } } }]
+    },
+    {
+        "name": "lime-render-aged",
+        "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 }, "mottle": 0.05, "relief": 0.0009, "pitch": 0.5 } } } } },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.45, "length": 0.6, "aperture": 0.0009, "share": 0.5, "zone": 1.2, "zoning": 0.9 }, "filling": { "body": { "color": [0.16, 0.1, 0.075] } } }
+        ]
+    },
+    {
+        "name": "lime-wash-orange",
+        "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "sand_float",
+                "coats": {
+                    "undercoat": {
+                        "mix": {
+                            "matrix": { "relief": 0.0002 },
+                            "aggregate": {
+                                "base": "plaster_sand",
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.0006, "passing": 1 },
+                                            { "opening": 7.5e-5, "passing": 0 }
+                                        ]
+                                    },
+                                    "volume": 0.6
+                                }
+                            },
+                            "exposure": { "recess": 6e-5 }
+                        }
+                    }
+                }
+            },
+            { "stage": "material_paint", "base": "limewash" }
+        ]
+    }
+]

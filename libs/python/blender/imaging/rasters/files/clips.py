@@ -19,7 +19,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.rasters.analysis.registration import magnified
-from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf
 from rasm.rasters.files.buffers import applied, reduced
 from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.images import cicp_to_srgb, CicpCode, read_display
@@ -136,20 +136,33 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Part(msgspec.Struct, frozen=True, kw_only=True):
-    """What to show of a still, or of the numbered `picture` of a clip: a `region` by its left, top, width and height in upright pixels, the columns and rows it is averaged down to, and the light it is shown with for each of its own."""
+    """What to show of a still, or of the numbered `picture` of a clip: a `region` by its left, top, width and height in upright pixels, the columns and rows it is averaged down to, and the light it is shown with for each of its own.
+
+    `gray` shows its luminance alone, in the linear Rec.709 a gray of luminance 1 has, as `gray_tint` reads it from a picture without color.
+    """
 
     path: pathlib.Path
     picture: int = 0
     region: tuple[float, float, float, float]
     size: tuple[int, int]
     gain: float = 1.0
+    gray: tuple[float, float, float] | None = None
 
     def cut(self, codes: NDArray[numpy.uint8], corner: tuple[int, int] = (0, 0), /) -> Outcome[NDArray[numpy.uint8]]:
         """Cuts it out of its picture, or out of a window of it with a `corner` at the top left."""
         left, top, width, height = self.region
-        held = reduced(codes, (left - corner[0], top - corner[1], width, height), self.size)
-        levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(self.gain * srgb_eotf(numpy.arange(256) / 255.0), 0.0, 1.0))).astype(numpy.uint8)
-        return held if self.gain == 1.0 else held.map(lambda shown: levels[shown])
+        held, light = reduced(codes, (left - corner[0], top - corner[1], width, height), self.size), srgb_eotf(numpy.arange(256) / 255.0)
+
+        def coded(linear: NDArray[numpy.float64], /) -> NDArray[numpy.uint8]:
+            return numpy.rint(255.0 * srgb_oetf(numpy.clip(self.gain * linear, 0.0, 1.0))).astype(numpy.uint8)
+
+        match self.gain, self.gray:
+            case 1.0, None:
+                return held
+            case _, None:
+                return held.map(lambda shown: coded(light)[shown])
+            case _, tint:
+                return held.map(lambda shown: coded(numpy.multiply.outer(light[shown] @ BT709_RGB_TO_XYZ[1], tint)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

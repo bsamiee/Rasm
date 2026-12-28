@@ -104,7 +104,7 @@ def _placed(held: object, steps: Sequence[str], value: object, /) -> object:
             return {**members, step: _placed(members.get(step, {}), rest, value)}
         case [*rows], [step, *rest]:
             names = {str(row["name"]): nth for nth, row in reversed(tuple(enumerate(rows))) if isinstance(row, Mapping) and "name" in row}
-            nth = names[step] if step in names else int(step)
+            nth = range(len(rows))[int(names.get(step, step))]
             return [*rows[:nth], _placed(rows[nth], rest, value), *rows[nth + 1 :]]
         case _:
             raise ValueError(f"{'.'.join(steps)} goes into a value that holds nothing")

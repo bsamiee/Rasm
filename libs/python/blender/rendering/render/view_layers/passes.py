@@ -306,21 +306,23 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
             )
 
         def update(layer: bpy.types.ViewLayer) -> Outcome[None]:
-            def lightgroups(_: object) -> Outcome[None]:
-                prior = frozenset(group.name for group in layer.lightgroups)
-                result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
-                for group in layer.lightgroups:
-                    if group.name not in prior:
-                        rollback.callback(layer.lightgroups.remove, group)
-                return result.map(lambda _: None)
-
             return (
                 accumulated(map(shader_passes, nested(_shader_trees(scene, layer), muted=False)))
                 .bind(lambda groups: accumulated(register(layer, name, kind) for name, kind in dict(chain.from_iterable(groups)).items()))
-                .bind(lightgroups)
+                .bind(lambda _: add_used_lightgroups(scene, layer, scope=rollback))
+                .map(lambda _: None)
             )
 
         return commit(accumulated(map(update, rendered_layers(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
+
+
+def add_used_lightgroups(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[tuple[str, ...]]:
+    """Adds the light groups that lights and world use to a view layer, and returns the names of all it then has. The scope removes the added ones when it closes."""
+    prior = frozenset(group.name for group in layer.lightgroups)
+    result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
+    if scope is not None:
+        seq.iter(partial(scope.callback, layer.lightgroups.remove))(tuple(group for group in layer.lightgroups if group.name not in prior))
+    return result.map(lambda _: tuple(layer.lightgroups.keys()))
 
 
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
@@ -376,4 +378,4 @@ def located_matte(scene: bpy.types.Scene, matte: Matte, layer: str | None = None
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_passes", "denoising_guides", "enable_passes"]
+__all__ = ["CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_lightgroups", "add_used_passes", "denoising_guides", "enable_passes"]

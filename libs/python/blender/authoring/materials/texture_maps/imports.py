@@ -7,6 +7,7 @@ from functools import partial, reduce
 from itertools import starmap, takewhile
 import math
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
@@ -43,7 +44,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.image_data.pixels import read_pixels, write_pixels
 from rasm.materials.baking.positions import unfold, uv_density
-from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, texture_folder
+from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, ShownMaps, texture_folder
 from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.materials.slots import assign_material
@@ -241,13 +242,13 @@ class _Chosen(msgspec.Struct, frozen=True, eq=False):
 
 
 class _Laid(msgspec.Struct, frozen=True, eq=False):
-    """What a material was last laid from in this session, with the picture of it somebody paints over in an image for each layer."""
+    """What a material was last laid from in this session, with the picture of it somebody paints over in an image for each layer, without a texel until it was shown once."""
 
     order: _Order
     plan: PatchPlan
     finished: bool
-    picture: NDArray[numpy.uint8]
-    layers: Mapping[str, IdReference[bpy.types.Image]]
+    picture: NDArray[numpy.uint8] = msgspec.field(default_factory=lambda: numpy.empty((0, 0, 3), numpy.uint8))
+    layers: Mapping[str, IdReference[bpy.types.Image]] = MappingProxyType({})
 
     def images(self) -> dict[str, bpy.types.Image]:
         """The layers there are, those an undo took back left out."""
@@ -500,14 +501,24 @@ def _laying(
 ) -> Generator[float, None, Outcome[OperatorResult]]:
     """Lays an order on an object while Blender goes on being used, in a material it wears or a new one, which `begun` gives its settings. Stopped, it shows what was chosen so far."""
     receiver, slot = IdReference.of(item), item.active_material_index or 0
-    held, before = (None, None) if material is None else (IdReference.of(material), LAID[addon].get(material.session_uid))
+    held, key = (None, 0) if material is None else (IdReference.of(material), material.session_uid)
+    before = LAID[addon].get(key)
+
+    def kept(chosen: _Chosen, /) -> _Chosen:
+        """Holds what was chosen for the next press, whatever becomes of showing it, under 0 for a material that is still to be made."""
+        for laid in LAID.get(addon).to_list():
+            last = laid.get(key)
+            laid[key] = _Laid(order, chosen.plan, chosen.finished) if last is None else msgspec.structs.replace(last, order=order, plan=chosen.plan, finished=chosen.finished)
+        return chosen
 
     def rest(chosen: Outcome[_Chosen], /) -> None:
-        def steps() -> Generator[float, None, Outcome[object]]:
-            yield 0.0
-            return (yield from continued(chosen, partial(shown, draft=True)))
+        """Shows a draft over the next passes of the main loop, which an undo leaves alone and another file ends."""
 
-        addon.log.faults(addon.scheduler.run(steps()))
+        def steps(stopped: Outcome[_Chosen], /) -> Generator[float]:
+            addon.log.faults((yield from continued(stopped, partial(shown, draft=True))))
+
+        showing = steps(chosen.map(kept))
+        addon.scheduler.repeat(lambda: Ok(None if next(showing, None) is None else 0.0), persistent=False)
 
     def shown(chosen: _Chosen, /, *, draft: bool) -> Generator[float, None, Outcome[OperatorResult]]:
         try:
@@ -521,10 +532,19 @@ def _laying(
     def worn(chosen: _Chosen, live: bpy.types.Object, picture: NDArray[numpy.uint8], maps: MaterialMaps | dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
         target = None if held is None else held.resolve().to_option().to_optional()
         slots = tuple(index for index, place in enumerate(live.material_slots) if target is not None and place.material == target)
-        installed = yield from install_maps(bpy.context, maps, live, name=order.name, slots=slots or (slot,), into=target or order.name, shared=True, uv_map=order.uv_map, namespace=NAMESPACE)
+        alone, (rows, columns) = target is not None and not slots, chosen.plan.owners.shape
+
+        def installing(found: tuple[str, float] | None, /) -> Generator[float, None, Outcome[ShownMaps]]:
+            """Puts the maps on the slots, or into a material somebody took off them alone, as large as it lies on the object."""
+            chart, span = (order.uv_map, 0.0) if found is None else (found[0], found[1] * chosen.plan.pitch)
+            repeat = (1.0 / (span * columns), 1.0 / (span * rows)) if span > 0.0 else None
+            on, chosen_slots = (None, None) if alone else (live, slots or (slot,))
+            return install_maps(bpy.context, maps, on, name=order.name, slots=chosen_slots, into=target or order.name, shared=True, uv_map=chart, repeat=repeat, namespace=NAMESPACE)
+
+        installed = yield from continued(uv_density(bpy.context, live, order.uv_map) if alone else Ok(None), installing)
 
         def noted(shows: bpy.types.Material, /) -> Outcome[OperatorResult]:
-            last = LAID[addon].get(shows.session_uid)
+            last = LAID[addon].pop(key, None)
             LAID[addon][shows.session_uid] = _Laid(order, chosen.plan, chosen.finished, picture, {} if last is None else last.layers)
             answer = combined(begun(shows) if target is None else Ok(None), Ok(None) if last is None else last.repainted(picture))
             if not bpy.app.background:
@@ -534,7 +554,7 @@ def _laying(
         return installed.bind(lambda done: noted(next(iter(done.materials.values()))))
 
     chosen = yield from portion(threaded(_choosing(order, before, anew=anew), stopped=rest), start=0.0, share=0.8)
-    return (yield from continued(chosen, lambda found: portion(shown(found, draft=False), start=0.8, share=0.2)))
+    return (yield from continued(chosen.map(kept), lambda found: portion(shown(found, draft=False), start=0.8, share=0.2)))
 
 
 def _measured(plan: PatchPlan, /) -> Report:
@@ -619,9 +639,9 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
             return Error(Fault.of(Reason.ABSENT, item, member="UV map to paint through"))
         tile.uv_map = tile.uv_map or mesh.uv_layers.active.name
 
-        def scaled(density: float | None, /) -> Outcome[None]:
-            layer = mesh.uv_layers.get(name) or mesh.uv_layers.new(name=name, do_init=False)
-            if layer is None or density is None:
+        def scaled(found: tuple[str, float] | None, /) -> Outcome[None]:
+            layer, density = mesh.uv_layers.get(name) or mesh.uv_layers.new(name=name, do_init=False), 0.0 if found is None else found[1]
+            if layer is None or density <= 0.0:
                 return Error(Fault.of(Reason.UNMET, item, member="room for another UV map" if layer is None else "faces with a size on the UV map"))
             corners = numpy.empty((len(mesh.loops), 2), numpy.float32)
             mesh.uv_layers[tile.uv_map].uv.foreach_get("vector", corners.reshape(-1))
@@ -651,7 +671,7 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
         return Ok(None) if image is None else bpy_call(image, bpy.data.images.remove, image)
 
     def pressed(material: bpy.types.Material, tile: PhotographedTile, /) -> Outcome[object]:
-        laid = present(material, "patches laid since the file was opened", LAID[addon].get(material.session_uid))
+        laid = present(material, "picture to paint over yet", next((held for held in (LAID[addon].get(material.session_uid),) if held is not None and held.picture.size), None))
         return laid.bind(lambda held: wiped(material, held)) if clear else combined(laid, active_item(context)).bind(partial(painted, material, tile))
 
     return _tile(addon, context).bind(lambda held: pressed(*held)).map(lambda _: Finished())
@@ -664,7 +684,7 @@ def _layers(lay: Operator[LayChoice], layout: bpy.types.UILayout, context: bpy.t
     Button(OperatorCall(lay, {}), text="Lay" if laid is None or laid.finished else "Go On").draw(row, context, addon)
     if laid is not None:
         Button(OperatorCall(lay, {"use_anew": True}), text="Lay Everything Again").draw(row, context, addon)
-        for layer in Layer:
+        for layer in Layer if laid.picture.size else ():
             row = layout.row(align=True)
             Button(OperatorCall(paint_photographed, {"layer": layer.value}), text=f"Paint {label(layer)}").draw(row, context, addon)
             if layer in laid.layers:

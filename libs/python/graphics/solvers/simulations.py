@@ -64,10 +64,10 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def read(self, solver: Solver, name: str, /) -> Outcome[Mapping[str, object]]:
         """Reads what else a solver holds, as the `planes` of a sea, the `motion` of a fluid or the `buffers` of particles.
 
-        `held["particles"][held["order"][: held["store"]["living"][0]]]` are the living particles and those that ended in the last step, whose `age` is not below their `life`, oldest first.
+        `held["order"].read()[: held["store"].read()["living"][0]]` are the places in `held["particles"].read()` of the living particles and of those that ended in the last step, whose `age` is not below their `life`, oldest first.
 
         Returns:
-            Values by member of the records the library fills, a picture as a texture and a buffer as an array of its rows, or a fault for a name the solver does not have.
+            Values by member of the records the library fills, a picture as a texture and rows as a buffer, or a fault for a name the solver does not have.
         """
         records, queue, function = self.library.records, self.library.queue, f"simulation_{solver.kind}_{name}_read"
         layouts = records.listing.interface.records
@@ -75,7 +75,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def shown(kind: str, row: str | None, value: object, /) -> Outcome[object]:
             if kind != "void" or not isinstance(value, int):
                 return Ok(to_builtins(value))
-            return queue.texture(value, keeper=self) if row is None else Ok(queue.rows(value, records.rows(row), keeper=self))
+            return queue.texture(value, keeper=self) if row is None else Ok(queue.buffer(value, records.rows(row), keeper=self))
 
         def answered(outputs: Mapping[str, str], /) -> Outcome[Mapping[str, object]]:
             filled = {name: records.types.structure(kind)() if kind in layouts else ctypes.c_void_p() for name, kind in outputs.items()}

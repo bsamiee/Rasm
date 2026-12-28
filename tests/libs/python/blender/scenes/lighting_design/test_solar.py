@@ -74,7 +74,7 @@ def test_sun_position_obeys_unit_vector_and_spherical_astronomy_law(latitude: fl
     expected_sin_el = math.sin(latitude) * math.sin(declination) + math.cos(latitude) * math.cos(declination) * math.cos(hour)
     assert math.hypot(*vector.tolist()) == pytest.approx(1.0, abs=1e-12)
     assert math.sin(float(position.elevation[0])) == pytest.approx(expected_sin_el, abs=1e-12)
-    assert float(position.rotation[0]) == pytest.approx(float(position.azimuth[0]) - north, abs=1e-12)
+    assert float(position.rotation[0]) == pytest.approx(float(position.azimuth[0]) + north, abs=1e-12)
 
 
 @pytest.mark.parametrize("latitude", [math.pi / 2.0, -math.pi / 2.0])

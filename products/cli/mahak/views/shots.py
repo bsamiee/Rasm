@@ -1,4 +1,4 @@
-"""The views a producer without a picture to follow takes of every medium."""
+"""The views of every medium, as a producer without a picture to follow takes them."""
 
 from itertools import product
 import math
@@ -21,7 +21,7 @@ SPAN: Final = math.sqrt(10.0)
 
 
 class Form(FieldEnum):
-    """What stands before the camera: a flat panel, or an object as the substance is used with a broken edge, and how many times its picture's longer side a camera in perspective stands off."""
+    """What stands before the camera, a panel or an object with a broken edge, and how many times the longer side of its picture a camera stands `away`."""
 
     PANEL = "panel", 8.0
     OBJECT = "object", 3.0
@@ -30,7 +30,7 @@ class Form(FieldEnum):
 
 
 class Channel(FieldEnum):
-    """One map the maps view shows, without light, with the attributes it can show."""
+    """A map shown without light, with what it can show."""
 
     COLOR = "color", (Attribute.COLOR, Attribute.FORMATION)
     ROUGHNESS = "roughness", (Attribute.SHINE, Attribute.FORMATION)
@@ -40,12 +40,11 @@ class Channel(FieldEnum):
 
 
 class Shot(msgspec.Struct, frozen=True, kw_only=True):
-    """How a view is taken where no picture stands opposite.
+    """How a view is taken.
 
-    `across` is the meters it spans, 0 where the thing's own size, `whole` times, or whoever frames it decides. `elevation` is
-    the camera's height above the plane in degrees, None for a camera of its own. It is taken once in each of its `lights`,
-    `channels` and `settings` at `places` places. One with a `rate` is a clip that ends on `closes` of its first width or
-    turns its lamps by `turn` degrees. `mirrored` stands the first lamp where the plane mirrors it into the camera.
+    `across` is the meters it spans, 0 where that is `whole` times the thing or anyone's choice. `elevation` is None for a camera
+    of its own. A clip has a `rate`, ends on `closes` of its first width and turns its lamps by `turn` degrees. `mirrored` stands
+    the first lamp where the plane mirrors it into the camera.
     """
 
     across: float = 0.0
@@ -65,12 +64,12 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def square(self) -> bool:
-        """Whether its camera looks straight down on a lit surface, as one does that nobody says more of."""
+        """Whether its camera looks straight down on a lit surface, or may."""
         return bool(self.lights) and self.elevation in {90.0, None}
 
 
 class View(FieldEnum):
-    """A view a thing is judged in, with the attributes it shows and its shot."""
+    """A view a thing is judged in, with what it shows and its shot."""
 
     WALL = "wall", (Attribute.VARIETY, Attribute.BEAUTY), Shot(across=4.0, lights=(Light.OVERCAST, Light.SUN))
     ARM = (

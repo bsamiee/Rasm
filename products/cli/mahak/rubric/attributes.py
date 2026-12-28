@@ -1,18 +1,13 @@
 """The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes at least and at most beside the real thing, and in a contest with a made one."""
 
 from collections.abc import Iterable, Mapping
-import math
-import statistics
 from typing import Final
 
 from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-PASS: Final = 9.5
-FLOOR: Final = 9.3
 HALVES: Final = 9.0
-UNNAMED: Final = 3.0
 FEWEST: Final = 5
 TRIALS: Final = 8
 CONTESTS: Final = 16
@@ -194,12 +189,6 @@ class Discrimination(FieldEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def overall(grades: Iterable[float], /) -> float:
-    """Returns the overall grade of the ten attributes: their mean, at most the lowest and 1, cut to one decimal."""
-    held = tuple(grades)
-    return math.floor(10.0 * min(statistics.fmean(held), min(held) + 1.0) + 1e-9) / 10.0
 
 
 def scaled(grade: float, defects: Iterable[Severity], /) -> float:

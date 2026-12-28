@@ -1,0 +1,22 @@
+[
+    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG#scan", "formed": [{ "chain": "loop_carpet" }] },
+    { "name": "polyhaven-dirty-carpet", "reference": "Dirty Carpet_Poly Haven", "width": 0.6, "formed": [{ "chain": "berber_carpet" }] },
+    {
+        "name": "thick-pile",
+        "reference": "Thick Carpet A - Plain Color_Textures",
+        "width": 0.2,
+        "formed": [
+            { "stage": "material_weave", "base": "hessian" },
+            {
+                "stage": "material_pile",
+                "base": "carpet_loop",
+                "yarn": { "color": [0.52, 0.44, 0.33], "melange": [{ "color": [0.44, 0.36, 0.26], "share": 0.2 }], "diameter": 0.0112, "looseness": 0.85 },
+                "tufts": { "pitch": [0.0094, 0.008], "scatter": 0.12, "unevenness": 0.05 },
+                "nap": { "length": 0.007, "clump": 0.0094 },
+                "hairs": { "strands": { "density": 0.3 } },
+                "heather_share": 0.0
+            }
+        ]
+    },
+    { "name": "polyhaven-tatami-mat", "reference": "Tatami Mat_Poly Haven", "missing": "Cloth border strips along the edges of a mat, which a layout of units gives", "formed": [{ "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 } } }] }
+]

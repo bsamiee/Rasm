@@ -3,6 +3,7 @@
 from fractions import Fraction
 import math
 from pathlib import Path
+from statistics import NormalDist
 from typing import Final
 
 import bpy
@@ -29,8 +30,13 @@ MOST: Final = 1024
 CHECKED: Final = 16
 BOUNCES: Final = 256
 """Most turns of a path of any kind, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy body or off matte walls, which leaves opal glass dark. Paths end by their light long before that elsewhere."""
-BOUND: Final = 0.6 * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
-"""Threshold at which the error of a mid gray is half a step of eight bits. Cycles takes the error of all three primaries over the root of their sum, and five times the threshold as its limit."""
+BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
+"""Threshold that leaves a mid gray with half a step of eight bits of noise.
+
+Cycles takes the error of all three primaries over the root of their sum, and five times the threshold as its limit. It
+stops a pixel once that and its eight neighbors are within at the same time, as half of them are where the noise is 1.8
+times under the limit.
+"""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

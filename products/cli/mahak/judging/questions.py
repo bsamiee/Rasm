@@ -372,13 +372,13 @@ def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tup
 def fitted(frame: Frame, /) -> Frame:
     """Averages a picture down to the longest edge every judge takes whole, so no client reduces it out of sight."""
     share = min(1.0, WHOLE / max(frame.columns, frame.rows))
-    return frame if share == 1.0 else frame.cut((0.0, 0.0, frame.columns, frame.rows), (max(1, round(frame.columns * share)), max(1, round(frame.rows * share))))
+    return frame.cut((0.0, 0.0, frame.columns, frame.rows), (max(1, round(frame.columns * share)), max(1, round(frame.rows * share))))
 
 
 def around(frame: Frame, x: int, y: int, size: int = CROP, /) -> Frame:
     """The neighborhood of a pixel at full size, or the whole picture where it is smaller."""
     left, top, side = frame.region(x, y, size)
-    return frame if (side, side) == (frame.columns, frame.rows) else fitted(frame.cut((left, top, side, side), (side, side)))
+    return fitted(frame.cut((left, top, side, side), (side, side)))
 
 
 def spot(own: Frame, other: Frame, x: int, y: int, /) -> tuple[int, int]:

@@ -15,7 +15,7 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.ids.blocks import copy_id, remove_ids
+from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import owning_id
@@ -27,7 +27,7 @@ from rasm.nodes.interfaces.items import DeclaredItems, is_zone
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import NodeContent, NodeSettings
 from rasm.nodes.trees.declarations import applied_changes, DeclaredNode, DeclaredTree, matched_items, native_defaults, recalled, remembered, restated, Wire, withdrawn
-from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree, tree_of
+from rasm.nodes.trees.editing import copy_tree, group_tree, new_group, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.interfaces import edited_interface, InterfaceEdit
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import arrange_tree
@@ -201,7 +201,7 @@ class Reconciliation:
                     return Ok(False)
                 if group.single or (slot is not None and held.users == 1 + int(held.use_fake_user)):
                     return self.define(group, held)
-                return copy_id(held).bind(lambda copy: self._new(group, copy)).bind(lambda copy: attach((copy, True)))
+                return copy_tree(held).bind(lambda copy: self._new(group, copy)).bind(lambda copy: attach((copy, True)))
             case _:
                 return self.make(group, name=f".{group.name}").bind(attach)
 
