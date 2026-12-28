@@ -164,7 +164,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
         const auto holes = plan.supplied(imaging_repair_role_holes);
         auto smooth = settings.repair;
         smooth.donors = 0U;
-        const Donors around{.repair = smooth, .images = {}, .reach = {}};
+        const Donors alone{.repair = smooth, .images = {}, .reach = {}};
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
             const auto spread = spread_out(plan, donors, source, marks, differences, settings.widest);
             auto reads = compared(donors, source, marks);
@@ -193,7 +193,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
             };
             const auto [places, across_hole] = plan.holds(imaging_repair_role_places)
                                                    ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
-                                                   : found_places(plan, settings, spread_out(plan, around, picture, holes, differences, settings.widest), differences);
+                                                   : found_places(plan, settings, spread_out(plan, alone, picture, holes, differences, settings.widest), differences);
             auto repair = settings.repair;
             repair.donor[1] = repair.donor[0];
             repair.donor[0] = beside;
@@ -202,10 +202,10 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
         };
         const auto filled = [&](const Donors& donors) {
             const auto given = repaired(donors, picture, holes, Resource::none, false);
-            return repaired(around, given[0], given[1], given[1], true);
+            return repaired(alone, given[0], given[1], given[1], true);
         };
         const auto donated = [&] { return filled(settings.searches != 0U ? searched() : Donors{.repair = settings.repair, .images = images, .reach = {first, second, around(1U), around(1U)}}); };
-        settings.repair.donors + settings.searches > 0U ? donated() : repaired(around, picture, holes, Resource::none, true);
+        settings.repair.donors + settings.searches > 0U ? donated() : repaired(alone, picture, holes, Resource::none, true);
         return plan;
     });
 }
