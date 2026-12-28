@@ -160,7 +160,7 @@ struct Nearest_shape {
 [[gnu::always_inline]] inline auto material_shapes::nearest(const Surface_state held) const -> Nearest_shape {
     const Surface_location at = located(held);
     const bool walled = ground == material_shape_ground_unit || ground == material_shape_ground_wall;
-    const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, walled ? Pattern_period(float2(held.unit.period), held.period.stretch) : held.period, held.object, alternated());
+    const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, walled ? wall_period(held) : held.period, held.object, alternated());
     const float2 step = laid.pitch;
     const float members = float(Steps<material_most_bars>(metal::max(bars, 1U)).count);
 
