@@ -495,7 +495,7 @@ public closed record Figure : IInterpolated<Figure> {
         => this switch {
             Box box => Some(box),
             Points or Path => Box.Of(0f, Samples.Of(Located.Map(static at => at.Y))).ToOption(),
-            _ => Recorded.Bind(static values => Box.Of(0f, values).ToOption()),
+            Region or Bars or Field or Label or Curve or Grid => Recorded.Bind(static values => Box.Of(0f, values).ToOption()),
         };
 
     public string Describe(string label, PlotPlane plane, QuantityFormat format) {
