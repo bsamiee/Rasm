@@ -1,6 +1,80 @@
 [
-    {"name": "polyhaven-japanese-stone-wall", "reference": "Japanese Stone Wall_Poly Haven", "width": 1.9, "formed": [{"stage": "material_units", "base": "fitted_blocks", "size": [0.46, 0.296], "joint": [0.016, 0.016], "crown": {"base": "split_rubble", "rise": [0.018, 0.017]}, "edge": {"base": "hammer_dressed", "width": 0.013, "depth": 0.009, "corner": 0.014}, "depth": 0.061, "bond": {"base": "fitted_blocks", "tiling": {"scatter": [0.32, 0.425], "coursing": 0.48}, "pinnings": 0.115}}, {"stage": "material_granite", "base": "bianco_sardo", "phases": {"mica": {"mineral": {"body": {"color": [0.007, 0.008, 0.007]}}, "growth": {"habit": {"size": 0.0016}}}, "plagioclase": {"mineral": {"body": {"color": [0.253, 0.243, 0.203]}, "core": [0.235, 0.226, 0.198]}, "growth": {"habit": {"size": 0.0028}}}, "orthoclase": {"mineral": {"body": {"color": [0.243, 0.228, 0.187]}, "core": [0.251, 0.24, 0.203]}, "growth": {"habit": {"size": 0.0032}}}, "quartz": {"mineral": {"body": {"color": [0.112, 0.104, 0.096]}, "core": [0.157, 0.146, 0.133]}}}, "growth": {"merging": 0.00073, "domain": 0.038, "clustering": 1.29}}, {"stage": "material_dressing", "base": "split", "depth": 0, "breaking": {"amplitude": 0.004288, "wavelength": 0.274, "hurst": 0.74}, "splitting": 0.064, "bruising": 0.077}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.118, 0.118, 0.118]}}}, {"stage": "material_pointing", "base": "rubble_lime", "mortar": {"matrix": {"body": {"color": [0.123, 0.111, 0.089]}}}, "joint": {"recess": 0.02048}, "missing": 0.063, "cavity": 0.021, "smear": 0.172}]},
-    {"name": "rubble-lichen", "reference": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "broken_courses", "size": [0.257, 0.14], "joint": [0.016, 0.015], "crown": {"base": "split_courses", "rise": [0.008, 0.007]}, "edge": {"base": "hammer_dressed", "width": 0.011, "depth": 0.004, "corner": 0.014}, "depth": 0.047}, {"stage": "material_rock", "base": "sandstone", "minerals": {"quartz": {"body": {"color": [0.481, 0.382, 0.306]}}, "iron": {"body": {"color": [0.245, 0.083, 0.026]}}, "clay": {"body": {"color": [0.211, 0.168, 0.131]}}, "feldspar": {"body": {"color": [0.61, 0.513, 0.438]}}}, "strata": {"sand": {"content": [0.138, 0.063, 0.172]}}, "mottle": {"contrast": 1.13, "size": 0.098}, "layering": {"attitude": {"lean": 1.38}, "laminae": {"thickness": 0.0016}}, "veils": {"size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41}, "variety": 0.81}, {"stage": "material_dressing", "base": "split", "depth": 0, "breaking": {"amplitude": 0.001269, "wavelength": 0.148, "hurst": 0.74}, "splitting": 0.064, "bruising": 0.077}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.259, 0.259, 0.259]}}}, {"stage": "material_pointing", "base": "rubble_lime", "mortar": {"matrix": {"body": {"color": [0.26, 0.219, 0.17]}}}, "joint": {"recess": 0.007049999999999999}, "missing": 0.063, "cavity": 0.021, "smear": 0.172}, {"stage": "material_growth", "base": "lichen", "cover": {"thickness": 0.00046, "fronts": {"preference": {"least": 0.97, "seam": 1.4, "moisture": 0.67}, "sites": {"sizes": {"least": 0.0004609, "most": 0.059, "exponent": 1.36, "reach": 0.161, "contrast": 1.84, "bare": 0.2}, "delay": 15}}, "matter": {"fresh": {"color": [0.096, 0.094, 0.062]}, "aged": {"color": [0.047, 0.045, 0.031]}}}, "years": {"age": 32}}]},
+    {
+        "name": "polyhaven-japanese-stone-wall",
+        "reference": "Japanese Stone Wall_Poly Haven",
+        "width": 1.9,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "fitted_blocks",
+                "size": [0.413, 0.278],
+                "joint": [0.017, 0.015],
+                "crown": { "base": "split_rubble", "rise": [0.018, 0.017] },
+                "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.014, "corner": 0.023 },
+                "depth": 0.061,
+                "bond": { "base": "fitted_blocks", "tiling": { "coursing": 0.31, "scatter": [0.38, 0.47] }, "pinnings": 0.065 },
+                "tolerance": { "base": "squared", "bow": 0.002 }
+            },
+            {
+                "stage": "material_granite",
+                "base": "bianco_sardo",
+                "phases": {
+                    "mica": { "mineral": { "body": { "color": [0.007, 0.008, 0.007] } }, "growth": { "habit": { "size": 0.0016 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.253, 0.243, 0.203] }, "core": [0.235, 0.226, 0.198] }, "growth": { "habit": { "size": 0.0028 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.243, 0.228, 0.187] }, "core": [0.251, 0.24, 0.203] }, "growth": { "habit": { "size": 0.0032 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.112, 0.104, 0.096] }, "core": [0.157, 0.146, 0.133] } }
+                },
+                "growth": { "merging": 0.00073, "domain": 0.038, "clustering": 1.29 }
+            },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.003, "wavelength": 0.274, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.185, 0.19, 0.207], "stain": [0.73, 0.718, 0.697] } }, "reach": 0.08 },
+            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.123, 0.111, 0.089] } } }, "joint": { "recess": 0.018 }, "missing": 0.063, "cavity": 0.021, "smear": 0.172 }
+        ]
+    },
+    {
+        "name": "rubble-lichen",
+        "reference": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "broken_courses",
+                "size": [0.192, 0.119],
+                "joint": [0.01, 0.01],
+                "crown": { "base": "split_courses", "rise": [0.004, 0.003] },
+                "edge": { "base": "hammer_dressed", "width": 0.012, "depth": 0.005, "corner": 0.018, "chips": { "share": 0.58, "size": 0.042 } },
+                "depth": 0.047,
+                "tolerance": { "thickness": 0.0024, "lippage": [0.002, 0.002] },
+                "bond": { "base": "broken_courses", "pinnings": 0.28, "tiling": { "coursing": 0.07, "scatter": [0.44, 0.47], "stray": 0.14 } }
+            },
+            {
+                "stage": "material_rock",
+                "base": "sandstone",
+                "minerals": { "quartz": { "body": { "color": [0.481, 0.382, 0.306] } }, "iron": { "body": { "color": [0.245, 0.083, 0.026] } }, "clay": { "body": { "color": [0.211, 0.168, 0.131] } }, "feldspar": { "body": { "color": [0.61, 0.513, 0.438] } } },
+                "strata": { "sand": { "content": [0.138, 0.063, 0.172] } },
+                "mottle": { "contrast": 1.34, "size": 0.074 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41 },
+                "variety": 0.81
+            },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.001269, "wavelength": 0.148, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.212, 0.19, 0.161], "stain": [0.69, 0.59, 0.48] } }, "reach": 0.031 },
+            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.26, 0.219, 0.17] } } }, "joint": { "recess": 0.005 }, "missing": 0.063, "cavity": 0.011, "smear": 0.19, "reach": 0.013 },
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "cover": {
+                    "thickness": 0.00046,
+                    "fronts": {
+                        "preference": { "least": 0.57, "seam": 0.58, "moisture": 0.67, "edge": 0.56, "pit": 0.45, "reach": 0.009 },
+                        "sites": { "sizes": { "least": 0.0013, "most": 0.038, "exponent": 1.86, "reach": 0.068, "contrast": 0.32, "bare": 0.062 }, "delay": 64, "speed": 0.00073 }
+                    },
+                    "matter": { "fresh": { "color": [0.276, 0.261, 0.226] }, "aged": { "color": [0.122, 0.12, 0.094] } }
+                },
+                "years": { "age": 32 }
+            }
+        ]
+    },
     {
         "name": "polyhaven-rock-wall-08",
         "reference": "Rock Wall 08_Poly Haven",
@@ -59,7 +133,103 @@
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.189, 0.106, 0.054] } } }, "joint": { "recess": 0.00704 }, "missing": 0.063, "cavity": 0.021, "smear": 0.172 }
         ]
     },
-    {"name": "rubble-scan", "reference": "Stone Wall 41_Textures", "width": 2, "formed": [{"stage": "material_units", "base": "fitted_blocks", "size": [0.205, 0.095], "joint": [0.03, 0.034], "crown": {"base": "split_courses", "rise": [0.0017, 0.0014]}, "edge": {"base": "hammer_dressed", "width": 0.012, "depth": 0.003, "corner": 0.013}}, {"stage": "material_rock", "base": "sandstone", "minerals": {"quartz": {"body": {"color": [0.391, 0.313, 0.263]}}, "iron": {"body": {"color": [0.162, 0.129, 0.102]}}, "clay": {"body": {"color": [0.105, 0.084, 0.069]}}, "feldspar": {"body": {"color": [0.486, 0.386, 0.307]}}}, "strata": {"sand": {"content": [0.045, 0.074, 0.123]}}, "mottle": {"contrast": 1.13, "size": 0.098}, "layering": {"attitude": {"lean": 1.38}, "laminae": {"thickness": 0.0016}}, "veils": {"size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41}}, {"stage": "material_dressing", "base": "split", "depth": 0, "breaking": {"amplitude": 0.000902, "wavelength": 0.119, "hurst": 0.74}, "splitting": 0.064, "bruising": 0.077}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.15, 0.15, 0.15]}}}, {"stage": "material_pointing", "base": "lime", "mortar": {"matrix": {"body": {"color": [0.2, 0.13, 0.082]}}}, "joint": {"recess": 0.0007379999999999999}, "smear": 0.44, "missing": 0.01, "crumble": 0.012, "cavity": 0.007}]},
-    {"name": "rubble-mortared", "reference": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "fitted_blocks", "size": [0.48, 0.31], "joint": [0.036, 0.036], "edge": {"base": "hammer_dressed", "width": 0.019, "depth": 0.008, "corner": 0.044}, "crown": {"base": "split_sandstone", "rise": [0.004, 0.004]}, "depth": 0.047, "bond": {"base": "fitted_blocks", "tiling": {"scatter": [0.32, 0.4], "coursing": 0.5}, "pinnings": 0.3}}, {"stage": "material_rock", "base": "sandstone", "minerals": {"quartz": {"body": {"color": [0.372, 0.229, 0.127]}}, "iron": {"body": {"color": [0.254, 0.061, 0.012]}}, "clay": {"body": {"color": [0.183, 0.114, 0.057]}}, "feldspar": {"body": {"color": [0.565, 0.42, 0.312]}}}, "strata": {"sand": {"content": [0.045, 0.074, 0.123]}}, "mottle": {"contrast": 1.13, "size": 0.098}, "layering": {"attitude": {"lean": 1.38}, "laminae": {"thickness": 0.0016}}, "veils": {"size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41}}, {"stage": "material_dressing", "base": "split", "depth": 0, "breaking": {"amplitude": 0.001422, "wavelength": 0.224, "hurst": 0.74}, "splitting": 0.064, "bruising": 0.077}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.22, 0.22, 0.22]}}}, {"stage": "material_pointing", "base": "cement", "mortar": {"matrix": {"body": {"color": [0.231, 0.214, 0.19]}}}, "joint": {"recess": 0.00158, "base": "beaded"}, "missing": 0.063, "cavity": 0.021, "smear": 0.172}]},
-    {"name": "rubble-weathered", "reference": "Weathered Rubble Stone Wall_12156_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "random_rubble", "size": [0.317, 0.217], "joint": [0.039, 0.035], "edge": {"base": "hammer_dressed", "width": 0.028, "depth": 0.007, "corner": 0.048}, "crown": {"base": "split_sandstone", "rise": [0.004, 0.003]}, "depth": 0.047}, {"stage": "material_rock", "base": "sandstone", "minerals": {"quartz": {"body": {"color": [0.158, 0.102, 0.07]}}, "iron": {"body": {"color": [0.055, 0.038, 0.027]}}, "clay": {"body": {"color": [0.066, 0.046, 0.032]}}, "feldspar": {"body": {"color": [0.211, 0.16, 0.112]}}}, "strata": {"sand": {"content": [0.045, 0.074, 0.123]}}, "mottle": {"contrast": 1.13, "size": 0.098}, "layering": {"attitude": {"lean": 1.38}, "laminae": {"thickness": 0.0016}}, "veils": {"size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41}}, {"stage": "material_dressing", "base": "split", "depth": 0, "breaking": {"amplitude": 0.001065, "wavelength": 0.19, "hurst": 0.74}, "splitting": 0.064, "bruising": 0.077}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.216, 0.216, 0.216]}}}, {"stage": "material_pointing", "base": "rubble_lime", "mortar": {"matrix": {"body": {"color": [0.075, 0.056, 0.042]}, "speckle": 0.52, "relief": 0.00093, "pitch": 0.006}}, "joint": {"recess": 0.0035499999999999998}, "smear": 0.41, "missing": 0.024, "crumble": 0.04, "cavity": 0.021}]}
+    {
+        "name": "rubble-scan",
+        "reference": "Stone Wall 41_Textures",
+        "width": 2,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "broken_courses",
+                "size": [0.208, 0.096],
+                "joint": [0.023, 0.027],
+                "crown": { "base": "split_courses", "rise": [0.0017, 0.0014] },
+                "edge": { "base": "hammer_dressed", "width": 0.012, "depth": 0.002, "corner": 0.013, "chips": { "share": 0.59, "size": 0.031 } },
+                "tolerance": { "thickness": 0.0019, "lippage": [0.0008, 0.0007], "bow": 0.001, "end_rise": 0.001, "drift": 0.0012 },
+                "bond": { "base": "broken_courses", "tiling": { "coursing": 0.32, "scatter": [0.42, 0.48] }, "pinnings": 0.32 }
+            },
+            {
+                "stage": "material_rock",
+                "base": "sandstone",
+                "minerals": { "quartz": { "body": { "color": [0.391, 0.313, 0.263] } }, "iron": { "body": { "color": [0.162, 0.129, 0.102] } }, "clay": { "body": { "color": [0.105, 0.084, 0.069] } }, "feldspar": { "body": { "color": [0.486, 0.386, 0.307] } } },
+                "strata": { "sand": { "content": [0.045, 0.074, 0.123] } },
+                "mottle": { "contrast": 1.21, "size": 0.068 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41 }
+            },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.000902, "wavelength": 0.119, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.15, 0.15, 0.15], "stain": [0.71, 0.61, 0.51] } }, "reach": 0.022 },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.2, 0.13, 0.082] } } }, "joint": { "recess": 0.0008 }, "smear": 0.81, "missing": 0.017, "crumble": 0.012, "cavity": 0.007, "reach": 0.024 }
+        ]
+    },
+    {
+        "name": "rubble-mortared",
+        "reference": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "fitted_blocks",
+                "size": [0.416, 0.268],
+                "joint": [0.025, 0.028],
+                "edge": { "base": "hammer_dressed", "width": 0.013, "depth": 0.004, "corner": 0.053 },
+                "crown": { "base": "split_sandstone", "rise": [0.004, 0.004] },
+                "depth": 0.047,
+                "bond": { "base": "fitted_blocks", "tiling": { "coursing": 0.62, "scatter": [0.29, 0.33] }, "pinnings": 0.19 },
+                "tolerance": { "base": "squared", "thickness": 0.0023 }
+            },
+            {
+                "stage": "material_rock",
+                "base": "sandstone",
+                "minerals": { "quartz": { "body": { "color": [0.372, 0.229, 0.127] } }, "iron": { "body": { "color": [0.254, 0.061, 0.012] } }, "clay": { "body": { "color": [0.183, 0.114, 0.057] } }, "feldspar": { "body": { "color": [0.565, 0.42, 0.312] } } },
+                "strata": { "sand": { "content": [0.045, 0.074, 0.123] } },
+                "mottle": { "contrast": 1.46, "size": 0.069 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41 }
+            },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00088, "wavelength": 0.087, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.24, 0.273, 0.295], "stain": [0.88, 0.71, 0.53] } }, "reach": 0.045 },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.231, 0.214, 0.19] } } }, "joint": { "recess": 0.0022, "base": "beaded" }, "missing": 0.063, "cavity": 0.011, "smear": 0.21, "reach": 0.011 }
+        ]
+    },
+    {
+        "name": "rubble-weathered",
+        "reference": "Weathered Rubble Stone Wall_12156_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "broken_courses",
+                "size": [0.245, 0.171],
+                "joint": [0.013, 0.014],
+                "edge": { "base": "hammer_dressed", "width": 0.011, "depth": 0.0017, "corner": 0.031 },
+                "crown": { "base": "split_sandstone", "rise": [0.004, 0.003] },
+                "depth": 0.047,
+                "tolerance": { "thickness": 0.0017, "lippage": [0.0017, 0.0012], "bow": 0.0014 },
+                "bond": { "base": "broken_courses", "pinnings": 0.27, "tiling": { "coursing": 0.06, "scatter": [0.46, 0.48], "stray": 0.16 } }
+            },
+            {
+                "stage": "material_rock",
+                "base": "sandstone",
+                "minerals": { "quartz": { "body": { "color": [0.158, 0.102, 0.07] } }, "iron": { "body": { "color": [0.055, 0.038, 0.027] } }, "clay": { "body": { "color": [0.066, 0.046, 0.032] } }, "feldspar": { "body": { "color": [0.211, 0.16, 0.112] } } },
+                "strata": { "sand": { "content": [0.045, 0.074, 0.123] } },
+                "mottle": { "contrast": 1.13, "size": 0.098 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.019, "stretch": 1.7, "contrast": 0.89, "hurst": 0.41 }
+            },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0015, "wavelength": 0.19, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.32, 0.29, 0.27], "stain": [0.61, 0.53, 0.47] } }, "reach": 0.052 },
+            {
+                "stage": "material_pointing",
+                "base": "rubble_lime",
+                "mortar": { "matrix": { "body": { "color": [0.075, 0.056, 0.042] }, "speckle": 0.22, "relief": 0.00029, "pitch": 0.006 } },
+                "joint": { "recess": 0.0013 },
+                "smear": 0.67,
+                "missing": 0.046,
+                "crumble": 0.04,
+                "cavity": 0.009,
+                "reach": 0.033
+            }
+        ]
+    }
 ]
