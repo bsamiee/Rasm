@@ -317,6 +317,12 @@ struct Surface_state {
 
     auto metal_bands() const -> Band_spectrum { return conductor.total() > 0.0F ? conductor : Band_spectrum::reflecting(surface.conductor.rgb); }
 
+    auto bands() const -> Band_spectrum {
+        const float conducted = surface.conductor.a * surface.conductor_weight;
+        const Band_spectrum body = Band_spectrum::reflecting(surface.base.rgb, surface.metamerism) * ((1.0F - surface.conductor.a) * surface.base.a);
+        return conducted > 0.0F ? body + metal_bands() * conducted : body;
+    }
+
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
