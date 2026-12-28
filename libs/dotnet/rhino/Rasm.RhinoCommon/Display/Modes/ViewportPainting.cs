@@ -146,9 +146,9 @@ public sealed record ViewportPainting {
         Seq<(int Bit, Func<ViewportPainting, Option<bool>> Held, Func<ViewportPainting, Option<bool>, ViewportPainting> With)> stated =
             s_features.Filter(feature => feature.Held(this).IsSome).Strict();
         return toHashMap(Seq(
-                Enabled.Map(static on => (s_enabled, (ModeValue)new ModeValue.Flag(on))), BurnOnly.Map(static on => (s_burnOnly, (ModeValue)new ModeValue.Flag(on))),
-                ToneBeforePaint.Map(static on => (s_toneFirst, (ModeValue)new ModeValue.Flag(on))),
-                Medium.Map(static medium => (s_medium, (ModeValue)new ModeValue.Whole((int)medium))), Tone.Map(static tone => (s_tone, (ModeValue)new ModeValue.Whole((int)tone))),
+                Enabled.Map(static on => (s_enabled, (ModeValue)on)), BurnOnly.Map(static on => (s_burnOnly, (ModeValue)on)),
+                ToneBeforePaint.Map(static on => (s_toneFirst, (ModeValue)on)),
+                Medium.Map(static medium => (s_medium, (ModeValue)(int)medium)), Tone.Map(static tone => (s_tone, (ModeValue)(int)tone)),
                 Conversions.Present(!stated.IsEmpty, (s_styles, (ModeValue)new ModeValue.Bits(
                     stated.Filter(feature => feature.Held(this) == Some(value: true)).Sum(static feature => feature.Bit), stated.Sum(static feature => feature.Bit)))))
             .Somes() + Rows("Stylize", Treatment) + Rows("WC", Watercolor) + Rows(nameof(Oil), Oil) + Rows(nameof(Charcoal), Charcoal) + Rows(nameof(Pastel), Pastel));
@@ -171,8 +171,8 @@ public sealed record ViewportPainting {
 
     private static Seq<(ModeKey, ModeValue)> Rows<T>(string prefix, T held) where T : notnull
         => Controls<T>(prefix).Choose(row => row.Field switch {
-            Property<T, Option<float>> number => number.Read(held).Flatten().Map(value => (row.Key, (ModeValue)new ModeValue.Real(value))),
-            Property<T, Option<Color>> color => color.Read(held).Flatten().Map(value => (row.Key, (ModeValue)new ModeValue.Colour(value))),
+            Property<T, Option<float>> number => number.Read(held).Flatten().Map(value => (row.Key, (ModeValue)value)),
+            Property<T, Option<Color>> color => color.Read(held).Flatten().Map(value => (row.Key, (ModeValue)value)),
             _ => Option<(ModeKey, ModeValue)>.None,
         });
 }

@@ -63,11 +63,11 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
 
     internal Fin<ModePatch> Overrides(ModeTable current, Option<FolderPath> package = default)
         => from appearance in ModePatch.Of(Stated().Keys, current, package)
-           from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)new ModeValue.Id(held.Id))).ToSeq()))
+           from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
            select appearance.WithoutRegistration.With(pipeline);
 
     internal HashMap<ModeKey, ModeValue> Registration
-        => HashMap<ModeKey, ModeValue>((ModeKey.Name, new ModeValue.Text(Name)), (ModeKey.AddToMenu, new ModeValue.Flag(InMenu)));
+        => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
 }
 
 public sealed record DisplayModeSpec(IO<Seq<DisplayModeDefinition>> Modes) {
@@ -102,9 +102,6 @@ public static class DisplayModes {
 
     internal static bool HostsRenderer(DisplayModeDescription mode)
         => mode.DisplayAttributes.RealtimeDisplayId != Guid.Empty || mode.Id == DisplayModeDescription.RaytracedId;
-
-    public static IO<Seq<(Guid Id, string Name)>> Available
-        => Catalog.Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, mode.Name)).Strict());
 
     public static IO<Unit> Select(RhinoViewport viewport, Guid id)
         => With(id, mode => IO.lift(() => {

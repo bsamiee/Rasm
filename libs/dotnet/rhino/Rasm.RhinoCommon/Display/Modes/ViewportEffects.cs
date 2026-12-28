@@ -142,5 +142,5 @@ public sealed record ViewportParallelLines {
         => toHashMap(Seq(
             Enabled.Map(static on => (s_enabled, on ? Effect : 0)), Pixels.Map(static value => (s_width, (int)value)),
             Separation.Map(static value => (s_separation, (int)value)), RotationDegrees.Map(static value => (s_rotation, value)))
-            .Somes().Map(static row => (row.Item1, (ModeValue)new ModeValue.Whole(row.Item2))));
+            .Somes().Map(static row => (row.Item1, (ModeValue)row.Item2)));
 }

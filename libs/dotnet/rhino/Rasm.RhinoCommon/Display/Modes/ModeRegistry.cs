@@ -94,8 +94,8 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
         => from valid in IO.lift(Fault.Unless(id != mode.Base, RhinoReason.Invalid, id))
            from preparatory in ModeStore.Prepared(mode, package)
            from piped in IO.lift(Fault.Unless(mode.Pipeline.IsNone || preparatory.Rows.Rows.ContainsKey(ModeKey.PipelineId), RhinoReason.Missing, (mode.Name, Key: ModeKey.PipelineId)))
-           from origin in IO.lift(ModePatch.Of(mode.Registration.AddOrUpdate(ModeKey.Order, new ModeValue.Whole(0))
-               .AddOrUpdate(ModeKey.DerivedFrom, new ModeValue.Id(mode.Base))))
+           from origin in IO.lift(ModePatch.Of(mode.Registration.AddOrUpdate(ModeKey.Order, 0)
+               .AddOrUpdate(ModeKey.DerivedFrom, mode.Base)))
            let combined = new ModePatch(preparatory.Rows.With(origin.Table), preparatory.Patch.Keys.AddOrUpdateRange(origin.Keys.AsIterable()))
            let entry = Stored(id, standalone)
            from prior in entry.Read
