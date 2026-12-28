@@ -159,10 +159,10 @@ public sealed record LayoutWall {
     public Seq<LayoutZone> Zones { get; init; }
 
     [Description("What stands on the plumb line")]
-    public material_landing Along { get; init; }
+    public MaterialLanding Along { get; init; }
 
     [Description("What lies on the level line")]
-    public material_landing Up { get; init; }
+    public MaterialLanding Up { get; init; }
 
     public LayoutEnd Left { get; init; } = new();
     public LayoutEnd Right { get; init; } = new();
@@ -363,8 +363,8 @@ public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Ord
 
 [Description("One way to start the rows of a wall, with the cuts it makes on the first face and the units it takes on all of them. A wall takes it by its two landings")]
 public sealed record LayoutStart(
-    [property: Description("What stands on the plumb line")] material_landing Along,
-    [property: Description("What lies on the level line")] material_landing Up) {
+    [property: Description("What stands on the plumb line")] MaterialLanding Along,
+    [property: Description("What lies on the level line")] MaterialLanding Up) {
     [Description("Least length left at each end of a course, and least height at the foot and the head")]
     public required (UnitsNet.Length Left, UnitsNet.Length Right, UnitsNet.Length Foot, UnitsNet.Length Head) Ends { get; init; }
 
