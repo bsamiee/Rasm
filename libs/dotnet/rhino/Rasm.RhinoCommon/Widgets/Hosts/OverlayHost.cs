@@ -220,7 +220,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
-    private bool ActiveView => _source.Host is WidgetHost.Overlay { View: ViewScope.Active or ViewScope.One { Target: ViewportTarget.Active } };
+    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportSet.One { Target: ViewportTarget.Active } };
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
@@ -230,7 +230,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 .OnMainThread).OnMainThread;
 
     private IO<Unit> Regripped => (_source.Host, Presence, _pressed.Value.IsSome) switch {
-        (WidgetHost.Overlay { Viewports.IsNone: true, Viewport.IsNone: true } overlay, { Visible: true, Enabled: true }, false) when !overlay.Restricted || ActiveView =>
+        (WidgetHost.Overlay { Accepts.IsNone: true } overlay, { Visible: true, Enabled: true }, false) when !overlay.Restricted || ActiveView =>
             Scopes.Replace(_grips, Shown.Parts.Filter(part => part.Viewport.IsNone && _current.Value.Live(part)).Choose(Gripped).IterM(grip => {
                 grip.BoundToActiveView = ActiveView;
                 return Register(grip);

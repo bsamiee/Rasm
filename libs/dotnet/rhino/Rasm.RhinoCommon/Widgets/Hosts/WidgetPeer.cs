@@ -361,7 +361,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         return (source.Host is WidgetHost.Overlay overlay ? overlay.Documents : IO.pure(Seq(document)))
             .Bind(documents => documents.MapM(doc => (source.Host is WidgetHost.Overlay hosted
                 ? WidgetHost.Resolve(hosted, doc)
-                : Viewports.Resolve(doc, new ViewScope.Every().Set)).Map(views => views.Filter(row => !scoped || ports.Contains(row.Id))
+                : Viewports.Resolve(doc, WidgetHost.Overlay.Everywhere)).Map(views => views.Filter(row => !scoped || ports.Contains(row.Id))
                 .Choose(row => Optional(row.View.DisplayPipeline).Map(static pipeline => (double)pipeline.DpiScale))
                 .Filter(static scale => scale is > 0d and < double.PositiveInfinity).Strict()).Bracket()))
             .Map(scales => scales.Flatten().DefaultIfEmpty(1d).Max()).OnMainThread;

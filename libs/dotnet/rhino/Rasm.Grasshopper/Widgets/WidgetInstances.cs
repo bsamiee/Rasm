@@ -258,17 +258,10 @@ internal sealed class WidgetInstances<TState>(
                 .Map(shown => shown && Active(held)))
                .IfNone(static () => IO.pure(value: false)));
 
-    private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport) {
-        WidgetHost.Overlay host = widget.Host(item);
-        return (host.View is not ViewScope.Every || host.Viewports.IsSome || host.Viewport.IsSome) && RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
-            ? Viewports.With(document, host.View switch {
-                ViewScope.Every => new ViewportTarget.Id(viewport),
-                ViewScope.Active => new ViewportTarget.Active(),
-                ViewScope.One { Target: var target } => target,
-            }, view => IO.pure(view.Id != viewport || !host.Viewports.ForAll(shows => shows(view.View)) || !host.Viewport.ForAll(shows => shows(view))))
-                | @catch(static error => error.Only(RhinoReason.Missing), _ => IO.pure(host.View is not ViewScope.Every))
+    private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport)
+        => RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
+            ? widget.Host(item).Shows(document, viewport).Map(static shown => !shown)
             : IO.pure(value: false);
-    }
 
     private bool Active(Presentation view)
         => _presented.Value.Exists(current => ReferenceEquals(current, view)) && Live(view.Graph, view.State) && view.Playing == Playing;

@@ -54,7 +54,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from opened in atomIO(Option<ViewportPaneHost>.None)
            from store in Scoped(state, RhinoQuantities.Of(doc))
            from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, Requirements = declared.ModelRequirements }
-               .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
+               .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }.Where(view => declared.Viewports(view.View))) {
                    Drafted = declared.Drafted.Map<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>>(draft => held => draft(doc, held)),
                    Hovered = hover,
                    SceneHover = sceneHover,
