@@ -21,17 +21,19 @@ Library kind follows what a package compiles on the building platform, so a pack
 | :-----: | :----------------------------------------------------------- | :---------- |
 |  [01]   | No unit: templates, inline functions, C layouts, MSL headers | `INTERFACE` |
 |  [02]   | Units C++ packages and executables link                      | `STATIC`    |
-|  [03]   | Units of one component of a shared library                   | `OBJECT`    |
+|  [03]   | Units only one shared library reads                          | `OBJECT`    |
 |  [04]   | Units a foreign runtime loads (.NET, Swift, plug-in host)    | `SHARED`    |
 
 - Shared libraries export C alone, as each one in the `llvm` family links its own hidden libc++ and a C++ type crossing it meets a second copy
-- Packages sharing process-wide host state and one ABI version build `OBJECT` libraries, linked by one composing package into one `SHARED` library
-- Components of one shared library fill one category and declare no `project()` version, so the composing package alone installs
+- Foreign runtimes load one shared library per set of packages used together, built by one composing package from its components
+- Components nothing else reads build `OBJECT` libraries and declare no `project()` version, and the composing package alone installs
+- Components C++ or Swift also read keep their version, library kind and install, and the composing package links them
 - Composing packages hold the library's lifecycle and the session owning each component's state, and domain code stays in the component owning it
 - C entries taking that session sit in the composing package, and every other C entry sits in the unit of the concept it reaches
 
 Packages declare one primary target named for the package, and a second target only where part of the same concern reaches its readers apart:
-- Second targets enter for another library kind, or for declarations that build where their code cannot (settings read without Metal)
+- Second targets enter for another library kind, or for declarations that build where their code cannot
+- `<primary target>-abi` holds the headers of a package that need no SDK
 - Link dependencies used by the target alone as `PRIVATE`, by consumers alone as `INTERFACE` and by both as `PUBLIC`
 - For CMake config exports, include packages supplying link-only dependencies of static libraries in `package_dependencies`
 
@@ -153,7 +155,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - Kernels sit in the package that links every other package they include, so links between packages run one way
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 - One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
-- Pass order belongs to the library that owns the operation, so callers state what they want and never the sequence
+- Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
 
 | [INDEX] | [SMELL]                                                          | [REBUILD]                                 |
 | :-----: | :--------------------------------------------------------------- | :---------------------------------------- |
@@ -164,11 +166,11 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 ## [09]-[C_ABI]
 
 C headers declare the interface used by foreign bindings:
-- Keep every declaration a C reader sees valid in C, and Objective-C declarations in `.hpp`
+- Keep every declaration a C reader sees valid in C. Name an SDK object's type under `__OBJC__` and give other readers the pointer
+- Libraries open on the queue or session their caller owns, and share one status, error and pacing record
 - Decode ownership, extents, and tags at the entry. Reuse value records shared across readers
 - Derive status and error detail from one outcome. Document which statuses supply a caller-owned error and how callers release it
-- Function tables a host acquires at load derive their prototypes and fields from one operation list (an `OPERATIONS(OPERATION)` macro)
-- Resolvers compare the caller's interface digest before returning a table
+- Function tables a host loads derive prototypes and fields from one operation list, and the resolver compares the interface digest once
 - Keep the loaded image alive through the last native call, asynchronous completion and resource release
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |
@@ -190,7 +192,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [04]   | Installed project, primary target | `<prefix>-<package>`, unique across Nx projects of every language                     |
 |  [05]   | Component project, primary target | `<prefix>-<category>-<package>`                                                       |
 |  [06]   | Composing project, shared library | `<prefix>-<category>`                                                                 |
-|  [07]   | Second target                     | `<primary target>-<part>`, the part naming its subject (`-pace`), never a file kind   |
+|  [07]   | Second target                     | `<primary target>-<part>` (`-abi`), never a kind of file                              |
 |  [08]   | Imported target                   | `<project>::<target>`                                                                 |
 |  [09]   | Namespace                         | `<category>::<package>`                                                               |
 |  [10]   | Clang module, API notes           | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
