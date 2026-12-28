@@ -151,7 +151,9 @@ typedef struct SUBJECT(pattern) Quantized {
 } Quantized;
 
 typedef struct SUBJECT(pattern) imaging_error_diffusion {
-    float weights PARAMETER(parameter_unit_one, 0.0F, 1.0F,
+    float weights PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
         "Share of an error that each later neighbor takes, row by row. The first row starts with the pixels before this one and itself, as zeros. Shares below 1 in all lose the rest, which raises "
         "the contrast")[palette_limit_weights];
     uint32_t columns PARAMETER(parameter_unit_one, 0U, 16U, "Weights in a row. 0 passes nothing on and rounds by thresholds");

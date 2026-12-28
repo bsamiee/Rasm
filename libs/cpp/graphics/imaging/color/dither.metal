@@ -194,9 +194,8 @@ struct Void_candidates {
             const float4 width = metal::max(1.0F - rarity, metal::max(spread.jitter, opens ? opening_width : 0.0F));
             const float4 even = lanes_of<4, float>([&](const int channel) { return golden_sequence(uint(at.x + origin.x), phases[channel]); });
             const float4 draws = (opens ? even : unit_draws(int4(at + origin, 0, 0), spread.seed)) - 0.5F;
-            const float4 along = fold(Steps<palette_limit_weights>(metal::min(ahead, place)), float4(0.0F), [&](const uint tap, const float4 sum) {
-                return sum + spread.weights[own + tap] * passed[place - 1U - tap];
-            });
+            const float4 along = fold(
+                Steps<palette_limit_weights>(metal::min(ahead, place)), float4(0.0F), [&](const uint tap, const float4 sum) { return sum + spread.weights[own + tap] * passed[place - 1U - tap]; });
             const float4 arrived = opens ? metal::saturate(1.0F - 0.5F * rarity) * (passed[place] - handed) : passed[place];
             const float4 settled = (metal::is_null_texture(standing) ? float4(0.0F) : standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows))) / coverage;
             const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);

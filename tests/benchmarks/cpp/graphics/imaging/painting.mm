@@ -82,12 +82,9 @@ auto rounded(const benchmark::State& state, bool diffuses) -> Work {
                     return Texel::of(light, light, light);
                 },
             .size = Extent{.width = colors, .height = 1U}});
-    return {
-        .plan = {imaging_dither_plan, dither},
-        .given = std::move(given),
-        .wanted = imaging_dither_role_picture,
-        .expected = [](std::span<const Texel> texels) static { return varied(texels) && std::abs(mean_of(texels) - double{level}) < 0.04; }
-    };
+    return {.plan = {imaging_dither_plan, dither}, .given = std::move(given), .wanted = imaging_dither_role_picture, .expected = [](std::span<const Texel> texels) static {
+                return varied(texels) && std::abs(mean_of(texels) - double{level}) < 0.04;
+            }};
 }
 
 }

@@ -41,8 +41,7 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
         std::vector arguments{plan.bound({}, output, scheduling_access_updated)};
         const auto reads = [&](Resource resource, std::uint32_t texel, std::uint32_t plane) {
             auto argument = plan.bound(arguments, resource, scheduling_access_read);
-            std::ranges::transform(
-                reach, std::ranges::begin(argument.reach), [&](std::uint32_t pixels) { return static_cast<std::uint16_t>(from.plane == 0U ? pixels / texel + 2U : 0U); });
+            std::ranges::transform(reach, std::ranges::begin(argument.reach), [&](std::uint32_t pixels) { return static_cast<std::uint16_t>(from.plane == 0U ? pixels / texel + 2U : 0U); });
             argument.plane = plane;
             arguments.push_back(argument);
         };
@@ -51,7 +50,7 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
         reads(from.palette, 1U, 0U);
         reads(standing, front, 0U);
         arguments.push_back(plan.bound(arguments, laid, scheduling_access_updated));
-        std::ranges::for_each(std::views::iota(0U, front + 1U), [&](std::uint32_t distance) {
+        std::ranges::for_each(std::views::indices(front + 1U), [&](std::uint32_t distance) {
             const bool on_line = distance % front == 0U;
             const std::uint32_t length = on_line ? diffusion_front_line : diffusion_front_run;
             const auto lines = content.extent[1] / (2U * front) + 3U;
