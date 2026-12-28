@@ -4,13 +4,14 @@ from collections.abc import Callable
 import copy
 from difflib import get_close_matches
 from functools import partial
-from itertools import chain
+from itertools import chain, starmap
 from pathlib import Path
 from typing import Final
 
 from expression import Error, Ok
 import msgspec
 
+from rasm.bindings.listing import named
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import captured, Captures, MANIFEST, pictured, told
 from rasm.mahak.subjects.sources import Lookup, Subject
@@ -142,7 +143,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         except msgspec.DecodeError as error:
             return (Error(Fault.of(Reason.INVALID, path, error)),)
         chosen, _, variant = said.partition("#")
-        named = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(rows, 1))
+        titles = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(rows, 1))
 
         def only(name: str, same: tuple[Row, ...], /) -> Outcome[Subject]:
             if len(same) > 1:
@@ -150,8 +151,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             called = "-".join(filter(None, (f"{title}/{name}", variant)))
             return near.formed(copy.replace(same[0], families=same[0].families | {title}), called, f"{spelled(path)}#{said or name}", variant).map_error(partial(owned, called))
 
-        found = tuple(only(name, same) for name, same in named.items() if chosen in {"", name})
-        return found or (Error(Fault.of(Reason.ABSENT, path, f"Close: {', '.join(close)}" if (close := get_close_matches(chosen, named)) else None, member=chosen or "row")),)
+        return (named(titles, chosen, path).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, titles.items())) or (Error(Fault.of(Reason.ABSENT, path, member="row")),)
 
     def formed(self, stated: Row, name: str, word: str, variant: str, /) -> Outcome[Subject]:
         """Forms the subject of a row, or of one variant of its design, its paths starting at the folder of its list."""

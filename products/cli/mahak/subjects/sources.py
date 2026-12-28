@@ -65,8 +65,14 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     @property
     def lacking(self) -> tuple[str, ...]:
         """What the ledger still needs to identify the source, before all else what it is."""
-        unsaid = tuple(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip())
-        return ("origin, as `#photograph`, `#scan` or `#render` behind its name says it",) if self.route is Route.PICTURE else unsaid
+        unsaid = " and ".join(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip())
+        return (
+            ("origin, as `#photograph`, `#scan` or `#render` behind its name says it",)
+            if self.route is Route.PICTURE
+            else (f"{unsaid}, as the `provenance` of a captures.json does",)
+            if unsaid
+            else ()
+        )
 
     def filled(self, *found: "Provenance") -> "Provenance":
         """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""

@@ -22,7 +22,7 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
 from rasm.records.names import words
-from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureFile, TextureSet
+from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -222,17 +222,24 @@ def _placed(held: object, steps: Sequence[str], value: object, /) -> object:
 
 
 def mapped(lookup: Lookup, path: Path, files: tuple[Path, ...], word: str, said: str, /) -> Outcome[Subject] | None:
-    """Recognizes a folder of pictures whose names tell the maps of one surface: its relief, or a color beside another map. A library whose words for maps are missing is a fault."""
+    """Recognizes a folder of pictures whose names tell the maps of one surface: its relief, or a color beside another map, unless a person says it holds photographs or renders. A library whose words for maps are missing is a fault."""
     maps = tuple(file for file in pictures(files) if path.is_dir() and file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
+    match told(said) if maps else None:
+        case Ok(known) if known.provenance.route not in {Route.PHOTOGRAPH, Route.RENDER}:
+            width = known.captures[0].ruler or known.captures[0].width or lookup.width
+        case Error() as refused:
+            return refused
+        case _:
+            return None
 
     def subject(own: Maps, /) -> Subject:
         return Subject(name=f"{path.parent.name}/{path.name}", word=word, source=own, medium=Medium.MATERIAL, reference=own.reference, folder=path)
 
-    match texture_files(maps) if maps else Ok(dict[Path, TextureFile | None]()):
+    match texture_files(maps):
         case Ok(held):
             names = tuple(file for file in held.values() if file is not None)
             tells = any(file.holds("slope") or file.holds("height") for file in names) or (len(names) > 1 and any(file.holds("base_color") for file in names))
-            return told(said).bind(lambda known: Maps.of(path, maps, known.captures[0].ruler or known.captures[0].width or lookup.width).map(subject)) if tells else None
+            return Maps.of(path, maps, width).map(subject) if tells else None
         case Error() as refused:
             return refused
 

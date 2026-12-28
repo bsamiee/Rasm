@@ -182,7 +182,7 @@ def told(text: str, /) -> Outcome[Captures]:
                 ruler = catch(Ruler, exception=ValueError)(ends=((left, top), (right, bottom)), meters=float(length) * UNITS[unit])
                 return ruler.map(lambda held: {"ruler": held}).map_error(partial(Fault.of, Reason.INVALID, f"#{part}"))
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, "#", part, member=f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, or {', '.join(names)}"))
+                return Error(Fault.of(Reason.OUTSIDE, f"#{text}", part, member=f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, or {', '.join(names)}"))
 
     def stated(rows: tuple[Mapping[str, object], ...], /) -> Captures:
         held = {"file": "*", **{name: value for row in rows for name, value in row.items()}}
