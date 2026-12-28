@@ -66,6 +66,8 @@ def shape: quantity as $quantity | (.part // .enumeration) as $stated
 
 def choices: [.parameters[].when.path // empty] | unique;
 
+def optional: .kind == "rows" and .pointer == true and .count == 1;
+
 def cased($record): .path as $path | [.cases[].name as $case | first($record.parameters[] | select(.when.path == $path and .when.case == $case)) // error("\($record.name).\($path) gives \($case) no member, which no union states")];
 
 def lanes: .lane_names // ["x", "y", "z", "w"][:.lanes];
@@ -73,7 +75,7 @@ def lanes: .lane_names // ["x", "y", "z", "w"][:.lanes];
 def properties: . as $record | choices as $choices | .parameters[] | select((given or .counts != null or .when != null) | not) | . as $member
     | (if IN(.path; $choices[]) then {type: (.enumeration | typed), form: "union", cases: cased($record)} else shape end) as $shape | (.path | pascal) as $name
     | {$name, $member, $shape, lane: 0, type: $shape.type, title: (if .title == (.path | spoken) then null else .title end)}
-    | if $member.kind == "rows" then .type = "Seq<\($shape.type)>" elif $member.count != null then .type = "Seq<\($shape.type)>" | .counter = (first($record.parameters[] | select(.counts == $member.path) | .path) // null) else . end
+    | if $member | optional then .type = "Option<\($shape.type)>" elif $member.kind == "rows" then .type = "Seq<\($shape.type)>" elif $member.count != null then .type = "Seq<\($shape.type)>" | .counter = (first($record.parameters[] | select(.counts == $member.path) | .path) // null) else . end
     | if ($member.lanes // 1) == 1 or ($shape.form | IN("color", "vector")) then .
       elif $member.count != null then error("\($record.name).\($member.path) lists vectors of \($shape.type), which no property states")
       else ($member | lanes | to_entries[]) as $lane | .name = $name + ($lane.value | pascal) | .lane = $lane.key | .title = null end;
@@ -114,7 +116,8 @@ def texts($look; $prefix): def changed($look; $prefix): . as $record | ([texts(.
         | {member: ., shape: shape} | "\($prefix)\(.member.path)" as $at | .shape.type as $type | part($look; "\($at)."; $at) | if startswith("new()") then "new \($type)()\(.[5:])" else . end;
     def stated($at): .shape.type as $type | if any($look.values | keys[]; startswith("\($at).")) then $records[.member.part] | "\($type).Of(\(native($look; "\($at).")))" else "\($type).Default" end;
     def one($at): if .shape.form == "part" then part($look; "\($at)."; $at) elif .shape.form == "union" then chosen elif .shape.form == "stated" then stated($at) else literal($look.values; $at) end;
-    properties | . as $property | "\($prefix)\(.member.path)" as $at | {name, text: (if .shape.form == "rows" then "[\([$look.rows[$at]?[]? as $entry | $property | part($entry; ""; "")] | join(", "))]"
+    properties | . as $property | "\($prefix)\(.member.path)" as $at | {name, text: (if .member | optional then first(($look.rows[$at]?[]? as $entry | part($entry; ""; "") | if startswith("new()") then "new \($property.shape.type)()\(.[5:])" else . end | "Some(\(.))"), "None")
+        elif .shape.form == "rows" then "[\([$look.rows[$at]?[]? as $entry | $property | part($entry; ""; "")] | join(", "))]"
         elif .member.count == null then one($at)
         else (if .counter != null then $look.values["\($prefix)\(.counter)"][0]? // 0 else [$look.values | keys[] | select(startswith("\($at)[")) | ltrimstr("\($at)[") | split("]")[0] | tonumber + 1] | max // 0 end) as $count
             | "[\([range($count) as $index | $property | one("\($at)[\($index)]")] | join(", "))]" end)};
@@ -147,7 +150,7 @@ def record: . as $record | (.name | bare) as $name | [properties] as $properties
               + ([(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")] | if . == [] then "" else " { \(join(", ")) }" end) + ","),
           "    ];" end),
       "",
-      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), limits, (.member.count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
+      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), limits, (.member | select(optional | not) | .count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
       "}", "";
 
 def union($record): "public readonly union \(.enumeration | bare)(\(cased($record) | map(shape.type) | join(", ")));", "";
@@ -164,6 +167,7 @@ def supplied_type: if .type | test("^(packed|simd)_") then "System.Numerics.Vect
 
 def arguments: [.parameters[] | if gamut or .kind == "color" then {name: "working", type: "Rasm.Imaging.Color.Gamut"}
     elif given or seeded then {name: .path, type: supplied_type}
+    elif optional then {name: "pins", type: "PinnedMemory"}, (.path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else .name = "\($path)_\(.name)" end)
     elif .kind == "rows" then {name: "pins", type: "PinnedMemory"}, (.path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else error("\($path) lists records of which a draw supplies \(.name)") end)
     elif .kind == "part" and $types[.part] == null then .path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else .name = "\($path)_\(.name)" end
     else empty end] | reduce .[] as $argument ([]; if any(.[]; .name == $argument.name) then . else . + [$argument] end);
@@ -183,7 +187,8 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
                 elif $shape.form == "truth" then "\($value) ? (\($scalar))1 : (\($scalar))0"
                 elif $shape.form == "whole" and $shape.type != $scalar then "(\($scalar))\($value)"
                 else $value end;
-            if $shape.form == "rows" then "new() { first = pins.Of<\(.part)>(source.\($name).Map(held => \(read("held"))).ToArray()), count = (uint)source.\($name).Count }"
+            if optional then "pins.Of<\(.part)>(source.\($name).Map(held => (ReadOnlyMemory<\(.part)>)new[] { \(read("held")) }).IfNone(default(ReadOnlyMemory<\(.part)>)))"
+            elif $shape.form == "rows" then "new() { first = pins.Of<\(.part)>(source.\($name).Map(held => \(read("held"))).ToArray()), count = (uint)source.\($name).Count }"
             elif .count != null then read("held") as $read | if $read == "held" then "source.\($name).ToArray()" else "source.\($name).Map(held => \($read)).ToArray()" end
             elif (.lanes // 1) > 1 and ($shape.form | IN("color", "vector") | not) then "new(\([lanes[] | read("source.\($name)\(pascal)")] | join(", ")))"
             else read("source.\($name)") end end;
