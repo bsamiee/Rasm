@@ -8,6 +8,7 @@
 #include <ranges>
 #include <utility>
 
+#include "data/outcomes/lookup.hpp"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/library.hpp"
@@ -81,7 +82,7 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
     const auto place = [&](Page_map wanted) {
         const auto found = std::ranges::find_if(made.maps, [&](const Page_map& known) { return known.answers(wanted); });
         const auto index = static_cast<std::size_t>(found - made.maps.begin());
-        made.maps.insert(made.maps.end(), found == made.maps.end() ? 1U : 0U, std::move(wanted));
+        made.maps.insert(made.maps.end(), found == made.maps.end() ? 1U : 0U, wanted);
         return index;
     };
     const auto opened = [&](const Relief_sky_view& search) {
@@ -181,12 +182,10 @@ auto Relief_pages::allocate() -> void {
 auto Relief_pages::plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same) -> void {
     const auto made = [&](const Relief_survey& survey) { return planned(measured, survey, levels.table.texel); };
     const auto earlier = std::exchange(surveys, measured.held | std::views::transform(made) | std::ranges::to<std::vector>());
-    std::ranges::for_each(std::views::zip(surveys, same) | std::views::filter([](const auto& pair) static { return std::get<1>(pair).has_value(); }), [&](const auto& pair) {
+    std::ranges::for_each(std::views::zip(surveys, same) | std::views::filter([](const auto& pair) static { return std::get<1>(pair).has_value(); }), [&](auto pair) {
         const auto& known = earlier[*std::get<1>(pair)].maps;
-        std::ranges::for_each(std::get<0>(pair).maps, [&](Page_map& map) {
-            const auto found = std::ranges::find_if(known, [&](const Page_map& held) { return held.answers(map); });
-            map = found != known.end() ? *found : map;
-        });
+        std::ranges::for_each(std::get<0>(pair).maps,
+            [&](Page_map& map) { std::ranges::for_each(data::outcomes::find(known, [&](const Page_map& held) { return held.answers(map); }), [&](const Page_map& held) { map = held; }); });
     });
     allocate();
 }
@@ -245,7 +244,7 @@ auto Relief_pages::list(std::span<const std::uint32_t> objects) -> void {
         const auto entry = entries.size();
         rows.push_back({.first = {.x = across.first, .y = down.first}, .pages = {.x = across.count(), .y = down.count()}, .entry = static_cast<std::uint32_t>(entry), .reserved = 0U});
         entries.resize(entry + std::size_t{across.count()} * down.count());
-        std::ranges::for_each(own, [&](const Page& page) { entries[entry + std::size_t{page.y - down.first} * across.count() + page.x - across.first] = places.at(page) + 1U; });
+        std::ranges::for_each(own, [&](const Page& page) { entries[entry + std::size_t{page.y - down.first} * across.count() + page.x - across.first] = slot_of(page) + 1U; });
     });
     listed = recorder.storing.copy(rows);
     numbers = recorder.storing.copy(entries);
@@ -262,7 +261,7 @@ auto Relief_pages::arguments(float bias) const -> std::vector<Argument> {
 auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uint32_t> objects) const -> id<MTLBuffer> {
     const auto first = [](std::uint32_t place) static { return static_cast<std::int32_t>(place * material_page_side) - material_page_border; };
     return recorder.storing.copy(pages | std::views::transform([&](const Page& page) {
-        const auto slot = places.at(page);
+        const auto slot = slot_of(page);
         const std::array corner{slot % levels.table.columns * material_page_slot, slot / levels.table.columns * material_page_slot};
         return Material_page{
             .texel = levels.at(page.level).texel,
@@ -279,11 +278,11 @@ auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uin
 // --- [PREPARING]
 
 auto Relief_pages::unprepared(const Page_map& map) const -> std::vector<Page> {
-    return needed | std::views::filter([&](const Page& page) { return !map.done[places.at(page)]; }) | std::ranges::to<std::vector>();
+    return needed | std::views::filter([&](const Page& page) { return !map.done[slot_of(page)]; }) | std::ranges::to<std::vector>();
 }
 
 auto Relief_pages::mark(Page_map& map, std::span<const Page> pages) const -> void {
-    std::ranges::for_each(pages, [&](const Page& page) { map.done[places.at(page)] = true; });
+    std::ranges::for_each(pages, [&](const Page& page) { map.done[slot_of(page)] = true; });
 }
 
 auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages) const -> void {
