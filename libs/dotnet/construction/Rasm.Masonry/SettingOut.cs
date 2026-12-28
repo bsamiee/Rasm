@@ -83,7 +83,7 @@ internal static class SettingOut {
     [Description("Guide from the foot to the crown")]
     public static Mark Chord(ArchProfile profile) => new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide };
 
-    private static Mark Turned(CircularArc haunch) => new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase);
+    private static Mark.Angle Turned(CircularArc haunch) => new(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase);
 
     public static Mark Opening(CircularArc arc) {
         (double middle, double half) = ((arc.End - arc.Center).Phase, double.Abs(arc.Sweep));

@@ -74,6 +74,7 @@ public sealed class RingSection {
     private static Seq<Course> Stacked(ArchRing ring) {
         Seq<(ArchOrder Order, int Layer)> rows = ring.Orders.Tail.Fold(Seq((Order: ring.Orders[0], Layer: 0)), static (held, order)
             => held.Add((order, held[^1].Layer + (held[^1].Order.Depth.Exists(depth => -order.Kind.Projection >= depth) ? 1 : 0)))).Strict();
+        (int Headers, double Share)[] layers = [.. rows.GroupBy(static row => row.Layer).Select(Summed)];
         (double crown, double foot) = (Header(ring.Crown), Header(ring.Foot));
         return rows.Map((row, index) => {
             Seq<ArchOrder> before = rows.Take(index).Filter(other => other.Layer == row.Layer).Map(static other => other.Order).Strict();
@@ -83,9 +84,10 @@ public sealed class RingSection {
                 High: Reaching(thick + (header + 1) * row.Order.Thickness, joints + header))).Strict());
         }).Strict();
 
-        double Header(double thickness)
-            => rows.GroupBy(static row => row.Layer).Min(layer => (thickness - (layer.Sum(static row => row.Order.Headers) - 1) * ring.Joint)
-                / layer.Sum(static row => row.Order.Headers * row.Order.Thickness));
+        double Header(double thickness) => layers.Min(layer => (thickness - (layer.Headers - 1) * ring.Joint) / layer.Share);
+
+        static (int Headers, double Share) Summed(IEnumerable<(ArchOrder Order, int Layer)> layer)
+            => layer.Aggregate((Headers: 0, Share: 0d), static (sum, row) => (sum.Headers + row.Order.Headers, sum.Share + row.Order.Headers * row.Order.Thickness));
 
         RingDistance Reaching(double headers, int joints) => new(Within(headers * crown + joints * ring.Joint, ring.Crown), Within(headers * foot + joints * ring.Joint, ring.Foot));
 
