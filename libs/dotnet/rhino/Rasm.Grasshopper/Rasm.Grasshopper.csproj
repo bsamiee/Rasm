@@ -34,7 +34,7 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
-        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />

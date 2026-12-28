@@ -17,14 +17,14 @@
     <Folder Name="/libs/dotnet/drawing/">
         <Project Path="libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
     </Folder>
+    <Folder Name="/libs/dotnet/geometry/">
+        <Project Path="libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-    </Folder>
-    <Folder Name="/libs/dotnet/mathematics/">
-        <Project Path="libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/observability/">
         <Project Path="libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
@@ -62,12 +62,12 @@
     <Folder Name="/tests/benchmarks/dotnet/drawing/">
         <Project Path="tests/benchmarks/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
     </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/geometry/">
+        <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
+    </Folder>
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
-    </Folder>
-    <Folder Name="/tests/benchmarks/dotnet/mathematics/">
-        <Project Path="tests/benchmarks/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/observability/">
         <Project Path="tests/benchmarks/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.Benchmarks.csproj" />
@@ -93,13 +93,13 @@
     <Folder Name="/tests/libs/dotnet/drawing/">
         <Project Path="tests/libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
     </Folder>
+    <Folder Name="/tests/libs/dotnet/geometry/">
+        <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
-    </Folder>
-    <Folder Name="/tests/libs/dotnet/mathematics/">
-        <Project Path="tests/libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">
         <Project Path="tests/libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.Tests.csproj" />
