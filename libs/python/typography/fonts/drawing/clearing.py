@@ -85,11 +85,19 @@ class _Obstacle:
 def cleared(source: Source, face: Face, /) -> Outcome[Source]:
     """Moves marks off the letters beside theirs and off the marks on them, at the distances kerning sets.
 
+    OpenType reaches a rule through ten bytes that all lie behind one 16-bit offset, so letters settle for fewer and longer moves where a face would take more rules than that.
+
     Returns:
         Ok(source with a lookup for each side that needs one).
     """
     line = _line(source, face)
-    return Ok(copy.replace(source, lookups=(*source.lookups, *(*_lifted(source, face, line, side) for side in Side))))
+    sides = tuple(_lifted(source, face, line, side) for side in Side)
+
+    def fitted(slack: float, /, *longer: float) -> tuple[ChainedAdjustment, ...]:
+        lookups = tuple(*lifted(slack) for lifted in sides)
+        return fitted(*longer) if longer and 10 * sum(len(lookup.rules) for lookup in lookups) > 0xFFFF else lookups
+
+    return Ok(copy.replace(source, lookups=(*source.lookups, *fitted(1.5, 2.0, 3.0, 6.0, math.inf))))
 
 
 def _line(source: Source, face: Face, /) -> _Line:
@@ -122,8 +130,8 @@ def _alternate(glyph: Glyph, /) -> bool:
     return any(suffix.startswith("calt") for suffix in glyph.name.suffixes)
 
 
-def _lifted(source: Source, face: Face, line: _Line, side: Side, /) -> tuple[ChainedAdjustment, ...]:
-    """Returns the lookup that clears the marks of a side, none where every mark stands clear."""
+def _lifted(source: Source, face: Face, line: _Line, side: Side, /) -> Callable[[float], tuple[ChainedAdjustment, ...]]:
+    """Returns the lookup that clears the marks of a side by how much farther than it needs a move can take a mark, none where every mark stands clear."""
     feet = {
         glyph.name.text: anchor.name.removeprefix(f"{MARK_PREFIX}{side}")
         for glyph in source.by_role(Role.MARK)
@@ -133,12 +141,17 @@ def _lifted(source: Source, face: Face, line: _Line, side: Side, /) -> tuple[Cha
     }
     seats = _seats(line, side, _kinds(source, face, side, feet))
     seen = {after: _faced(face, line, seats, after=after) for after in (False, True)}
-    facing = {
-        after: tuple(copy.replace(near, obstacles=_settled(seat, near, far, near.obstacles)) for seat, near, far in zip(seats, seen[after], seen[not after], strict=True)) for after in (False, True)
-    }
     tiers = grouped((tier, name) for name, tier in feet.items()) | {"any": tuple(feet)}
-    rules = tuple(_rules(source, line, seats, facing, _meetings(face, line, seats, facing), tiers, face.proportions.mark_depth))
-    return (ChainedAdjustment(features=frozendict(mark=frozendict()), mark_filtering=frozenset(feet), rules=rules),) if rules else ()
+
+    def lifted(slack: float, /) -> tuple[ChainedAdjustment, ...]:
+        facing = {
+            after: tuple(copy.replace(near, obstacles=_settled(seat, near, far, near.obstacles, slack)) for seat, near, far in zip(seats, seen[after], seen[not after], strict=True))
+            for after in (False, True)
+        }
+        rules = tuple(_rules(source, line, seats, facing, _meetings(face, line, seats, facing, slack), tiers, face.proportions.mark_depth))
+        return (ChainedAdjustment(features=frozendict(mark=frozendict()), mark_filtering=frozenset(feet), rules=rules),) if rules else ()
+
+    return lifted
 
 
 # --- [MARKS]
@@ -263,17 +276,17 @@ def _faced(face: Face, line: _Line, seats: tuple[_Seat, ...], /, *, after: bool)
     return tuple(map(faced, seats))
 
 
-def _settled(seat: _Seat, facing: _Facing, beyond: _Facing, obstacles: tuple[_Obstacle, ...], /) -> tuple[_Obstacle, ...]:
-    """Gives each obstacle on one side its move, a letter keeping to as few as clear them all without going half as far again as one needs, or three times as far for a tanwin or a sign."""
+def _settled(seat: _Seat, facing: _Facing, beyond: _Facing, obstacles: tuple[_Obstacle, ...], slack: float, /) -> tuple[_Obstacle, ...]:
+    """Gives each obstacle on one side its move, a letter keeping to as few as clear them all without going past a multiple of what one needs, twice that multiple for a tanwin or a sign."""
     if not obstacles:
         return ()
-    length, slack, safe = numpy.abs(seat.moves).sum(axis=1), 3.0 if any(seat.kind) else 1.5, beyond.safe()
+    length, farthest, safe = numpy.abs(seat.moves).sum(axis=1), 2 * slack if any(seat.kind) else slack, beyond.safe()
     least = tuple((facing.taken(obstacle.clear, safe), obstacle) for obstacle in obstacles)
 
     def shared(moves: tuple[int, ...], needed: tuple[int, _Obstacle], /) -> int:
         """Shortest of some moves that serves an obstacle in place of the least one, that one where none does."""
         move, obstacle = needed
-        fits = (held for held in moves if obstacle.clear[held] and (safe[held] or not safe[move]) and length[move] <= length[held] <= slack * length[move])
+        fits = (held for held in moves if obstacle.clear[held] and (safe[held] or not safe[move]) and length[move] <= length[held] <= farthest * length[move])
         return min(fits, default=move) if move else 0
 
     start: tuple[int, ...] = ()
@@ -281,15 +294,15 @@ def _settled(seat: _Seat, facing: _Facing, beyond: _Facing, obstacles: tuple[_Ob
     return tuple(copy.replace(needed[1], move=shared(moves, needed)) for needed in least)
 
 
-def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping[bool, tuple[_Facing, ...]], /) -> dict[tuple[int, bool], tuple[_Obstacle, ...]]:
-    """Finds marks of two neighbors that meet where their letters leave them. A wide mark ends its word but for the silent letter a tanwin leans on, and signs meet others on a space or a small letter alone.
+def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping[bool, tuple[_Facing, ...]], slack: float, /) -> dict[tuple[int, bool], tuple[_Obstacle, ...]]:
+    """Finds marks of two neighbors that meet where their letters leave them. A wide mark ends its word but for the silent letter a tanwin leans on, signs meet others on a space or a small letter alone, and a stack of three meets single vowels.
 
     Returns:
         The meetings as obstacles of the one that moves, by its seat and side: a wide mark before a vowel, else the one with the shorter way.
     """
     script, owners, count = face.script, numpy.array([seat.owner for seat in seats], dtype=numpy.intp), len(line.glyphs)
     heads = tuple(line.glyphs[seat.owner].name.codes[0] for seat in seats)
-    silent, loose, wide, plain, short = (
+    silent, loose, wide, plain, short, vowel, stack = (
         numpy
         .array(
             [
@@ -299,12 +312,14 @@ def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping
                     seat.kind[-1] in {"wide", "any"},
                     seat.kind[0] != "sign" and not (seat.kind[-1] and line.glyphs[seat.owner].name.form.left),
                     len(seat.kind) < 3,
+                    seat.kind == ("",),
+                    len(seat.kind) > 2 and not seat.kind[0],
                 )
                 for head, seat in zip(heads, seats, strict=True)
             ],
             dtype=numpy.bool,
         )
-        .reshape(-1, 5)
+        .reshape(-1, 7)
         .T
     )
     grown = {after: _grown([seat.areas[after] for seat in seats], line.clearance) for after in facing}
@@ -322,11 +337,12 @@ def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping
         """Seats on the letters after a seat's whose marks come too near to its own."""
         places = numpy.full((count, 2), numpy.nan)
         places[facing[True][first].letters] = facing[True][first].places[True]
-        partners = numpy.flatnonzero(numpy.isfinite(places[owners, 0]) & short & (loose | loose[first] | (plain & plain[first] & (silent | ~wide[first]))))
+        apart = short & short[first] & (loose | loose[first] | (plain & plain[first] & (silent | ~wide[first])))
+        partners = numpy.flatnonzero(numpy.isfinite(places[owners, 0]) & (apart | (stack & vowel[first]) | (vowel & stack[first])))
         spots = places[owners[partners]] + stands[False][partners, owners[first]] - stands[True][first, owners[partners]]
         return ((first, other) for other in partners[~_open(seats[first].areas[True], grown[False][partners], spots, seats[first].moves[:1])[:, 0]].tolist())
 
-    pairs = tuple(*met(index) for index in short.nonzero()[0].tolist())
+    pairs = tuple(*met(index) for index in range(len(seats)))
 
     def ways(me: int, others: tuple[int, ...], /, *, after: bool) -> dict[int, _Obstacle]:
         """Each meeting as an obstacle: moves clear of the other's marks where they stand and of its letter, no lower than the letter alone asks."""
@@ -340,7 +356,7 @@ def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping
         obstacles = tuple(
             _Obstacle(letter=letter, marks=seats[other].kind, clear=row & (height >= low)) for other, letter, row, low in zip(others, owners[partners].tolist(), clear, least, strict=True)
         )
-        return dict(zip(others, _settled(seat, near, facing[not after][me], obstacles), strict=True))
+        return dict(zip(others, _settled(seat, near, facing[not after][me], obstacles, slack), strict=True))
 
     sided = grouped(entry for first, second in pairs for entry in (((first, True), second), ((second, False), first)))
     found = {(me, after): ways(me, others, after=after) for (me, after), others in sided.items()}

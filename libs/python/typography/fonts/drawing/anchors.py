@@ -14,6 +14,7 @@ lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import msgspec
 lazy from scipy.optimize import root_scalar
+lazy import shapely
 lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy import ufoLib2.objects
@@ -106,7 +107,9 @@ def _seated(above: float, below: float, stack: float, clearance: float, widths: 
 
     def column(x: float, width: float, /) -> Box:
         """Extent of the drawing over and under a mark."""
-        return glyph.outline.strip(x - width / 2, x + width / 2).bounds or glyph.outline.bounds or stem
+        whole = glyph.outline.bounds or stem
+        held = shapely.clip_by_rect(glyph.outline.region, x - width / 2, whole.ymin, x + width / 2, whole.ymax)
+        return whole if held.is_empty else Box(*held.bounds)
 
     match glyph.outline.bounds, glyph.role:
         case None, _:
