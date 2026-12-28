@@ -49,7 +49,7 @@ typedef struct metal_surface_properties {
 static_assert(sizeof(metal_surface_properties) == 336U && alignof(metal_surface_properties) == 16U);
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
-static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U && __builtin_offsetof(metal_surface_properties, metamerism) == 320U
+static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U
               && __builtin_offsetof(metal_surface_properties, metamerism) == 320U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
@@ -183,7 +183,6 @@ struct Highlight {
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
-        const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
         const float2 bright(strength(colors[0]), strength(colors[1]));
@@ -289,7 +288,6 @@ struct Highlight {
             .fluorescence = tint(glowing, insulating, first.fluorescence, second.fluorescence),
             .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
-            .metamerism = colored.mean(first.metamerism, second.metamerism),
             .metamerism = colored.mean(first.metamerism, second.metamerism),
         };
     };
