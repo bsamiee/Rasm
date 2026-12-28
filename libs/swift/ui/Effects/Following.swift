@@ -87,8 +87,12 @@ extension Following {
     public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1) -> Self {
         let fade = max(softness, 1e-4)
         let (low, high) = (range.lowerBound > 0 ? range.lowerBound : -.infinity, range.upperBound < 1 ? range.upperBound : .infinity)
-        let levels = ([FieldResponse.Knot].steps(from: low - fade, to: low, \.self) + .steps(from: high, to: high + fade, \.self)).map(\.at).filter(\.isFinite)
-        let knots = levels.sorted().map { level in FieldResponse.Knot(level.linearized, (1 + (level - low) / fade).eased * (1 + (high - level) / fade).eased) }
+        let ends: [[FieldResponse.Knot]] = [.steps(from: low - fade, to: low, \.self), .steps(from: high, to: high + fade, \.self)]
+        let levels = ends.joined().map(\.at).filter(\.isFinite).sorted()
+        let knots = levels.map { level in
+            let (risen, left): (Float, Float) = (1 + (level - low) / fade, 1 + (high - level) / fade)
+            return FieldResponse.Knot(level.linearized, risen.eased * left.eased)
+        }
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }
 

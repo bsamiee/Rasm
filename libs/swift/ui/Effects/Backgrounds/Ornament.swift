@@ -57,7 +57,7 @@ internal import simd
 
     public var drivers: EffectDriver {
         let moves = !pulses.isEmpty || (beadsPerSecond != 0 && pattern.strap.beads > 0)
-        return EffectDriver(moves ? [.clock] : []).union(pointerStrength > 0 ? .hover : [])
+        return (moves ? EffectDriver.clock : []).union(pointerStrength > 0 ? .hover : [])
     }
     public var authoredColors: [EffectColor] { [ground, active, upper, lower] }
 

@@ -3,7 +3,7 @@ internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 
@@ -92,8 +92,8 @@ internal import SwiftUI
 
     internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, metal_scatter_parameters>) -> [FieldMember<Record>] {
         let (density, size, gain) = numbers
-        return density.members(at: path.appending(path: \.density), reach: .element) + size.members(at: path.appending(path: \.size), reach: .element)
-            + gain.members(at: path.appending(path: \.gain), reach: .element) + Varying(1, follows: attractor).members(at: path.appending(path: \.attractor), reach: .element)
+        let followers: [(number: Varying, place: KeyPath<metal_scatter_parameters, Float>)] = [(density, \.density), (size, \.size), (gain, \.gain), (Varying(1, follows: attractor), \.attractor)]
+        return followers.flatMap { number, place in number.members(at: path.appending(path: place), reach: .element) }
     }
 
     internal func covered(at place: field_placement, softness: Float, stream: String) -> Field {
