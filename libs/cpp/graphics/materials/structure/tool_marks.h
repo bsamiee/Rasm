@@ -632,12 +632,22 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         return set < sets ? own() : path.trailing;
     };
     const bool stroking = stroke > 0.0F && !path.guide.closed;
+    const bool toothing = !stroking && edges > 0U;
     const uint runs = stroking ? 2U : 1U;
     const float2 step(stroke, feed);
     const auto strokes_of = [&](const Strand_guide guide) { return metal::float2x2(guide.tile[0] / step, guide.tile[1] / step); };
     const auto closing = [&](const uint set) { return stroking ? lattice_tiling(strokes_of(guide_of(set))).laid : metal::float2x2(1.0F); };
     const metal::float2x2 first_laid = closing(0U);
     const metal::float2x2 second_laid = sets > 1U ? closing(1U) : first_laid;
+    const auto shaken = [&](const Strand_guide guide, const Dual<2> line, const float shift) -> Dual<2> {
+        const float waves = math_tau / chatter_wavelength;
+        const float power = 0.125F * chatter * chatter;
+        const Dual<2> phase = guide.along * (guide.closed ? math_tau * metal::round(waves * metal::abs(guide.across.value)) : waves) + line * (math_tau * shift);
+        const Dual<2> seen = frequency_clamp(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
+        const float sine = metal::sin(phase.value);
+        const Dual<2> rippled = seen.value > 0.0F ? phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * chatter * seen) : Dual<2>();
+        return rippled + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), power * (1.0F - seen.value * seen.value)) + hidden(phase, power, seen.value);
+    };
     const auto cut_at = [&](const uint index) -> Dual<2> {
         const uint set = index / (3U * runs);
         const Strand_guide guide = guide_of(set);
@@ -663,14 +673,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         };
         const float lifted = set < sets ? 0.0F : (1.0F - heel) * ridge();
         const Dual<2> profile = (stroking ? stroked() : toothed()) + lifted;
-        const auto shaken = [&] {
-            const float waves = math_tau / chatter_wavelength;
-            const Dual<2> phase = guide.along * (guide.closed ? math_tau * metal::round(waves * metal::abs(guide.across.value)) : waves) + math_tau * chatter_shift * line;
-            const Dual<2> visible = frequency_clamp(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
-            const float sine = metal::sin(phase.value);
-            return visible.value > 0.0F ? phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * chatter * visible) : Dual<2>();
-        };
-        return line > path.last ? Dual<2>(INFINITY) : chatter > 0.0F ? profile + shaken() : profile;
+        return line > path.last ? Dual<2>(INFINITY) : chatter > 0.0F ? profile + shaken(guide, line, chatter_shift) : profile;
     };
     const Dual<2> metres = sqrt(path.guide.across.without_unresolved_variance().slope_energy());
     const bool walled = path.guide.across.value > (path.last + 0.5F) * feed;
@@ -701,17 +704,41 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         };
         return repeated(drawn_section(corners, 4U)).whole();
     };
+    const auto rowed = [&](const uint set) -> Dual<2> {
+        const Strand_guide guide = guide_of(set);
+        const Dual<2> place = guide.across.without_unresolved_variance() / feed - 0.5F;
+        const int line = int(metal::min(metal::rint(place.value), path.last));
+        const Dual<2> turn = place + float(wrapped_index(line, set == 1U ? path.cuts.y : path.cuts.x) - line);
+        const auto pulsed = [&](const uint index, const uint period) {
+            const float part = 1.0F / float(period);
+            const Dual<2> from = turn - float(index);
+            const Dual<2> seen = period > 1U ? frequency_clamp(metres * (2.0F * part / feed)) : Dual<2>();
+            const float unresolved = part * (1.0F - part) * (1.0F - seen.value * seen.value);
+            return mix(Dual<2>(part), shape_coverage(abs(from - metal::rint(from.value * part) * float(period)) - 0.5F), seen) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unresolved);
+        };
+        const auto toothed = [&] {
+            return fold(Steps<material_cutter_teeth>(edges), Dual<2>(), [&](const uint index, const Dual<2> sum) {
+                return sum + pulsed(index, edges) * (runout * (unit_draws(index, set, path.key).x - 0.5F));
+            });
+        };
+        const Dual<2> uneven = toothing && runout > 0.0F ? toothed() : Dual<2>();
+        const Dual<2> rippled = chatter > 0.0F ? shaken(guide, place, chatter_shift - metal::rint(chatter_shift)) : Dual<2>();
+        const Dual<2> scored = !stroking && interval > 0U && proud > 0.0F ? pulsed(0U, interval) * proud : Dual<2>();
+        return (uneven + rippled) * (1.0F / float(sets)) - scored;
+    };
     const Response<float> worn = averaged();
     const float deeper = sets > 1U ? Normal_excess::of(0.0F, metal::sqrt(2.0F * worn.variance) + FLT_MIN).mean : 0.0F;
     const float risen = stroking ? lift : 0.0F;
     const float mean = worn.level - deeper + 0.5F * runout + risen / 3.0F;
-    const float variance = metal::fdim(worn.variance, deeper * deeper) + runout * runout / 12.0F + 4.0F / 45.0F * risen * risen;
+    const float variance = metal::fdim(worn.variance, deeper * deeper) + (toothing ? 0.0F : runout * runout / 12.0F) + 4.0F / 45.0F * risen * risen;
     const float unseen = 1.0F - visible.value * visible.value;
     const float power = worn.slope_variance / (feed * feed) * unseen;
     const float rising = safe_div(4.0F * risen, stroke);
     const Dual<2> slopes = hidden(guide_of(0U).across, 0.5F * power) + hidden(guide_of(sets - 1U).across, 0.5F * power) + hidden(path.guide.along, rising * rising / 3.0F * unseen);
     const Dual<2> hiding(0.0F, float2(0.0F), metal::float2x2(0.0F), variance * unseen, slopes.slope_covariance);
-    return {found.first * visible + mean * (1.0F - visible) + hiding, burr > 0.0F && visible.value > 0.0F ? lip() : Dual<2>()};
+    const auto crowded = [&] { return sets > 1U ? rowed(0U) + rowed(1U) : rowed(0U); };
+    const Dual<2> far = visible.value < 1.0F ? crowded() + mean : Dual<2>(mean);
+    return {found.first * visible + far * (1.0F - visible) + hiding, burr > 0.0F && visible.value > 0.0F ? lip() : Dual<2>()};
 }
 
 // --- [GRIT]
