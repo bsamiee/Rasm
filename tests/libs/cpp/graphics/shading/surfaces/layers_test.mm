@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <random>
 #include <ranges>
@@ -44,6 +45,12 @@ struct Finish {
 struct Item {
     Finish finish;
     packed_float4 view;
+};
+
+struct Shine {
+    std::string_view name;
+    metal_surface_properties surface;
+    double mirrored;
 };
 
 struct Strike {
@@ -287,6 +294,55 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     });
     const auto albedo = averaged(probe<std::array<float, 4>>("albedo_probe", count * repeats, surfaces, views, std::array{repeats, 1U}), repeats);
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart from what it scatters, passes and sends back", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 64;
+    const auto polished = [](auto change) static {
+        return white([&](metal_surface_properties& at) {
+            at.roughness = 0.1F;
+            change(at);
+        });
+    };
+    const double face = exact_reflectance(1.5, 0.95);
+    const std::array shines{
+        Shine{.name = "matte", .surface = polished([](metal_surface_properties& at) static { at.specular.w = 0; }), .mirrored = 0},
+        Shine{.name = "polished body", .surface = polished([](metal_surface_properties&) static {}), .mirrored = face},
+        Shine{
+            .name = "matte under lacquer",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.specular.w = 0;
+                at.coat.w = 1;
+                at.coat_ior = 1.5F;
+                at.coat_roughness = 0.1F;
+            }),
+            .mirrored = face
+        },
+        Shine{
+            .name = "pane",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.transmission.w = 1;
+                at.thin_wall = 1;
+            }),
+            .mirrored = 2 * face / (1 + face)
+        },
+        Shine{.name = "metal", .surface = polished([](metal_surface_properties& at) static { at.conductor.w = 1; }), .mirrored = 1},
+        Shine{
+            .name = "returning metal",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.conductor.w = 1;
+                at.retroreflection = 1;
+            }),
+            .mirrored = 0
+        },
+    };
+    const auto surfaces = shines | std::views::transform(&Shine::surface) | std::ranges::to<std::vector>();
+    const auto drawn = probe<float>("mirrored_probe", shines.size() * repeats, surfaces, std::array{direction(0.95, 0)}, std::array{repeats});
+    std::ranges::for_each(std::views::indices(shines.size()), [&](std::size_t item) {
+        const double mirrored = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats), 0.0, std::plus{}) / repeats;
+        CAPTURE(shines[item].name);
+        CHECK_THAT(mirrored, WithinAbs(shines[item].mirrored, 0.02));
+    });
 }
 
 TEST_CASE_METHOD(shading::Probes, "One evaluation lights bare and coated metal as sampling its lamp does, at grazing and short of the mirror direction too", "[gpu][shading][reflectance]") {

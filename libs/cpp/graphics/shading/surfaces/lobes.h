@@ -57,12 +57,13 @@ constexpr constant Rational<4U, 4U> mean_coat_trapped{
 struct Scattered {
     float3 value;
     float density;
+    float3 mirrored = float3(0.0F);
 
-    friend auto operator+(const Scattered a, const Scattered b) -> Scattered { return {a.value + b.value, a.density + b.density}; }
+    friend auto operator+(const Scattered a, const Scattered b) -> Scattered { return {a.value + b.value, a.density + b.density, a.mirrored + b.mirrored}; }
 
-    friend auto operator*(const Scattered a, const float share) -> Scattered { return {a.value * share, a.density * share}; }
+    friend auto operator*(const Scattered a, const float share) -> Scattered { return {a.value * share, a.density * share, a.mirrored * share}; }
 
-    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share)}; }
+    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share), a.mirrored * share}; }
 };
 
 struct Choice {
@@ -297,7 +298,8 @@ struct Microfacets {
         const float3 half_vector = safe_normalize(view + light);
         const float2 sharp = reflected(view, light, half_vector);
         const float lobe = tilt > 0.0F ? widened(tilt * tilt).reflected(view, light, half_vector).x : sharp.x;
-        return {lobe * value(metal::dot(view, half_vector)), sharp.y};
+        const float3 turned = lobe * value(metal::dot(view, half_vector));
+        return {turned, sharp.y, turned};
     }
 
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {
