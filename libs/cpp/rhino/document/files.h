@@ -56,7 +56,8 @@ typedef struct rhino_document_write {
     bool autosave;
     bool selected;
     bool batch;
-    uint8_t reserved[5];
+    bool canceled;
+    uint8_t reserved[4];
 } rhino_document_write;
 
 typedef struct rhino_file_write {

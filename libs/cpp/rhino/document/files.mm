@@ -80,6 +80,7 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
                     .autosave = autosave,
                     .selected = selected,
                     .batch = options.UseBatchMode(),
+                    .canceled = options.WriteFailedReason() == CRhinoFileWriteOptions::kUserCanceled,
                     .reserved = {}
                 };
             },
