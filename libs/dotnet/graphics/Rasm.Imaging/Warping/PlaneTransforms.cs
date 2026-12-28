@@ -70,7 +70,8 @@ public sealed record Shake(
     [Description("Share of roll following horizontal sway")][Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
     [Description("Short sides the picture commonly strays, rarely past three times as far")][Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
     [Description("Angle it commonly turns, rarely past three times as far")] public Angle Rotation { get; init; } = Angle.Zero;
-    [Description("Layers of motion, each twice as fast as the one before")][Range(1, 8)] public int Layers { get; init; } = 3;
+    [Description("Layers of motion, each faster than the one before")][Range(1, 8)] public int Layers { get; init; } = 3;
+    [Description("Rate of a layer over the one below it. 2 trembles evenly, more in bursts")][Range(1f, 8f), Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
     [Description("Size of a layer over the one below it")][Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
