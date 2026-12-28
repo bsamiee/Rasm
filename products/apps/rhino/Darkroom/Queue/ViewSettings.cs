@@ -25,7 +25,7 @@ internal static class ViewSettings {
         }, looks.Stacks.Map(static look => look.Id),
             id => looks.FindStack(id).Map(static look => look.DisplayName(LocalText.Culture)), (Document: "Views.DocumentLook", Missing: "Views.UnavailableLook"));
 
-    internal static Field<QueuedRender, Option<Guid>> Environment(Seq<RenderContent> environments)
+    internal static Field<QueuedRender, Option<Guid>> Environment(Seq<RenderEnvironment> environments)
         => Held("Views.Environment", Property.Of(static (QueuedRender entry) => entry.Environment), environments.Map(static content => content.Id),
             id => environments.Find(content => content.Id == id).Map(static content => content.Name), (Document: "Views.DocumentEnvironment", Missing: "Views.UnavailableEnvironment"));
 

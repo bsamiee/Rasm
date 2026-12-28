@@ -96,7 +96,7 @@ internal static class QueueCommands {
 
     // --- [COMMANDS]
 
-    private static Seq<Row<Menu>> Settings(Menu menu, LookLibrary looks, Seq<RenderContent> environments) {
+    private static Seq<Row<Menu>> Settings(Menu menu, LookLibrary looks, Seq<RenderEnvironment> environments) {
         StateScope<Menu, QueuedRender> draft = StateScope.Of(Property.Of(static (Menu held) => held.Draft));
         StateScope<Menu, System.Drawing.Size> pixels = new(static held => held.Pixels) {
             Write = Some<Func<Menu, System.Drawing.Size, Fin<Menu>>>(static (held, size) => held with { Draft = held.Draft with { Size = new RenderSize(size) } }),

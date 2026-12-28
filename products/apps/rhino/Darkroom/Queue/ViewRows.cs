@@ -87,7 +87,7 @@ internal static class ViewRows {
                 },
                 Act("Views.Clay", held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())) with { Help = Wording.Write(LocalText.Culture, "Views.ClayHint") },
                 Act("Views.Quality", held => RenderQuality.Of(workspace.Document).Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
-                Act("Views.Environment", held => Contents.Rows(workspace.Document, RenderContentKind.Environment)
+                Act("Views.Environment", held => Contents.Rows<RenderEnvironment>(workspace.Document)
                     .Bind(environments => Asked(workspace, held, ViewSettings.Environment(environments), static _ => Wording.Write(LocalText.Culture, "Views.Environment")))),
                 Act("Views.Sun", held => RenderSettingsSource.Read(workspace.Document, static settings => settings.Sun, static sun => Fin.Succ(SunSite.Moment(sun)))
                     .Bind(moment => Asked(workspace, held, "Views.Sun", static item => item.Sun, moment))),
@@ -339,7 +339,7 @@ internal static class ViewRows {
     internal static IO<Option<KeptGeneration>> Printed(Workspace workspace, Guid entry, int moment)
         => workspace.Run.Work.IsNone ? KeptFrames.At(entry, moment) : IO.pure(workspace.Run.Generation(entry, moment));
 
-    internal static IO<Option<(KeptGeneration Kept, Option<CameraView> Camera)>> LocatedPrint(Option<KeptGeneration> generation)
+    internal static IO<Option<(KeptGeneration Kept, CameraView Camera)>> LocatedPrint(Option<KeptGeneration> generation)
         => generation.Traverse(kept => KeptFrames.Metadata(kept, KeptSize.Picture).Map(metadata => metadata.Map(found => (Kept: kept, found.Camera))))
             .As().Map(static found => found.Flatten());
 }

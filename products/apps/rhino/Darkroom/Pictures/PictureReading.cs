@@ -232,7 +232,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                    changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
                select new Exposure(new PictureReading(current) {
                    Working = current.Map(static graded => graded.Working).IfNone(Gamut.StandardRgb), SourceId = subject.Id, Kept = subject.Kept,
-               }, mark, subject.Session, printed.Flatten().Bind(static header => header.Camera).Map(static camera => camera.Pixels), new(scope, arrived.Post(unit)));
+               }, mark, subject.Session, printed.Flatten().Map(static header => header.Camera.Pixels), new(scope, arrived.Post(unit)));
 
         IO<GradedFrame> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread

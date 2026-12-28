@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.Net.Mime;
@@ -36,7 +37,7 @@ internal sealed partial class KeptSize {
 }
 
 internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written) {
-    public bool Equals(KeptGeneration? other) => other is not null && (Entry, Moment, Generation) == (other.Entry, other.Moment, other.Generation);
+    public bool Equals([NotNullWhen(true)] KeptGeneration? other) => other is not null && (Entry, Moment, Generation) == (other.Entry, other.Moment, other.Generation);
 
     public override int GetHashCode() => HashCode.Combine(Entry, Moment, Generation);
 }
@@ -123,10 +124,10 @@ internal static class KeptFrames {
                 .OrderByDescending(static row => row.Generation)).Strict());
 
         IO<Next<Option<KeptGeneration>, Option<KeptGeneration>>> Read(DocumentStamp snapshot, (SequenceNumber Moment, long Generation, FolderPath Folder) candidate)
-            => s_metadata.Read(candidate.Folder[KeptSize.Print.File, s_layers].To()).Bind(header => IO.lift(header.Stamp).Map(held =>
-                held == Some(snapshot)
+            => FrameArchive.Read(candidate.Folder[KeptSize.Print.File, s_layers]).Map(header =>
+                header.Stamp == Some(snapshot)
                     ? Next.Done<Option<KeptGeneration>, Option<KeptGeneration>>(Some(Reference(entry, candidate.Moment, candidate.Generation, candidate.Folder)))
-                    : Next.Loop<Option<KeptGeneration>, Option<KeptGeneration>>(None)));
+                    : Next.Loop<Option<KeptGeneration>, Option<KeptGeneration>>(None));
     }
 
     private static IO<KeptGeneration> Publish(FolderPath folder, FolderPath staging, Guid entry, SequenceNumber number)

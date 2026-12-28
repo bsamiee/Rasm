@@ -297,7 +297,7 @@ internal static class QueueSession {
                         ViewRows.LocatedPrint(workspace.Run.AvailablePrints.Find(entry.Id))))
             from stored in IO.lift(kept.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
             from grade in IO.lift(workspace.Run.Grade(entry, workspace.Looks, workspace.Grade.Stack))
-            from stood in stored.Camera.Traverse(held => ViewRows.Land(workspace.Document, held, workspace.Picture.Viewer.Map(static viewer => viewer.Viewport))).As()
+            from stood in ViewRows.Land(workspace.Document, stored.Camera, workspace.Picture.Viewer.Map(static viewer => viewer.Viewport))
             from shown in FinishingPanel.Page(workspace, PanelInterface.Views, view => ViewRows.Located(workspace, view, entry, stored.Kept.Moment.To(), Some((stored.Kept, grade))) with {
                 ShowViewport = false,
                 Plain = false,
