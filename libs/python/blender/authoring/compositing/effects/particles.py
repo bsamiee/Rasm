@@ -144,7 +144,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         return float(self.depth ** (-self.focus))
 
     def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        return self.lens.confusion(self.lens.nearest / scales, ARRAYS) if self.lens.use is True else self.defocus * numpy.abs(scales - self.focal)
+        return self.lens.confusion(self.lens.nearest / scales, ARRAYS) if self.lens.use is True and self.lens.focus > self.lens.focal_length else self.defocus * numpy.abs(scales - self.focal)
 
     def moment(self, scene: bpy.types.Scene, /) -> Moment:
         """The scene's current frame, under its frame rate and shutter."""

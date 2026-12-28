@@ -1,6 +1,7 @@
 {
     "effect_sprites": {},
     "effect_bokeh": {
+        "disc": { "source": "Round iris with no clipping, color fringe or raised rim", "iris": "round" },
         "hexagonal": {
             "title": "Six straight blades",
             "source": "Regular hexagon with the first corner up. Estimated rim a sixth brighter over the outer eighth of the radius",
