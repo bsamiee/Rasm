@@ -90,7 +90,8 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
 static inline auto sky_view(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_sky_view settings, const uint2 pixel) -> float4 {
     const float2 at = shading::sample_position(pixel);
     const float height = heights.read(pixel).r;
-    return sky_view(surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
+    return sky_view(
+        surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
 }
 
 #endif

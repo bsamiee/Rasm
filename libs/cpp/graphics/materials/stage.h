@@ -193,7 +193,8 @@ struct Surface_surroundings {
         return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
-    MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const -> float2 {
+    MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const
+        -> float2 {
         return float2(facing.y, -facing.x) * (rightward * way.x) + facing.xy * way.y;
     }
 
