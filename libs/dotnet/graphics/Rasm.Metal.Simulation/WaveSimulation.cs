@@ -5,9 +5,7 @@ namespace Rasm.Metal.Simulation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class WaveSimulation : SolverState {
-    private WaveSimulation(SimulationLibrary library, nint state) : base(library, state) { }
-
-    protected override void Destroy(nint value) => NativeMethods.simulation_waves_destroy((simulation_waves*)value);
+    private WaveSimulation(SimulationLibrary library, nint state) : base(library, state, static address => NativeMethods.simulation_waves_destroy((simulation_waves*)address)) { }
 
     public Option<IMTLTexture> Surface => Shared<IMTLTexture>(static state => (nint)NativeMethods.simulation_waves_surface_read((simulation_waves*)state));
 

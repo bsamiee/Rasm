@@ -5,9 +5,7 @@ namespace Rasm.Metal.Simulation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class ParticleSimulation : SolverState {
-    private ParticleSimulation(SimulationLibrary library, nint state) : base(library, state) { }
-
-    protected override void Destroy(nint value) => NativeMethods.simulation_particles_destroy((simulation_particles*)value);
+    private ParticleSimulation(SimulationLibrary library, nint state) : base(library, state, static address => NativeMethods.simulation_particles_destroy((simulation_particles*)address)) { }
 
     public Option<IMTLBuffer> Particles => Shared<IMTLBuffer>(static state => (nint)NativeMethods.simulation_particles_buffer_read((simulation_particles*)state));
 

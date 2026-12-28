@@ -9,7 +9,7 @@ using Rhino.DocObjects;
 using Rhino.PlugIns;
 using Rhino.Render.CustomRenderMeshes;
 
-namespace Rasm.RhinoCommon.Render.Renderers;
+namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
