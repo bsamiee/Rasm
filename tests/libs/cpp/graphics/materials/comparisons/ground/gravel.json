@@ -46,8 +46,8 @@
             {
                 "stage": "material_bed",
                 "base": "scree",
-                "fines": { "body": { "color": [0.247, 0.151, 0.095] }, "speckle": 0.26, "pitch": 0.018 },
-                "stones": { "aggregate": { "packing": { "volume": 0.59, "clustering": { "contrast": 0.29 } }, "parts": { "limestone": { "kind": { "body": { "color": [0.496, 0.384, 0.302] } } } } }, "exposure": { "recess": 0.009, "cut": 0.012, "proud": 0.21 } }
+                "fines": { "body": { "color": [0.247, 0.151, 0.095] }, "speckle": 0.26, "pitch": 0.018, "relief": 0.00033 },
+                "stones": { "aggregate": { "packing": { "volume": 0.69, "clustering": { "contrast": 0.29 } }, "parts": { "limestone": { "kind": { "body": { "color": [0.496, 0.384, 0.302] } } } } }, "exposure": { "recess": 0.0047, "cut": 0.008, "proud": 0.14, "fillet": 0.0015 } }
             }
         ]
     },
@@ -68,6 +68,25 @@
         "name": "polyhaven-ganges-river-pebbles",
         "reference": "Ganges River Pebbles_Poly Haven",
         "width": 2.16,
-        "formed": [{ "stage": "material_bed", "base": "river_pebbles", "stones": { "exposure": { "cut": 0.008, "recess": 0.022, "proud": 0.39 }, "aggregate": { "parts": { "verona": { "share": 0.041 }, "limestone": { "share": 0.25 }, "basalt": { "share": 0.23 } } } } }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "river_pebbles",
+                "stones": {
+                    "exposure": { "cut": 0, "recess": 0.039, "proud": 0.55, "fillet": 0.0047 },
+                    "aggregate": {
+                        "parts": { "verona": { "share": 0.004 }, "limestone": { "share": 0.25 }, "basalt": { "share": 0.155 }, "granite": { "share": 0.051 } },
+                        "packing": {
+                            "volume": 0.69,
+                            "grading": { "sieves": [{ "opening": 0.249, "passing": 1 }, { "opening": 0.153, "passing": 0.49 }, { "opening": 0.092, "passing": 0.27 }, { "opening": 0.045, "passing": 0.085 }, { "opening": 0.023 }] },
+                            "shape": { "base": "river", "raggedness": 0.029, "fraying": 0.27 }
+                        }
+                    },
+                    "face": { "amplitude": 0.00016, "wavelength": 0.084, "hurst": 0.81 },
+                    "roughness": 0.79
+                },
+                "fines": { "body": { "color": [0.162, 0.137, 0.115] }, "pitch": 0.005, "relief": 0.00022 }
+            }
+        ]
     }
 ]
