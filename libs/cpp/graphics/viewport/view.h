@@ -206,7 +206,9 @@ struct Surfaces {
         return !holds(at) ? float4(0.0F) : metal::is_null_texture(positions) ? rebuilt() : positions.read(uint2(at));
     }
 
-    auto places() const thread { return [&](const int2 at) __attribute__((always_inline)) { return place(at); }; }
+    auto places() const thread {
+        return [&](const int2 at) __attribute__((always_inline)) { return place(at); };
+    }
 
     [[gnu::always_inline]] auto distance(const int2 at) const thread -> float {
         return !holds(at) ? INFINITY : metal::is_null_texture(positions) ? view.depth(depths.read(uint2(at)).r) : view.distance(positions.read(uint2(at)));

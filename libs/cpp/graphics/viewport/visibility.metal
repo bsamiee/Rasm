@@ -140,7 +140,8 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
             const float3 direction = light * sequence(index).cap(1.0F - settings.sun_cosine);
             const float cosine = metal::dot(direction, normal);
             const auto hidden = [&] {
-                return shading::contact_occlusion(surfaces.view, surfaces.extent(), pixel, metal_contact_parameters(settings.contact), sequence(index, 1U).scalar(), start, settings.reach * direction, blocker);
+                return shading::contact_occlusion(
+                    surfaces.view, surfaces.extent(), pixel, metal_contact_parameters(settings.contact), sequence(index, 1U).scalar(), start, settings.reach * direction, blocker);
             };
             const bool risen = metal::all(up == 0.0F) || metal::dot(direction, up) > 0.0F;
             return risen && cosine > 0.0F ? held + metal::smoothstep(0.0F, metal::max(settings.grazing, FLT_EPSILON), cosine) * hidden() : held;
@@ -169,8 +170,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const thread viewport::View& view = surfaces.view;
     const viewport_plane plane = settings.plane;
     const viewport::Surface surface = surfaces.at(pixel);
-    const bool mirrors =
-        surface.coverage > 0.0F && metal::abs(plane.beyond(surface.position)) < settings.tolerance && metal::abs(metal::dot(surface.normal, plane.normal())) >= settings.alignment;
+    const bool mirrors = surface.coverage > 0.0F && metal::abs(plane.beyond(surface.position)) < settings.tolerance && metal::abs(metal::dot(surface.normal, plane.normal())) >= settings.alignment;
     const float4 environment = premultiply(float4(settings.environment));
     const auto reflected = [&] {
         const float3 normal = surface.normal;
