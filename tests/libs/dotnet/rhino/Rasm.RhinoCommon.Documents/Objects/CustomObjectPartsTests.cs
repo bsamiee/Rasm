@@ -42,18 +42,12 @@ public sealed class CustomObjectPartsTests {
             .Map(static part => (part.Id, Serial: part.RuntimeSerialNumber, At: Assert.IsType<Point>(part.Geometry).Location, Name: part.Attributes.Name ?? ""))
             .OrderBy(static post => post.At.Y)).Strict();
 
-    private static IO<Unit> Named(RhinoDoc doc, Guid id, string name)
-        => (from attributes in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(id)?.Attributes.Duplicate()))
-            from named in IO.lift(() => ignore(attributes.Name = name))
-            from written in Calls.Accepted(() => doc.Objects.ModifyAttributes(id, attributes, quiet: true))
-            select written).Bracket();
-
     [Fact]
     public Task MovingOnePostLeavesTheOthersUntouchedAndKeepsWhatWasGivenToIt()
         => RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in FencePost.Definition.Add(doc, new Fence(1, 2, 3))
             let laid = Standing(doc, id)
-            from named in Named(doc, laid[1].Id, "Gate")
+            from named in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([laid[1].Id]), static _ => [Step.Set(static (ObjectAttributes row) => row.Name, "Gate")])
             let before = Standing(doc, id)
             from edited in Commits.Record(doc, nameof(Fence), FencePost.Definition.Edit(doc, Owner(doc, id), static _ => new Fence(1, 7, 3, 4)), new Redraw.Silent())
             let after = Standing(doc, id)

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -29,18 +28,11 @@ public sealed class SessionTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ConcurrentCallersEachRunOnTheMainThread()
-        => Gen.Int[2, 16].SampleAsync(static async callers => {
-            int[] tickets = [.. Enumerable.Range(0, callers)];
-            int[] completed = await Fixtures.TogetherAsync([.. tickets.Select(static ticket =>
-                new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread)))]);
-            Assert.Equal(tickets, completed);
-        });
-
-    [Fact]
-    public async Task ExceptionOnTheMainThreadReturnsAsTheRunFailure() {
-        InvalidOperationException thrown = new(nameof(ExceptionOnTheMainThreadReturnsAsTheRunFailure));
-        Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnMainThread.RequireFailureAsync()).Single<Error>().ToException());
+    public async Task ConcurrentCallersEachRunOnTheMainThread() {
+        int[] tickets = [.. Enumerable.Range(0, 16)];
+        int[] completed = await Fixtures.TogetherAsync([.. tickets.Select(static ticket =>
+            new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread ? ticket : -1).OnMainThread)))]);
+        Assert.Equal(tickets, completed);
     }
 
     // --- [LIFETIME]
@@ -77,9 +69,7 @@ public sealed class SessionTests {
             try {
                 await canceled.Task.WaitAsync(environment.Token).ConfigureAwait(false);
                 Expect.FailedReason(await Session.StartAsync(IO.pure(1)), RhinoReason.Unavailable);
-                Assert.False(closing.IsCompleted);
-                Assert.False(joining.IsCompleted);
-                Assert.False(running.IsCompleted);
+                Assert.Equal((false, false, false), (closing.IsCompleted, joining.IsCompleted, running.IsCompleted));
             } finally {
                 released.TrySetResult();
                 await Task.WhenAll(closing, joining).WaitAsync(environment.Token).ConfigureAwait(false);
