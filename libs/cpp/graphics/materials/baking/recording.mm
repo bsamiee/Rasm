@@ -40,7 +40,7 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
     };
     const auto recorded = [&] {
         steps_.clear();
-        const auto outcome = begin_writing(window).and_then([&] { return contain(gathered); }).and_then(sent);
+        const auto outcome = begin_writing(window, false).and_then([&] { return contain(gathered); }).and_then(sent);
         steps_.clear();
         request_ = {};
         lasting || !outcome ? forget() : stop();

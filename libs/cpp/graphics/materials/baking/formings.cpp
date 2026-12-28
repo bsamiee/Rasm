@@ -292,6 +292,8 @@ auto Forming_plan::nodes() const -> std::vector<std::size_t> {
     return held;
 }
 
+auto Forming_plan::shows_once() const -> bool { return places == 0U && std::ranges::count(steps, Forming_work::depths, &Forming_step::work) == 1; }
+
 auto plan_formings(std::span<const Stage_inputs> stages, std::size_t surface) -> Forming_plan { return Planner{stages, surface}.planned(); }
 
 }
