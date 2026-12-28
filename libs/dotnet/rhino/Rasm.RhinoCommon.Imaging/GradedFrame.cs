@@ -46,7 +46,7 @@ public readonly union FramePicture(EffectChain, RenderChannel, GradedFrame);
 
 [SupportedOSPlatform("macos")]
 public sealed class GradedFrame : IDisposable, IRenderedFrame {
-    private sealed class Exposure(EnvIO scope, MetalRenderer renderer, FrameSource source, double far, long generation, TextureLease rgba,
+    private sealed class Exposure(EnvIO scope, FrameSource source, double far, long generation, TextureLease rgba,
         Seq<(PlaneRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
         private readonly TextureLease _rgba = rgba;
         private readonly FrozenDictionary<PlaneRole, FrameTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => (FrameTexture)row.Texture);
@@ -72,7 +72,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 from rgba in Leased(source.Light, prior.Filter(held => source.Digest == held.Source.Digest).Map(static held => held._rgba))
                 from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role.Plane, row.Frame)).Map(held => held.Guides[row.Role.Plane].Texture))
                     .Map(texture => (row.Role.Plane, row.Frame, texture)))
-                select new Exposure(scope, renderer, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
+                select new Exposure(scope, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
         }
 
         private static (float Least, float Most) RangeOf(PixelFrame frame, bool depth, double far)
@@ -250,7 +250,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Some(StackRun.Scaled(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
                     Extent, extent, Resampling.Nearest)),
                 Inverted: false)),
-            FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(Halved(across, extent)), Inverted: false),
+            FrameKey.Line { Across: var across } => Halved(across, extent).Map(static half => new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(half), Inverted: false)),
         })
            from backdrop in under.Traverse(picture => Pictured(frame, picture, extent)).As()
            let root = top.Pass.Converted(top.Encoding, linear)
@@ -388,12 +388,13 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 channel == RenderChannel.Rgba || channel == RenderGuide.Albedo.Channel ? ColorEncoding.Linear(Working) : ColorEncoding.Srgb)),
         };
 
-    private static Picture Halved(UnitLine line, PixelExtent size) {
+    private static Fin<Picture> Halved(UnitLine line, PixelExtent size) {
         Vector2 start = DistanceField.Point(size, line.From);
         Vector2 along = DistanceField.Point(size, line.To) - start;
         DistanceField boundary = DistanceField.HalfPlane(size, start, UnitsNet.Angle.FromRadians(double.Atan2(-along.X, along.Y)));
         ShapeStyle matte = ShapeStyle.Default with { Outline = s_matte, Fill = s_matte };
-        return matte.Drawn(boundary, new EffectContext(size, ColorEncoding.Srgb.Gamut, DisplayDevice.Srgb) { Signal = ColorEncoding.Srgb.Transfer }, seed: 0);
+        EffectContext context = new(size, ColorEncoding.Srgb.Gamut, DisplayDevice.Srgb) { Signal = ColorEncoding.Srgb.Transfer };
+        return matte.Painted(boundary, size, context.Seeded(0)).Map(colors => context.Painted(colors));
     }
 
     private Fin<(Picture Pass, Resampling Sampling)> Plane(Exposure frame, RenderChannel channel)

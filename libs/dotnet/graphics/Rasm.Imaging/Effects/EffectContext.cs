@@ -330,7 +330,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
 
     [Description("Colors of a field over this picture, softened over a width in pixels. The softer they are, the smaller they are drawn before they are laid back")]
-    internal Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
+    public Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
         const int Longest = ShadingTypes.shading_grid_longest_side;
         (PixelExtent canvas, UnitRect part) = Whole;
         return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
