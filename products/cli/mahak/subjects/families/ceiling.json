@@ -8,7 +8,7 @@
                 "stage": "material_bed",
                 "base": "rippled_sand",
                 "fines": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "speckle": 0.0, "relief": 0.0002, "pitch": 0.01 },
-                "terrain": { "swell": { "amplitude": 0.002, "reach": 0.4 }, "crests": [{ "crests": { "wavelength": 0.035, "index": 11.0, "direction": 2.2, "run": 1.6, "spread": 0.55, "repose": 0.45 }, "sorting": 0.0 }] }
+                "terrain": { "swell": { "amplitude": 0.00097, "wavelength": 0.4 }, "crests": [{ "wavelength": 0.035, "steepness": 0.09, "direction": 2.2, "run": 1.6, "spread": 0.55, "repose": 0.45, "sorting": 0.0 }] }
             }
         ]
     },
