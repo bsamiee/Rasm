@@ -46,7 +46,7 @@ internal static class Surfaces {
                 near_radius = (float)relief.Near.Pixels(Canvas(view)), far_radius = (float)relief.Far.Pixels(Canvas(view)), far_share = relief.Broad,
             }, viewport_relief_role.picture, [.. Seen<viewport_relief_role>(view), (viewport_relief_role.color, drawn.Scene)]),
             SurfaceTones tones =>
-                from table in drawn.Table.Match(Some: static held => Fin.Succ(held), None: () => RampTable.Of(tones.Colors, view.Working)
+                from table in drawn.Table.Match(Some: static held => held, None: () => RampTable.Of(tones.Colors, view.Working)
                     .Bind(ramp => PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(view.Working)))).Map(Picture.Of))
                 select PlannedOperation.Of(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
                     table = Toned(view, tones), colors = pins.Of<Vector4>(tones.Materials.Map(view.Working.Linear).ToArray()),
@@ -61,7 +61,7 @@ internal static class Surfaces {
                     (imaging_relighting_role.scene, drawn.Scene), (imaging_relighting_role.depth, view.Points), (imaging_relighting_role.normals, view.Normals), (imaging_relighting_role.albedo, view.Albedo),
                     (imaging_relighting_role.light, view.Light), (imaging_relighting_role.hidden, view.Hidden), (imaging_relighting_role.open, view.Open), (imaging_relighting_role.bounced, view.Bounced),
                 ])),
-            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.shading_hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
+            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= ShadingTypes.shading_hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
                 .Map(_ => PlannedOperation.Of(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins), viewport_mark_role.picture,
                     [.. Seen<viewport_mark_role>(view), (viewport_mark_role.tone, drawn.Scene)])),
             SurfaceLight light => PlannedOperation.Of(nameof(Planners.viewport_lit_plan), new viewport_lighting {
@@ -158,7 +158,7 @@ internal static class Surfaces {
             texture = new viewport_texture {
                 camera = view.Camera.Metric(), tile = (float)texture.Tile.Meters, turn = (float)texture.Turn.Radians, sharpness = texture.Sharpness,
                 shifting = texture.Shifting, turning = texture.Turning, blend = texture.Blend, relief = texture.Relief.IfNone(0f),
-                material = texture.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), seed = unchecked((uint)texture.Seed),
+                material = texture.Material.IfNone(InternalMetalTypes.viewport_every_surface), seed = unchecked((uint)texture.Seed),
                 map = (texture.Relief.IsSome, texture.Signed) switch {
                     (true, true) => viewport_texture_map.signed_normal,
                     (true, false) => viewport_texture_map.normal,
@@ -245,7 +245,7 @@ internal static class Surfaces {
         => new() {
             family = (mark.Family with { Angle = mark.Family.Angle + turn }).Parameters(), ink = ink,
             facing = (viewport_facing)mark.Facing, sheet = mark.Plane.Map(plane => (uint)Array.IndexOf(sheets, plane, 1)).IfNone(0u),
-            material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
+            material = mark.Material.IfNone(InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone(InternalMetalTypes.viewport_every_surface),
         };
 
     private static viewport_sheet Sheet(ScenePlane plane) {

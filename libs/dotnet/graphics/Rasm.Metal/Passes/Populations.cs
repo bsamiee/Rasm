@@ -10,7 +10,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -82,7 +81,7 @@ public static class Populations {
     internal static unsafe Fin<Work> Encode(PopulationLayer layer, PixelExtent extent)
         => Outline(layer).Bind(outline => DrawnEffect.Of(
             nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
-            BoundRecord.Of<effect_population_layer>(bind => Record(layer, outline, source => bind(source))),
+            BoundRecord.Of(bind => Record(layer, outline, source => bind(source))),
             layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
                 static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
             DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
@@ -144,11 +143,11 @@ public static class Populations {
             elements = Downward(new effect_population_scatter { elements = scatter.Parameters(picture => bind(picture)) }, Vector2.Zero).elements,
             place = new field_placement { basis = field_basis.side }, softness = softness, drift = drift * s_down,
             reading = within ? field_scatter_reading.within : field_scatter_reading.covered,
-        }).Following(static (ref field_scatter row) => ref row.elements.density, scatter.Density)
-            .Following(static (ref field_scatter row) => ref row.elements.size, scatter.Size)
-            .Following(static (ref field_scatter row) => ref row.elements.gain, scatter.Gain)
-            .Following(static (ref field_scatter row) => ref row.elements.attractor, scatter.Attractor);
-        return clock.Fold(scattered, static (held, time) => held.Reading(static (ref field_scatter row) => ref row.clock, time));
+        }).Following(static (ref row) => ref row.elements.density, scatter.Density)
+            .Following(static (ref row) => ref row.elements.size, scatter.Size)
+            .Following(static (ref row) => ref row.elements.gain, scatter.Gain)
+            .Following(static (ref row) => ref row.elements.attractor, scatter.Attractor);
+        return clock.Fold(scattered, static (held, time) => held.Reading(static (ref row) => ref row.clock, time));
     }
 
     [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
@@ -184,18 +183,18 @@ public static class Populations {
     }
 
     extension(MetalRenderer renderer) {
-        public Rasm.Geometry.PointDistribution Sites(PointPopulation population)
+        public Geometry.PointDistribution Sites(PointPopulation population)
             => (side, center, clearance, contact) => renderer.Elements(population, side, center, clearance, contact).Map(elements =>
                 toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
 
         public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f)
-            => renderer.Spaced(population, side, center, clearance, contact, emission =>
+            => object.Spaced(population, side, center, clearance, contact, emission =>
                 Emitted<effect_population_element>(renderer, emission, effect_population_role.elements).Map(elements =>
                     (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
                         .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()));
 
         public IO<VectorDrawing> Scattered(VectorDrawing artwork, VectorScatter scatter)
-            => renderer.Spaced(scatter.Population, scatter.Side, scatter.Center, scatter.Clearance, scatter.Contact, emission =>
+            => object.Spaced(scatter.Population, scatter.Side, scatter.Center, scatter.Clearance, scatter.Contact, emission =>
                 Emitted<vector_placement>(renderer, emission, effect_population_role.marks,
                     new effect_population_marks { angle = scatter.Angle, margin = scatter.Margin, reach = scatter.Reach, weight = scatter.Weight },
                     [(effect_population_role.density, scatter.Density), (effect_population_role.directions, scatter.Directions),
@@ -205,13 +204,13 @@ public static class Populations {
                         Opacity = Fraction.Clamped(artwork.Opacity * mark.tint.W),
                     }).Strict())));
 
-        private IO<T> Spaced<T>(PointPopulation population, float side, Vector2 center, float clearance, float contact, Func<effect_population_emission, IO<T>> emit) {
+        private static IO<T> Spaced<T>(PointPopulation population, float side, Vector2 center, float clearance, float contact, Func<effect_population_emission, IO<T>> emit) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
                        side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
                        && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
                    from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
-                   from held in +emit(Cut(tiles)).Catch(error => Finer(error).IsSome, error => emit(Cut(Finer(error).IfNone(tiles))))
+                   from held in emit(Cut(tiles)) | @catch(error => Finer(error).IsSome, error => emit(Cut(Finer(error).IfNone(tiles))))
                    select held;
 
             effect_population_emission Cut(int count) => new() {

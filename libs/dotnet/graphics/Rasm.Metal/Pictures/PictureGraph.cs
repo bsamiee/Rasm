@@ -297,7 +297,7 @@ internal sealed class PictureGraph {
         => node.Work switch {
             Work.Supplied or Work.Render { CacheOutput: false } or Work.Data { Source: PixelSource.Held } or Work.Run { Stated.Outputs: not [KernelOutput.Picture] } or Work.Planned { Stated.Outputs: not [KernelOutput.Picture] }
                 or Work.Output { Textured: false } => None,
-            _ => stamps.Map(held => TextureKey.Pass(node.Digest) with {
+            Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Run or Work.Planned or Work.Output or Work.Render => stamps.Map(held => TextureKey.Pass(node.Digest) with {
                 Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
             }),
         };
@@ -344,7 +344,7 @@ internal sealed class PictureGraph {
                 (Work.FusedChain before, Work.FusedChain after) when before.Taken == after.Given && before.Window == after.Window && Reads(after.Source) && !after.Steps.Exists(Binds)
                     && Followed(before, after.Steps) is var steps && steps.Joins()
                     => before with { Steps = steps, Taken = after.Taken },
-                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Passes.Layers.Most
+                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Layers.Most
                     => new Work.Layers(below.Backdrop, below.Laid + above.Laid),
                 _ => None,
             };
@@ -368,7 +368,7 @@ internal sealed class PictureGraph {
 
     private Fin<UInt128> Lowering(GraphItem item)
         => item switch {
-            KernelRun run => Ran(run),
+            KernelRun run => run.Work switch { PixelKernel kernel => Ran(run, kernel), KernelPlan plan => Lower(run, new Work.Planned(run, plan)) },
             Picture.Kernel { Run: { Outputs: [KernelOutput.Picture] } run, Output: 0 } => Walked(run),
             Picture.Kernel kernel => Taken(kernel, kernel.Run, kernel.Output, static output => output is KernelOutput.Picture or KernelOutput.Updated { Prior: Picture }),
             KernelVolume.Written volume => Taken(volume, volume.Run, volume.Output, static output => output is KernelOutput.Volume or KernelOutput.Updated { Prior: KernelVolume }),
@@ -383,9 +383,6 @@ internal sealed class PictureGraph {
            from made in Walked(run)
            from digest in Lower(item, new Work.Output(made, output, textured))
            select digest;
-
-    private Fin<UInt128> Ran(KernelRun run)
-        => run.Work switch { PixelKernel kernel => Ran(run, kernel), KernelPlan plan => Lower(run, new Work.Planned(run, plan)) };
 
     private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel) {
         KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
@@ -439,7 +436,7 @@ internal sealed class PictureGraph {
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
             Picture.Convolved convolved => Lower(convolved, PictureOperations.Plan(convolved)),
-            Picture.Composited composited => Passes.Layers.Laid(composited).Bind(laid => Lower(composited, new Work.Layers(composited.Backdrop, [laid]))),
+            Picture.Composited composited => Layers.Laid(composited).Bind(laid => Lower(composited, new Work.Layers(composited.Backdrop, [laid]))),
             Picture.Masked masked => Selections.Plan(masked).Bind(work => Lower(masked, work)),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {

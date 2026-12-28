@@ -54,7 +54,7 @@ internal static class Panes {
         };
     }
 
-    private static unsafe effect_layer_face Side(Glass pane, PixelExtent canvas, Option<FieldPressing> figure, Option<GlassGrain> grain, PinnedMemory pins) {
+    private static effect_layer_face Side(Glass pane, PixelExtent canvas, Option<FieldPressing> figure, Option<GlassGrain> grain, PinnedMemory pins) {
         float pitch = (float)pane.Pitch.Pixels(canvas);
         return new() {
             pressing = figure.Map(held => held.Parameters(pins, path: 0u) with {

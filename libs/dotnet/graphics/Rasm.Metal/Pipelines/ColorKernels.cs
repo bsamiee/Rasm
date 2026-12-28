@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
@@ -12,7 +11,6 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -106,7 +104,19 @@ internal static class ColorKernels {
                     opacity = bind(opacity),
                 };
             })),
-            ColorTransform.ToneCurve curve => [Shaped(curve, input)],
+            ColorTransform.ToneCurve curve => [(curve.Shape, Toned(curve.Inverted, curve.PreserveHue), input) switch {
+            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => ColorStep.Of(imaging_color_step_code.tone_curve_sigmoid, new imaging_tone_curve_sigmoid {
+                tone_curve = tone with { peak = sigmoid.White }, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, shown_gray = sigmoid.ShownGray,
+            }),
+            (ToneCurveShape.Segmented segmented, var tone, _) => ColorStep.Of(imaging_color_step_code.tone_curve_segmented, segmented.Parameters(tone)),
+            (ToneCurveShape.Drago drago, var tone, var pass) => ColorStep.Of(imaging_color_step_code.tone_curve_logarithmic, bind => {
+                (shading_texture_table statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
+                return new imaging_tone_curve_logarithmic { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
+            }),
+            (ToneCurveShape.Reinhard reinhard, var tone, var pass) => Rational(Stated(ToneCurveRationalPresets.Reinhard, tone), reinhard.White, curve.Working, pass),
+            (ToneCurveShape.Hable hable, var tone, var pass) => Rational(
+                ToneTypes.imaging_tone_curve_hable(tone, hable.A, hable.B, hable.C, hable.D, hable.E, hable.F, white: 1f), hable.White, curve.Working, pass),
+        }],
             ColorTransform.Aces aces => Call(ColorStep.Of(imaging_color_step_code.aces, new imaging_aces { rendering = s_renderings(((float)aces.Peak.Nits, aces.LimitingGamut)), inverted = aces.Inverted.Flag })),
             ColorTransform.Eetf eetf => Call(ColorStep.Of(imaging_color_step_code.eetf, new imaging_eetf {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, white = (float)eetf.White.Nits,
@@ -190,7 +200,7 @@ internal static class ColorKernels {
         Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();
         return toSeq(moves.Colors.Filter(static row => row.From != row.To).Chunk(int.Max((int)imaging_color_moves_limit.rows - held.Count, 1))).Map(rows => {
             imaging_color_move[] records = [.. (held + toSeq(rows)).Map(static row => new imaging_color_move { from = row.From, to = row.To, reach = row.Reach })];
-            return new ColorStep(imaging_color_step_code.color_moves, BoundRecord.Of(new imaging_color_moves { count = (uint)records.Length, share = moves.Share }).Joined<imaging_color_move>(records));
+            return new ColorStep(imaging_color_step_code.color_moves, BoundRecord.Of(new imaging_color_moves { count = (uint)records.Length, share = moves.Share }).Joined(records));
         });
     }
 
@@ -210,21 +220,6 @@ internal static class ColorKernels {
 
     private static imaging_tone_curve Toned(bool inverted, float preserveHue = 0f)
         => new() { preserve_hue = preserveHue, peak = 1f, middle_gray = Metering.MiddleGray, inverted = inverted.Flag };
-
-    private static ColorStep Shaped(ColorTransform.ToneCurve curve, Picture input)
-        => (curve.Shape, Toned(curve.Inverted, curve.PreserveHue), input) switch {
-            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => ColorStep.Of(imaging_color_step_code.tone_curve_sigmoid, new imaging_tone_curve_sigmoid {
-                tone_curve = tone with { peak = sigmoid.White }, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, shown_gray = sigmoid.ShownGray,
-            }),
-            (ToneCurveShape.Segmented segmented, var tone, _) => ColorStep.Of(imaging_color_step_code.tone_curve_segmented, segmented.Parameters(tone)),
-            (ToneCurveShape.Drago drago, var tone, var pass) => ColorStep.Of(imaging_color_step_code.tone_curve_logarithmic, bind => {
-                (shading_texture_table statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
-                return new imaging_tone_curve_logarithmic { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
-            }),
-            (ToneCurveShape.Reinhard reinhard, var tone, var pass) => Rational(Stated(ToneCurveRationalPresets.Reinhard, tone), reinhard.White, curve.Working, pass),
-            (ToneCurveShape.Hable hable, var tone, var pass) => Rational(
-                ToneTypes.imaging_tone_curve_hable(tone, hable.A, hable.B, hable.C, hable.D, hable.E, hable.F, white: 1f), hable.White, curve.Working, pass),
-        };
 
     private static imaging_tone_curve_rational Stated(Preset<imaging_tone_curve_rational> look, imaging_tone_curve tone)
         => look.Value with { tone_curve = tone with { mirrored = look.Value.tone_curve.mirrored } };

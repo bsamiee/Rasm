@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
@@ -10,7 +9,6 @@ using MetalPerformanceShaders;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -47,7 +45,7 @@ public static class GlyphFonts {
            from sheet in Try.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, fonts.Strict(), space, block))).Run()
            select sheet;
 
-    private static unsafe void Fill(Tiling.Glyphs field, Seq<NSFont> fonts, CGColorSpace space, Span<float> block) {
+    private static void Fill(Tiling.Glyphs field, Seq<NSFont> fonts, CGColorSpace space, Span<float> block) {
         using NSAutoreleasePool pool = new();
         using CGColorSpace colors = space;
         int side = field.Side;
@@ -75,6 +73,7 @@ public static class GlyphFonts {
             }));
             NSGraphicsContext.GlobalRestoreGraphicsState();
         }
+
         ignore(fonts.Iter(static font => font.Dispose()));
 
         double Margin(double length) => double.Round((side - scale * length) / 2d, MidpointRounding.ToEven);
@@ -112,10 +111,10 @@ internal static class Tilings {
         };
 
     private static imaging_mosaic Parameters(Tiling.Laid laid)
-        => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-            course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field, texels: (laid.Drawing.Map(static held => held.Extent) || laid.Points.Map(static held => held.Extent))
-                .Map(static extent => new Point(extent.Width, extent.Height).Parameters()).IfNone(default(shading_kernel_origin)),
-            numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default);
+        => laid.Mosaic.Parameters(cuts_seed: laid.Cuts.Parameters(), course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field,
+texels: (laid.Drawing.Map(static held => held.Extent) || laid.Points.Map(static held => held.Extent))
+                .Map(static extent => new Point(extent.Width, extent.Height).Parameters()).IfNone(default(shading_kernel_origin)), numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default,
+whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
 
     private static PlannedOperation Stated(Tiling.Laid laid, Seq<imaging_mosaic_role> written)
         => PlannedOperation.Of(nameof(Planners.imaging_mosaic_plan), _ => Parameters(laid), written, [
@@ -152,7 +151,7 @@ internal static class Tilings {
     private static Work Parted(Tiling.Laid laid, Seq<(imaging_mosaic_role Role, Picture Table)> tables, LaidWhole<Tiling.Laid> whole, PixelExtent extent)
         => Work.Operation((Laid: laid with { Whole = None, Detail = None, Glasses = None, Borders = None, Points = None, Lead = new() }, Tables: tables, whole.Canvas, whole.Origin), extent, static (held, size, textures) => {
             (Picture table, int margin) = held.Tables.Find(static row => row.Role is imaging_mosaic_role.tesserae).Map(static row => (row.Table, 0))
-                .IfNone(() => (held.Tables[0].Table, 2 * (int)InternalMetalTypes.imaging_mosaic_margin));
+                .IfNone(() => (held.Tables[0].Table, 2 * InternalMetalTypes.imaging_mosaic_margin));
             return textures(table).Bind(static texture => texture.Dimensions).Map(counted => {
                 Point cells = held.Laid.Drawing.Map(static drawn => new Point(drawn.Extent.Width, drawn.Extent.Height)).IfNone(() => new Point(counted.Width - margin, counted.Height - margin));
                 imaging_mosaic stated = Parameters(held.Laid) with {
@@ -178,8 +177,8 @@ internal static class Tilings {
 
     private static imaging_glyph_page Parameters(Tiling.Typeset page, float aspect)
         => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Count,
-            weights: page.Letters.IsSome ? (uint)page.Sheet.Weights : 1u, letters: page.Letters.Map(static held => (uint)held.Count).IfNone(0u), texels: default,
-            seed: page.Seed.Parameters(), origin: default, whole: default, course_interval: page.Lead.Moved.Seconds, course_motion: page.Lead.Moved.Field) with { aspect = aspect };
+            weights: page.Letters.IsSome ? (uint)page.Sheet.Weights : 1u, letters: page.Letters.Map(static held => (uint)held.Count).IfNone(0u), seed: page.Seed.Parameters(),
+texels: default, origin: default, whole: default, course_interval: page.Lead.Moved.Seconds, course_motion: page.Lead.Moved.Field) with { aspect = aspect };
 
     private static PlannedOperation Stated(Tiling.Typeset page, Picture sheet, float aspect, Seq<imaging_glyph_role> written)
         => PlannedOperation.Of(nameof(Planners.imaging_glyph_plan), _ => Parameters(page, aspect), written, [

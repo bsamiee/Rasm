@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging;
@@ -55,7 +54,7 @@ public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 C
 
         IO<VectorDrawing> Traced() {
             KernelRun run = PlannedOperation.Of(nameof(Planners.viewport_hachures_plan), _ => settings, Seq(viewport_hachure_role.paths, viewport_hachure_role.joints),
-                [(viewport_hachure_role.heights, Heights), (viewport_hachure_role.starts, new PlannedSource(KernelRows.Of<viewport_hachure>(rows)))])
+                [(viewport_hachure_role.heights, Heights), (viewport_hachure_role.starts, new PlannedSource(KernelRows.Of(rows)))])
                 .Run(Extent, None, KernelOutput.Rows.Of<vector_ribbon_path>(rows.Length), KernelOutput.Rows.Of<vector_joint>(checked(rows.Length * (pen.Steps + 1))));
             return renderer.Measured((run.Rows(0).Read<vector_ribbon_path>(), run.Rows(1).Read<vector_joint>()).Apply((paths, joints) =>
                 (VectorDrawing)new VectorDrawing.Group(toSeq(MemoryMarshal.ToEnumerable(paths)).Filter(static path => path.joint_count > 1u)

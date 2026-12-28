@@ -35,7 +35,7 @@ public sealed class TexturePool : IDisposable {
     private readonly record struct Spare(SpareShape Shape, IMTLResource Resource, long Bytes, long Turn);
 
     [Description("Longest side of a picture, which is as far as the kernels reach")]
-    public const int MaximumExtent = (int)ShadingTypes.shading_grid_longest_side;
+    public const int MaximumExtent = ShadingTypes.shading_grid_longest_side;
     private const long IdleTurns = 1L << 4;
     private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 
@@ -98,7 +98,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
+    private static ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
 
     // --- [TEXTURES]
 
@@ -110,7 +110,11 @@ public sealed class TexturePool : IDisposable {
         => frame.Content is PixelContent.Values { Whole: true }
             ? frame.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
                 .Bind(samples => Leased(new TextureShape(frame.Extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead), samples.Span))
-            : Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(Digest(frame, straight)))
+            : Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(straight.Map(encoding => {
+            XxHash128 digest = new XxHash128().Integer(frame.Digest);
+            encoding.AppendDigest(digest);
+            return digest.GetCurrentHashAsUInt128();
+        }).IfNone(() => frame.Digest)))
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
     [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
@@ -176,7 +180,7 @@ public sealed class TexturePool : IDisposable {
 
     [Description("Buffer the CPU reads and writes in place, filled from these values")]
     public Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
-        Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)Unsafe.SizeOf<T>(), MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked);
+        Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)Unsafe.SizeOf<T>(), MTLResourceOptions.HazardTrackingModeTracked);
         if (lease is Fin<BufferLease>.Succ({ Buffer: var buffer }))
             contents.CopyTo(Values<T>(buffer, contents.Length));
         return lease;
@@ -329,13 +333,6 @@ public sealed class TexturePool : IDisposable {
     }
 
     // --- [DIGESTS]
-
-    private static UInt128 Digest(PixelFrame frame, Option<ColorEncoding> straight)
-        => straight.Map(encoding => {
-            XxHash128 digest = new XxHash128().Integer(frame.Digest);
-            encoding.AppendDigest(digest);
-            return digest.GetCurrentHashAsUInt128();
-        }).IfNone(() => frame.Digest);
 
     // --- [CLEANUP]
 

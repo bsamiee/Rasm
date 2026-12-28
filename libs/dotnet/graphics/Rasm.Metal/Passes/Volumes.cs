@@ -7,7 +7,6 @@ using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 
@@ -38,7 +37,7 @@ internal static class LitVolumes {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
         return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn))
             .Map(_ => PlannedOperation.Of(nameof(Planners.effect_flame_picture_plan), new effect_flame_picture {
-                frame = painted.Frame, extinction = placed.medium.smoke.extinction, slices = uint.Clamp((uint)painted.Slices, 1u, (uint)InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
+                frame = painted.Frame, extinction = placed.medium.smoke.extinction, slices = uint.Clamp((uint)painted.Slices, 1u, InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
             }, effect_flame_picture_role.picture, [(effect_flame_picture_role.glow, ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer))]));
     }
 
@@ -73,10 +72,10 @@ internal static class LitVolumes {
         field_placement place = new() { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) };
         Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => s_upright * grid.Attitude).IfNone(turn) : turn;
         effect_volume placed = volume.Parameters(
-            working: Gamut.StandardRgb, density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color),
-            origin: Read(volume.Origin), alternate: Read(volume.Alternate), renewal: (float)volume.Renewal.TotalSeconds, place: place,
-            drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(axes)), turnover: time,
-            flame_seed: new HashSeed(volume.Flame.Seed, 0u, stream).Parameters());
+density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color), origin: Read(volume.Origin),
+alternate: Read(volume.Alternate), place: place, drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(axes)), turnover: time,
+            working: Gamut.StandardRgb, flame_seed: new HashSeed(volume.Flame.Seed, 0u, stream).Parameters(),
+renewal: (float)volume.Renewal.TotalSeconds);
         return placed with { flame = placed.flame with { climb = placed.flame.climb + time * volume.Rise, churn = placed.flame.churn + time * volume.Turnover } };
 
         field_picture Read(Option<int> number)

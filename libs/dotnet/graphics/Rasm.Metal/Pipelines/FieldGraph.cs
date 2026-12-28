@@ -8,7 +8,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Metal;
-using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
@@ -16,7 +15,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -85,8 +83,8 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         };
         field_storage unknown = default;
         field_lowered sized = NativeMethods.field_graph_lower(&graph, &unknown);
-        byte[] chain = Pinned<byte>(new byte[sized.bytes]);
-        field_picture_slot[] slots = Pinned<field_picture_slot>(new field_picture_slot[sized.pictures]);
+        byte[] chain = Pinned(new byte[sized.bytes]);
+        field_picture_slot[] slots = Pinned(new field_picture_slot[sized.pictures]);
         field_storage room = new() {
             record = Address(answered), bytes = Address(chain), capacity = sized.bytes, pictures = Address(slots), picture_capacity = sized.pictures,
         };
@@ -98,7 +96,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 
         field_node Node(Field field) {
-            byte[] stated = Pinned<byte>(field.Written(Number, shown => {
+            byte[] stated = Pinned(field.Written(Number, shown => {
                 sources.Add((Picture)shown);
                 return sources.Count;
             }, rows => (nint)Address(Pinned(rows.Span))));
@@ -107,7 +105,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
         field_control Control(FieldPart.Following part) {
             (field_control stated, field_knot[] knots) = part.Control();
-            return stated with { field = Number(part.Field), response = stated.response with { knots = stated.response.knots with { first = Address(Pinned<field_knot>(knots)) } } };
+            return stated with { field = Number(part.Field), response = stated.response with { knots = stated.response.knots with { first = Address(Pinned(knots)) } } };
         }
 
         T* Rows<T>(Seq<T> rows) where T : unmanaged => Address(Pinned<T>([.. rows]));
@@ -134,7 +132,7 @@ internal static class DrawnEffect {
         Vector4[] lit = System.Array.ConvertAll(colors.ToArray(), static color => new Vector4(color.AsVector3() * color.W, color.W));
         Half[] inks = new Half[4 * lit.Length];
         TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>(lit), inks);
-        return MemoryMarshal.AsBytes<Half>(inks).ToArray();
+        return MemoryMarshal.AsBytes(inks).ToArray();
     }
 
     [Description("An effect whose numbers follow fields, drawn by its plan over a whole picture or a part of one. What the plan refuses is refused before anything is recorded")]

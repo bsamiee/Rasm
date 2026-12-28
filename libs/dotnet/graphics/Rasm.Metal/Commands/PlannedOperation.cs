@@ -19,7 +19,7 @@ namespace Rasm.Metal.Commands;
 
 [Description("What stands in a role of a plan: a picture, rows or a volume of the graph, pictures copied for it, or what a pass already holds. None leaves the role empty")]
 internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, BufferRange, IMTLResource) {
-    internal static PlannedSource Of<T>(Option<T> resource) where T : KernelResource => resource.Map(static held => new PlannedSource((KernelResource)held)).IfNone(new PlannedSource(Option<Picture>.None));
+    internal static PlannedSource Of<T>(Option<T> resource) where T : KernelResource => resource.Map(static held => new PlannedSource(held)).IfNone(new PlannedSource(Option<Picture>.None));
 }
 
 [Description("Copies of pictures of one size, as a plan reads them. An empty list leaves the role empty")]

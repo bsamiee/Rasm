@@ -44,5 +44,4 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
             curve_capacity = (uint)curves, path_capacity = (uint)paths, least_loop = LeastLoop,
         };
 
-
 }

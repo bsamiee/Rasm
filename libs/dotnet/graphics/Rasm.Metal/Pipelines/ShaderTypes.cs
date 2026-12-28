@@ -10,7 +10,6 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -93,7 +92,7 @@ public static partial class ShaderTypes {
     public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working) {
         imaging_diffraction stated = star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
         return star.Lens.Map(lens => StarTypes.imaging_diffraction_through(
-            stated, lens.Parameters(default(shading_camera_lens), lens.Pupil.Iris.Circumradius, new HashSeed(lens.Glass.Seed, 0u, 0u).Parameters()), (float)frame.Height / frame.ShortSide)).IfNone(stated);
+            stated, lens.Parameters(default, lens.Pupil.Iris.Circumradius, new HashSeed(lens.Glass.Seed, 0u, 0u).Parameters()), (float)frame.Height / frame.ShortSide)).IfNone(stated);
     }
 
     extension(GamutCompression compression) {

@@ -48,14 +48,14 @@ public static class PlotGeometry {
             chart_buckets buckets = ChartGeometry.chart_buckets_over(drawing.Frame, pixel, InternalMetalTypes.chart_most_buckets, drawing.Across.Origin);
             chart_series_drawing settings = new() { frame = drawing.Frame, count = (uint)lines.Count, buckets = buckets };
             Seq<int> indices = toSeq(Range(0, lines.Count));
-            KernelRows rows = KernelRows.Of<chart_rows>([.. indices.Map(table.Row)]);
-            KernelRows strokes = ribbons.IfNone(() => KernelRows.Of<vector_ribbon>([.. indices.Map(static index => new vector_ribbon {
+            KernelRows rows = KernelRows.Of([.. indices.Map(table.Row)]);
+            KernelRows strokes = ribbons.IfNone(() => KernelRows.Of([.. indices.Map(static index => new vector_ribbon {
                 path = (uint)index, stroke = (uint)index, paint = (uint)index, identity = (uint)index + 1u, beneath = NativeMethods.vector_none, beneath_paint = NativeMethods.vector_none,
             })]));
             Seq<chart_series_role> roles = [chart_series_role.buckets, chart_series_role.joints, chart_series_role.distances, chart_series_role.counts, chart_series_role.runs];
             PlannedOperation operation = PlannedOperation.Of(nameof(Planners.chart_series_plan), _ => settings, roles,
                 [(chart_series_role.rows, rows), (chart_series_role.lines, strokes)]) with { Reached = table.Reached, Kept = stream };
-            KernelRows paths = KernelRows.Of<vector_ribbon_path>([.. indices.Map(index => ChartGeometry.chart_series_path(buckets, (uint)index))]);
+            KernelRows paths = KernelRows.Of([.. indices.Map(index => ChartGeometry.chart_series_path(buckets, (uint)index))]);
             return new(drawing, buckets, operation.Run(drawing.Size, version: None, Output<chart_bucket>(roles[0]), Output<vector_joint>(roles[1]),
                 Output<float>(roles[2]), Output<(uint, uint, uint)>(roles[3]), Output<vector_ribbon>(roles[4])), paths);
 

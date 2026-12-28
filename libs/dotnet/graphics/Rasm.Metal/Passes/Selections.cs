@@ -70,6 +70,6 @@ internal static class Selections {
             measure = key.Measure, alpha = key.Covering ? shading_color_alpha.opaque : alpha, light = new imaging_light_weights { rgb = key.Axis }, stops = key.Stops.Flag,
             answer = key.Levels.IsNone ? imaging_key_answer.value : key.Outside ? imaging_key_answer.outside : imaging_key_answer.window,
             low = levels.Low, high = levels.High, softness = key.Softness,
-        }).Reading(static (ref imaging_key held) => ref held.source, picture).Each;
+        }).Reading(static (ref held) => ref held.source, picture).Each;
     }
 }

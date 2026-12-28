@@ -66,9 +66,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                         : scope.Produced(node, view.Extent, destination => Drawn(destination.Texture)).Map(static image => new Made(image));
 
                     IO<Unit> Drawn(IMTLTexture target)
-                        => from textures in paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture)))
-                           from written in IO.lift(() => s_drawn.GetOrCreateValue(scope.Renderer).GetValue(view, _ => new VectorPicture(scope.Renderer)).Written(scope.Stream, rows, textures, target))
-                           select written;
+                        => paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture))).Bind(textures => IO.lift(() => s_drawn.GetOrCreateValue(scope.Renderer).GetValue(view, _ => new VectorPicture(scope.Renderer)).Written(scope.Stream, rows, textures, target)));
                 });
         });
 
@@ -202,8 +200,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         => places.IsEmpty ? IO.pure(Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>>())
             : (from held in IO.lift(Held)
                let rows = most * held.Shapes.Aggregate(1, static (inks, shape) => int.Max(inks, shape.Inks.Count))
-               from points in use(IO.lift(() => renderer.Textures.Leased<Vector2>(places.ToArray())))
-               from found in use(IO.lift(() => renderer.Textures.Leased((nuint)(places.Count * rows) * (nuint)sizeof(vector_hit), MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked)))
+               from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
+               from found in use(IO.lift(() => renderer.Textures.Leased((nuint)(places.Count * rows) * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
                from asked in IO.lift(() => {
                    lock (_using)
                        return from now in Held()

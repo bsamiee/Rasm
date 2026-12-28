@@ -21,7 +21,7 @@ internal static class Lenses {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
-                lens = pass.Lens.Map(static held => new Rasm.Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Rasm.Imaging.Shading.Lens)) with {
+                lens = pass.Lens.Map(static held => new Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Imaging.Shading.Lens)) with {
                     pupil = pass.Pupil.Parameters(),
                     glass = pass.Glass.Parameters(),
                     widest = pass.Widest,
@@ -56,8 +56,8 @@ internal static class Lenses {
 
     internal static PlannedOperation Stated(GlareFilter pass, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), pins => pass.Scene.Parameters(
-            glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
-            halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size, working: pass.Working, pins: pins), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
+pins: pins, glare_spread: default, glare_radian: (float)pass.Radian, working: pass.Working,
+glare_stored: default, glare_destination: default, halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
             (imaging_glare_role.scene, input), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
             (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
         ]).Asking(beside: [imaging_glare_role.coverage, imaging_glare_role.distance, imaging_glare_role.dirt]);
@@ -73,7 +73,7 @@ internal static class Lenses {
                 [(imaging_diffraction_role.aperture, star.Opening)]),
             PointSpread.Bokeh bokeh => PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
                 defocus = new imaging_defocus {
-                    lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
+                    lens = new Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
                 },
                 shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
             }, imaging_defocus_role.shapes),
@@ -97,9 +97,9 @@ internal static class Flares {
         imaging_flare_scene scene = settings.Parameters(
             flare_lens_projection: flare.View.Map(static view => view.Parameters()).IfNone(default(shading_camera_lens)), flare_lens_pupil_iris_circumradius: settings.Flare.Lens.Pupil.Iris.Circumradius,
             flare_lens_glass_seed: new HashSeed(settings.Flare.Lens.Glass.Seed, 0u, 0u).Parameters(), flare_seconds: flare.Seconds, flare_elements: (uint)settings.Elements.Count,
-            lamps: new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length }, shafts_lamp: default(imaging_lamp), shafts_seed: flare.Draw.Parameters(),
-            halvings: (uint)flare.Halvings, origin: flare.Window.Corner, whole: flare.Window.Size, pins: pins, working: flare.Working);
-        return lamps is [] ? scene with { shafts = default(imaging_shafts) } : scene;
+            lamps: new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length }, pins: pins, working: flare.Working,
+shafts_lamp: default, shafts_seed: flare.Draw.Parameters(), halvings: (uint)flare.Halvings, origin: flare.Window.Corner, whole: flare.Window.Size);
+        return lamps is [] ? scene with { shafts = default } : scene;
     }
 }
 

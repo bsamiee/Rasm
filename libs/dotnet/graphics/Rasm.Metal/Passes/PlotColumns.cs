@@ -141,7 +141,7 @@ internal sealed class PlotTable {
         + _channels.Choose(static channel => channel.Ranks.Map<KernelResource>(static lease => new KernelVolume.Held(lease)))).Distinct().Map(static held => new PlannedSource(held)).Strict();
 
     internal PlannedSource Knots => PlannedSource.Of(Some(_channels.Bind(static channel => channel.Response.Knots)).Filter(static knots => !knots.IsEmpty)
-        .Map(static knots => KernelRows.Of<field_knot>([.. knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })])));
+        .Map(static knots => KernelRows.Of([.. knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })])));
 
     internal chart_channel Channel(int index) => _placed[index];
 

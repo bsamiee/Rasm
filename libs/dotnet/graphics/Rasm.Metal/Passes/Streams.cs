@@ -146,7 +146,7 @@ internal static class Streams {
         ConcurrentDictionary<object, Fin<PlannedWindow>> answers = [];
         return frame => answers.GetOrAdd(frame switch {
             CodedFrame coded => coded.Number,
-            PlayedFrame played => (object)(played.Settings, played.Interval),
+            PlayedFrame played => (played.Settings, played.Interval),
             PaneFrame pane => (pane.Settings, pane.Interval),
             PoseFrame pose => (pose.Poses, pose.Number, pose.Camera.IsSome, pose.Vectors, pose.Interval, pose.Plate.IsSome),
             SlitFrame scan => (scan.Settings, scan.Interval),

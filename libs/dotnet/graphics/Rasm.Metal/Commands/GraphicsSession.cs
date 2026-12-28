@@ -96,7 +96,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         }).Run();
         ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(held => stream.Resources.Keep(held)));
         ignore(stream.Added(commands.seconds));
-        return made.MapFail(error => continued.Stopped.IfNone(error));
+        return made.MapFail(continued.Stopped.IfNone);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

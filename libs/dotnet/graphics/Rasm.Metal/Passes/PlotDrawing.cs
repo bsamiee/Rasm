@@ -79,7 +79,7 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
             Reached = table.Reached + numbers.Memory.Map(static held => new PlannedSource(held)),
         };
         KernelOutput.Rows bins = KernelOutput.Rows.Of<uint>(checked((int)ChartGeometry.chart_bins_size(settings) / sizeof(uint)));
-        return new(settings, operation.Run(cells, version: None, [bins, new KernelOutput.Picture(), .. (tinted ? Seq<KernelOutput>(new KernelOutput.Picture()) : [])]));
+        return new(settings, operation.Run(cells, version: None, [bins, new KernelOutput.Picture(), .. tinted ? Seq<KernelOutput>(new KernelOutput.Picture()) : []]));
     }
 
     // --- [INK]

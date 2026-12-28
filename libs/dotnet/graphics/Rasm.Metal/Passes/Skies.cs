@@ -115,14 +115,14 @@ internal static class Atmospheres {
             FieldGraph graph = new() {
                 Time = (float)sky.Time, Extent = fields.Geographic ? Vector2.One : default,
                 Controls = [
-                    .. At(fields.BaseHeight, static (ref effect_cloud_deck row) => ref row.base_height),
-                    .. At(fields.Depth, static (ref effect_cloud_deck row) => ref row.depth),
-                    .. At(fields.Coverage, static (ref effect_cloud_deck row) => ref row.coverage),
-                    .. At(fields.Water, static (ref effect_cloud_deck row) => ref row.matter.water),
-                    .. At(fields.Refinement, static (ref effect_cloud_deck row) => ref row.edge.refinement),
+                    .. At(fields.BaseHeight, static (ref row) => ref row.base_height),
+                    .. At(fields.Depth, static (ref row) => ref row.depth),
+                    .. At(fields.Coverage, static (ref row) => ref row.coverage),
+                    .. At(fields.Water, static (ref row) => ref row.matter.water),
+                    .. At(fields.Refinement, static (ref row) => ref row.edge.refinement),
                 ],
             };
-            return graph.Lowered(MemoryMarshal.AsBytes<effect_cloud_deck>([Applied(default, Deck(sky, deck, pins))]).ToArray());
+            return graph.Lowered(MemoryMarshal.AsBytes([Applied(default, Deck(sky, deck, pins))]).ToArray());
         }
 
         static Seq<FieldControl> At(Option<Field> field, FieldMember<effect_cloud_deck, float> member)
@@ -138,12 +138,12 @@ internal static class Atmospheres {
             edge = deck.edge with { refinement = values.edge.refinement },
         };
 
-    private static unsafe effect_cloud_deck Deck(SkyView sky, CloudDeck deck, PinnedMemory pins) {
+    private static effect_cloud_deck Deck(SkyView sky, CloudDeck deck, PinnedMemory pins) {
         Option<VolumeGrid> grid = deck.Grid.Bind(number => Grid(sky, number));
         field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
         uint world = deck.WorldMap.Bind(path => sky.CloudMaps.Map((map, index) => (map.Path, Slot: (uint)(sky.CloudGrids.Count + index + 1)))
-            .Find(map => map.Path == path).Map(static map => map.Slot)).IfNone(0u);
-        return deck.Parameters(world: world, working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
+            .Find(map => string.Equals(map.Path, path, StringComparison.Ordinal)).Map(static map => map.Slot)).IfNone(0u);
+        return deck.Parameters(pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: world);
     }
 
     private static unsafe effect_sky_scene Scene(Weather view, double interval, PinnedMemory pins) {
@@ -167,9 +167,9 @@ internal static class Atmospheres {
     }
 
     private static unsafe effect_aurora Curtained(Aurora aurora, SkyView sky, PinnedMemory pins) {
-        field_waypoint[] way = aurora.Ways.Fold(Seq<field_waypoint>(), static (held, places) => held + places.Map((place, index) => new field_waypoint {
+        field_waypoint[] way = [.. aurora.Ways.Fold(Seq<field_waypoint>(), static (held, places) => held + places.Map((place, index) => new field_waypoint {
             position = new Vector3(place.X, 0f, place.Y), facing = Vector3.UnitY, pressure = 1f, from = index is 0 ? ShadingTypes.field_none : (uint)(held.Count + index - 1), smoothness = 1f,
-        }).Strict()).ToArray();
+        }).Strict())];
         return new() {
             way = pins.Of<field_waypoint>(way), way_count = (uint)way.Length, curtains = aurora.Curtains.Parameters(), green = aurora.Green, red = aurora.Red, nitrogen = aurora.Nitrogen,
             seconds = sky.Time, seed = Seeded(sky, aurora.Seed), axis = Upright(aurora.Axis), area = aurora.Current.Map(static current => new Vector4(current.Middle, current.Half.X, current.Half.Y)).IfNone(Vector4.Zero),
@@ -219,7 +219,7 @@ internal static class Atmospheres {
     internal static Matrix4x4 Level(Matrix4x4 taken) => Matrix4x4.Transpose(s_upright) * taken;
 
     private static KernelRows Cataloged(Seq<SkyStar> stars)
-        => KernelRows.Of<effect_sky_star>([.. stars.Map(static star => new effect_sky_star { direction = star.Direction, magnitude = star.Magnitude, temperature = (float)star.Temperature.Kelvins })]);
+        => KernelRows.Of([.. stars.Map(static star => new effect_sky_star { direction = star.Direction, magnitude = star.Magnitude, temperature = (float)star.Temperature.Kelvins })]);
 
     // --- [FOG]
 
@@ -261,7 +261,7 @@ internal static class Starfields {
     [Description("The stars before black, for a layer that adds its light")]
     internal static Fin<Work> Encode(StarfieldLayer field, PixelExtent extent)
         => DrawnEffect.Of(
-            nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of<effect_star_field>(bind => Record(field, extent, source => bind(source))),
+            nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of(bind => Record(field, extent, source => bind(source))),
             Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
             static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
 
@@ -281,7 +281,7 @@ internal static class Starfields {
             radius = (float)(telescope.Airy / telescope.Resolution), scale = telescope.Resolution, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
         return PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
-            .Run(tile, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes<imaging_diffraction>([star]))), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
+            .Run(tile, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes([star]))), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
     }
 
     private static effect_star_field Record(StarfieldLayer field, PixelExtent extent, Func<Picture, shading_texture_table> bind) {
@@ -318,9 +318,9 @@ internal static class Starfields {
         return places with {
             Controls = places.Controls
                 + (Gas(sky) is 0f ? [] : Seq(FieldControl.Of(static (ref effect_star_field held) => ref held.gas_color, gas.Y),
-                    Clouded(gas, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask, Gas(sky), static (ref effect_star_field held) => ref held.gas)))
+                    Clouded(gas, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask, Gas(sky), static (ref held) => ref held.gas)))
                 + (sky.Dust is 0f ? [] : Seq(Clouded(
-                    sky.DustNoise.IfNone(sky.Nebula).Drawn(stars.Seed.Use(4u), sky.Placement, extent), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref effect_star_field held) => ref held.dust))),
+                    sky.DustNoise.IfNone(sky.Nebula).Drawn(stars.Seed.Use(4u), sky.Placement, extent), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref held) => ref held.dust))),
         };
 
         FieldControl Clouded(Field noise, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, FieldMember<effect_star_field, float> number) {

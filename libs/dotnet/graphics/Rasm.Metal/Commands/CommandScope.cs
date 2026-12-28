@@ -215,15 +215,12 @@ internal sealed class CommandScope {
             select held.State);
 
     [Description("Records an operation over a picture of a size, into what stands for each role it writes. The library makes what is left empty. Answers all it wrote, held until the GPU ends")]
-    internal IO<HashMap<uint, IMTLResource>> Record(PlannedOperation operation, PixelExtent size, params Seq<PlannedSource> outputs) {
-        return from read in operation.Read.MapM(row => Standing(row.Role, row.Source))
-               from written in operation.Written.Map((role, index) => (Role: role, Source: outputs.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
-               from reached in operation.Reached.MapM(source => Standing(0u, source))
-               from stream in operation.Kept.Traverse(Kept).As()
-               from made in IO.lift(() => GraphicsSession.Record(Renderer, Stream, operation, size, read.Filter(static resource => resource.Object.IsSome) + written, reached.Choose(static resource => resource.Object).Strict(), stream))
-               select made + toHashMap(written.Choose(static resource => resource.Object.Map(held => (resource.Role, held))));
-
-    }
+    internal IO<HashMap<uint, IMTLResource>> Record(PlannedOperation operation, PixelExtent size, params Seq<PlannedSource> outputs) => from read in operation.Read.MapM(row => Standing(row.Role, row.Source))
+                                                                                                                                        from written in operation.Written.Map((role, index) => (Role: role, Source: outputs.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
+                                                                                                                                        from reached in operation.Reached.MapM(source => Standing(0u, source))
+                                                                                                                                        from stream in operation.Kept.Traverse(Kept).As()
+                                                                                                                                        from made in IO.lift(() => GraphicsSession.Record(Renderer, Stream, operation, size, read.Filter(static resource => resource.Object.IsSome) + written, reached.Choose(static resource => resource.Object).Strict(), stream))
+                                                                                                                                        select made + toHashMap(written.Choose(static resource => resource.Object.Map(held => (resource.Role, held))));
 
     [Description("Draws an operation into a picture of its own, as large as the size it is drawn over unless its plan decides")]
     internal IO<Made> Operated(Node node, WorkSize over, Func<PixelExtent, Fin<PlannedOperation>> stated, bool numbers)
@@ -231,7 +228,7 @@ internal sealed class CommandScope {
             from operation in IO.lift(() => stated(size))
             from extent in IO.lift(() => operation.Made(size))
             from made in numbers
-                ? Numbered(node, extent, texture => Record(operation, size, new PlannedSource((IMTLResource)texture)).Map(static _ => unit)).Map(static texture => new Made(texture))
+                ? Numbered(node, extent, texture => Record(operation, size, new PlannedSource(texture)).Map(static _ => unit)).Map(static texture => new Made(texture))
                 : Produced(node, extent, destination => Record(operation, size, destination).Map(static _ => unit)).Map(static image => new Made(image))
             select made).Bracket();
 
@@ -242,7 +239,7 @@ internal sealed class CommandScope {
                 Option<IMTLTexture> texture => IO.pure(Textured(texture)),
                 KernelBuffer rows => rows switch {
                     BufferRange range => IO.pure(Ranged(range)),
-                    BoundRecord { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
+                    BoundRecord { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased(bytes.Span).Map(Stream.Resources.Hold))
                         .Map(lease => Placed(Some<IMTLResource>(lease.Buffer))),
                     BoundRecord => IO.fail<PlannedResource>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
                 },
@@ -400,7 +397,7 @@ internal sealed class CommandScope {
             };
 
         static PlannedSource Stood(RunOutput held)
-            => held switch { TextureLease lease => new PlannedSource((IMTLResource)lease.Texture), IMTLTexture texture => new PlannedSource((IMTLResource)texture), BufferRange rows => new PlannedSource(rows) };
+            => held switch { TextureLease lease => new PlannedSource(lease.Texture), IMTLTexture texture => new PlannedSource(texture), BufferRange rows => new PlannedSource(rows) };
 
         static Option<RunOutput> Written(IMTLResource resource, KernelOutput output)
             => output is KernelOutput.Rows ? resource.As<IMTLBuffer>().Map(static buffer => new RunOutput(new BufferRange(buffer))) : resource.As<IMTLTexture>().Map(static texture => new RunOutput(texture));
@@ -410,16 +407,14 @@ internal sealed class CommandScope {
         => (_made.TryGetValue(output.Producer, out Made made) && made is Seq<RunOutput> outputs ? outputs.At(output.Index) : None).ToFin(Fault.Of(MetalReason.Missing, output))
             .Bind(claimed => claimed is TextureLease lease ? node.Key.Match(
                 Some: key => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(kept => new Made(Stream.Resources.Made(key, kept, node.Ancestors, node.Stamps))),
-                None: () => Fin.Succ(Alone(claimed))) : Alone(claimed));
+                None: () => Alone(claimed)) : Alone(claimed));
 
     private static Made Alone(RunOutput result) => result switch { TextureLease lease => new Made(lease.Texture), IMTLTexture texture => new Made(texture), BufferRange rows => new Made(rows) };
 
     private IO<RunOutput> Changed(KernelResource prior) {
         return prior switch {
             KernelRows.Held or KernelVolume.Held or Picture.Image { Source: PixelSource.Held } => Argument(prior).Bind(argument => IO.lift(Kept(argument))),
-            Picture or KernelVolume.Written or KernelRows => from argument in Argument(prior)
-                                                             from changed in Alone(prior) ? IO.lift(Kept(argument)) : Copied(argument)
-                                                             select changed,
+            Picture or KernelVolume.Written or KernelRows => Argument(prior).Bind(argument => Alone(prior) ? IO.lift(Kept(argument)) : Copied(argument)),
             _ => IO.fail<RunOutput>(Fault.Of(ImagingReason.Unsupported, prior.GetType())),
         };
 
@@ -447,7 +442,7 @@ internal sealed class CommandScope {
                                            select new RunOutput(target),
             KernelBuffer rows => from source in rows switch {
                 BufferRange range => IO.pure((range.Buffer, range.Offset, Length: range.Buffer.Length - range.Offset)),
-                BoundRecord { Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
+                BoundRecord { Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased(bytes.Span).Map(Stream.Resources.Hold))
                     .Map(lease => (lease.Buffer, Offset: (nuint)0, Length: (nuint)bytes.Length)),
             }
                                  from target in IO.lift(() => Stream.Resources.Buffer(source.Length))
@@ -640,8 +635,5 @@ internal sealed class CommandScope {
            select issued;
 
     private IO<Seq<(int Buffer, int Offset, IMTLTexture Texture)>> Handles(KernelRecord record, Seq<KernelBuffer> rows)
-        => Bound(record, rows).MapM(handle => Texture(handle.Source).Map(texture => (handle.Buffer, handle.Offset, Texture: texture)));
-
-    private static Seq<(int Buffer, int Offset, KernelResource Source)> Bound(KernelRecord record, Seq<KernelBuffer> rows)
-        => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity);
+        => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity).MapM(handle => Texture(handle.Source).Map(texture => (handle.Buffer, handle.Offset, Texture: texture)));
 }

@@ -34,7 +34,7 @@ internal sealed record PictureDigest(
 
         private static XxHash128 Raw<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in Unsafe.Unbox<T>(value))));
 
-        private static XxHash128 Rows<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes<T>((T[])value));
+        private static XxHash128 Rows<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes((T[])value));
 
         private static bool Unreferenced(Type type)
             => type.IsPrimitive || type.IsEnum || type.IsPointer

@@ -52,7 +52,7 @@ internal static class Statistics {
     }
 
     private const uint PaletteTurns = 20;
-    private const int Columns = (int)InternalMetalTypes.imaging_measured_columns;
+    private const int Columns = InternalMetalTypes.imaging_measured_columns;
 
     // --- [PIXELS]
 
@@ -100,13 +100,13 @@ internal static class Statistics {
             }, stable: lighting.Clip.IsNone),
             Measurement.Noise noise => Over(noise, Profiled, static (held, source) => Window(held.Region, source).Bind(region => PixelExtent.Validated(1 + Sizes(held, region.Size), 1))),
             Measurement.Patches { Placement: { Panorama.IsSome: true, Chart: var chart } } patches => Over(patches, Viewed, (_, _) => PixelExtent.Validated(chart.Columns, chart.Rows)),
-            _ => Work.Operation((Content: input.Content, Input: input, Measurement: measurement, measured.Working), input, static (held, size, _) =>
+            Measurement.Statistics or Measurement.Percentiles or Measurement.Luminance or Measurement.Tones or Measurement.Clipping or Measurement.Scope or Measurement.ScopeCells or Measurement.Palette or Measurement.Patches => Work.Operation((input.Content, Input: input, Measurement: measurement, measured.Working), input, static (held, size, _) =>
                 Window(held.Measurement.Region, size).Bind(region => Stated(new Sample(held.Input, held.Content.Code(), held.Working) { Within = held.Measurement.Within, Region = region }, held.Measurement, size)),
                 stable: measurement is not (Measurement.Statistics { Steady.IsSome: true } or Measurement.Luminance { Steady.IsSome: true })),
         };
 
         Work Over<T>(T asked, Func<CommandScope, T, Sample, MPSImage, MPSImage, IO<Unit>> encode, Func<T, PixelExtent, Fin<PixelExtent>> size, bool stable = true, bool cached = true) where T : Measurement
-            => Work.Transform(input, (Content: input.Content, Measurement: asked, measured.Working), (scope, held, source, destination) =>
+            => Work.Transform(input, (input.Content, Measurement: asked, measured.Working), (scope, held, source, destination) =>
                 IO.lift(source.Dimensions.Bind(extent => Window(held.Measurement.Region, extent))).Bind(region => encode(scope, held.Measurement,
                     new Sample(source, held.Content.Code(), held.Working) { Within = held.Measurement.Within, Region = region }, source, destination)).Bracket(), (held, extent) => size(held.Measurement, extent), stable, cached);
     }
@@ -377,14 +377,14 @@ internal static class Statistics {
             Measurement.Luminance luminance => Answered(luminance, Counted(texels.Span[0, 0], luminance.Statistic)),
             Measurement.Percentiles percentiles => Answered(percentiles, Counted(texels.Span[0, 0], percentiles.Shares)
                 .Map(_ => toSeq(texels.Span.GetRowSpan(0).ToArray()).Map(static level => level.X).Strict())),
-            Measurement.Tones tones => Answered(tones, Fin.Succ(new ReadOnlyMemory2D<Option<LevelRange>>(
-                [.. texels.Span.ToArray().Cast<Vector4>().Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width))),
-            Measurement.Clipping clipping => Answered(clipping, Fin.Succ(new ClippedPixels(
+            Measurement.Tones tones => Answered(tones, new ReadOnlyMemory2D<Option<LevelRange>>(
+                [.. texels.Span.ToArray().Cast<Vector4>().Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width)),
+            Measurement.Clipping clipping => Answered(clipping, new ClippedPixels(
                 Cell(texels, 0, imaging_measured_column.mean), Cell(texels, 1, imaging_measured_column.mean), Cell(texels, 2, imaging_measured_column.mean)) {
                 Count = (int)Cell(texels, 0, imaging_measured_column.amount).Y,
-            })),
+            }),
             Measurement.Difference difference => Answered(difference, Counted(texels.Span[0, 0], difference.Reference).Map(hotspot => Differing(hotspot, texels.Span.GetRowSpan(0)))),
-            Measurement.Histogram histogram => Fin.Fail<object>(Fault.Of(ImagingReason.Unsupported, histogram.Scale)),
+            Measurement.Histogram histogram => Fault.Of(ImagingReason.Unsupported, histogram.Scale),
             Measurement.Scope scope => Answered(scope, Planes(texels, scope.Kind.Planes)),
             Measurement.ScopeCells cells => Answered(cells, PixelExtent.Validated(texels.Width, texels.Height).Bind(source => Plot(cells.Kind, source)).Map(plot => new ScopeCells(plot, texels))),
             Measurement.Palette palette => Answered(palette, Palette.Of(toSeq(Range(0, texels.Width)).Map(at => (Light: texels.Span[0, at], Place: texels.Span[1, at].AsVector2())).Map(found =>
