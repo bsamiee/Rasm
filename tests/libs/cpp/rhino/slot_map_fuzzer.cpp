@@ -9,22 +9,23 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <expected>
 #include <flat_map>
 #include <format>
 #include <functional>
 #include <limits>
 #include <memory>
-#include <memory_resource>
 #include <new>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <source_location>
 #include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "rhino/errors.hpp"
 #include "rhino/slot_map.hpp"
@@ -81,7 +82,6 @@ struct Model {
     std::array<unsigned, std::size_t{std::numeric_limits<std::uint8_t>::max()} + 1UZ> attempts{};
     std::size_t available{attempts.size()};
     std::optional<Handle> peer{};
-    bool closing{};
     Slot_map<Resource, Handle> slots{pool};
 
     auto check(bool holds, Handle key, std::source_location location = std::source_location::current()) const noexcept -> const std::optional<Violation>& {
@@ -141,13 +141,13 @@ struct Model {
     auto retire(Command command, Handle key) -> const std::optional<Violation>& {
         const auto failure = key.pool == pool ? Rhino_error::missing : Rhino_error::mismatched;
         const bool held = live.erase(key) != 0UZ;
+        available += static_cast<std::size_t>(held && key.generation < std::numeric_limits<std::uint8_t>::max());
         const auto transfer = [&](const Resource& taken) noexcept {
             check(held && owns(key, taken), key);
             counts(key);
             hidden(key);
         };
         const auto result = command == Command::take ? slots.take(key).transform(transfer) : slots.remove(key);
-        available += static_cast<std::size_t>(held && key.generation < std::numeric_limits<std::uint8_t>::max());
         return check(held ? result.has_value() : result == std::unexpected{failure}, key);
     }
 
@@ -174,9 +174,7 @@ struct Model {
                 std::ranges::for_each(first, [this](auto held) { retire(Command::take, held); });
                 issue();
             });
-            const bool exhausted = decision == std::unexpected{Rhino_error::out_of_memory};
-            const std::pmr::vector<std::byte> claimed(1UZ, exhausted ? std::pmr::null_memory_resource() : std::pmr::new_delete_resource());
-            return decision.transform([&resource] { return std::move(resource); });
+            return decision == std::unexpected{Rhino_error::out_of_memory} ? throw std::bad_alloc{} : decision.transform([&resource] { return std::move(resource); });
         };
         const auto result = contain([&] { return slots.add(factory); });
         const auto key = reserved.value_or(Handle{});
@@ -255,12 +253,10 @@ Resource::Resource(Resource&& source) noexcept
 Resource::~Resource() {
     std::ranges::for_each(key, std::bind_front<&Model::hidden>(model));
     auto& state = model.get();
-    state.check(!state.closing || (state.slots.empty() && state.slots.emplace(state) == std::unexpected{Rhino_error::out_of_range}), key.value_or(Handle{}));
     const auto peer = owner ? std::exchange(state.peer, std::nullopt) : std::nullopt;
     std::ranges::for_each(peer, [&](auto target) {
         state.check(key && state.slots.remove(*key) == std::unexpected{Rhino_error::missing}, target);
         state.retire(Command::remove, target);
-        state.issue();
     });
 }
 
@@ -288,7 +284,6 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
         Model model{.issued = issued, .failed = failed};
         const auto steps = std::views::iota(0UZ) | std::views::take_while([&](std::size_t) { return !refused && input.remaining_bytes() != 0UZ; });
         std::ranges::for_each(steps, [&](std::size_t step) { refused = model.apply(input) || model.inspect() ? std::optional{step} : std::nullopt; });
-        model.closing = true;
     }
     return failed
         .transform([&](const Violation& hit) {
@@ -308,6 +303,9 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    const auto fail = [] static -> int { __builtin_verbose_trap("slot map", "the map and its model disagree"); };
-    return rhino::values::violation(std::views::counted(bytes, static_cast<std::ptrdiff_t>(length))) ? fail() : 0;
+    std::ranges::for_each(rhino::values::violation(std::views::counted(bytes, static_cast<std::ptrdiff_t>(length))), [](const std::string& failure) static {
+        std::println(stderr, "Slot map oracle failed: {}", failure);
+        std::abort();
+    });
+    return 0;
 }

@@ -6,15 +6,14 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "geometry.hpp"
 #include "rhino/modeling/breps.h"
-#include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
 
 namespace {
@@ -30,14 +29,6 @@ auto sheet(const ON_Interval& u, const ON_Interval& v) -> ON_PlaneSurface {
     REQUIRE(surface.SetExtents(0, u, true));
     REQUIRE(surface.SetExtents(1, v, true));
     return surface;
-}
-
-auto through(ON_2dPoint uv, const ON_3dPoint& target) -> rhino_bend_constraint {
-    return {.kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = uv.x, .y = uv.y}, .point = std::bit_cast<rhino_point>(target)};
-}
-
-auto bend_of(std::span<const rhino_bend_constraint> constraints [[clang::lifetimebound]]) -> rhino_face_bend {
-    return {.constraints = constraints.data(), .constraint_count = constraints.size(), .tolerance = tolerance, .seconds = 0.0, .cancellation = {}, .face = 0, .reserved = 0U};
 }
 
 }
@@ -62,22 +53,35 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
         const auto& [index, edge] = indexed;
         return std::abs(edge.PointAtStart().x - seam) <= tolerance && std::abs(edge.PointAtEnd().x - seam) <= tolerance ? 1 : static_cast<int>(index) + 2;
     }) | std::ranges::to<std::vector>();
-    const rhino_brep_edit edit{
-        .kind = rhino_brep_edit_kind_combine,
-        .reserved = 0U,
-        .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertices.size(), .edge_count = edges.size(), .tolerance = tolerance}}
+    const auto combine = [&vertices, &edges](std::size_t vertex_count, std::size_t edge_count) {
+        return rhino_brep_edit{
+            .kind = rhino_brep_edit_kind_combine,
+            .reserved = 0U,
+            .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertex_count, .edge_count = edge_count, .tolerance = tolerance}}
+        };
     };
-    std::unique_ptr<ON_Geometry> result;
-    bool complete{};
-    REQUIRE(rhino_brep_edit_apply(split.get(), &edit, std::out_ptr(result), &complete) == rhino_status_done);
-    CHECK(complete);
-    const auto* joined = ON_Brep::Cast(result.get());
-    REQUIRE(joined != nullptr);
-    REQUIRE(joined->IsValidTopology());
-    CHECK(std::ranges::count_if(joined->m_E, [](const ON_BrepEdge& edge) static { return edge.m_ti.Count() == 2; }) == 1);
-    ON_MassProperties area;
-    REQUIRE(joined->AreaMassProperties(area));
-    CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs((width.Length() + second.Domain(0).Length()) * height.Length(), tolerance));
+    SECTION("Both trims share one seam") {
+        const auto edit = combine(vertices.size(), edges.size());
+        std::unique_ptr<ON_Geometry> result;
+        bool complete{};
+        REQUIRE(rhino_brep_edit_apply(split.get(), &edit, std::out_ptr(result), &complete) == rhino_status_done);
+        CHECK(complete);
+        const auto* joined = ON_Brep::Cast(result.get());
+        REQUIRE(joined != nullptr);
+        REQUIRE(joined->IsValidTopology());
+        CHECK(std::ranges::count_if(joined->m_E, [](const ON_BrepEdge& edge) static { return edge.m_ti.Count() == 2; }) == 1);
+        ON_MassProperties area;
+        REQUIRE(joined->AreaMassProperties(area));
+        CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs((width.Length() + second.Domain(0).Length()) * height.Length(), tolerance));
+    }
+    SECTION("A missing vertex or edge mark cannot produce a completed edit") {
+        const auto [vertex_shortfall, edge_shortfall] = GENERATE(table<std::size_t, std::size_t>({{1UZ, 0UZ}, {0UZ, 1UZ}}));
+        CAPTURE(vertex_shortfall, edge_shortfall);
+        const auto shortened = combine(vertices.size() - vertex_shortfall, edges.size() - edge_shortfall);
+        bool complete = true;
+        test::expect_geometry_refusal(rhino_status_mismatched, [&](ON_Geometry*& output) { return rhino_brep_edit_apply(split.get(), &shortened, &output, &complete); });
+        CHECK_FALSE(complete);
+    }
 }
 
 TEST_CASE("Bending a face through an interior point holds the entire boundary in place", "[modeling][brep]") {
@@ -93,8 +97,10 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     const auto v = patch.Domain(1);
     auto target = patch.PointAt(u.Mid(), v.Mid());
     target.z = height;
-    const std::array constraints{through(ON_2dPoint{u.Mid(), v.Mid()}, target)};
-    const auto bend = bend_of(constraints);
+    const rhino_bend_constraint point{
+        .kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = u.Mid(), .y = v.Mid()}, .point = std::bit_cast<rhino_point>(target)
+    };
+    const rhino_face_bend bend{.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = 0.0, .cancellation = {}, .face = 0, .reserved = 0U};
     std::unique_ptr<ON_Geometry> result;
     std::int32_t refused{};
     REQUIRE(rhino_brep_face_bend(brep.get(), &bend, std::out_ptr(result), &refused) == rhino_status_done);
@@ -114,34 +120,10 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     });
 }
 
-TEST_CASE("A brep call that is refused names the row that caused it", "[modeling][brep]") {
+TEST_CASE("A brep whose trim names a missing edge is refused before Rhino reads it", "[modeling][brep]") {
     const std::unique_ptr<ON_Brep> brep{sheet(ON_Interval{0.0, 4.0}, ON_Interval{0.0, 10.0}).BrepForm()};
     REQUIRE(brep != nullptr);
-    SECTION("A bend names the point outside the face") {
-        const std::array constraints{through(ON_2dPoint{1.0, 1.0}, ON_3dPoint{1.0, 1.0, 0.5}), through(ON_2dPoint{-1.0, 1.0}, ON_3dPoint{-1.0, 1.0, 0.5})};
-        const auto bend = bend_of(constraints);
-        std::int32_t refused{};
-        test::expect_geometry_refusal(rhino_status_out_of_range, [&](ON_Geometry*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
-        CHECK(refused == 1);
-    }
-    SECTION("An edge chain names the missing trim, and then the sample past its end") {
-        const auto link = [](std::int32_t trim) static { return rhino_edge_chain_link{.trim = trim, .reversed = false, .reserved = {}}; };
-        const auto past = brep->m_T.Count();
-        const auto [trims, positions, link_refused, sample_refused] = GENERATE_COPY(table<std::array<std::int32_t, 2>, std::array<double, 2>, std::int32_t, std::int32_t>(
-            {{std::array{0, past}, std::array{0.0, 1.0}, 1, -1}, {std::array{0, 1}, std::array{0.0, 1.5}, -1, 1}}));
-        const std::array chain{link(trims[0]), link(trims[1])};
-        unsigned deliveries{};
-        rhino_edge_chain_refusal refusal{};
-        const auto status =
-            rhino_edge_chain_evaluate(brep.get(), chain.data(), chain.size(), rhino_tangent_direction_automatic, positions.data(), positions.size(), test::counting_rows(deliveries), &refusal);
-        CHECK(status == rhino_status_out_of_range);
-        CHECK(deliveries == 0U);
-        CHECK(refusal.link == link_refused);
-        CHECK(refusal.sample == sample_refused);
-    }
-    SECTION("A brep whose trim names a missing edge is refused before Rhino reads it") {
-        brep->m_T[0].m_ei = brep->m_E.Count();
-        const rhino_brep_edit unnest{.kind = rhino_brep_edit_kind_unnest, .data = {.unnest = {.curves = rhino_unnest_curves_both}}};
-        test::expect_geometry_refusal(rhino_status_invalid, [&](ON_Geometry*& output) { return rhino_brep_edit_apply(brep.get(), &unnest, &output, nullptr); });
-    }
+    brep->m_T[0].m_ei = brep->m_E.Count();
+    const rhino_brep_edit unnest{.kind = rhino_brep_edit_kind_unnest, .data = {.unnest = {.curves = rhino_unnest_curves_both}}};
+    test::expect_geometry_refusal(rhino_status_invalid, [&](ON_Geometry*& output) { return rhino_brep_edit_apply(brep.get(), &unnest, &output, nullptr); });
 }

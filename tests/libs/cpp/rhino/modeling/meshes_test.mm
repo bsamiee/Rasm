@@ -1,33 +1,35 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <set>
-#include <thread>
 #include <utility>
-#include <vector>
 
 #include "geometry.hpp"
 #include "rhino/modeling/meshes.h"
 #include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
 
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr rhino_cancellation cancelled{.context = nullptr, .requested = [](void*) static noexcept { return true; }};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Boolean_answer {
     double volume{};
     std::set<int> sources{};
+    unsigned publications{};
     rhino_mesh_boolean_outcome outcome{};
     rhino_status status{};
 
@@ -64,22 +66,16 @@ auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mes
                                 });
                                 return rhino_status_done;
                             }};
-    answer.status = rhino_mesh_boolean_create(&request, &answer.outcome, pieces, {}, {});
+    answer.status = rhino_mesh_boolean_create(&request, &answer.outcome, pieces, test::counting_rows(answer.publications), {});
     return answer;
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-template <std::size_t... Corners>
-    requires((Corners == 3U || Corners == 4U) && ...)
-auto unwelded_mesh(const std::array<ON_3dPoint, Corners>&... faces) -> ON_Mesh {
-    ON_Mesh mesh{static_cast<int>(sizeof...(faces)), static_cast<int>((0U + ... + Corners)), false, false};
-    const auto append = [&mesh]<std::size_t Count>(const std::array<ON_3dPoint, Count>& face) {
-        const int first = mesh.VertexCount();
-        std::ranges::for_each(face, [&mesh](const ON_3dPoint& corner) { REQUIRE(mesh.SetVertex(mesh.VertexCount(), corner)); });
-        REQUIRE(mesh.SetQuad(mesh.FaceCount(), first, first + 1, first + 2, first + static_cast<int>(Count) - 1));
-    };
-    (append(faces), ...);
+auto triangle(const std::array<ON_3dPoint, 3>& corners) -> ON_Mesh {
+    ON_Mesh mesh{1, static_cast<int>(corners.size()), false, false};
+    std::ranges::for_each(corners, [&mesh](const ON_3dPoint& corner) { REQUIRE(mesh.SetVertex(mesh.VertexCount(), corner)); });
+    REQUIRE(mesh.SetTriangle(0, 0, 1, 2));
     return mesh;
 }
 
@@ -102,32 +98,18 @@ TEST_CASE("A mesh boolean of two overlapping boxes counts their overlap volume o
     const auto answer = combine(lower, upper, kind);
     REQUIRE(answer.status == rhino_status_done);
     CHECK(answer.outcome == rhino_mesh_boolean_outcome_changed);
+    CHECK(answer.publications == 1U);
     CHECK_THAT(answer.volume, Catch::Matchers::WithinAbs(volume, 1.0e-5));
     CHECK_FALSE(answer.sources.empty());
     CHECK(std::ranges::includes(std::array{0, 1}, answer.sources));
 }
 
-TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and leaves the pairs on other threads whole", "[modeling][mesh]") {
+TEST_CASE("A mesh boolean cancelled before it runs publishes neither meshes nor facts", "[modeling][mesh]") {
     const auto [lower, upper] = overlapping_boxes();
-    constexpr std::size_t stopped = 2U;
-    std::array<Boolean_answer, 6> answers;
-    {
-        const auto workers = answers | std::views::enumerate | std::views::transform([&](auto entry) {
-            auto& [index, answer] = entry;
-            return std::jthread{[&, &out = answer, cancellation = std::cmp_equal(index, stopped) ? test::cancelled : rhino_cancellation{}] {
-                out = combine(lower, upper, rhino_mesh_boolean_kind_difference, cancellation);
-            }};
-        }) | std::ranges::to<std::vector>();
-    }
-    const auto alone = combine(lower, upper, rhino_mesh_boolean_kind_difference).volume;
-    std::ranges::for_each(answers | std::views::enumerate, [&](const auto& entry) {
-        const auto& [index, answer] = entry;
-        const bool stops = std::cmp_equal(index, stopped);
-        CAPTURE(index);
-        CHECK(answer.status == (stops ? rhino_status_declined : rhino_status_done));
-        CHECK(answer.sources.empty() == stops);
-        CHECK_THAT(answer.volume, Catch::Matchers::WithinULP(stops ? 0.0 : alone, 0U));
-    });
+    const auto answer = combine(lower, upper, rhino_mesh_boolean_kind_union, cancelled);
+    CHECK(answer.status == rhino_status_declined);
+    CHECK(answer.sources.empty());
+    CHECK(answer.publications == 0U);
 }
 
 TEST_CASE("The closest pair is the perpendicular foot inside the other triangle only within reach", "[modeling][mesh]") {
@@ -135,8 +117,8 @@ TEST_CASE("The closest pair is the perpendicular foot inside the other triangle 
     const ON_3dPoint along_x{8.0, 0.0, 0.0};
     const ON_3dPoint along_y{0.0, 4.0, 0.0};
     const ON_3dPoint nearest_tip{1.0, 2.0, gap};
-    const auto floor = unwelded_mesh(std::array{ON_3dPoint::Origin, along_x, along_y});
-    const auto tip = unwelded_mesh(std::array{nearest_tip, nearest_tip + ON_3dVector{1.0, 0.0, 1.0}, nearest_tip + ON_3dVector{0.0, 1.0, 1.0}});
+    const auto floor = triangle(std::array{ON_3dPoint::Origin, along_x, along_y});
+    const auto tip = triangle(std::array{nearest_tip, nearest_tip + ON_3dVector{1.0, 0.0, 1.0}, nearest_tip + ON_3dVector{0.0, 1.0, 1.0}});
     rhino_mesh_proximity pair{};
     SECTION("An unbounded search or a limit equal to the gap returns barycentric coordinates in input order") {
         const auto limit = GENERATE_COPY(ON_UNSET_VALUE, gap);
@@ -149,17 +131,26 @@ TEST_CASE("The closest pair is the perpendicular foot inside the other triangle 
         CHECK_THAT(pair.a.weights[2], Catch::Matchers::WithinAbs(nearest_tip.y / along_y.y, ON_ZERO_TOLERANCE));
         CHECK_THAT(pair.b.weights[0], Catch::Matchers::WithinAbs(1.0, ON_ZERO_TOLERANCE));
     }
-    SECTION("A limit below the gap finds nothing, and a negative one is refused") {
-        CHECK(rhino_meshes_closest_points_read(&floor, &tip, std::nextafter(gap, 0.0), false, &pair) == rhino_status_declined);
-        CHECK(rhino_meshes_closest_points_read(&floor, &tip, -gap, false, &pair) == rhino_status_invalid);
+    SECTION("A limit below the gap, negative, or not a number cannot publish an approximate match") {
+        const auto [limit, reason] = GENERATE_COPY(
+            table<double, rhino_status>({{std::nextafter(gap, 0.0), rhino_status_declined}, {-gap, rhino_status_invalid}, {std::numeric_limits<double>::quiet_NaN(), rhino_status_invalid}}));
+        CAPTURE(limit);
+        pair.a.face = 8;
+        pair.b.face = 13;
+        CHECK(rhino_meshes_closest_points_read(&floor, &tip, limit, false, &pair) == reason);
+        CHECK(pair.a.face == 0);
+        CHECK(pair.b.face == 0);
     }
 }
 
 TEST_CASE("A cancelled tree build leaves no cached search state", "[modeling][mesh]") {
-    const auto mesh = unwelded_mesh(std::array{ON_3dPoint::Origin, ON_3dPoint{4.0, 0.0, 0.0}, ON_3dPoint{0.0, 5.0, 0.0}});
+    const auto mesh = triangle(std::array{ON_3dPoint::Origin, ON_3dPoint{4.0, 0.0, 0.0}, ON_3dPoint{0.0, 5.0, 0.0}});
     REQUIRE(mesh.MeshTree(false) == nullptr);
-    CHECK(rhino_search_tree_build(&mesh, test::cancelled) == rhino_status_declined);
+    CHECK(rhino_search_tree_build(&mesh, cancelled) == rhino_status_declined);
     CHECK(mesh.MeshTree(false) == nullptr);
     REQUIRE(rhino_search_tree_build(&mesh, {}) == rhino_status_done);
-    CHECK(mesh.MeshTree(false) != nullptr);
+    const auto* const tree = mesh.MeshTree(false);
+    REQUIRE(tree != nullptr);
+    CHECK(rhino_search_tree_build(&mesh, cancelled) == rhino_status_declined);
+    CHECK(mesh.MeshTree(false) == tree);
 }

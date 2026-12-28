@@ -16,6 +16,7 @@
 #include <semaphore>
 #include <span>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "rhino/errors.h"
@@ -224,6 +225,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
         rhino_session* leaving{};
         rhino_handle handle{};
         std::vector<int> offered{};
+        rhino_status result{rhino_status_failed};
         unsigned during{};
         unsigned releases{};
 
@@ -231,9 +233,9 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
             const auto ballot = std::views::counted(event.data.layer_deletion.layers, static_cast<std::ptrdiff_t>(event.data.layer_deletion.count));
             offered.append_range(ballot);
             std::ranges::replace(ballot, veto, -1);
-            const auto status = leaving == nullptr ? rhino_status_done : rhino_session_release(leaving, handle);
+            result = leaving == nullptr ? rhino_status_done : rhino_session_release(leaving, handle);
             during = releases;
-            return status;
+            return result;
         }
     };
 
@@ -255,24 +257,31 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     library.ownership.reset();
     std::ranges::for_each(votes, [&layers](const Vote& vote) {
         CHECK_THAT(vote.offered, Catch::Matchers::RangeEquals(layers));
+        CHECK(vote.result == rhino_status_done);
         CHECK(vote.during == 0U);
         CHECK(vote.releases == 1U);
     });
 }
 
-TEST_CASE("A watch for nothing, for a vote nobody waits on, or for a render window it does not name is refused and leaves its callback with the caller", "[rhino][events]") {
+TEST_CASE("A watch with no, unknown, unanswerable, or misplaced kinds or an unknown audience cannot take the callback context or publish a handle", "[rhino][events]") {
     ON::Begin();
-    const auto kinds = GENERATE(static_cast<rhino_event_flags>(0U), rhino_event_flags_delete_layer_check, rhino_event_flags_render_window_channel);
-    CAPTURE(kinds);
-    Counter listener;
+    const auto [kinds, audience] = GENERATE(table<rhino_event_flags, rhino_headless_flags>(
+        {{static_cast<rhino_event_flags>(0U), headless},
+            {rhino_event_flags_delete_layer_check, headless},
+            {rhino_event_flags_render_window_channel, headless},
+            {static_cast<rhino_event_flags>(rhino_event_flags_object_replaced | (std::uint64_t{1} << 63U)), headless},
+            {rhino_event_flags_object_replaced, static_cast<rhino_headless_flags>(std::to_underlying(headless) + 1U)}}));
+    CAPTURE(kinds, audience);
+    unsigned releases{};
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    auto watch = watch_for(kinds);
-    watch.delivery = rhino_event_delivery_posted;
+    const rhino_watch watch{.kinds = kinds, .subject = {}, .document = 0U, .headless = audience, .delivery = rhino_event_delivery_posted, .reserved = 0U};
     const rhino_watch_callbacks callbacks{
-        .on = [](void*, const rhino_event*) static { return rhino_status_done; }, .released = [](void* context) static { ++static_cast<Counter*>(context)->releases; }, .context = &listener
+        .on = [](void*, const rhino_event*) static { return rhino_status_done; }, .released = [](void* context) static { ++*static_cast<unsigned*>(context); }, .context = &releases
     };
-    CHECK(rhino_watch_register(library.ownership.get(), &watch, callbacks, &listener.handle) == rhino_status_invalid);
+    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
+    CHECK(rhino_watch_register(library.ownership.get(), &watch, callbacks, &handle) == rhino_status_invalid);
+    CHECK(handle == rhino_handle{});
     library.ownership.reset();
-    CHECK(listener.releases == 0U);
+    CHECK(releases == 0U);
 }

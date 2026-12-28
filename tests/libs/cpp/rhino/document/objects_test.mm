@@ -1,19 +1,25 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
-#include <tuple>
 #include <utility>
-#include <vector>
 
+#include "rhino/buffers.h"
 #include "rhino/document/components.h"
 #include "rhino/document/objects.h"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
 #include "rhino_host/headless_document.hpp"
-#include "rhino_host/library_session.hpp"
+#include "testing/string_makers.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -42,26 +48,37 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
     CHECK(std::bit_cast<ON_UUID>(reported) == id);
 }
 
-TEST_CASE("Clearing the default display mode keeps the mode of every viewport and what hides an object in a detail", "[rhino][document]") {
+TEST_CASE("Clearing the default display mode keeps every viewport mode in its order, and what hides an object in a detail", "[rhino][document]") {
     ON::Begin();
-    ON_3dmObjectAttributes attributes;
     const auto reference = [](const ON_UUID& viewport, const ON_UUID& mode) static {
         ON_DisplayMaterialRef held;
         held.m_viewport_id = viewport;
         held.m_display_material_id = mode;
         return held;
     };
-    const auto hidden = reference(ON_CreateId(), ON_DisplayMaterialRef::m_invisible_in_detail_id);
-    const std::array stated{reference(ON_CreateId(), ON_CreateId()), reference(ON_nil_uuid, ON_CreateId()), hidden, reference(ON_CreateId(), ON_CreateId())};
+    const std::array stated{
+        reference(ON_CreateId(), ON_CreateId()),
+        reference(ON_nil_uuid, ON_CreateId()),
+        reference(ON_CreateId(), ON_DisplayMaterialRef::m_invisible_in_detail_id),
+        reference(ON_CreateId(), ON_CreateId()),
+        reference(ON_nil_uuid, ON_CreateId())
+    };
+    ON_3dmObjectAttributes attributes;
     attributes.m_dmref.Append(static_cast<int>(stated.size()), stated.data());
-    const ON_3dmObjectAttributes plain;
     REQUIRE(rhino_attributes_display_mode_set(&attributes, {}, {}) == rhino_status_done);
     const auto ids = [](const ON_DisplayMaterialRef& ref) static { return std::pair{ref.m_viewport_id, ref.m_display_material_id}; };
     CHECK(std::ranges::equal(attributes.m_dmref, std::array{stated[0], stated[2], stated[3]}, {}, ids, ids));
+}
 
-    constexpr auto row = [](const rhino_display_mode_override& held) static { return std::tuple{held.attributes, std::bit_cast<ON_UUID>(held.viewport), std::bit_cast<ON_UUID>(held.mode)}; };
-    std::vector<std::tuple<std::uint32_t, ON_UUID, ON_UUID>> read;
-    const std::array<const ON_3dmObjectAttributes*, 2> selection{&plain, &attributes};
-    REQUIRE(rhino_attributes_display_modes_read(selection.data(), selection.size(), test::collecting_rows<rhino_display_mode_override, row>(read)) == rhino_status_done);
-    CHECK(read == std::vector{std::tuple{1U, stated[0].m_viewport_id, stated[0].m_display_material_id}, std::tuple{1U, stated[3].m_viewport_id, stated[3].m_display_material_id}});
+TEST_CASE("An unreadable archive and a different object type have distinct refusals", "[rhino][document]") {
+    ON::Begin();
+    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
+    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
+    REQUIRE(archive.WriteObject(ON_Point{ON_3dPoint::Origin}));
+    const auto [count, expected] =
+        GENERATE_COPY(table<std::size_t, rhino::values::Rhino_error>({{archive.SizeOfArchive(), rhino::values::Rhino_error::mismatched}, {1UZ, rhino::values::Rhino_error::invalid}}));
+    CAPTURE(count);
+    const auto read = rhino::values::archived<ON_3dmObjectAttributes>(
+        {.data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = count, .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()});
+    CHECK(read.transform([](const std::unique_ptr<ON_3dmObjectAttributes>&) static {}) == std::unexpected{expected});
 }

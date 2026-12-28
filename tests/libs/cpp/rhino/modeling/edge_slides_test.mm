@@ -85,22 +85,27 @@ auto tube() -> std::unique_ptr<ON_SubD> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("An edge slider refuses a selection or a shortest length it cannot use, and geometry without edges to slide", "[rhino][edge_slider]") {
+TEMPLATE_LIST_TEST_CASE("A rejected edge selection publishes no slider and identifies the bad input", "[rhino][edge_slider]", decltype(std::tuple<ON_Mesh, ON_SubD>{})) {
     ON::Begin();
-    const auto [edges, shortest, want] = GENERATE(table<std::vector<std::int32_t>, double, rhino_status>(
-        {{std::vector<std::int32_t>{}, tolerance, rhino_status_out_of_range},
-            {{-1}, tolerance, rhino_status_out_of_range},
-            {{100}, tolerance, rhino_status_out_of_range},
-            {{0}, -tolerance, rhino_status_out_of_range},
-            {{0}, ON_DBL_QNAN, rhino_status_invalid}}));
-    CAPTURE(edges, shortest);
-    const auto mesh = tube();
     std::unique_ptr<rhino_edge_slider, std::constant_wrapper<rhino_edge_slider_destroy>> slider;
-    CHECK(rhino_edge_slider_create(mesh.get(), edges.data(), edges.size(), nullptr, 0U, shortest, std::out_ptr(slider)) == want);
+    SECTION("A selection or a shortest length") {
+        const auto [edges, vertices, shortest, want] = GENERATE(table<std::vector<std::int32_t>, std::vector<std::int32_t>, double, rhino_status>(
+            {{std::vector<std::int32_t>{}, {}, tolerance, rhino_status_out_of_range},
+                {{-1}, {}, tolerance, rhino_status_out_of_range},
+                {{100}, {}, tolerance, rhino_status_out_of_range},
+                {std::vector<std::int32_t>{}, {-1}, tolerance, rhino_status_out_of_range},
+                {std::vector<std::int32_t>{}, {100}, tolerance, rhino_status_out_of_range},
+                {{0}, {}, -tolerance, rhino_status_out_of_range},
+                {{0}, {}, ON_DBL_QNAN, rhino_status_invalid}}));
+        CAPTURE(edges, vertices, shortest);
+        CHECK(rhino_edge_slider_create(tube<TestType>().get(), edges.data(), edges.size(), vertices.data(), vertices.size(), shortest, std::out_ptr(slider)) == want);
+    }
+    SECTION("Geometry without edges to slide") {
+        const ON_LineCurve line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 3.0}};
+        constexpr std::int32_t first{0};
+        CHECK(rhino_edge_slider_create(&line, &first, 1U, nullptr, 0U, tolerance, std::out_ptr(slider)) == rhino_status_mismatched);
+    }
     CHECK(slider == nullptr);
-    const ON_LineCurve line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 3.0}};
-    constexpr std::int32_t first{0};
-    CHECK(rhino_edge_slider_create(&line, &first, 1U, nullptr, 0U, tolerance, std::out_ptr(slider)) == rhino_status_mismatched);
 }
 
 TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side against its own edge length", "[rhino][edge_slider]", decltype(std::tuple<ON_Mesh, ON_SubD>{})) {
@@ -112,7 +117,8 @@ TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side agai
     REQUIRE(rhino_edge_slider_create(source.get(), ring.data(), ring.size(), nullptr, 0U, tolerance, std::out_ptr(slider)) == rhino_status_done);
     source.reset();
 
-    constexpr double distance = 1.5;
+    const double distance = GENERATE(0.5, 1.0, 1.5);
+    CAPTURE(distance);
     const auto slid_to = [&slider](double elevation, bool absolute) {
         const rhino_point toward{.x = 0.0, .y = 0.0, .z = elevation};
         rhino_edge_slide_result followed{};

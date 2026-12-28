@@ -4,7 +4,6 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -252,19 +251,6 @@ auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Obj
                     return std::unique_ptr<Object>{&typed};
                 });
         });
-}
-
-auto written(const ON_Object& object, const rhino_archive& like, std::invocable<const rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
-    return data::outcomes::require(like.version >= 0, Rhino_error::invalid).and_then([&] {
-        const auto version = like.version == 0 ? ON_BinaryArchive::CurrentArchiveVersion() : like.version;
-        ON_Write3dmBufferArchive writer{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
-        return data::outcomes::require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
-            std::invoke(deliver,
-                rhino_archive{
-                    .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()
-                });
-        });
-    });
 }
 
 }
