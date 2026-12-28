@@ -25,11 +25,13 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
             : new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open);
         Seq<string> allowed = rules.Choice == FileChoice.Folder ? [] : rules.Kinds.Bind(static kind => kind.Extensions).Map(static ending => $".{ending.TrimStart('.')}").Strict();
         Interaction browse = Pick.Map<Interaction>(pick => new Interaction.Press(frame => pick(frame).Bind(picked => picked.Map(Write).IfNone(unitIO))))
-            .IfNone(() => new Interaction.Browse(rules, Value.Value.Map(paths.Read), path => Admitted(path).Match(Succ: Write, Fail: error => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error)))));
+            .IfNone(() => new Interaction.Browse(rules, Value.Value.Map(paths.Read), path => Admitted(path)
+                .Match(Succ: Write, Fail: error => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error)))));
         return TextField.Projected(Value, value => Kind == ControlKind.Path ? paths.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(paths.Read(value))), InFolder) with {
             Placeholder = Placeholder,
             Actions = Value.Settable ? [Buttons.Pressable([new Layers { Style = StyleRole.Overflow }], Some(browse),
-                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with { Key = new Key.Named(nameof(Interaction.Browse)).Under(Value.Key) }] : [],
+                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) })
+                with { Key = new Key.Named(nameof(Interaction.Browse)).Under(Value.Key) }] : [],
             Behavior = Behavior.None with {
                 Drop = Value.Settable ? Some(new Drop((transfer, _, _) => (transfer switch {
                     Transfer.Files { Entries: [var entry, ..] } => Admitted(entry.FullName),

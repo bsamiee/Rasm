@@ -42,10 +42,11 @@ internal closed record PointerCapture {
             => press.Clicks is not 2 ? None : aim.Owner.Interaction switch {
                 Interactions.Interaction.Press button => button.Activated.Map(run => run(aim.Owner.Bounds)),
                 Interactions.Interaction.Choose choose => from run in choose.Activated
-                                            from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
-                                            select run(tile.Key),
+                                                          from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
+                                                          select run(tile.Key),
                 Interactions.Interaction.Drag drag => drag.Activated.Map(run => run(aim.Owner.Bounds)),
-                Interactions.Interaction.Navigate or Interactions.Interaction.Trace or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Chord or Interactions.Interaction.Browse => None,
+                Interactions.Interaction.Navigate or Interactions.Interaction.Trace or Interactions.Interaction.Select
+                    or Interactions.Interaction.Enter or Interactions.Interaction.Chord or Interactions.Interaction.Browse => None,
             };
     }
 
@@ -119,7 +120,8 @@ internal closed record PointerCapture {
             || mount.Chained(map, map.Chain(hits), hits.Head, InputAction.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
             || (from over in hits.Head
                 from field in map.Node(over).Filter(static layout => layout.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)))
-                from entry in field.Preorder.Choose(layout => map.EnabledInteractionAt(layout.Path)).Find(static owner => owner.Interaction is Interactions.Interaction.Enter or Interactions.Interaction.Select)
+                from entry in field.Preorder.Choose(layout => map.EnabledInteractionAt(layout.Path))
+                    .Find(static owner => owner.Interaction is Interactions.Interaction.Enter or Interactions.Interaction.Select)
                 from pressed in Pressed(mount, entry, entry.Path, pointer, now)
                 select pressed)
             || movable.Map(held => Grabbed(held.Frame, None))).IfNone(mount);
@@ -133,13 +135,15 @@ internal closed record PointerCapture {
         return owner.Interaction switch {
             Interactions.Interaction.Browse browse => owner.Path.Head.Map(pane =>
                 focused.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
-            Interactions.Interaction.Press or Interactions.Interaction.Choose or Interactions.Interaction.Drag or Interactions.Interaction.Navigate or Interactions.Interaction.Trace or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Chord
+            Interactions.Interaction.Press or Interactions.Interaction.Choose or Interactions.Interaction.Drag or Interactions.Interaction.Navigate
+                or Interactions.Interaction.Trace or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Chord
                 => from tree in owner.Path.Head.Bind(map.Presented)
                    let trail = owner.Interaction switch {
                        Interactions.Interaction.Trace => true,
                        Interactions.Interaction.Choose choose => choose.Marquee == Marquee.Lasso,
                        Interactions.Interaction.Drag drag => drag.RecordsTrail,
-                       Interactions.Interaction.Navigate or Interactions.Interaction.Press or Interactions.Interaction.Chord or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Browse => false,
+                       Interactions.Interaction.Navigate or Interactions.Interaction.Press or Interactions.Interaction.Chord
+                           or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Browse => false,
                    }
                    let press = new Gesture.Press(pointer.At, None, pointer.Button, pointer.Clicks) {
                        Convention = mount.Theme.Host.Modifiers,

@@ -164,7 +164,8 @@ internal sealed record HitMap {
 
     internal Option<InteractionOwner> Owner(Seq<Key> path) => Owners(path).Head;
 
-    internal Seq<(InteractionOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits) => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
+    internal Seq<(InteractionOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
+        => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
     internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
         => Presented(pane).Filter(_ => !Inert(pane))

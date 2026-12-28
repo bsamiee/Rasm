@@ -25,7 +25,8 @@ public sealed class SliderTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
+    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull
+        => Flattened(bar, context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
 
     private static T Moved<T>(Interaction.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
