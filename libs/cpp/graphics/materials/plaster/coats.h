@@ -165,7 +165,7 @@ struct Plaster_sample {
 
         const float3 path(mix.matrix.body.solved().free_path);
         const auto veiled = [&] {
-            const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path};
+            const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
             return recolored(shown.surface, paste.over(surface_color(ground.surface), depth.value));
         };
         const auto covering = [&] {

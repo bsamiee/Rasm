@@ -70,16 +70,38 @@ typedef struct SUBJECT(color) material_constituent {
             &material_constituent::asymmetry>(*this, float3(0.0F), 0.0F, float3(0.0F), absorbed, scattered, forward);
     }
 
-    auto matter() const -> shading::Medium<> {
-        return shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(float3(color), asymmetry)).reduced(asymmetry);
+    MEANING("Share of the light from inside a deep piece that its face keeps in, a fit to followed light. It enters bent toward straight down and goes deeper before it turns, which counts as "
+            "kept") auto
+    kept() const -> float {
+        return 1.0F - metal::powr(index(), -2.66F);
     }
 
-    auto matching(const shading::Sheet light, const float thickness, const float3 walked) const -> material_constituent {
+    MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other") static auto faced(
+        const shading::Sheet light, const float share) -> shading::Sheet {
+        const float farthest = 1.0F / (2.0F * metal::min(share, 0.0F) - 1.0F);
+        const auto leaving = [&](const float3 inside) { return (1.0F - share) * inside / (1.0F - share * inside); };
+        const float3 alike = leaving(light.reflected + light.transmitted);
+        const float3 against = leaving(metal::max(light.reflected - light.transmitted, farthest));
+        return {0.5F * (alike + against), 0.5F * (alike - against)};
+    }
+
+    MEANING("The same undone, for a piece measured with its faces") auto bare(const shading::Sheet seen) const -> shading::Sheet { return faced(seen, kept() / (kept() - 1.0F)); }
+
+    auto matter() const -> shading::Medium<> {
+        return shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(bare({float3(color), float3(0.0F)}).reflected, asymmetry)).reduced(asymmetry);
+    }
+
+    MEANING("The even body whose matter sends back and lets through that light, its color seen through a face that keeps that share in") auto matching(
+        const shading::Sheet light, const float thickness, const float3 walked, const float share) const -> material_constituent {
         const auto body = shading::medium_of(light, metal::max(thickness, FLT_EPSILON), asymmetry);
         const bool3 crossed = light.transmitted > (thickness > 0.0F ? 0x1p-14F : INFINITY);
-        return with<&material_constituent::color, &material_constituent::free_path>(
-            *this, metal::select(light.reflected, body.reduced(asymmetry).color(), crossed), metal::select(walked, path(body.extinction()), crossed));
+        const float3 deep = metal::select(light.reflected, body.reduced(asymmetry).color(), crossed);
+        const auto even = shading::extinguishing(metal::select(1.0F / metal::max(walked, FLT_EPSILON), body.extinction(), crossed), shading::scattering_albedo(deep, asymmetry));
+        return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering>(
+            *this, faced({deep, float3(0.0F)}, share).reflected, path(even.extinction()), even.absorption, even.scattering);
     }
+
+    auto clearness(const float thickness) const -> float { return shading::Medium{float3(absorption), float3(scattering)}.clearness(asymmetry, thickness); }
 
     MEANING("Light a solved body lets straight on over that way: its color, then the share nothing turned aside") auto transmitted(const float distance) const -> float4 {
         return metal::exp(-distance * float4(float3(absorption), (1.0F - asymmetry) * shading::channel_mean(float3(scattering))));
@@ -91,7 +113,7 @@ typedef struct SUBJECT(color) material_constituent {
         return with<&metal_surface_properties::roughness>(filling(host, host.thickness), roughness);
     }
 
-    MEANING("Light a layer of a solved body and the ground under it send back together") auto over(const float3 ground, const float depth) const -> float3 {
+    MEANING("Light the matter of a solved body and the ground under it send back together, without a face") auto over(const float3 ground, const float depth) const -> float3 {
         return laid_over(matter().sheet(depth), shading::Sheet{ground, float3(0.0F)}).reflected;
     }
 
@@ -109,49 +131,21 @@ struct Constituent_mixture {
     struct Slab {
         static constexpr constant float faintest = 0x1p-10F;
 
-        shading::Sheet diffuse MEANING("Light the body turned at least once") = {float3(0.0F), float3(0.0F)};
+        shading::Sheet light MEANING("Light its matter sends back and lets through, or that its face shows where none leaves the back") = {float3(0.0F), float3(0.0F)};
         float3 traveled MEANING("Free path by the light sent back") = 0.0F;
-        float turned = 0.0F;
-        float3 collimated MEANING("Light that crosses unturned") = 0.0F;
-        float3 veiled MEANING("Scattering by the light that crosses unturned") = 0.0F;
-        float unturned = 0.0F;
 
-        [[gnu::always_inline]] static auto of(const material_constituent solved, const float thickness) -> Slab {
-            const float3 path(solved.free_path);
-            const float3 scattered(solved.scattering);
-            const auto crossed = [&] {
-                const float direct = solved.transmitted(thickness).a;
-                const float diffused = 1.0F - direct + faintest;
-                const auto light = solved.matter().sheet(thickness);
-                return Slab{
-                    light * diffused, diffused * (light.reflected + faintest) * path, diffused, direct * metal::exp(-thickness * (float3(solved.absorption) + scattered)), direct * scattered, direct
-                };
-            };
-            const float3 color(solved.color);
-            return thickness > 0.0F ? crossed() : Slab{.diffuse = {color, float3(0.0F)}, .traveled = (color + faintest) * path, .turned = 1.0F};
+        static auto of(const material_constituent solved, const float thickness) -> Slab {
+            const auto own = thickness > 0.0F ? solved.matter().sheet(thickness) : shading::Sheet{float3(solved.color), float3(0.0F)};
+            return {own, (own.reflected + faintest) * float3(solved.free_path)};
         }
 
-        [[gnu::always_inline]] auto matched(const material_constituent body, const float depth) const -> material_constituent {
-            const auto cloud = body.matching(diffuse * float3(safe_div(1.0F, turned)), depth, safe_div(traveled, diffuse.reflected + faintest * turned));
-            const float reduced = 1.0F - body.asymmetry;
-            const auto crossed = [&]() -> metal::float2x3 {
-                const float3 hue = safe_div(veiled, float3(shading::channel_mean(veiled)), float3(1.0F));
-                const float3 lost = -metal::log(metal::max(collimated, FLT_MIN));
-                const float3 most = lost / (reduced + hue);
-                const float scattered = metal::min(-metal::log(metal::max(unturned, FLT_MIN)) / reduced, metal::min3(most.x, most.y, most.z));
-                return {metal::max((lost - scattered * (reduced + hue)) / depth, material_constituent::clearest), metal::max(scattered * hue / depth, material_constituent::clearest)};
-            };
-            const auto losses = depth > 0.0F ? crossed() : metal::float2x3(0.0F);
-            return with<&material_constituent::absorption, &material_constituent::scattering>(cloud, losses[0], losses[1]);
+        auto matched(const material_constituent body, const float depth) const -> material_constituent {
+            return body.matching(depth > 0.0F ? light : body.bare(light), depth, traveled / (light.reflected + faintest), body.kept());
         }
 
-        friend auto operator+(const Slab a, const Slab b) -> Slab {
-            return {a.diffuse + b.diffuse, a.traveled + b.traveled, a.turned + b.turned, a.collimated + b.collimated, a.veiled + b.veiled, a.unturned + b.unturned};
-        }
+        friend auto operator+(const Slab a, const Slab b) -> Slab { return {a.light + b.light, a.traveled + b.traveled}; }
 
-        friend auto operator*(const Slab a, const float factor) -> Slab {
-            return {a.diffuse * factor, a.traveled * factor, a.turned * factor, a.collimated * factor, a.veiled * factor, a.unturned * factor};
-        }
+        friend auto operator*(const Slab a, const float factor) -> Slab { return {a.light * float3(factor), a.traveled * factor}; }
     };
 
     float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
@@ -351,12 +345,12 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     const float3 passed(transmission);
     const bool crossed = transmission_depth > 0.0F;
     const bool weighed = crossed && metal::any(float3(reflection) > 0.0F);
+    const float3 within = bare({float3(color), float3(0.0F)}).reflected;
     const auto piece = [&] {
-        return weighed ? shading::medium_of(shading::Sheet{float3(reflection), passed}, transmission_depth, asymmetry)
-                       : shading::medium_of(metal::min(float3(color), whitest), passed, transmission_depth, asymmetry);
+        return weighed ? shading::medium_of(bare({float3(reflection), passed}), transmission_depth, asymmetry) : shading::medium_of(metal::min(within, whitest), passed, transmission_depth, asymmetry);
     };
     const auto slab = crossed ? piece() : shading::Medium<>{};
-    const float3 returned = weighed ? slab.reduced(asymmetry).color() : float3(color);
+    const float3 returned = weighed ? slab.reduced(asymmetry).color() : within;
     const bool seen = metal::any(returned > 0.0F);
     const bool absorbing = metal::any(absorbed > 0.0F);
     const bool turning = metal::any(scattered > 0.0F);
@@ -366,13 +360,13 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     const auto remaining = [&](const float3 known) { return metal::max(lost - resolution * metal::max(known, clearest), 0.0F); };
     const float3 taken = absorbing ? absorbed : !turning ? lost * (1.0F - albedo) : seen ? safe_div(scattered * (1.0F - albedo), albedo, float3(densest)) : remaining(scattered);
     const float3 turned = turning ? scattered : !absorbing ? lost * albedo : seen ? absorbed * albedo / metal::max(1.0F - albedo, 1.0F - whitest) : remaining(absorbed);
-    const auto deep = [&] { return shading::Medium{taken, turned}.reduced(asymmetry).color(); };
+    const auto shown = [&] { return faced({seen ? returned : shading::Medium{taken, turned}.reduced(asymmetry).color(), float3(0.0F)}, kept()).reflected; };
     return with<&material_constituent::color,
         &material_constituent::transmission_depth,
         &material_constituent::free_path,
         &material_constituent::absorption,
         &material_constituent::scattering,
-        &material_constituent::ior>(*this, seen ? returned : deep(), 0.0F, measured ? walked : path(taken + turned), taken, turned, index());
+        &material_constituent::ior>(*this, seen && !weighed ? float3(color) : shown(), 0.0F, measured ? walked : path(taken + turned), taken, turned, index());
 }
 
 inline auto material_constituent::toned(const float3 tint) const -> material_constituent {
@@ -388,9 +382,8 @@ inline auto material_constituent::pigmented(const metal_colorant_rows pigments) 
     const auto stirred = [&] {
         const material_constituent clean = solved();
         const auto body = shading::Medium{float3(clean.absorption), float3(clean.scattering)}.reduced(clean.asymmetry);
-        const float3 deep = body.color();
-        const float3 hidden = 1.0F - saunderson_internal(deep, clean.ior);
-        const float3 lost = 0.5F * body.attenuation() * metal::mix(float3(1.0F), deep, mean_dielectric_fresnel(1.0F / clean.ior)) * hidden * hidden;
+        const float3 hidden = 1.0F - body.color();
+        const float3 lost = 0.5F * body.attenuation() * hidden * hidden;
         const auto banded = [](const float3 rate) { return Band_spectrum::reflecting(shading::two_stream_scattering * rate).mapped([](const float4 band) { return metal::max(band, 0.0F); }); };
         const Pigment plain{banded(lost), banded(body.scattering)};
         const Pigment whole =
@@ -433,33 +426,33 @@ template <typename Below>
     constexpr uint slices = 4U;
     constexpr float reached = 3.0F;
 
-    struct Light {
-        shading::Sheet seen;
-        Constituent_mixture body;
-    };
-
     const material_constituent front = face.solved();
     const float reach = thickness > 0.0F ? thickness : metal::max(reached * shading::channel_mean(float3(front.free_path)), FLT_EPSILON);
     const float clouded = 1.0F - front.transmitted(reach).a;
     const auto edge = [&](const float share) { return reach * share * metal::mix(1.0F, share, clouded); };
     const auto layered = [&] {
-        const Light light = fold(Steps<slices>(), Light{}, [&](const uint index, const Light after) {
+        const auto light = fold(Steps<slices>(), shading::Sheet{}, [&](const uint index, const shading::Sheet after) {
             const uint slice = slices - 1U - index;
             const float2 span(edge(float(slice) / float(slices)), edge(float(slice + 1U) / float(slices)));
             const float middle = 0.5F * (span.x + span.y);
             const float width = span.y - span.x;
             const material_constituent found = slice > 0U || thickness > 0.0F ? below(inward * middle, middle, width).solved() : front;
-            const auto own = index > 0U || thickness > 0.0F ? found.matter().sheet(width) : shading::Sheet{float3(found.color), float3(0.0F)};
-            return Light{index > 0U ? laid_over(own, after.seen) : own, after.body.joined(found, width)};
+            const auto own = found.matter().sheet(index > 0U || thickness > 0.0F ? width : INFINITY);
+            return index > 0U ? laid_over(own, after) : own;
         });
-        const material_constituent mean = light.body.settled(0.0F);
-        return with<&material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(front, mean.absorption, mean.scattering, mean.asymmetry)
-            .matching(light.seen, thickness, float3(front.free_path));
+        return front.matching(light, thickness, float3(front.free_path), front.kept());
     };
     return reach > pixel ? layered() : front;
 }
 
 // --- [SURFACES]
+
+[[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
+    const auto flesh = material_constituent{.color = body.subsurface.rgb, .free_path = body.subsurface_radius.rgb, .asymmetry = body.subsurface_radius.a, .ior = 1.0F}.matter();
+    const shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};
+    const auto light = flesh.sheet(body.thickness > 0.0F ? body.thickness : INFINITY) * float3(body.subsurface.a) + covered;
+    return shading::lit_through(with<&metal_surface_properties::thin_wall>(body, 1.0F), light);
+}
 
 [[gnu::always_inline]] inline auto material_constituent::filling(const metal_surface_properties host, const float thickness) const -> metal_surface_properties {
     const material_constituent body = solved();
@@ -467,8 +460,9 @@ template <typename Below>
     const float3 lost = float3(body.absorption) + scattered;
     const float mean = shading::channel_mean(lost);
     const float reach = safe_div(1.0F, mean);
-    const float clear = shading::Medium{float3(body.absorption), scattered}.clearness(asymmetry, thickness);
-    return with<&metal_surface_properties::base,
+    const auto lit = [&] { return body.matching(faced(body.matter().sheet(thickness), body.kept()), thickness, float3(body.free_path), 0.0F); };
+    const material_constituent flesh = thickness > 0.0F ? lit() : body;
+    const auto filled = with<&metal_surface_properties::base,
         &metal_surface_properties::conductor,
         &metal_surface_properties::transmission,
         &metal_surface_properties::scattering,
@@ -481,15 +475,16 @@ template <typename Below>
         &metal_surface_properties::thickness>(host,
         float4(float3(body.color), 1.0F),
         float4(float3(body.color), metalness),
-        float4(metal::exp(-lost * reach), clear),
+        float4(metal::exp(-lost * reach), body.clearness(thickness)),
         float4(safe_div(scattered, lost), asymmetry),
         reach,
-        float4(float3(body.color), 1.0F - metal::min(mean / densest, 1.0F)),
-        float4(float3(body.free_path), asymmetry),
+        float4(float3(flesh.color), 1.0F - metal::min(mean / densest, 1.0F)),
+        float4(float3(flesh.free_path), asymmetry),
         body.ior,
         dispersion,
         float4(0.0F),
         thickness);
+    return host.thin_wall > 0.0F ? sheeted(filled) : filled;
 }
 
 [[gnu::always_inline]] static inline auto recolored(const metal_surface_properties surface, const float3 color, const float smoothing = 0.0F) -> metal_surface_properties {
@@ -524,13 +519,6 @@ MEANING("Light that layers inside a body send back in a color of their own, take
         &metal_surface_properties::edge>(recolored(body, whole), float4(safe_div(flash, share * whole), share), roughness, 1.0F, lean, float3(1.0F));
 }
 
-[[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
-    const auto flesh = material_constituent{.color = body.subsurface.rgb, .free_path = body.subsurface_radius.rgb, .asymmetry = body.subsurface_radius.a}.matter();
-    const shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};
-    const auto light = flesh.sheet(body.thickness > 0.0F ? body.thickness : INFINITY) * float3(body.subsurface.a) + covered;
-    return shading::lit_through(with<&metal_surface_properties::thin_wall>(body, 1.0F), light);
-}
-
 [[gnu::always_inline]] static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
     return with<&metal_surface_properties::base,
         &metal_surface_properties::conductor,
@@ -545,12 +533,13 @@ MEANING("Light that layers inside a body send back in a color of their own, take
 
 [[gnu::always_inline]] static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
+    const float flesh = (1.0F - bed.transmission.a) * bed.subsurface.a * (1.0F - bed.thin_wall) * float(bed.thickness > 0.0F);
     return with<&metal_surface_properties::coat,
         &metal_surface_properties::coat_ior,
         &metal_surface_properties::coat_roughness,
         &metal_surface_properties::coat_anisotropy,
         &metal_surface_properties::coat_darkening,
-        &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
+        &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F - flesh, depth);
 }
 
 MEANING("The same where the layer turns light aside: the share that crosses straight shows the bed, the rest a veil, both under one tint, as one record holds a single coat")
