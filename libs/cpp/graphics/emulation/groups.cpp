@@ -16,6 +16,7 @@
 #include <semaphore>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -79,7 +80,7 @@ public:
         memory_.clear();
     }
 
-    auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
+    __attribute__((requires_capability(!guard_))) auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
         {
             const std::scoped_lock held{guard_};
             own.at = at;
@@ -90,13 +91,13 @@ public:
         return own.met;
     }
 
-    auto leave(Lane& own) -> void {
+    __attribute__((requires_capability(!guard_))) auto leave(Lane& own) -> void {
         const std::scoped_lock held{guard_};
         own.state = State::finished;
         settle(own);
     }
 
-    auto memory(const void* const key, const std::size_t size) -> void* {
+    __attribute__((requires_capability(!guard_))) auto memory(const void* const key, const std::size_t size) -> void* {
         const std::scoped_lock held{guard_};
         return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second.data();
     }
@@ -104,7 +105,7 @@ public:
 private:
     template <typename Test>
     static auto chosen(const std::span<Lane> lanes, const Test test) -> std::vector<Lane*> {
-        return lanes | std::views::filter(test) | std::views::transform([](Lane& lane) { return &lane; }) | std::ranges::to<std::vector>();
+        return lanes | std::views::filter(test) | std::views::transform([](Lane& lane [[clang::lifetimebound]]) { return &lane; }) | std::ranges::to<std::vector>();
     }
 
     static auto release(Lane& lane, const std::uint64_t met) -> void {
@@ -205,10 +206,11 @@ auto emulation_groups_dispatch(const std::uint32_t groups,
     const auto team = [&](std::uint32_t) {
         Group group{most, lanes};
         std::uint32_t chosen = 0U;
-        std::barrier start{static_cast<std::ptrdiff_t>(most), [&]() noexcept {
-                               chosen = next.fetch_add(1U, std::memory_order_relaxed);
-                               group.open(chosen < groups ? counted(kernel, chosen) : 0U);
-                           }};
+        const auto take = [&]() noexcept {
+            chosen = next.fetch_add(1U, std::memory_order_relaxed);
+            group.open(chosen < groups ? counted(kernel, chosen) : 0U);
+        };
+        std::barrier<std::remove_const_t<decltype(take)>> start{static_cast<std::ptrdiff_t>(most), take};
         const auto member = [&](const std::uint32_t index) {
             exhausted([&] {
                 start.arrive_and_wait();
