@@ -372,17 +372,19 @@ template <typename Shape>
         const auto laid = [&]() __attribute__((always_inline)) -> Layer_stack {
             const float4 color = shape.inked(style);
             const Lit_layer ink = style.line > 0U ? lined(color) : filled(color);
-            const auto beneath = [&](const float kept) -> Layer_stack {
-                return {blend_premultiplied(style.blending, held.ground, kept * ink.matter), held.layer, held.cover, held.light + (kept * (1.0F - held.cover)) * ink.light};
+            const auto threshold = [&] { return dissolve_threshold(as_type<uint2>(int2(metal::floor(shape.at.site.texel()))), style.seed); };
+            const auto over = [&](const float4 backdrop, const float4 color) {
+                return composite(style.blending, pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(color), 1.0F, threshold);
             };
+            const auto beneath = [&](const float kept) -> Layer_stack { return {over(held.ground, kept * ink.matter), held.layer, held.cover, held.light + (kept * (1.0F - held.cover)) * ink.light}; };
             const auto within = [&]() -> Layer_stack {
                 const float kept = 1.0F - ink.matter.a;
-                const float4 joined = inside * blend_premultiplied(style.blending, float4(held.layer.rgb, held.cover) / inside, ink.matter);
+                const float4 joined = inside * over(float4(held.layer.rgb, held.cover) / inside, ink.matter);
                 return {held.ground, float4(joined.rgb, metal::fma(kept, held.layer.a, inside * ink.matter.a)), joined.a, kept * held.light + inside * ink.light};
             };
             const auto above = [&]() -> Layer_stack {
                 const Layer_stack whole = held.merged();
-                return {blend_premultiplied(style.blending, whole.ground, ink.matter), float4(0.0F), 0.0F, (1.0F - ink.matter.a) * held.light + ink.light};
+                return {over(whole.ground, ink.matter), float4(0.0F), 0.0F, (1.0F - ink.matter.a) * held.light + ink.light};
             };
             switch (style.side) {
             case effect_layer_style_side_behind:
