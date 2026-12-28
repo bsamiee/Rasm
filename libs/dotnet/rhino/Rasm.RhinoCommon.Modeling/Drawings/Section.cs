@@ -48,15 +48,18 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
 
     // --- [PAPER]
 
-    [Description("This section on paper, about its station or an anchor of your own. A cut area takes the fill and outline of its material and keeps its holes open. Without a material it has the outline of a cut alone. What lies behind takes the pen of its distance from the cut. The points of a cloud have no mark")]
+    [Description("Draws the section about its station or an anchor. Materials fill closed profiles and leave holes open. Other profiles use the cut pen. Distance behind the cut sets the outline pen. Cloud points are omitted")]
     public IO<DrawingMarks> Marks(
-        StyleMetrics style, LengthUnit units, Tolerances tolerances, Func<SectionProfile, Option<SectionMaterial>> material,
+        Conditions conditions, StyleMetrics style, LengthUnit units, Func<SectionProfile, Option<SectionMaterial>> material,
         SectionView view = SectionView.Direct, Option<Point3d> anchor = default) {
         Transform placed = ToDrawing(anchor);
         double chord = Quantities.As(style.Scale.ToModel(style.Lines.Fine.Width), units) / 2d;
-        return (from behind in Background.Filter(row => row.View == view).Bind(static row => row.Lines.Lines).Choose(Penned).MapM(Drawn)
-                from cuts in Profiles.MapM(Profiled)
-                select cuts.Fold(new DrawingMarks(behind), static (held, next) => held + next)).Bracket();
+        Seq<HiddenLine> background = Background.Filter(row => row.View == view).Bind(static row => row.Lines.Lines);
+        return Calls.OnGeometry([.. Profiles.Bind(static profile => profile.Curves), .. background.Map(static line => line.Curve)], (
+            from known in IO.lift(Conversions.Known(view))
+            from behind in background.Choose(Penned).MapM(Drawn)
+            from cuts in Profiles.MapM(Profiled)
+            select cuts.Fold(new DrawingMarks(behind), static (held, next) => held + next)).Bracket());
 
         Option<(Curve Curve, StrokeStyle Pen)> Penned(HiddenLine line)
             => line.Kind.Map(kind => (line.Curve, kind switch {
@@ -73,16 +76,16 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
             Option<SectionMaterial> filling = material(profile);
             (Seq<Curve> loops, Seq<Curve> lines) = profile.Curves.Partition(curve => filling.IsSome && curve.IsClosed);
             return from strokes in lines.Map(curve => (curve, style.Lines.Stroke(LineRole.Cut))).MapM(Drawn)
-                   from caps in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerances.Absolute)))
-                   from areas in caps.MapM(Ringed)
+                   from caps in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, conditions.Tolerances.Absolute)))
+                   from areas in caps.Bind(static cap => toSeq(cap.Faces)).MapM(Ringed)
                    select areas.Bind(rings => filling.Map(held => held.Cut(rings[0], style, rings.Tail)).ToSeq()).Fold(new DrawingMarks(strokes), static (held, next) => held + next);
         }
 
-        IO<Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>> Ringed(Brep cap)
-            => toSeq(cap.Loops.OrderBy(static loop => loop.LoopType is not BrepLoopType.Outer)).MapM(loop => Scopes.Acquired(Calls.Of(loop.To3dCurve)).Bind(Traced));
+        IO<Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>> Ringed(BrepFace face)
+            => toSeq(face.Loops.OrderBy(static loop => loop.LoopType is not BrepLoopType.Outer)).MapM(loop => Scopes.Acquired(Calls.Of(loop.To3dCurve)).Bind(Traced));
 
         IO<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Traced(Curve curve)
-            => (curve.TryGetPolyline(out Polyline exact) ? IO.pure(exact) : Scopes.Acquired(Calls.Of(() => curve.ToPolyline(chord, 0d, 0d, 0d))).Map(static made => made.ToPolyline()))
+            => (curve.TryGetPolyline(out Polyline exact) ? IO.pure(exact) : Scopes.Acquired(Calls.Of(() => curve.ToPolyline(chord, conditions.Tolerances.Angle, 0d, 0d))).Map(static made => made.ToPolyline()))
                 .Map(line => toSeq(line).Map(point => placed * point).Map(at => (Quantities.From(at.X, units), Quantities.From(at.Y, units))).Strict());
     }
 }

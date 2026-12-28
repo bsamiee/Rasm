@@ -118,7 +118,7 @@ public sealed record HiddenLine(Curve Curve, int Subject, string Name, int Paren
 
     public bool Projecting { get; init; }
 
-    [Description("How far this line lies behind the plane it is drawn on, from its nearest point to its farthest. A line in front is negative, and one drawn on no plane has none")]
+    [Description("Signed distances behind the drawing plane in model units, from nearest to farthest. Distances in front are negative. Absent without a drawing plane")]
     public Option<Interval> Behind { get; init; }
 
     public Option<LineKind> Kind
@@ -322,6 +322,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             let seen = redrawn.Map(static held => held.Seen).IfNone(drawn)
             from undo in IO.lift(() => Conversions.Required(Conversions.Present(drawn.TryGetInverse(out Transform inverse), inverse), subject: drawn))
             let flat = Flatten ? Transform.PlanarProjection(Plane.WorldXY) : Transform.Identity
+            let toPlane = Onto.Map(plane => Transform.PlaneToPlane(plane, Plane.WorldXY) * undo)
             let placement = Onto.Match(Some: plane => Transform.PlanarProjection(plane) * undo * flat, None: () => drawn == seen ? flat : flat * seen * undo)
             let offset = camera.IsParallelProjection ? 0 : ModelingNative.rhino_hidden_line_perspective_clip_count
             let clip = fun((int index) => Conversions.Present(index - offset).Filter(at => at < clips.Count).Map(at => clips[at]))
@@ -358,7 +359,8 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             from lines in runs.MapM(run =>
                 from active in token.Active
                 from copy in Scopes.Acquired(Cut(conditions.Tolerances, run))
-                let behind = Onto.Map(plane => copy.GetBoundingBox(Transform.PlaneToPlane(plane, Plane.WorldXY) * undo)).Map(static box => new Interval(-box.Max.Z, -box.Min.Z))
+                from behind in IO.lift(toPlane.Map(copy.GetBoundingBox).Traverse(box =>
+                    Fault.Unless(box.IsValid, RhinoReason.Invalid, box, run[0].Line.Subject).Map(_ => new Interval(-box.Max.Z, -box.Min.Z))).As())
                 from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
                 select run[0].Line with { Curve = copy, Behind = behind }).Scoped(Some(outer))
             from finished in token.Active

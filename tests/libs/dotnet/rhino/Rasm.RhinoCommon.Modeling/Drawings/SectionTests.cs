@@ -94,7 +94,10 @@ public sealed class SectionTests {
         BoundingBox outline = Assert.Single(Assert.Single(cut.Profiles).Curves).GetBoundingBox(accurate: true);
         RhinoHost.PointsClose(new Point3d(10, 5, 0.5), outline.Min, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(14, 7, 0.5), outline.Max, ModelGrid.Model.Absolute);
-        Assert.Equal(2.5d, Assert.Single(cut.Background).Lines.Lines.Filter(static line => line.Subject is 1).Choose(static line => line.Behind).Map(static span => span.T0).Min(double.PositiveInfinity), ModelGrid.Model.Absolute);
+        Seq<HiddenLine> behind = Assert.Single(cut.Background).Lines.Lines.Filter(static line => line.Subject is 1);
+        Assert.NotEmpty(behind);
+        Assert.All(behind, line => Assert.True(line.Behind.IsSome));
+        Assert.Equal(2.5d, behind.Choose(static line => line.Behind).Map(static span => span.T0).Min(double.PositiveInfinity), ModelGrid.Model.Absolute);
 
         static Guid Defined(RhinoDoc doc, string name, GeometryBase part) => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(name, "", Point3d.Origin, part)].Id;
     }
