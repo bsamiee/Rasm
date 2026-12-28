@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Queue.Runs;
 using Rasm.RhinoCommon.Documents.Events;

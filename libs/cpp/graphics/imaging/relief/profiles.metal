@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/distance_transform.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "profiles.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

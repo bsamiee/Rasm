@@ -1,8 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using Darkroom.Interface.Picture;
-using Darkroom.Interface;
+using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Rasm.Imaging.Effects;

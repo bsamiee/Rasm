@@ -8,10 +8,10 @@
 #include "graphics/effects/transitions/motion.h"
 #include "graphics/effects/transitions/orders.h"
 #include "graphics/effects/transitions/planes.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "surface.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

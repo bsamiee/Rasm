@@ -39,10 +39,10 @@ extern "C" {
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 }
 
 namespace bench::imaging {

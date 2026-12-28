@@ -23,7 +23,7 @@ Keep construction of a host-issued identifier private when callers obtain it thr
 
 ### [02.1]-[INPUTS]
 
-- Put an operation on the value holding the state it reads, changes or consumes. Name the call for the result or effect callers observe
+- Put an operation on the value holding the state it reads, changes or consumes
 - Give mutually exclusive modes separate cases, each holding the inputs its mode requires
 - Keep independent options composable. Distinguish an omitted choice, an explicit empty selection and a request for the host default
 - Carry units, coordinate spaces and identity in values crossing the call. Derive counts, offsets and formats from the data determining them
@@ -63,13 +63,12 @@ Let `withCapture` own shutdown when the loop exits early or the sink throws. For
 
 ## [03]-[DECLARATIONS]
 
-Give each concept a declaration callers read at its import path, keeping construction, choices and operations together. Encode usage rules in signatures, types and attributes the compiler or host reads. Remove forwarding modules and signature copies once callers import the declaration directly.
+Give each concept a declaration callers read at its import path, keeping construction, choices and operations together. Encode usage rules in signatures, types and attributes the compiler or host reads. Remove forwarding modules and signature copies once callers import the declaration directly. Use `docs/architecture/` for access levels, export lists and import paths in one language.
 
 ### [03.1]-[SWIFT]
 
 - Expose the library product and declare each target's direct dependencies. Use `public import` for dependencies named in public signatures
-- Expose the required initializers, factories and associated types. Synthesized memberwise initializers are at most internal
-- Reserve `package` for cooperation within a package. Use `open` when callers supply subclasses or override behavior
+- Expose the required initializers, factories and associated types
 - Read calls with their argument labels. Distinguish a mutating operation from one that returns a new value
 - Use `throws(Failure)` for a known failure type. Preserve it through closures, asynchronous operations and iteration
 - Carry isolation through requirements and callbacks. Use `Sendable` for safe sharing and `sending` to transfer a disconnected value
@@ -81,7 +80,7 @@ Combine independent flags with set operations. Keep `none` as a case when it nam
 
 ### [03.2]-[CLANG_IMPORTS]
 
-A Clang module map groups headers for import. Choose an umbrella only when every header it discovers belongs in the module, including headers the installer adds. List individual headers when the public set is narrower. An include, a link dependency and a Swift import each have their own declaration.
+Clang module maps group headers for import. Choose an umbrella only when every header it discovers belongs in the module, including headers the installer adds. List individual headers when the public set is narrower. An include, a link dependency and a Swift import each have their own declaration.
 
 Put ownership, bounds, nullability and enum semantics on the declaration. Read the Swift interface the importer derives. Use `swift_name` to place an operation on its receiver when all readers accept the attribute. For a shared or external header, put the refinement in `<Module>.apinotes` beside the map. Frameworks carry public notes in `Headers`.
 
@@ -94,8 +93,10 @@ Functions:
 For `pixel_extent_scaled(pixel_extent, double)`, `self:` places the operation on the first argument. Swift calls `extent.scaled(by: factor)`. The linker still resolves `pixel_extent_scaled`.
 
 - Spell each `Name` as the header does, as notes matching no declaration pass silently. Put `Fields` under their named tag
-- Read the imported cases before listing any `Enumerators`. A common prefix can disappear on import. A field keeps its declared spelling in the memberwise initializer and at every use
-- Give unrelated handles distinct incomplete struct tags. For a manually managed reference imported as a class, make unsafe use explicit and keep the release operation with the owner
+- Read the imported cases before listing any `Enumerators`, as a common prefix can disappear on import
+- Fields keep their declared spelling in the memberwise initializer and at every use
+- Give unrelated handles distinct incomplete struct tags
+- For a manually managed reference imported as a class, make unsafe use explicit and keep the release operation with the owner
 - Close an enum when the producer guarantees its complete set of cases. Preserve unknown values from an extensible producer
 - Select an overloaded C++ declaration by its parameter types in `Where.Parameters`
 - Distribute headers, module maps and required notes together. Leave out refinements the importer derives
@@ -137,9 +138,7 @@ Match field offsets, scalar widths, alignment and array stride across host and d
 
 ### [03.7]-[PYTHON]
 
-- List public names in the defining module's `__all__`. Include each type outside callers construct, match, implement or receive
-- Include inline annotations with `py.typed` or distribute matching stubs. Put behavior signatures cannot convey in public docstrings
-- Pass a callable for an optional integration. Hosts relocating packages can rewrite imports and miss module names in strings
+Include inline annotations with `py.typed` or distribute matching stubs. Put behavior signatures cannot convey in public docstrings.
 
 ### [03.8]-[SQL]
 
@@ -156,7 +155,7 @@ Declare commands, arguments, defaults, help and failure modes where the host dis
 
 Trace types in inputs, results, constraints, defaults and extension members to their declaring modules, and declare each dependency directly. For every supported runtime and feature selection, publish declarations and dependencies matching the implementation callers receive.
 
-- Install each public header with the headers it includes. Keep device entry points and implementation headers in their own targets
+- Install each public header with the headers it includes. Keep device entry points and private headers in file sets of their own
 - Give a shared record one owner that both the host and the device can depend on
 - Publish compile dependencies for types in public signatures. Exclude runtime assets the host supplies
 - Pack native libraries by runtime. Include the files a packaged build target reads and resolve them relative to the package

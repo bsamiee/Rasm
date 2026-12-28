@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/grading.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

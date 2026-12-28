@@ -18,7 +18,7 @@
 #include <variant>
 
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 namespace test::metal {
 

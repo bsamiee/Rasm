@@ -21,7 +21,7 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/runner.hpp"
-#include "graphics/shading/blend.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"

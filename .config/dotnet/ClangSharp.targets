@@ -17,7 +17,9 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Presets="true" Layout="false" Bodies="false" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Presets="true" Layout="false" Bodies="false">
+            <Access Condition="'%(BindingHeader.Access)' == ''">Internal</Access>
+        </BindingHeader>
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -26,7 +28,7 @@
         <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
-        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--log=exclusions" />
+        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
     </ItemGroup>
 
     <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
@@ -163,8 +165,6 @@
             <_BindingArgument Include="@(_BindingLibrary->'--library-path=%(LibraryPath)');@(_BindingLibrary->'# $(_InterfaceDigestCommand) %(DigestEntry) %(LibraryScope) $(MACOSX_DEPLOYMENT_TARGET)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory=%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file=%(FullPath)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
-            <_BindingConstant Include="%(BindingHeader.FoldedConstants)" MethodClassName="%(BindingHeader.MethodClassName)" />
-            <_BindingArgument Include="@(_BindingConstant->'--with-constant-folded-value=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingRemap->'--exclude=%(Declaration)');@(_BindingRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingNumericRemap->'--exclude=%(Declaration)');@(_BindingNumericRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using=*=%(Namespace)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
@@ -332,6 +332,9 @@
     <!-- [COMPILATION] -->
 
     <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListBindingSets;$(_BindingGenerators)" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
+        <PropertyGroup>
+            <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        </PropertyGroup>
         <ItemGroup>
             <_ExpectedBinding Include="@(_BindingSource);@(_InterfaceDigestSource)" />
             <_CompiledBinding Include="@(_ExpectedBinding->Exists())" />

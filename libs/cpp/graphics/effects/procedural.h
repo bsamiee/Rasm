@@ -12,7 +12,7 @@
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/shading/fields/scatter.h"
 
 enum { shader_radiance_reduction_bits = 2U };
 

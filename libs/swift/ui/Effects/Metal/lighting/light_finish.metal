@@ -3,14 +3,14 @@
 #include "coverage.h"
 #include "effect.h"
 #include "graphics/effects/light.h"
-#include "graphics/shading/cells.h"
+#include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/spectra.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/surfaces/layers.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

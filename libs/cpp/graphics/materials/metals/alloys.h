@@ -6,7 +6,7 @@
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ typedef struct ROLE(substance, 0.2F) material_metal {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

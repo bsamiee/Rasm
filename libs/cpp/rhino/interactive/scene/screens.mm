@@ -20,7 +20,6 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/captures.hpp"

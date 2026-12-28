@@ -21,7 +21,7 @@ add_library(rasm-rhino-values OBJECT callbacks.mm pixels.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
     rasm-rhino-values
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp identities.hpp pixels.hpp registrations.hpp text.hpp threads.hpp
 )
 target_link_libraries(
     rasm-rhino-values

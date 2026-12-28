@@ -7,7 +7,7 @@
 #endif
 
 #include "graphics/imaging/procedural/patterns.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

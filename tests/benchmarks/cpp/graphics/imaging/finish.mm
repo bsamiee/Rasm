@@ -25,7 +25,7 @@ extern "C" {
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/video/jpeg.h"
 #include "graphics/imaging/video/signals.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 }
 

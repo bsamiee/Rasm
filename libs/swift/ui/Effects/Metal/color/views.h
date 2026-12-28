@@ -4,7 +4,7 @@
 #include "graphics/effects/color.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/steps.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -7,8 +7,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/discs.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/fields/discs.h"
+#include "graphics/shading/color/pigment.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

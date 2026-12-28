@@ -23,7 +23,7 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

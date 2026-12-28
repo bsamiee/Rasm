@@ -2,12 +2,12 @@
 
 #include "coverage.h"
 #include "graphics/effects/blur.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

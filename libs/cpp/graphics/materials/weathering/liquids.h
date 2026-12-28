@@ -48,8 +48,8 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

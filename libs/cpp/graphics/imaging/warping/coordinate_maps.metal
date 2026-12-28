@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "coordinate_maps.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 namespace {
 

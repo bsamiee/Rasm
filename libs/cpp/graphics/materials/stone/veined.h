@@ -74,7 +74,7 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 struct Overlay {
     float3 color = 0.0F;

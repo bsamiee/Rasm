@@ -8,12 +8,12 @@
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "surface.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

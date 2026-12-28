@@ -118,13 +118,15 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         return (Frame(), Frame()).Apply(static (prior, next) => new AccumulatedFrames(prior, next)).As();
 
         Fin<Seq<IMTLTexture>> Frame() => Seq(MTLPixelFormat.RGBA16Float, MTLPixelFormat.RGBA16Float, MTLPixelFormat.RG32Uint).Traverse(format => {
-            using MTLTextureDescriptor descriptor = new() {
-                PixelFormat = format, Width = (nuint)extent.Width, Height = (nuint)extent.Height, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
-                StorageMode = MTLStorageMode.Private,
-            };
+            using MTLTextureDescriptor descriptor = Shape(extent, format);
             return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, extent));
         }).As().Map(static textures => textures.Strict());
     }
+
+    internal static MTLTextureDescriptor Shape(PixelExtent extent, MTLPixelFormat format) => new() {
+        PixelFormat = format, Width = (nuint)extent.Width, Height = (nuint)extent.Height, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+        StorageMode = MTLStorageMode.Private,
+    };
 
     private Fin<IMTLFXFrameInterpolator> CreatedInterpolator(InterpolationKey key)
         => Fault.Unless(MTLFXFrameInterpolatorDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name).Bind(_ => {
@@ -316,26 +318,39 @@ internal static class Upscaling {
             select encoded).Bracket();
 
     private static IO<Unit> Accumulated(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent extent, UpscaleMethod.Accumulated pass)
-        => (from valid in IO.lift(Fault.Unless(pass.Settings.IsValid && pass.Interval >= NodaTime.Duration.Zero, ImagingReason.Range, (pass.Settings, pass.Interval)))
+        => (from valid in IO.lift(Fault.Unless(pass.Settings.IsValid && pass.Interval >= NodaTime.Duration.Zero && pass.Exposure is > 0f and < float.PositiveInfinity
+                && pass.Filter.ForAll(static filter => filter.IsValid), ImagingReason.Range, (pass.Settings, pass.Interval, pass.Exposure, pass.Filter)))
             from depth in MatchedGuide(scope, pass.Depth, extent)
             from motion in MatchedGuide(scope, pass.Motion, extent)
             from normal in MatchedGuide(scope, pass.Normal, extent)
             from held in IO.lift(() => scope.Encoder.Scalers.Accumulated(pass.History, extent).Map(scope.Stream.Resources.Hold))
             let frames = held.Value.Scaler
-            let kernel = Parameters.Of(new History_parameters {
-                accumulation = new metal_accumulation {
-                    interval = (float)pass.Interval.TotalSeconds, half_life = pass.Reset || !held.Value.HasHistory ? 0f : (float)pass.Settings.HalfLife.TotalSeconds,
-                    response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
-                    separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians,
-                },
-                depth = ShaderTypes.Metered,
-            }).Called("history_accumulate", 56L)
+            let settings = new metal_accumulation {
+                interval = (float)pass.Interval.TotalSeconds, half_life = pass.Reset || !held.Value.HasHistory ? 0f : (float)pass.Settings.HalfLife.TotalSeconds,
+                response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
+                separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians, exposure = pass.Exposure,
+            }
+            let kernel = Parameters.Of(new History_parameters { accumulation = settings, depth = ShaderTypes.Metered }).Called("history_accumulate", 56L)
             from accumulated in kernel.Encode(scope.Stream, frames.Next[0],
                 [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
             from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))
-            from mean in IO.lift(frames.Turned).Bind(scope.Wrap)
-            from shown in scope.Dispatch("present_copy", destination, [mean])
+            from mean in IO.lift(frames.Turned)
+            from filtered in pass.Filter.Match(filter => Filtered(scope, frames.Prior, extent, settings, filter), () => IO.pure(mean))
+            from wrapped in scope.Wrap(filtered)
+            from shown in scope.Dispatch("present_copy", destination, [wrapped])
             select shown).Bracket();
+
+    private static IO<IMTLTexture> Filtered(CommandScope scope, Seq<IMTLTexture> history, PixelExtent extent, metal_accumulation settings, AccumulationFilter filter)
+        => from targets in toSeq(Range(0, int.Min(filter.Rounds, 2))).TraverseM(_ =>
+               from color in scope.Rented(() => ScalerCache.Shape(extent, MTLPixelFormat.RGBA16Float))
+               from state in scope.Rented(() => ScalerCache.Shape(extent, MTLPixelFormat.RGBA16Float))
+               select (Color: color, State: state)).As()
+           from smoothed in toSeq(Range(0, filter.Rounds)).FoldM((Color: history[0], State: history[1]), (source, round) =>
+               from target in IO.pure(targets[round % targets.Count])
+               from encoded in Parameters.Of(new History_filter { accumulation = settings, settled = filter.Settled, stride = 1u << round }).Called("history_filter", 96L)
+                   .Encode(scope.Stream, target.Color, [Some(target.State), Some(source.Color), Some(source.State), Some(history[2])])
+               select target)
+           select smoothed.Color;
 
     private static IO<(TemporalKey Key, IMTLTexture Depth, IMTLTexture Motion, Option<IMTLTexture> Reactive, Option<IMTLTexture> Exposure)> Tracked(
         CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)

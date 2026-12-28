@@ -68,8 +68,8 @@ static_assert(sizeof(material_matter) == 104U && sizeof(material_crust) == 52U &
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/pigment.h"
 
 struct Deposit_variation {
     float ageing;

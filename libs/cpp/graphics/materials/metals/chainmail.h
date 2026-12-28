@@ -23,8 +23,8 @@ typedef struct ROLE(substance, 0.1F) material_mail {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

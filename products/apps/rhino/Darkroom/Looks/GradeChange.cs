@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Rasm.Imaging.Effects;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing;
 using Wacton.Unicolour;
 
 namespace Darkroom.Looks;

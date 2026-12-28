@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "exposure.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

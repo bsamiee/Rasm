@@ -1,10 +1,10 @@
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/perceptual.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "presentation.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

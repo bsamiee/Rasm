@@ -21,6 +21,7 @@
 
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/text.hpp"
 
 namespace rhino::events {
 

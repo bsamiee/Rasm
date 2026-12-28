@@ -19,11 +19,11 @@ dependencies = [
     "psutil",                          # Process-tree termination when a Blender session times out
     "pytest",                          # Fixtures, markers, hooks, and in-Blender test execution
     "rasm-addons",
+    "rasm-blender-datablocks",
+    "rasm-blender-nodes",
     "rasm-compositing",
-    "rasm-datablocks",
-    "rasm-nodes",
-    "rasm-render-sessions",
     "rasm-records",                    # Fault and Outcome types
+    "rasm-render-sessions",
     "rasm-testing[arrays,bench,ocio]", # Common fixtures and oracles, and the counters the bootstrap reads in measured modes
 ]
 

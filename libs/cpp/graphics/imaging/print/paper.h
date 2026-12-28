@@ -2,12 +2,12 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/dual.h"
-#include "graphics/shading/microfacet.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/lobes.h"
 #include "spot_colors.h"
 #endif
 

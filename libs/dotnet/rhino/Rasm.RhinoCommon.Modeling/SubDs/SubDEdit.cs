@@ -267,7 +267,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             FollowSymmetry follow => Applied(rhino_subd_edit_kind.follow_symmetry, new() { permit_topology_change = follow.PermitTopologyChange }, Ids(ComponentIndexType.SubdVertex, follow.Moved)),
             Tag { Edges.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
             Offset offset => Calls.Of(() => staged.Offset(offset.Distance, offset.Solid)).Map(made => new SubDEditResult(made, report ? Every(made) : [])),
-            _ when detached => Recipe<SubD>.Stage.Apply(staged, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result),
+            _ when detached => EditSequence<SubD>.Stage.Apply(staged, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result),
             Patch patch => IO.lift(() => SubDChain.Sorted(staged, patch.Edges).Bind(chains => patch.Style switch {
                 SubDPatchStyle.SingleFace when chains is [var loop] && SubDChain.Looped(loop) && loop.Count == patch.Edges.Count && loop.ForAll(static edge => edge.FaceCount is 1)
                     => Fin.Succ(SubDChain.Bounding(loop)),

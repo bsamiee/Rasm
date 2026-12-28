@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/kernel.h"
 #include "paints.h"
 #include "paths.h"
 

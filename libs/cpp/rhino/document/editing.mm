@@ -25,7 +25,7 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/host.hpp"
+#include "rhino/values/text.hpp"
 
 namespace rhino::document {
 

@@ -4,8 +4,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/hash.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
