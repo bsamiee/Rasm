@@ -41,7 +41,7 @@ Tags:
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
     - { Name: Glitch_limit, EnumKind: CFClosedEnum }
-    - { Name: Engraved_lines, SwiftConformsTo: Swift.Equatable }
+    - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
     - { Name: Codec_limit, EnumKind: CFClosedEnum }
     - { Name: Codec_unknown_motion, EnumKind: CFClosedEnum }
     - { Name: Jpeg_limit, EnumKind: CFClosedEnum }
@@ -111,8 +111,10 @@ Globals:
     - { Name: codec_prediction_datamosh, SwiftName: Codec_prediction.datamosh }
     - { Name: codec_prediction_datamosh_arriving, SwiftName: Codec_prediction.datamoshArriving }
     - { Name: codec_prediction_datamosh_bloom, SwiftName: Codec_prediction.datamoshBloom }
-    - { Name: engraved_lines_first, SwiftName: Engraved_lines.first }
-    - { Name: engraved_lines_crossing, SwiftName: Engraved_lines.crossing }
+    - { Name: hatch_layer_engraved, SwiftName: Hatch_layer.engraved }
+    - { Name: hatch_layer_engraved_crossing, SwiftName: Hatch_layer.engravedCrossing }
+    - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
+    - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }
     - { Name: film_gauge_academy35, SwiftName: Film_gauge.academy35 }
     - { Name: film_gauge_vistavision, SwiftName: Film_gauge.vistaVision }

@@ -1,5 +1,5 @@
 internal import Color
-internal import ImagingLayout
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -59,7 +59,7 @@ extension FinishingEffect {
             }
             let record = Pass.Argument.value(
                 Coherent_lines(
-                    ink: Self.light(ink, in: frame.context, for: source.pixelFormat), paper: Self.light(paper, in: frame.context, for: source.pixelFormat),
+                    ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat),
                     width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
@@ -72,57 +72,58 @@ extension FinishingEffect {
         }
     }
 
-    @MemberwiseInit(.public) public struct HatchLayer: Equatable, Sendable {
-        public var angle: Angle
-        public var spacing: Float
-        public var length: Float
-        public var pressure: Float
-        public var onset: Float
-        public var softness: Float
-        public var jitter: Float
-        public var shortening: Float = 0.5
-        public var thinning: Float = 0.45
-        public var taper: Float = 0.4
-
-        fileprivate func record() throws(RenderingError) -> Hatch_layer {
-            try RenderingError.require(
-                angle.radians.isFinite && [spacing, length, pressure, softness].allSatisfy { value in value.isFinite && value > 0 } && onset.isFinite && jitter.isFinite, .parameters)
-            try RenderingError.require(length <= Float(hatch_most_ratio) * max(1, spacing), .parameters)
-            return Hatch_layer(
-                angle: angle.turned, spacing: max(1, spacing), length: length, width: min(pressure, max(1, spacing)), onset: simd_clamp(onset, 0, 1), softness: softness,
-                jitter: simd_clamp(jitter, 0, 1), shortening: simd_clamp(shortening, 0, 1), thinning: simd_clamp(thinning, 0, 1), taper: simd_clamp(taper, 0, 1))
-        }
-    }
-
     @MemberwiseInit(.public) public struct Hatching: ComputeEffect, Equatable {
-        public var layers: [HatchLayer]
+        public var layers: [Hatch_layer]
         public var fallbackAngle: Angle
         public var ink: Color
         public var paper: Color
         public var structure: StructureTensor = StructureTensor()
         public var seed: UInt32 = 0
         public var orientationStrength: Float = 1
+        public var toning: Float = 0
 
         public var authoredColors: Set<Color> { [ink, paper] }
+
+        private func rows(_ layer: Hatch_layer, following: Float, over size: SIMD2<Int>) -> ImageRows {
+            let light = Gamut.sRGB.luminanceWeights
+            return ImageRows(
+                Stripes(
+                    spacing: layer.spacing, pitch: layer.pitch, stagger: layer.stagger, angle: layer.angle, hand: fallbackAngle.turned, following: following, crowding: layer.crowding, middle: 0.5,
+                    reach: 4, tone: SIMD4(-light, 0), ground: 1, level: 0), over: size)
+        }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
-            let strength = orientationStrength.isFinite ? simd_clamp(orientationStrength, 0, 1) : 1
-            let strokes = try layers.map { layer throws(RenderingError) in try layer.record() }
-            try RenderingError.require(strokes.count <= Int(hatch_most_layers), .capacity(strokes.count, limit: Int(hatch_most_layers)))
+            let limit = Int(hatch_most_layers)
+            let following = orientationStrength.isFinite ? simd_clamp(orientationStrength, 0, 1) : 1
+            try RenderingError.require(layers.count <= limit, .capacity(layers.count, limit: limit))
+            try RenderingError.require(layers.allSatisfy { $0.spacing.isFinite && $0.spacing >= 1 && $0.pitch.isFinite && $0.pitch > 0 && $0.angle.isFinite }, .parameters)
             let record = ImagingLayout.Hatching(
-                ink: Contours.light(ink, in: frame.context, for: source.pixelFormat), paper: Contours.light(paper, in: frame.context, for: source.pixelFormat),
-                luminance: .init(Gamut.sRGB.luminanceWeights), angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
+                ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat),
+                luminance: .init(Gamut.sRGB.luminanceWeights), hand: fallbackAngle.turned, following: following, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0, bend: 0,
+                relief: hatch_relief_none, layers: UInt32(layers.count), seed: seed)
+            let size = SIMD2(source.width, source.height)
+            let solving = following > 0 ? layers.map { layer in rows(layer, following: following, over: size) } : []
+            let held = try textures.session.resources(of: Self.self, for: (solving.flatMap(\.sizes)), in: graph) { allocator throws(RenderingError) in
+                try solving.map { rows throws(RenderingError) in
+                    try rows.sizes.map { size throws(RenderingError) in try allocator.texture(width: size.x, height: size.y, pixelFormat: .rgba32Float, label: "Finishing.HatchRows") }
+                }
+            }
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
-                let (tensor, preparation): ((any MTLTexture)?, [Pass]) =
-                    switch strength > 0 && !strokes.isEmpty {
-                    case true: try structure.passes(source: input, session: textures.session, in: graph)
-                    case false: (nil, [])
+                let (form, preparation): ((any MTLTexture)?, [Pass]) =
+                    switch solving.isEmpty {
+                    case true: (nil, [])
+                    case false: try structure.passes(source: input, session: textures.session, in: graph)
                     }
-                let layers = Pass.Argument.array(strokes.isEmpty ? [Hatch_layer()] : strokes)
-                return preparation + [Pass("hatching", bindings: Pass.bindings([output, input, tensor], buffers: [.value(record), layers]), library: .rendering)]
+                let solved = try zip(zip(solving, held), layers).map { rows, layer throws(RenderingError) in
+                    try rows.0.passes(into: rows.1, following: form, tone: layer.crowding == .zero ? nil : input)
+                }
+                func slots(_ textures: [any MTLTexture]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: limit - textures.count) }
+                let bindings = Pass.bindings(
+                    [output, input, nil] + slots(solved.map(\.stripes)) + slots(solved.map(\.waves)), buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
+                return preparation + solved.flatMap(\.passes) + [Pass("imaging_hatching", bindings: bindings, library: .rendering)]
             }
         }
     }
@@ -208,8 +209,8 @@ extension FinishingEffect {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FinishingEffect.Contours {
-    fileprivate static func light(_ color: Color, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
+extension FinishingEffect {
+    internal static func light(_ color: Color, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
         let light = EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: context.destination.stored(in: format).linear)
         return light * SIMD4(light.w, light.w, light.w, 1)
     }

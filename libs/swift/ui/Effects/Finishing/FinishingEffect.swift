@@ -200,9 +200,10 @@ public enum FinishingEffect: Sendable {
         }
 
         public var spacing: Float
-        public var first: Engraved_lines = .first
-        public var crossing: Engraved_lines = .crossing
+        public var first: Hatch_layer = .engraved
+        public var crossing: Hatch_layer = .engravedCrossing
         public var bend: Float
+        public var toning: Float = 0
         public var ink: Color
         public var paper: Color
         public var relief: Relief = .height
@@ -216,25 +217,31 @@ public enum FinishingEffect: Sendable {
             EffectDraw(FinishingFunction.engraving, record(isBent: isBent), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)], images: [map])
         }
 
-        private func record(isBent: Bool) -> Engraving {
-            let kind: UInt32 =
+        private func record(isBent: Bool, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero) -> Engraving {
+            let kind: Hatch_relief =
                 switch (isBent, relief) {
-                case (false, _): 0
-                case (true, .height): 1
-                case (true, .encodedNormal): 2
+                case (false, _): hatch_relief_none
+                case (true, .height): hatch_relief_height
+                case (true, .encodedNormal): hatch_relief_normal
                 }
-            return Engraving(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
+            func spaced(_ layer: Hatch_layer) -> Hatch_layer {
+                var spaced = layer
+                spaced.spacing = spacing.held(from: 1, or: 1)
+                return spaced
+            }
+            let hatching = Hatching(
+                ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0,
+                bend: bend.isFinite ? bend : 0, relief: kind, layers: 2, seed: 0)
+            return Engraving(hatching: hatching, layers: (spaced(first), spaced(crossing)))
         }
 
         public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try RenderingError.require(map == nil || image != nil, .requiredInput)
-            let record = record(isBent: image != nil)
-            let space = frame.context.destination.stored(in: source.pixelFormat).linear
-            let palette = try EffectLibrary.table(
-                .init([[ink, paper].map { color in EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: space) }]), on: graph.commandQueue.device)
+            let engraving = record(
+                isBent: image != nil, ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("engraving", bindings: Pass.bindings([output, input, palette, image], buffers: [.value(record)]), library: .rendering)]
+                [Pass("imaging_hatching", bindings: Pass.bindings([output, input, image], buffers: [.value(engraving.hatching), .array([engraving.layers.0, engraving.layers.1])]), library: .rendering)]
             }
         }
     }
@@ -242,7 +249,7 @@ public enum FinishingEffect: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Engraved_lines { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Hatch_layer { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }
 

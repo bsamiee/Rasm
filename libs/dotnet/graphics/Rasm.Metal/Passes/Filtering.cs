@@ -5,6 +5,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -302,12 +303,20 @@ internal static class Filtering {
                }).Called(PixelKernel.DefaultEntry<Convolution_edges>()) with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
-    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)
-        => from tensor in target.Scratch
-           from structure in target.Scratch
-           from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [target.Source], 9L)
-           from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
-           select structure;
+    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, PixelPass Picture)> guides = default) {
+        return from pictures in guides.MapM(guide => target.Scope.Image(guide.Picture).Map(picture => (guide.Kind, Picture: picture))).As()
+               from measured in (pictures.IsEmpty ? Seq((Kind: Structure_source.picture, Picture: target.Source)) : pictures)
+                   .FoldM(Option<MPSImage>.None, (held, guide) => Measured(held, guide).Map(Some)).As()
+               from structure in target.Scratch
+               from smoothed in Blur(new Target(target.Scope, measured.IfNone(target.Source), structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
+               select structure;
+
+        IO<MPSImage> Measured(Option<MPSImage> held, (Structure_source Kind, MPSImage Picture) guide)
+            => from tensor in target.Scratch
+               from measured in target.Scope.DispatchSlots(
+                   Parameters.NoArguments.Called("imaging_structure_tensor", 9L) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture), held])
+               select (MPSImage)tensor;
+    }
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
         Coherent_lines settings = new() {
