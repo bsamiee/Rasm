@@ -30,8 +30,6 @@ MATERIAL_STAGE(material_pool);
 MATERIAL_STAGE(material_profile);
 MATERIAL_SPACINGS(material_profile);
 MATERIAL_STAGE(material_protective_paint, &material_protective_paint::leaks);
-MATERIAL_STAGE(material_stamping);
-MATERIAL_SPACINGS(material_stamping);
 MATERIAL_STAGE(material_tarnish);
 MATERIAL_STAGE(material_weld);
 MATERIAL_SPACINGS(material_weld);

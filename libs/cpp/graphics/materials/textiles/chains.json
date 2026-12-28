@@ -11,8 +11,22 @@
                     "base": "denim",
                     "warp": {
                         "yarn": {
-                            "abrasion": { "field": "knee", "knots": [[-0.07, 7e-5], [0.04, 5e-6]], "blend": "linear" },
-                            "core_share": { "field": "knee", "knots": [[-0.07, 0.2], [0.04, 0.03]], "blend": "linear" }
+                            "abrasion": {
+                                "field": "knee",
+                                "knots": [
+                                    [-0.07, 7e-5],
+                                    [0.04, 5e-6]
+                                ],
+                                "blend": "linear"
+                            },
+                            "core_share": {
+                                "field": "knee",
+                                "knots": [
+                                    [-0.07, 0.2],
+                                    [0.04, 0.03]
+                                ],
+                                "blend": "linear"
+                            }
                         }
                     }
                 },
@@ -78,6 +92,35 @@
             "stages": [
                 { "stage": "material_netting", "base": "macrame" },
                 { "stage": "material_hairs", "base": "cotton" }
+            ]
+        },
+        "schreiner_finish": {
+            "synonyms": ["schreinered cotton", "sateen luster"],
+            "source": "A roll engraved with ten fine lines to the millimeter. Depth and fillet estimated",
+            "width": 0.02,
+            "stages": [
+                {
+                    "stage": "material_pressing",
+                    "share": 1.0,
+                    "depth": 1.0,
+                    "plane": 1e-5,
+                    "give": 3e-6,
+                    "pressure": 1.0,
+                    "glazing": 0.45,
+                    "with": [
+                        {
+                            "stage": "material_displacement",
+                            "height": {
+                                "field": { "stage": "field_pressing", "base": "prismatic", "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "fillet": 5e-6 },
+                                "knots": [
+                                    [0.0, 8e-6],
+                                    [8e-6, 0.0]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
+                    ]
+                }
             ]
         }
     }

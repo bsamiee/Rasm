@@ -10,6 +10,8 @@
 #include "impressions.h"
 #include "layering.h"
 #include "nap.h"
+#include "pressing.h"
+#include "shapes.h"
 #include "shrinkage.h"
 #include "solids.h"
 #include "tension.h"
@@ -21,6 +23,7 @@ MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
 MATERIAL_LOSS(material_engraving, &material_engraving::figure, &material_engraving::chips);
+MATERIAL_LOSS(material_etching);
 MATERIAL_STAGE(material_filling);
 MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_tearing);
@@ -30,7 +33,9 @@ MATERIAL_STAGE(material_imprints, &material_imprints::breaking);
 MATERIAL_LOSS(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
+MATERIAL_STAGE(material_pressing);
 MATERIAL_LOSS(material_shrinkage);
+MATERIAL_STAGE(material_stamping);
 MATERIAL_STAGE(material_tracks, &material_tracks::breaking);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);
@@ -41,4 +46,5 @@ MATERIAL_STAGE(material_solid);
 MATERIAL_STAGE(material_tension);
 MATERIAL_STAGE(material_tread_face);
 MATERIAL_SPACINGS(material_application);
+MATERIAL_SPACINGS(material_shapes);
 MATERIAL_SPACINGS(material_crests);

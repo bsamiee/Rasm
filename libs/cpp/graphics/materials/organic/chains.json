@@ -132,7 +132,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_embossing", "base": "grained", "flattening": 0.9, "with": [{ "stage": "material_scaled_skin", "base": "saffiano" }] },
+                { "stage": "material_pressing", "base": "grained", "depth": 1.1111, "pressure": 0.9, "closing": 0.9, "with": [{ "stage": "material_scaled_skin", "base": "saffiano" }] },
                 { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 3 }] }
             ]
         },
@@ -141,7 +141,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_embossing", "base": "grained", "flattening": 0.8, "with": [{ "stage": "material_scaled_skin", "base": "crocodile_belly", "flexing": 0.0, "seed": 3 }] },
+                { "stage": "material_pressing", "base": "grained", "depth": 1.25, "pressure": 0.8, "closing": 0.8, "with": [{ "stage": "material_scaled_skin", "base": "crocodile_belly", "flexing": 0.0, "seed": 3 }] },
                 { "stage": "material_paint", "coats": [{ "name": "finish", "film": "patent", "seed": 6 }] }
             ]
         },
@@ -150,7 +150,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_embossing", "base": "blind_tooled", "with": [] }
+                { "stage": "material_pressing", "base": "blind_tooled", "with": [] }
             ]
         },
         "quilted_finish": {
@@ -192,7 +192,7 @@
                     "with": [
                         { "stage": "material_hide", "base": "calf" },
                         { "stage": "material_dye", "base": "logwood" },
-                        { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                        { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                         { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 4 }] },
                         { "stage": "material_stamping", "base": "car_seat" }
                     ]

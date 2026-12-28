@@ -444,7 +444,7 @@
             "stages": [
                 {
                     "stage": "material_stamping",
-                    "rows": { "spacing": [0.1, 0.0125], "stray": 0.0004, "angle": 1.5708, "seed": 1 },
+                    "shapes": { "rows": { "spacing": [0.1, 0.0125], "stray": 0.0004, "angle": 1.5708, "seed": 1 }, "extent": [0.12, 0.011] },
                     "section": {
                         "corners": [
                             { "place": -2.9, "height": -1.0, "radius": 2.6 },
@@ -452,7 +452,6 @@
                         ]
                     },
                     "gauge": 0.0016,
-                    "extent": [0.12, 0.011],
                     "name": "rungs"
                 },
                 { "stage": "material_alloy", "base": "nickel" },
@@ -548,8 +547,8 @@
             "source": "Through every third crest over each purlin",
             "width": 0.3,
             "stages": [
-                { "stage": "material_stamping", "base": "washers", "rows": "crest_rows" },
-                { "stage": "material_stamping", "base": "hex_heads", "rows": "crest_rows" }
+                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": "crest_rows" } },
+                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "crest_rows" } }
             ]
         },
         "pan_screws": {
@@ -557,8 +556,8 @@
             "source": "Through the pan beside each rib over each rail",
             "width": 0.3,
             "stages": [
-                { "stage": "material_stamping", "base": "washers", "rows": "pan_rows" },
-                { "stage": "material_stamping", "base": "hex_heads", "rows": "pan_rows" }
+                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": "pan_rows" } },
+                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "pan_rows" } }
             ]
         },
         "corrugated_sheets": { "synonyms": ["corrugated iron sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
@@ -569,8 +568,8 @@
             "stages": [
                 { "stage": "material_units", "base": "sheets", "size": [0.762, 6.0], "lap": [0.00062, 7.8e-5] },
                 { "stage": "material_profile", "base": "broad_corrugated" },
-                { "stage": "material_stamping", "base": "washers", "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } },
-                { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } }
+                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } } },
+                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } } }
             ]
         },
         "trapezoidal_sheets": { "synonyms": ["R-panel", "box profile sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }] },
@@ -580,8 +579,8 @@
             "stages": [
                 { "stage": "material_units", "base": "sheets", "size": [1.0, 6.0], "lap": [0.0006, 0.0001] },
                 { "stage": "material_profile", "base": "fluted_cladding" },
-                { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } },
-                { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } }
+                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } } },
+                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } } }
             ]
         },
         "standing_seam_trays": {

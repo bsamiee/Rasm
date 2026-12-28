@@ -18,8 +18,8 @@
         "formed": [
             { "stage": "material_units", "base": "sheets", "size": [0.75, 6.096], "lap": [0.0006, 7.5e-5] },
             { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25 },
-            { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.02, 0.02] },
-            { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.0106, 0.0106] },
+            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.02, 0.02] } },
+            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.0106, 0.0106] } },
             { "stage": "material_alloy", "base": "zinc" },
             { "stage": "material_metal_finish", "base": "hot_dipped" },
             { "stage": "material_grain_structure", "base": "regular_spangle" }
@@ -172,8 +172,8 @@
         "formed": [
             { "stage": "material_units", "base": "sheets", "size": [1.65, 2.55], "lap": [0.0011, 0.0007] },
             { "stage": "material_profile", "base": "flat_plate", "pitch": 1.65, "gauge": 0.0018, "canning": 0.002, "buckle": 1.4 },
-            { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.022, 0.022], "gauge": 0.0019 },
-            { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.0117, 0.0117], "gauge": 0.005 },
+            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.022, 0.022] }, "gauge": 0.0019 },
+            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.0117, 0.0117] }, "gauge": 0.005 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" }
         ],
