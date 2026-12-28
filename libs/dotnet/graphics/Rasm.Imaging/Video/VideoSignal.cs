@@ -1,7 +1,12 @@
+using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Media;
 using Wacton.Unicolour;
+using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Video;
 
@@ -38,4 +43,29 @@ public sealed partial class VideoStandard {
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ScanLines {
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int value) => validationError = value >= 1 ? null : Fault.Of(ImagingReason.Range, value);
+}
+
+public sealed record AnalogVideo(
+    [property: Description("Camera, wires, tapes and set the picture passes, with what bends the signal between them")] Video_path Path) : IEffect<AnalogVideo> {
+    public static AnalogVideo Default { get; } = new(video_path_vhs);
+
+    public static Seq<EffectLook<AnalogVideo>> Looks { get; } = MediaRecords.Looks(typeof(MediaTypes), static (Video_path path) => new AnalogVideo(path));
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Needs;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Some<EffectResult>(input.Recolored(context.Encoded(new Picture.Generated(context.Extent, new PlayedVideo(context.Decoded(input), Path) { Time = Clock.At(context).Held }))));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class MediaRecords {
+    internal static Seq<EffectLook<TEffect>> Looks<TEffect, TRecord>(Type presets, Func<TRecord, TEffect> opened) where TEffect : class, IEffect<TEffect> where TRecord : unmanaged
+        => toSeq(presets.GetFields(BindingFlags.Public | BindingFlags.Static))
+            .Choose(static field => field.GetValue(null) is TRecord preset ? Some((Key: field.Name.Split('_', 3)[^1], Preset: preset)) : None)
+            .Map(row => new EffectLook<TEffect>(row.Key, opened(row.Preset)) { Caption = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(row.Key.Replace('_', ' ')) })
+            .Filter(static look => !look.State.Equals(TEffect.Default))
+            .Strict();
 }

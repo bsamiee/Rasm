@@ -1,16 +1,264 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
+using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record CoverageSource {
+    private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
+
+    // --- [PLACES]
+
+    public sealed record Ramp([property: Description("Coverage rises from 0 at the first point to 1 at the second")] UnitLine Along) : CoverageSource {
+        public static Ramp Default { get; } = new(new UnitLine(UnitPoint.Top, UnitPoint.Bottom));
+    }
+
+    public sealed record Shape(ShapePrimitive Region, [property: Description("Distance in from the outline where coverage is whole")] ShortSideLength Feather) : CoverageSource {
+        public static Shape Default { get; } = new(ShapePrimitive.Default, ShortSideLength.Create(0.35f));
+    }
+
+    public sealed record Clouds(NoiseSource Noise, int Seed = 0, float FourthCoordinate = 0f) : CoverageSource {
+        public static Clouds Default { get; } = new(NoiseSource.Default with {
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.5f, 2f, default), 0.4f).ThrowIfFail(),
+            ScaleX = ShortSideLength.Create(0.45f),
+            ScaleY = ShortSideLength.Create(0.3f),
+        });
+
+        public EffectClock Clock { get; init; } = EffectClock.Default;
+    }
+
+    public sealed record Scattered(
+        Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
+        : CoverageSource {
+        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
+
+        public EffectClock Clock { get; init; } = EffectClock.Default;
+    }
+
+    public sealed record Image(Option<string> Path = default) : CoverageSource;
+
+    // --- [LIGHT]
+
+    public sealed record Light(
+        EdgeChannel Channel,
+        LevelRange Levels,
+        [property: Description("Softness of the coverage transition around each bound")][property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
+        public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, float.PositiveInfinity));
+
+        [Description("Increase continuously between two positive luminance bounds, spaced in stops")]
+        public bool LuminanceRamp { get; init; }
+    }
+
+    public sealed record Color(HueRange Range) : CoverageSource {
+        public static Color Default { get; } = new(HueRange.Open);
+
+        public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
+
+        [Description("Key the source picture before grading")]
+        public bool FromSource { get; init; }
+
+        public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f) => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
+
+        public static Fin<Color> Hue(Vector3 light, float width, float feather)
+            => from chromatic in Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light)
+               from range in HueRange.TryCreate(Vector3.Zero, new Vector3(width, float.PositiveInfinity, float.PositiveInfinity),
+                   new Vector3(feather, 0f, 0f), out HueRange? made, out Fault<ImagingReason>? fault) ? Fin.Succ(made) : fault
+               from sampled in range.Around(light)
+               select new Color(sampled);
+    }
+
+    public sealed record Peaks(
+        [property: Description("Radius of the largest peak")] ShortSideLength Size,
+        [property: Description("Stops a peak stands above the ring around it at its own size")][property: Range(0d, 10d)] float Stops,
+        [property: Description("Stops below the brightest light of the picture where peaks end")][property: Range(0d, 10d)] float Within) : CoverageSource {
+        public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
+    }
+
+    // --- [SCENE]
+
+    public sealed record Sky(
+        [property: Description("Distance where the sky begins. Where depth is unknown the sky is keyed perceptually from the picture and refined at edges")]
+        UnitsNet.Length Beyond) : CoverageSource {
+        public static Sky Default { get; } = new(UnitsNet.Length.FromKilometers(1));
+    }
+
+    public sealed record Distance(
+        [property: Description("Distance where coverage is 0")] UnitsNet.Length Near,
+        [property: Description("Distance where coverage is whole")] UnitsNet.Length Far) : CoverageSource {
+        public static Distance Default { get; } = new(UnitsNet.Length.FromMeters(5), UnitsNet.Length.FromMeters(50));
+    }
+
+    public sealed record Elevation(
+        [property: Description("Height where coverage is 0")] UnitsNet.Length Low,
+        [property: Description("Height where coverage is whole")] UnitsNet.Length High) : CoverageSource {
+        public static Elevation Default { get; } = new(UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(10));
+    }
+
+    public sealed record Facing(Vector3 Toward, [property: Description("Angle from that direction where coverage ends")] Angle Within) : CoverageSource {
+        public static Facing Default { get; } = new(Vector3.UnitZ, Angle.FromDegrees(30));
+    }
+
+    public sealed record Objects(Seq<Guid> Ids = default) : CoverageSource;
+
+    public sealed record Materials(Seq<Guid> Ids = default) : CoverageSource;
+
+    public sealed record Subject : CoverageSource;
+
+    // --- [LOWERING]
+
+    public EffectNeeds Needs
+        => this switch {
+            Ramp or Shape or Light or Color or Peaks => EffectNeeds.None,
+            Clouds clouds => clouds.Noise.Animated ? clouds.Clock.Needs : EffectNeeds.None,
+            Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
+            Image { Path: var path } => new() { Images = path.ToSeq() },
+            Distance or Elevation => new() { Guides = [PlaneRole.Depth] },
+            Sky => new() { OptionalGuides = [PlaneRole.Depth] },
+            Facing => new() { Guides = [PlaneRole.Normal] },
+            Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
+            Materials { Ids: var ids } => new() { Guides = [PlaneRole.MaterialId], Owners = ids },
+            Subject => new() { Subject = true },
+        };
+
+    internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
+        => this switch {
+            Ramp { Along: var along } => Ramped(along, context).Map(static plane => Some(plane)),
+            Shape { Region: var region, Feather: var feather } =>
+                from field in region.Field(context.Canvas)
+                from plane in Regioned(new DistanceField.Inverted(field), feather, context)
+                select Some(plane),
+            Clouds clouds =>
+                from noise in clouds.Noise.Validated()
+                from plane in Coarse(context, frame => new ProceduralField.Noise(
+                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed), clouds.FourthCoordinate))
+                select Some(plane),
+            Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
+                from placed in context.Scattered(input, elements, clock.At(context).Held)
+                from plane in Coarse(context, _ => new ProceduralField.ScatterCoverage(placed, softness))
+                select Some(plane),
+            Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
+                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
+                context.Working.Luminance, 0f, 1f))),
+            Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
+                Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
+                    ImagingReason.Range, stops)
+                .Map(_ => Some(ProjectedLevel(context.Decoded(input.Straight), context.Working.Luminance, [
+                    new ColorTransform.Log(LogCurve.Allocation(float.Log2(stops.Low), float.Log2(stops.High), 0f)),
+                    new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))),
+                ]))),
+            Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
+                !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
+                    ? Option<Picture>.None
+                    : Some(Keyed(context.Decoded(input), Leveled(channel, context.Working, levels, softness))),
+            Color { Range: var range, FromSource: var fromSource } =>
+                Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
+            Peaks { Size: var size, Stops: var stops, Within: var within } =>
+                Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
+            Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
+                .Match<Fin<Picture>>(
+                    Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    None: () => KeyedSky(input, context))
+                .Map(static plane => Some(plane)),
+            Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
+                .Map(depth => Some(Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)near.Meters, (float)far.Meters)))),
+            Elevation { Low: var low, High: var high } =>
+                from depth in context.Required(PlaneRole.Depth)
+                from camera in context.View
+                select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
+                ])),
+            Facing { Toward: var toward, Within: var within } =>
+                from valid in Fault.Unless(
+                    float.IsFinite(toward.X) && float.IsFinite(toward.Y) && float.IsFinite(toward.Z) && toward.LengthSquared() > 0f,
+                    ImagingReason.Range, toward)
+                from normal in context.Required(PlaneRole.Normal)
+                let edge = float.Cos((float)within.Radians)
+                select Some(Keyed(normal, MaskKey.Rising(imaging_measure.facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
+            Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
+            Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
+            Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
+        };
+
+    // --- [PLANES]
+
+    private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
+        => new Picture.Point(source.Pass.Straight, ColorTransform.Of([
+            source.Encoding.Transfer.Decode, range.Weight(GradingStyle.Linear, source.Encoding.Gamut),
+        ])).Opaque;
+
+    private static Fin<Picture> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
+        => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(Picture (extent) => new Picture.Generated(extent, field(
+            Matrix3x2.CreateScale((float)context.Extent.Width / extent.Width, (float)context.Extent.Height / extent.Height)
+                * context.Frame(FieldPlacement.Default))));
+
+    private static Fin<Picture> Regioned(DistanceField region, float feather, EffectContext context)
+        => Coarse(context, frame => new ProceduralField.Focus(region, frame, float.Max(feather, 1f / context.Canvas.ShortSide), 1, 1f));
+
+    private static Fin<Picture> Ramped(UnitLine along, EffectContext context) {
+        Vector2 start = DistanceField.Point(context.Canvas, along.From);
+        Vector2 run = DistanceField.Point(context.Canvas, along.To) - start;
+        return Regioned(DistanceField.HalfPlane(context.Canvas, start, Angle.FromRadians(double.Atan2(run.Y, run.X))), run.Length(), context);
+    }
+
+    private static Picture Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
+
+    private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
+        return channel.Measure switch {
+            imaging_measure.hue => new MaskKey(imaging_measure.hue) { Levels = Some(levels), Softness = softness * 0.125f },
+            var share and (imaging_measure.saturation or imaging_measure.coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
+            var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(Stops(levels.Low), Stops(levels.High))), Stops = true, Softness = softness * 0.75f },
+        };
+
+        static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
+    }
+
+    private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)
+        => ProjectedLevel(plane, weights, [new ColorTransform.Range(Some((low, 0f)), Some((high, 1f)))]);
+
+    private static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
+        => new Picture.Point(plane, ColorTransform.Of([
+            new ColorTransform.Affine(new Matrix4x4(
+                weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
+            .. transforms,
+        ])).Opaque;
+
+    private static Picture KeyedSky(Picture input, EffectContext context) {
+        Picture linear = input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding);
+        Picture profile = new Picture.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
+        return context.Field(new ProceduralField.SkyKey(linear, profile));
+    }
+
+    private static Picture.Generated Peaked(Picture input, double sigma, float stops, float within, EffectContext context) {
+        int step = int.Clamp(int.CreateSaturating(double.Round(sigma, MidpointRounding.AwayFromZero)), 1, context.Extent.ShortSide);
+        PixelExtent extent = step is 1 ? context.Extent : PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step).ThrowIfFail();
+        Picture scaled = step is 1 ? input : new Picture.Filtered(input, new ImageFilter.Scale(extent, Sampling.Linear));
+        Picture light = context.Decoded(scaled.Straight);
+        double scale = sigma * extent.ShortSide / context.Extent.ShortSide;
+        Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
+        return new Picture.Generated(extent, new ProceduralField.Peaks(
+            light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
+            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum, context.Working)), stops, within, context.Working));
+    }
+
+    private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)
+        => from guide in context.Required(role)
+           from matte in PositionalOperation.Matte.Of(guide, toMap(ids.Choose(context.Owners.Find).Distinct().Map(static index => (index, Vector3.One))))
+           select Some(matte.Opaque);
+}
 
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Whole { get; } = new();
