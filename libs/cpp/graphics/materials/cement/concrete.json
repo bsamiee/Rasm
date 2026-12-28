@@ -241,7 +241,35 @@
             "seed": 7
         },
         "board_marked": { "base": "poured", "source": "A wall against new sawn softwood. studies/evidence/masonry/cement.md, Skin at the form and Voids: size and count", "air": "air_on_timber", "lifts": "cast_in_place", "form": "sawn_boards", "ties": "plugged", "seed": 8 },
-        "torn_board_marked": { "base": "board_marked", "source": "Boards on their last pour, each taking its own share of the skin with it", "cement": "lean", "form": "worn_boards", "ties": { "radius": 0.0 }, "seed": 10 },
+        "torn_board_marked": {
+            "base": "board_marked",
+            "source": "Boards on their last pour, each taking its own share of the skin with it",
+            "cement": "lean",
+            "air": {
+                "source": "studies/evidence/references/concrete-and-ground.md [11], a retaining wall in Cedar City, Utah, public domain: pores of 1.6 mm in the middle, a tenth over 3.5, on 0.7 percent of the face. Strips of 16 mm hold 20 to 35 of them in one level band 65 mm high, 10 to 20 in a second 117 mm below it and 4 to 8 elsewhere. That each lift has such a pair under its joint is a choice",
+                "grading": { "sieves": [{ "opening": 0.0129, "passing": 1.0 }, { "opening": 0.008, "passing": 0.79 }, { "opening": 0.005, "passing": 0.51 }, { "opening": 0.0032, "passing": 0.24 }, { "opening": 0.002, "passing": 0.07 }, { "opening": 0.001 }] },
+                "volume": 0.0054,
+                "clustering": {
+                    "rich": {
+                        "field": { "stage": "material_lift_joints", "lifts": "cast_in_place" },
+                        "knots": [
+                            [0.02, 1.0],
+                            [0.03, 4.6],
+                            [0.085, 4.6],
+                            [0.095, 1.0],
+                            [0.137, 1.0],
+                            [0.147, 2.5],
+                            [0.202, 2.5],
+                            [0.212, 1.0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            },
+            "form": "worn_boards",
+            "ties": { "radius": 0.0 },
+            "seed": 10
+        },
         "cloth_formed": { "base": "poured", "source": "Concrete hung in cloth, which drains the skin and lets the air out. Void share is an estimate", "air": { "volume": 0.0006 }, "form": "cloth", "ties": { "base": "plugged", "fixings": { "margin": [0.0, 0.0] }, "plugged": 0.0, "depth": 0.02 }, "seed": 12 },
         "white_panels": {
             "base": "smooth_cast",
