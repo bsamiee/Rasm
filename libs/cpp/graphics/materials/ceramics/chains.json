@@ -16,7 +16,21 @@
                 "bed": { "stage": "field_combination", "operation": "product", "first": "gone", "second": "rim", "share": 1.0 }
             },
             "stages": [
-                { "stage": "material_layer", "name": "lost", "share": { "field": "bed", "knots": [[0.0005, 0.0], [0.0015, 1.0]], "blend": "linear" }, "thickness": { "field": "depth" }, "leveling": 1.0, "with": [{ "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": { "field": "gypsum" } } } } } } }] }
+                {
+                    "stage": "material_layer",
+                    "name": "lost",
+                    "share": {
+                        "field": "bed",
+                        "knots": [
+                            [0.0005, 0.0],
+                            [0.0015, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": { "field": "depth" },
+                    "leveling": 1.0,
+                    "with": [{ "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": { "field": "gypsum" } } } } } } }]
+                }
             ]
         },
         "wall_by_kiln_heat": {

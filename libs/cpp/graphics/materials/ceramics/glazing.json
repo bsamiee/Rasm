@@ -59,6 +59,16 @@
             "turns": 2,
             "seed": 6
         },
+        "pool_tile": {
+            "base": "wall_tile",
+            "source": "Sheets of 1 inch, the joint at least the 1/16 inch of TCNA. Tilt and shift of a sheet are estimates",
+            "size": [0.0238, 0.0238],
+            "joint": [0.0016, 0.0016],
+            "depth": 0.003,
+            "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.006, 0.006], "turn": 0.004 },
+            "edge": { "width": 0.002, "depth": 0.0006, "corner": 0.001 },
+            "seed": 67
+        },
         "zellige": {
             "bond": "stack",
             "joint": [0.0014, 0.0014],
@@ -98,7 +108,11 @@
         "bannai": { "base": "wall_tile", "bond": "bannai", "joint": [0.004, 0.004], "size": [0.2, 0.047], "turns": 1 }
     },
     "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
-    "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": "gypsum", "joint": "zellige" }, "gypsum_hollow": { "base": "lime", "source": "studies/evidence/masonry/bonds.md, Joints: the face of an ordinary joint is hollow, tu-gerd", "mortar": "gypsum", "joint": "concave" } },
+    "material_pointing": {
+        "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" },
+        "gypsum": { "base": "tile_grout", "mortar": "gypsum", "joint": "zellige" },
+        "gypsum_hollow": { "base": "lime", "source": "studies/evidence/masonry/bonds.md, Joints: the face of an ordinary joint is hollow, tu-gerd", "mortar": "gypsum", "joint": "concave" }
+    },
     "material_forming": {
         "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
         "chiseled": { "name": "chiseled", "pores": { "size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5 }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
@@ -115,6 +129,7 @@
     },
     "material_fired_clay": {
         "wall_tile": { "units": "wall_tile", "clays": [{ "name": "porcelain", "body": "clay_porcelain" }], "formings": ["pressed_tile"], "kiln": { "temperature": 1573.0, "gradient": 15.0, "lots": [{ "name": "tile", "spread": 8.0, "size": 0.0015, "bow": 0.02 }], "seed": 21 } },
+        "pool_tile": { "base": "wall_tile", "units": "pool_tile" },
         "stoneware_tile": { "base": "wall_tile", "clays": [{ "name": "stoneware", "body": "clay_stoneware" }], "kiln": { "temperature": 1553.0, "lots": { "tile": { "spread": 15.0, "stray": 0.05 } } } },
         "frit_tile": { "base": "wall_tile", "clays": [{ "name": "frit", "body": "clay_frit" }], "units": "finger_tile", "kiln": { "temperature": 1323.0 } },
         "smoked_tile": { "base": "stoneware_tile", "clays": [{ "name": "smoked", "body": "clay_smoked" }], "kiln": { "temperature": 1253.0 } },
@@ -124,6 +139,16 @@
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
+        "mended_haft_rangi_tile": {
+            "base": "haft_rangi_tile",
+            "units": {
+                "lots": [
+                    { "name": "old", "share": 0.93 },
+                    { "name": "later", "share": 0.07 }
+                ]
+            },
+            "kiln": { "lots": [{ "name": "tile" }, { "name": "later", "spread": 10.0, "size": 0.003, "bow": 0.02, "age": 90.0 }] }
+        },
         "mosaic_pieces": { "base": "maiolica_tile", "units": "mosaic" },
         "bannai_brick": { "base": "square_brick", "source": "Bricks of the wall itself, of its clay and out of its kiln, their ends glazed. Joints of 6 to 8 mm, studies/evidence/masonry/bonds.md", "units": { "bond": "bannai", "joint": [0.008, 0.008], "size": [0.2, 0.045] } },
         "muaqqali_tile": { "base": "bannai_brick", "units": "muaqqali" },
@@ -440,12 +465,44 @@
             "glazes": [{ "glaze": "turquoise" }],
             "decorations": [{ "base": "under_glaze", "name": "black", "motif": "azulejo_ground", "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 4e-5 }]
         },
+        "crazed_turquoise": {
+            "base": "clear",
+            "source": "The turquoise of haft rang on small tile, its crazes as fine as its film asks and stained over the years as those of the crackle",
+            "glazes": [
+                {
+                    "glaze": {
+                        "base": "turquoise",
+                        "melt": { "cracks": { "base": "crazed_glaze", "pattern": { "filling": "crackle_stain" }, "depth": 0.0, "loss": 0.003 } },
+                        "staining": [
+                            [0.0, 0.0],
+                            [2.0, 0.1],
+                            [50.0, 0.7],
+                            [300.0, 1.0]
+                        ]
+                    }
+                }
+            ]
+        },
         "honey": { "base": "clear", "source": "An iron glaze of lead", "glazes": [{ "glaze": "honey" }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
         "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
-        "old_glazed_headers": { "base": "glazed_headers", "source": "One end in fifteen never glazed, and a fifth of the glaze worn off the rest. Estimates", "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }] },
+        "old_glazed_headers": {
+            "base": "glazed_headers",
+            "source": "One end in fifteen never glazed, and a fifth of the glaze worn off the rest. Estimates",
+            "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }]
+        },
         "muaqqali": { "base": "glazed_headers", "source": "Letters in cobalt on a ground of plain brick", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": "cobalt_blue" }] },
-        "star_mosaic": { "base": "cut_mosaic", "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate", "glazes": [{ "pieces": { "kind": "petal" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } }, { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white", "stray": 0.1 } }, { "pieces": { "kind": "star" }, "glaze": { "base": "honey", "stray": 0.1 } }, { "pieces": { "kind": "hexagon" }, "glaze": { "base": "turquoise", "stray": 0.1 } }, { "pieces": { "kind": "upright_hexagon" }, "glaze": { "base": "zellige_green", "stray": 0.1 } }] },
+        "star_mosaic": {
+            "base": "cut_mosaic",
+            "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate",
+            "glazes": [
+                { "pieces": { "kind": "petal" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } },
+                { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white", "stray": 0.1 } },
+                { "pieces": { "kind": "star" }, "glaze": { "base": "honey", "stray": 0.1 } },
+                { "pieces": { "kind": "hexagon" }, "glaze": { "base": "turquoise", "stray": 0.1 } },
+                { "pieces": { "kind": "upright_hexagon" }, "glaze": { "base": "zellige_green", "stray": 0.1 } }
+            ]
+        },
         "cut_mosaic": {
             "base": "clear",
             "source": "Pieces of single glazes, each cut from a tile of its own. Neighbors differ by 0.17 in the logarithm of luminance over 371 cobalt pieces and by 0.12 over 260 turquoise ones, and 2.4 percent of the cobalt is slate and 1.6 percent violet, measured on the flat wall of the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg. The recipes of slate and violet are estimates",
@@ -507,6 +564,23 @@
                 { "base": "cobalt_cell", "name": "ground", "motif": "medallion", "outline": { "width": 0.0 } },
                 { "base": "gold_leaf", "name": "gilding", "motif": "medallion_petals" },
                 { "base": "gold_leaf", "name": "gilded_heart", "motif": "medallion_heart" }
+            ]
+        },
+        "mended_haft_rangi": {
+            "base": "haft_rangi",
+            "source": "One tile in fourteen painted again by a later hand, whose line is broader and strays further, misses its neighbors by a millimeter or two and holds less color. Estimates",
+            "glazes": [{ "pieces": { "lot": "later" }, "glaze": { "base": "turquoise", "melt": { "pigments": { "dyes": { "copper": { "share": 0.012 } } } } } }, { "glaze": "turquoise" }],
+            "decorations": [
+                { "name": "ground", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "petals", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "leaves", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "heart", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "border", "motif": { "pieces": { "lot": "old" } } },
+                { "base": "cobalt_cell", "name": "later_ground", "motif": { "base": "medallion", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 181 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_petals", "motif": { "base": "medallion_petals", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 182 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_leaves", "motif": { "base": "medallion_leaves", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 183 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_heart", "motif": { "base": "medallion_heart", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 184 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_border", "motif": { "base": "medallion_border", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 185 }, "outline": { "width": 0.0014 }, "wiped": 0.4 }
             ]
         },
         "luster": { "base": "clear", "glazes": [{ "glaze": "tin_white" }], "decorations": [{ "base": "luster", "name": "ground", "motif": "azulejo_ground" }] },
@@ -622,6 +696,15 @@
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },
+        "crazed_pool_tile": {
+            "synonyms": ["pool tile", "swimming pool mosaic", "small square mosaic"],
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "pool_tile" },
+                { "stage": "material_ceramic_glazing", "base": "crazed_turquoise" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
         "zellige_tile": {
             "synonyms": ["zellij", "Moroccan tile"],
             "stages": [
@@ -679,6 +762,16 @@
                 { "stage": "material_pointing", "base": "gypsum" }
             ]
         },
+        "mended_haft_rangi_panel": {
+            "source": "A painted panel some of whose tiles were replaced ninety years ago. Shares and age are estimates",
+            "synonyms": ["restored haft rang", "replaced tile", "later hand"],
+            "width": 1.84,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "mended_haft_rangi_tile" },
+                { "stage": "material_ceramic_glazing", "base": "mended_haft_rangi" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
         "cut_tile_mosaic": {
             "synonyms": ["mu'arraq", "moarragh", "mosaic faience", "alicatado"],
             "stages": [
@@ -720,10 +813,7 @@
             "source": "Banna'i some of whose ends were never glazed, lost their glaze or fell out. Shares are estimates",
             "synonyms": ["worn banna'i", "weathered glazed brick"],
             "width": 1.44,
-            "fields": {
-                "lost": { "stage": "field_value", "value": 0.05, "least": 0.0, "most": 1.0 },
-                "ends": { "stage": "material_identity", "source": "kind", "named": "glazed" }
-            },
+            "fields": { "lost": { "stage": "field_value", "value": 0.05, "least": 0.0, "most": 1.0 }, "ends": { "stage": "material_identity", "source": "kind", "named": "glazed" } },
             "stages": [
                 { "stage": "material_fired_clay", "base": "bannai_brick" },
                 { "stage": "material_ceramic_glazing", "base": "old_glazed_headers" },
