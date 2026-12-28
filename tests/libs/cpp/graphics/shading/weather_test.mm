@@ -23,21 +23,21 @@ using Catch::Matchers::WithinRel;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr weather_wind breeze{.velocity = {.x = 8, .y = 0, .z = 3}, .roughness = 0.03F, .gustiness = 0.2F, .gust_length = 20, .gust_life = 10, .seed = 1};
+constexpr shading_weather_wind breeze{.velocity = {.x = 8, .y = 0, .z = 3}, .roughness = 0.03F, .gustiness = 0.2F, .gust_length = 20, .gust_life = 10, .seed = 1};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto shower(float rate, float frozen) -> weather_precipitation { return {.rate = rate, .frozen = frozen, .temperature = 270, .mist = 0, .seed = 5}; }
+auto shower(float rate, float frozen) -> shading_weather_precipitation { return {.rate = rate, .frozen = frozen, .temperature = 270, .mist = 0, .seed = 5}; }
 
-auto over_widths(const weather_precipitation& fall, weather_form form, auto value) -> double {
+auto over_widths(const shading_weather_precipitation& fall, shading_weather_form form, auto value) -> double {
     constexpr std::size_t bins = 20'000;
     constexpr double widest = 0.06;
-    const auto drops = weather_drops_of(fall, form);
+    const auto drops = shading_weather_drops_of(fall, form);
     const auto weighed = std::views::indices(bins) | std::views::transform([&](std::size_t bin) {
         const auto least = static_cast<float>(widest * static_cast<double>(bin) / bins);
         const auto most = static_cast<float>(widest * static_cast<double>(bin + 1U) / bins);
         const double width = 0.5 * (double(least) + double(most));
-        return double(weather_drop_count(drops, least, most)) * std::numbers::pi / 6 * width * width * width * value(double(weather_fall_speed(form, static_cast<float>(width))));
+        return double(shading_weather_drop_count(drops, least, most)) * std::numbers::pi / 6 * width * width * width * value(double(shading_weather_fall_speed(form, static_cast<float>(width))));
     });
     return std::ranges::fold_left(weighed, 0.0, std::plus{});
 }
@@ -50,17 +50,17 @@ TEST_CASE("Drops of every width together bring the water a shower states", "[sha
     const auto rate = GENERATE(1.0F, 8.0F, 25.0F, 50.0F);
     CAPTURE(rate);
     constexpr double millimeters_per_hour = 3.6e6;
-    CHECK_THAT(over_widths(shower(rate, 0), weather_form_rain, std::identity{}) * millimeters_per_hour, WithinRel(double(rate), 0.2));
+    CHECK_THAT(over_widths(shower(rate, 0), shading_weather_form_rain, std::identity{}) * millimeters_per_hour, WithinRel(double(rate), 0.2));
 }
 
 TEST_CASE("A shower leans as far as its drops do one width at a time", "[shading][weather]") {
-    const auto form = GENERATE(weather_form_rain, weather_form_snow);
+    const auto form = GENERATE(shading_weather_form_rain, shading_weather_form_snow);
     const auto rate = GENERATE(1.0F, 25.0F);
     CAPTURE(form, rate);
-    const auto fall = shower(rate, form == weather_form_snow ? 1.0F : 0.0F);
+    const auto fall = shower(rate, form == shading_weather_form_snow ? 1.0F : 0.0F);
     auto still = breeze;
     still.gustiness = 0;
-    const auto approach = weather_slant(still, fall, 10);
+    const auto approach = shading_weather_slant(still, fall, 10);
     const double landed = over_widths(fall, form, std::identity{});
     const double mean = over_widths(fall, form, [](double) static { return 1.0; }) / landed;
     const double squared = over_widths(fall, form, [](double speed) static { return speed > 0 ? 1 / speed : 0; }) / landed;
@@ -71,18 +71,18 @@ TEST_CASE("A shower leans as far as its drops do one width at a time", "[shading
 
 TEST_CASE("Wind follows the ground below a hundred meters and the rows above it", "[shading][weather]") {
     constexpr std::array rows{
-        weather_level{.height = 120, .temperature = 288, .dew_point = 280, .wind = {.x = 1, .y = 0, .z = 0}},
-        weather_level{.height = 620, .temperature = 284, .dew_point = 278, .wind = {.x = 12, .y = 0, .z = 0}},
-        weather_level{.height = 5120, .temperature = 255, .dew_point = 240, .wind = {.x = 30, .y = 0, .z = 5}}
+        shading_weather_level{.height = 120, .temperature = 288, .dew_point = 280, .wind = {.x = 1, .y = 0, .z = 0}},
+        shading_weather_level{.height = 620, .temperature = 284, .dew_point = 278, .wind = {.x = 12, .y = 0, .z = 0}},
+        shading_weather_level{.height = 5120, .temperature = 255, .dew_point = 240, .wind = {.x = 30, .y = 0, .z = 5}}
     };
-    const auto aloft = [&](float height) { return double(weather_wind_aloft(breeze, rows.data(), rows.size(), height).x); };
+    const auto aloft = [&](float height) { return double(shading_weather_wind_aloft(breeze, rows.data(), rows.size(), height).x); };
     CHECK(aloft(0) == 0);
     CHECK_THAT(aloft(10), WithinRel(8.0, 1e-6));
     CHECK_THAT(aloft(100.01F), WithinRel(aloft(100), 1e-3));
     CHECK_THAT(aloft(500), WithinRel(12.0, 1e-6));
     CHECK_THAT(aloft(2750), WithinRel(21.0, 1e-6));
     CHECK_THAT(aloft(9000), WithinRel(30.0, 1e-6));
-    CHECK_THAT(double(weather_wind_aloft(breeze, nullptr, 0, 40).x), WithinRel(double(weather_wind_at(breeze, 40).x), 1e-6));
+    CHECK_THAT(double(shading_weather_wind_aloft(breeze, nullptr, 0, 40).x), WithinRel(double(shading_weather_wind_at(breeze, 40).x), 1e-6));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Rings of rain are as high near as the rate raises them and hide as much from afar", "[gpu][shading][weather]") {

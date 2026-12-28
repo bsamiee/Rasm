@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [WIND]
 
-typedef struct weather_wind {
+typedef struct shading_weather_wind {
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Mean velocity 10 m above the ground, y up");
     float roughness PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Height at which the mean wind ends. 0.0002 over open water, 0.03 over grass, 1 in a town") USUAL(0.0002F, 1.0F);
     float gustiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the speed over its mean") USUAL(0.05F, 0.3F);
@@ -26,149 +26,150 @@ typedef struct weather_wind {
 #ifdef __METAL_VERSION__
     auto operator()(const float3 point, const float time, const float footprint = 0.0F) const -> float3;
 #endif
-} weather_wind;
+} shading_weather_wind;
 
-typedef struct weather_level {
+typedef struct shading_weather_level {
     float height PARAMETER(parameter_unit_meter, -500.0F, 30000.0F, "Height above sea level. Rows rise, and the first stands on the ground");
     float temperature PARAMETER(parameter_unit_kelvin, 150.0F, 340.0F, "Temperature of the air");
     float dew_point PARAMETER(parameter_unit_kelvin, 100.0F, 340.0F, "Temperature at which that air would be saturated");
     packed_float3 wind PARAMETER(parameter_unit_meter_per_second, -150.0F, 150.0F, "Mean velocity, y up");
-} weather_level;
+} shading_weather_level;
 
 // --- [PRECIPITATION]
 
-typedef enum weather_form : uint32_t { weather_form_rain, weather_form_snow } weather_form;
+typedef enum shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
 
-typedef struct weather_precipitation {
+typedef struct shading_weather_precipitation {
     float rate PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 500.0F, "Depth of water level ground receives in an hour") USUAL(0.5F, 50.0F);
     float frozen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that water that falls as snow. Between the ends it is sleet");
     float temperature PARAMETER(parameter_unit_kelvin, 200.0F, 300.0F, "Air in which the crystals grew. Plates near 271 and 261, needles near 268, stars at 258") USUAL(250.0F, 273.0F);
     float mist PARAMETER(parameter_unit_per_meter, 0.0F, 1.0F, "Light lost to droplets the rate leaves out") USUAL(0.0F, 0.01F);
     uint32_t seed MEANING("Draw of what falls");
-} weather_precipitation;
+} shading_weather_precipitation;
 
-typedef struct weather_drops {
+typedef struct shading_weather_drops {
     float crowding MEANING("Drops in a cubic meter for each meter of width, toward the smallest, in 1/m4");
     float slope MEANING("Rate at which wider ones grow rare, in 1/m. A width is that of the melted drop");
-} weather_drops;
+} shading_weather_drops;
 
-typedef struct weather_pace {
+typedef struct shading_weather_pace {
     float speed MEANING("Mean speed of the water as it falls, in m/s");
     float slowness MEANING("Mean of one over that speed");
-} weather_pace;
+} shading_weather_pace;
 
-typedef struct weather_approach {
+typedef struct shading_weather_approach {
     packed_float2 slant MEANING("Meters crossed along x and z for each meter fallen, averaged by water");
     float spread MEANING("Deviation of that distance over its mean, as small drops drift farther and gusts carry all");
-} weather_approach;
+} shading_weather_approach;
 
-static_assert(sizeof(weather_wind) == 32U && alignof(weather_wind) == 4U && __builtin_offsetof(weather_wind, gust_length) == 20U);
-static_assert(sizeof(weather_level) == 24U && alignof(weather_level) == 4U && __builtin_offsetof(weather_level, wind) == 12U);
-static_assert(sizeof(weather_precipitation) == 20U && alignof(weather_precipitation) == 4U);
-static_assert(sizeof(weather_drops) == 8U && sizeof(weather_pace) == 8U && sizeof(weather_approach) == 12U);
+static_assert(sizeof(shading_weather_wind) == 32U && alignof(shading_weather_wind) == 4U && __builtin_offsetof(shading_weather_wind, gust_length) == 20U);
+static_assert(sizeof(shading_weather_level) == 24U && alignof(shading_weather_level) == 4U && __builtin_offsetof(shading_weather_level, wind) == 12U);
+static_assert(sizeof(shading_weather_precipitation) == 20U && alignof(shading_weather_precipitation) == 4U);
+static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace) == 8U && sizeof(shading_weather_approach) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PROFILE]
 
-static inline packed_float3 weather_wind_at(const weather_wind wind, const float height) {
+static inline packed_float3 shading_weather_wind_at(const shading_weather_wind wind, const float height) {
     const float above = height > 0.0F ? height : 0.0F;
     const float share = __builtin_logf(1.0F + above / wind.roughness) / __builtin_logf(1.0F + 10.0F / wind.roughness);
     const packed_float3 found = {share * wind.velocity.x, share * wind.velocity.y, share * wind.velocity.z};
     return found;
 }
 
-static inline packed_float3 weather_wind_between(const weather_wind wind, const weather_level below, const weather_level above, const float ground, const float height) {
+static inline packed_float3 shading_weather_wind_between(
+    const shading_weather_wind wind, const shading_weather_level below, const shading_weather_level above, const float ground, const float height) {
     const float surface_layer = 100.0F;
     const float top = above.height - ground;
     const float base = below.height - ground > surface_layer ? below.height - ground : surface_layer;
-    const packed_float3 near = below.height - ground > surface_layer ? below.wind : weather_wind_at(wind, surface_layer);
+    const packed_float3 near = below.height - ground > surface_layer ? below.wind : shading_weather_wind_at(wind, surface_layer);
     const float climbed = top > base ? (height - base) / (top - base) : 1.0F;
     const float share = climbed < 1.0F ? climbed : 1.0F;
     const packed_float3 mixed = {near.x + share * (above.wind.x - near.x), near.y + share * (above.wind.y - near.y), near.z + share * (above.wind.z - near.z)};
-    return height <= surface_layer || top <= surface_layer ? weather_wind_at(wind, height) : mixed;
+    return height <= surface_layer || top <= surface_layer ? shading_weather_wind_at(wind, height) : mixed;
 }
 
 #ifndef __METAL_VERSION__
-static inline uint32_t weather_level_above(const weather_level* const levels, const uint32_t next, const uint32_t last, const float height) {
-    return next < last && levels[next].height <= height ? weather_level_above(levels, next + 1U, last, height) : next;
+static inline uint32_t shading_weather_level_above(const shading_weather_level* const levels, const uint32_t next, const uint32_t last, const float height) {
+    return next < last && levels[next].height <= height ? shading_weather_level_above(levels, next + 1U, last, height) : next;
 }
 
-static inline packed_float3 weather_wind_aloft(const weather_wind wind, const weather_level* const levels, const uint32_t count, const float height) {
-    const uint32_t next = count > 1U ? weather_level_above(levels, 1U, count - 1U, levels[0].height + height) : 0U;
-    return count > 1U ? weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height) : weather_wind_at(wind, height);
+static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* const levels, const uint32_t count, const float height) {
+    const uint32_t next = count > 1U ? shading_weather_level_above(levels, 1U, count - 1U, levels[0].height + height) : 0U;
+    return count > 1U ? shading_weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height) : shading_weather_wind_at(wind, height);
 }
 #else
 template <typename Levels>
-static inline auto weather_wind_aloft(const weather_wind wind, const Levels levels, const uint count, const float height) -> packed_float3 {
+static inline auto shading_weather_wind_aloft(const shading_weather_wind wind, const Levels levels, const uint count, const float height) -> packed_float3 {
     const auto between = [&] {
         const uint next = metal::max(partition_point(0U, count - 1U, [&](const uint row) { return levels[row].height - levels[0].height <= height; }), 1U);
-        return weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height);
+        return shading_weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height);
     };
-    return count > 1U ? between() : weather_wind_at(wind, height);
+    return count > 1U ? between() : shading_weather_wind_at(wind, height);
 }
 #endif
 
 // --- [SIZES]
 
-static inline weather_drops weather_drops_of(const weather_precipitation fall, const weather_form form) {
+static inline shading_weather_drops shading_weather_drops_of(const shading_weather_precipitation fall, const shading_weather_form form) {
     const float trace = 0.05F;
-    const float rate = fall.rate * (form == weather_form_snow ? fall.frozen : 1.0F - fall.frozen);
+    const float rate = fall.rate * (form == shading_weather_form_snow ? fall.frozen : 1.0F - fall.frozen);
     const float level = __builtin_logf(rate > trace ? rate : trace);
     const float share = rate < trace ? rate / trace : 1.0F;
-    const weather_drops rain = {share * 8.0e6F, 4100.0F * __builtin_expf(-0.21F * level)};
-    const weather_drops snow = {share * 3.8e6F * __builtin_expf(-0.87F * level), 2550.0F * __builtin_expf(-0.48F * level)};
-    return form == weather_form_snow ? snow : rain;
+    const shading_weather_drops rain = {share * 8.0e6F, 4100.0F * __builtin_expf(-0.21F * level)};
+    const shading_weather_drops snow = {share * 3.8e6F * __builtin_expf(-0.87F * level), 2550.0F * __builtin_expf(-0.48F * level)};
+    return form == shading_weather_form_snow ? snow : rain;
 }
 
-static inline float weather_drop_count(const weather_drops drops, const float least, const float most) {
+static inline float shading_weather_drop_count(const shading_weather_drops drops, const float least, const float most) {
     return drops.crowding / drops.slope * (__builtin_expf(-drops.slope * least) - __builtin_expf(-drops.slope * most));
 }
 
-static inline float weather_flake_width(const float melted) {
+static inline float shading_weather_flake_width(const float melted) {
     const float grown = melted > 0.0F ? 49.19F * __builtin_expf(1.4437F * __builtin_logf(melted)) : 0.0F;
     return grown > melted ? grown : melted;
 }
 
 // --- [FALL]
 
-static inline float weather_fall_speed(const weather_form form, const float melted) {
+static inline float shading_weather_fall_speed(const shading_weather_form form, const float melted) {
     const float drizzle = 0.0005F;
     const float rain = melted < drizzle ? 4000.0F * melted : 9.65F - 10.3F * __builtin_expf(-600.0F * melted);
-    const float width = weather_flake_width(melted);
+    const float width = shading_weather_flake_width(melted);
     const float snow = width > 0.0F ? 0.8F * __builtin_expf(0.16F * __builtin_logf(1000.0F * width)) : 0.0F;
-    return form == weather_form_snow ? snow : rain;
+    return form == shading_weather_form_snow ? snow : rain;
 }
 
-static inline weather_pace weather_mean_pace(const weather_form form, const weather_drops drops) {
-    const float first = weather_fall_speed(form, 1.490555F / drops.slope);
-    const float second = weather_fall_speed(form, 3.581334F / drops.slope);
-    const float third = weather_fall_speed(form, 6.626996F / drops.slope);
-    const float fourth = weather_fall_speed(form, 10.94442F / drops.slope);
-    const float fifth = weather_fall_speed(form, 17.3567F / drops.slope);
-    const weather_pace mean = {
+static inline shading_weather_pace shading_weather_mean_pace(const shading_weather_form form, const shading_weather_drops drops) {
+    const float first = shading_weather_fall_speed(form, 1.490555F / drops.slope);
+    const float second = shading_weather_fall_speed(form, 3.581334F / drops.slope);
+    const float third = shading_weather_fall_speed(form, 6.626996F / drops.slope);
+    const float fourth = shading_weather_fall_speed(form, 10.94442F / drops.slope);
+    const float fifth = shading_weather_fall_speed(form, 17.3567F / drops.slope);
+    const shading_weather_pace mean = {
         0.2084973F * first + 0.5397595F * second + 0.2316975F * third + 0.0198402F * fourth + 0.0002054635F * fifth,
         0.2084973F / first + 0.5397595F / second + 0.2316975F / third + 0.0198402F / fourth + 0.0002054635F / fifth
     };
     return mean;
 }
 
-static inline weather_approach weather_slant(const weather_wind wind, const weather_precipitation fall, const float height) {
-    const weather_pace rain = weather_mean_pace(weather_form_rain, weather_drops_of(fall, weather_form_rain));
-    const weather_pace snow = weather_mean_pace(weather_form_snow, weather_drops_of(fall, weather_form_snow));
+static inline shading_weather_approach shading_weather_slant(const shading_weather_wind wind, const shading_weather_precipitation fall, const float height) {
+    const shading_weather_pace rain = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of(fall, shading_weather_form_rain));
+    const shading_weather_pace snow = shading_weather_mean_pace(shading_weather_form_snow, shading_weather_drops_of(fall, shading_weather_form_snow));
     const float mean = (1.0F - fall.frozen) / rain.speed + fall.frozen / snow.speed;
     const float squared = (1.0F - fall.frozen) * rain.slowness / rain.speed + fall.frozen * snow.slowness / snow.speed;
     const float excess = (1.0F + wind.gustiness * wind.gustiness) * squared / (mean * mean) - 1.0F;
-    const packed_float3 carried = weather_wind_at(wind, height);
-    const weather_approach approach = {{mean * carried.x, mean * carried.z}, __builtin_sqrtf(excess > 0.0F ? excess : 0.0F)};
+    const packed_float3 carried = shading_weather_wind_at(wind, height);
+    const shading_weather_approach approach = {{mean * carried.x, mean * carried.z}, __builtin_sqrtf(excess > 0.0F ? excess : 0.0F)};
     return approach;
 }
 
 // --- [VISIBILITY]
 
-static inline float weather_extinction(const weather_precipitation fall) {
-    const weather_drops rain = weather_drops_of(fall, weather_form_rain);
-    const weather_drops snow = weather_drops_of(fall, weather_form_snow);
+static inline float shading_weather_extinction(const shading_weather_precipitation fall) {
+    const shading_weather_drops rain = shading_weather_drops_of(fall, shading_weather_form_rain);
+    const shading_weather_drops snow = shading_weather_drops_of(fall, shading_weather_form_snow);
     const float dropped = 3.1415927F * rain.crowding / (rain.slope * rain.slope * rain.slope);
     const float drifted = 1.9833e4F * snow.crowding * __builtin_expf(-3.8874F * __builtin_logf(snow.slope));
     return fall.mist + dropped + drifted;
@@ -182,14 +183,14 @@ static inline float weather_extinction(const weather_precipitation fall) {
 
 // --- [GUSTS]
 
-inline auto weather_wind::operator()(const float3 point, const float time, const float footprint) const -> float3 {
+inline auto shading_weather_wind::operator()(const float3 point, const float time, const float footprint) const -> float3 {
     constexpr float finer = 3.0F;
     constexpr float falloff = 0.6934F;
     constexpr float evened = 0.8218F / noise_deviation;
     constexpr float3 narrower(1.0F, 3.0F, 3.0F);
     constexpr float3 weights(1.0F, 0.8F, 0.5F);
     const float3 travel(velocity);
-    const float3 mean(weather_wind_at(*this, point.y));
+    const float3 mean(shading_weather_wind_at(*this, point.y));
     const float2 ahead = metal::any(travel.xz != 0.0F) ? metal::normalize(travel.xz) : float2(1.0F, 0.0F);
     const float3 still = point - travel * time;
     const float3 place = float3(metal::dot(still.xz, ahead), wedge(ahead, still.xz), still.y) * narrower / gust_length;
@@ -232,13 +233,13 @@ struct Rain_rings {
     float hidden;
     uint seed;
 
-    static auto of(const weather_precipitation fall) -> Rain_rings {
+    static auto of(const shading_weather_precipitation fall) -> Rain_rings {
         constexpr float finest = 0.0005F;
         constexpr float expected = 0.5F * float(landings);
         constexpr float2 speeds(9.65F, -10.3F);
         constexpr float faded = 45.5625F / 105.0F;
         constexpr float packet = M_PI_F * wavelength * half_width * 0.5F * M_2_SQRTPI_F * M_PI_F * life * faded;
-        const weather_drops drops = weather_drops_of(fall, weather_form_rain);
+        const shading_weather_drops drops = shading_weather_drops_of(fall, shading_weather_form_rain);
         const float2 slopes = drops.slope + float2(0.0F, 600.0F);
         const auto landed = [&](const float width) { return drops.crowding * metal::dot(speeds, metal::exp(-slopes * width) / slopes) * reach * reach; };
         const float smallest =
