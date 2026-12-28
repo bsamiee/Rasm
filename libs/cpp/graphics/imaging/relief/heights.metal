@@ -154,6 +154,13 @@ struct Block_rise {
     write_bound(filled, float4(moments.x), pixel);
 }
 
+[[kernel]] void imaging_height_fill(
+    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::sample> coarser [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
+    const auto around = [&] { return domain_sample(coarser, domain, shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)), 0.0F); };
+    present(heights.read(pixel).r) ? void() : heights.write(around(), pixel);
+}
+
 // --- [INTEGRATION]
 
 [[kernel]] void relief_rises(metal::texture2d<float, metal::access::write> output [[texture(0)]],

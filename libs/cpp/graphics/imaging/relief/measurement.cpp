@@ -124,6 +124,10 @@ auto leveled(scheduling_format format, const scheduling_request& request) -> sch
     return content;
 }
 
+auto over_level(const char* function, std::uint32_t level, const scheduling_request& request) -> scheduling_pass {
+    return {.function = function, .grid = {std::max(request.width >> level, 1U), std::max(request.height >> level, 1U), 1U}, .cut = scheduling_axis_flags_all};
+}
+
 auto reduce(Plan& plan, const char* function, const scheduling_request& request, std::span<const Mip_chain> chains, const Record& settings, const Relief_domain& domain) -> void {
     std::ranges::for_each(std::views::indices(leveled(scheduling_format_any, request).levels), [&](std::uint32_t level) {
         const bool first = level == 0U;
@@ -132,9 +136,7 @@ auto reduce(Plan& plan, const char* function, const scheduling_request& request,
             arguments.push_back(texture(chain.written, chain.image, first ? scheduling_access_written : scheduling_access_updated, level + 1U));
             arguments.push_back(texture(chain.read, first ? chain.source : chain.image, scheduling_access_read, level));
         });
-        plan.add({.function = function, .grid = {std::max(request.width >> level, 1U), std::max(request.height >> level, 1U), 1U}, .cut = scheduling_axis_flags_all},
-            std::move(arguments),
-            {.records = {settings, Record{domain}}});
+        plan.add(over_level(function, level, request), std::move(arguments), {.records = {settings, Record{domain}}});
     });
 }
 
@@ -147,6 +149,11 @@ auto reduced_heights(Plan& plan, Resource heights, const imaging_relief& asked, 
         std::array{Mip_chain{.image = levels, .source = heights, .written = 0U, .read = 1U}, Mip_chain{.image = filled, .source = Resource::none, .written = 2U, .read = 3U}},
         Record{Relief_level{}},
         asked.domain);
+    std::ranges::for_each(std::views::iota(1U, leveled(scheduling_format_any, request).levels) | std::views::reverse, [&](std::uint32_t level) {
+        plan.add(over_level("imaging_height_fill", level - 1U, request),
+            {texture(0U, levels, scheduling_access_updated, level), texture(1U, levels, scheduling_access_read, level + 1U)},
+            {.records = {Record{}, Record{asked.domain}}});
+    });
     return levels;
 }
 
