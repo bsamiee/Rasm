@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "image.hpp"
 
 namespace graphics::emulation {
@@ -26,10 +27,11 @@ auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) { retur
 
 template <typename Stored>
 auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::uint64_t y, std::uint64_t z) -> std::span<Stored> {
-#pragma clang unsafe_buffer_usage begin
-    void* const row = static_cast<std::byte*>(level.first) + z * level.slice + y * level.row;
-    return {static_cast<Stored*>(row) + x * lanes, lanes};
-#pragma clang unsafe_buffer_usage end
+    const auto stride = sizeof(Stored) * lanes;
+    const auto length = (level.depth - 1U) * level.slice + (level.height - 1U) * level.row + level.width * stride;
+    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), length);
+    const auto pixel = bytes.subspan(z * level.slice + y * level.row + x * stride, stride);
+    return data::outcomes::borrowed(static_cast<Stored*>(static_cast<void*>(pixel.data())), lanes);
 }
 
 template <typename Stored>
