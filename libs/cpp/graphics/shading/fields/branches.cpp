@@ -87,7 +87,7 @@ std::size_t field_branches_bend(const field_branch_station* _Nullable const stat
     const Bends shape{*bends};
     const auto added = [&](const field_branch_station& station) { return station.parent > 0U ? std::size_t{shape.pieces()} : 1UZ; };
     std::vector<std::size_t> last(given.size());
-    std::transform_inclusive_scan(given.begin(), given.end(), last.begin(), std::plus{}, added);
+    std::transform_inclusive_scan(given.begin(), given.end(), last.begin(), std::plus{}, added, 0UZ);
     const auto total = last.empty() ? 0UZ : last.back();
     const auto rows = records(bent, total <= capacity ? total : 0UZ);
     const auto facing = placed(bends->facing);
