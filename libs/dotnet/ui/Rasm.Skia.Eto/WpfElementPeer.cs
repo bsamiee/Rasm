@@ -137,7 +137,9 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     protected override string? GetHelpTextCore() => Node.Properties.Description.ValueUnsafe();
 
-    protected override string GetItemStatusCore() => Node.Properties.Status.IfNone("");
+    protected override string GetItemStatusCore() => Stated(Node.Properties.Status);
+
+    internal static string Stated(Option<string> text) => text.IfNone("");
 
     protected override string GetItemTypeCore() => "";
 
@@ -182,8 +184,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         => (patternInterface switch {
             PatternInterface.Invoke => !Node.Role.Toggleable && Activation.IsSome,
             PatternInterface.Toggle => Node.Role.Toggleable && Node.Offers(InputAction.Press),
-            PatternInterface.RangeValue => Node.Role != AccessibilityRole.ScrollArea && Range.IsSome,
-            PatternInterface.Scroll => Node.Role == AccessibilityRole.ScrollArea && Node.Properties.Orientation.IsSome && Range.IsSome,
+            PatternInterface.RangeValue => Node.Role != AccessibilityRole.ScrollArea && Node.Properties.Range.IsSome,
+            PatternInterface.Scroll => Node.Role == AccessibilityRole.ScrollArea && Node.Properties.Orientation.IsSome && Node.Properties.Range.IsSome,
             PatternInterface.ScrollItem => CanScrollIntoView,
             PatternInterface.Value => Text is var text && (text.Navigable || (text.Content || Node.Properties.Value).Exists(said => Node.Name(_surface.Entering) != Some(said))),
             PatternInterface.Text => Readable,
@@ -200,8 +202,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     private Option<InputAction> Activation
         => (Node.CanSelect && SelectionItem ? Seq(InputAction.Confirm, InputAction.ShowMenu) : Seq(InputAction.Press, InputAction.Confirm, InputAction.ShowMenu)).Find(Node.Offers);
 
-    private Option<AccessibilityRange> Range => Node.Properties.Range;
-
     private bool Readable => Text is var text && (text.Navigable || text.Content.IsSome);
 
     // --- [CONTROLS]
@@ -212,26 +212,26 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     void IToggleProvider.Toggle() => Acted(InputAction.Press);
 
-    double IRangeValueProvider.Value => Range.Map(static range => range.Value).IfNone(double.NaN);
+    double IRangeValueProvider.Value => Node.Properties.Range.Map(static range => range.Value).IfNone(double.NaN);
 
-    double IRangeValueProvider.Minimum => Range.Map(static range => range.Min).IfNone(double.NaN);
+    double IRangeValueProvider.Minimum => Node.Properties.Range.Map(static range => range.Min).IfNone(double.NaN);
 
-    double IRangeValueProvider.Maximum => Range.Map(static range => range.Max).IfNone(double.NaN);
+    double IRangeValueProvider.Maximum => Node.Properties.Range.Map(static range => range.Max).IfNone(double.NaN);
 
-    double IRangeValueProvider.SmallChange => Range.Bind(static range => range.SmallStep).IfNone(double.NaN);
+    double IRangeValueProvider.SmallChange => Node.Properties.Range.Bind(static range => range.SmallStep).IfNone(double.NaN);
 
-    double IRangeValueProvider.LargeChange => Range.Bind(static range => range.LargeStep).IfNone(double.NaN);
+    double IRangeValueProvider.LargeChange => Node.Properties.Range.Bind(static range => range.LargeStep).IfNone(double.NaN);
 
     bool IRangeValueProvider.IsReadOnly => Node.WritableRange.IsNone;
 
     void IRangeValueProvider.SetValue(double value) {
         RequireEnabled();
         ignore(Send(Node.Act(value).IfNone(static () => throw new InvalidOperationException(nameof(IRangeValueProvider.IsReadOnly)))));
-        if (!Range.Exists(range => range.Accepts(value))) throw new ArgumentOutOfRangeException(nameof(value));
+        if (!Node.Properties.Range.Exists(range => range.Accepts(value))) throw new ArgumentOutOfRangeException(nameof(value));
     }
 
     string IValueProvider.Value
-        => Node.Properties.Secret ? throw new InvalidOperationException(nameof(IsPasswordCore)) : Text.Spoken(_surface.Tree.Format).IfNone("");
+        => Node.Properties.Secret ? throw new InvalidOperationException(nameof(IsPasswordCore)) : Stated(Text.Spoken(_surface.Tree.Format));
 
     bool IValueProvider.IsReadOnly => !Text.Writable;
 
