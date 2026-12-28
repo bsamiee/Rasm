@@ -1,5 +1,5 @@
 internal import Containers
-internal import CoreGraphics
+package import CoreGraphics
 package import Foundation
 internal import ImageIO
 @unsafe @preconcurrency public import Metal
