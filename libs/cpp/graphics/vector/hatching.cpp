@@ -10,9 +10,10 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
