@@ -1,0 +1,26 @@
+#pragma once
+
+#include <span>
+#include <vector>
+
+#include "graphics/shading/primitives.h"
+#include "unit_list.h"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Unit_count {
+    std::vector<material_unit_tally> tallies;
+    packed_float2 narrowest;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, float saw) -> Unit_count;
+
+}
+
+#pragma clang assume_nonnull end
