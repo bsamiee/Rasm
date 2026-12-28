@@ -290,7 +290,8 @@ def _flat(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.type
             if isinstance(node, bpy.types.ShaderNodeOutputMaterial | bpy.types.ShaderNodeOutputAOV) and node != output:
                 tree.nodes.remove(node)
         output.target = "ALL"
-        return _private(scope, copy_id(copied.inline_shader_nodes().node_tree))
+        inlined = copied.inline_shader_nodes()
+        return _private(scope, copy_id(inlined.node_tree))
 
     with ExitStack() as working:
         return bpy_call(material, lambda: build_id(copy_id(material), opened, working)).bind(identity)
