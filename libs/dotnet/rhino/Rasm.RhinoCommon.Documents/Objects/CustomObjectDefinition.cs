@@ -433,8 +433,7 @@ public sealed class CustomObjectDefinition<T>(
 
     private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)
         => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket()
-            >> when(priorGrips is not GripSet.Off && !doc.IsHeadless,
-                Grips.Show(doc, new ObjectTarget.Ids([id]), priorGrips).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As();
+            >> unless(doc.IsHeadless, Grips.Reshown(doc, id, priorGrips)).As();
 
     // --- [CONSTRUCTION]
 
