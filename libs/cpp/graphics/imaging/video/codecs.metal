@@ -281,8 +281,7 @@ template <typename Read>
     const auto referred = [&] { return older.read(uint2(metal::clamp(int2(metal::floor(source)), 0, int2(extent) - 1)), uint(piece.older) - 1U); };
     const float4 old = first ? float4(0.0F) : piece.older > 0U ? referred() : sampled(shown_before, source, cubic);
     const float4 corrected = piece.whole ? made : old + made - expected;
-    const float3 signal =
-        metal::select(component_signal(old.rgb) + float3(piece.shift) / jpeg::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
+    const float3 signal = metal::select(component_signal(old.rgb) + float3(piece.shift) / jpeg::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
     const float4 broken = metal::saturate(float4(component_code(signal), piece.light ? corrected.a : old.a));
 
     // --- [RECOVERY]

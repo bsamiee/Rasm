@@ -288,8 +288,10 @@ auto swept(Plan& plan, const Studio& studio, Resource received, Video_wiring wir
     const auto lines = studio.signal.extent[1];
     const auto signal = signal_at(studio, wiring, 0U);
     const Record receiver{studio.path.receiver};
-    const auto timing = plan.kept(imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.receiver, studio.path.standard.raster)));
-    const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", video_lanes, 1U, 1.0F), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
+    const auto timing =
+        plan.kept(imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.receiver, studio.path.standard.raster)));
+    const auto pulses =
+        plan.run(along_lines(studio, "imaging_video_measure", video_lanes, 1U, 1.0F), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
         {.resources = {pulses, timing.previous}, .records = {signal, receiver}},
@@ -395,7 +397,7 @@ auto supplied(Plan& plan, const imaging_display& display, const scheduling_resou
     const auto pictures = imaging_display_pictures(display.screen.wall);
     const auto drawn = [&] { return grouped("imaging_tube_supply", pictures.x, pictures.y, plane(scheduling_format_rgba16_float, pictures.x, image.extent[1]), {Record{display}}); };
     const auto dimmed = [&] { return grouped("imaging_panel_zones", zones.columns, zones.rows, plane(scheduling_format_r16_float, zones.columns, zones.rows), {}); };
-    return display.beam.lines.count > 0U ? any_set(std::array{display.beam.swelling, display.beam.loosening}) ? drawn() : Resource::none
+    return display.beam.lines.count > 0U           ? any_set(std::array{display.beam.swelling, display.beam.loosening}) ? drawn() : Resource::none
            : zones.columns > 0U && zones.rows > 0U ? dimmed()
                                                    : Resource::none;
 }
@@ -410,13 +412,14 @@ auto shown(Plan& plan, const imaging_video& video, const Sent& sent) -> void {
     const auto [previous, next] = scanned ? landed(plan, video, cells.next, supply) : cells;
     plan.output({.function = "imaging_display_seen", .weight = scanned ? 1.0F : 4.0F * static_cast<float>(std::max(display.screen.layout.count, 1U))},
         as_role(imaging_video_role_seen, plan.picture(scheduling_format_any)),
-        {.resources = {next,
-             previous,
-             spread(plan, display.screen, image, reduced),
-             supply,
-             worn(plan, video, cells.next),
-             plan.supplied(imaging_video_role_tile, any_picture),
-             plan.supplied(imaging_video_role_wall, any_picture)},
+        {.resources =
+                {next,
+                    previous,
+                    spread(plan, display.screen, image, reduced),
+                    supply,
+                    worn(plan, video, cells.next),
+                    plan.supplied(imaging_video_role_tile, any_picture),
+                    plan.supplied(imaging_video_role_wall, any_picture)},
             .records = {Record{display}, Record{display_view_shown(video.view, display.screen.rate, video.seconds)}, Record{video.origin, video.whole}},
             .constants = {constant(display_constant_scanned, scanned)}});
 }

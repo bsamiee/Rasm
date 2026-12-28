@@ -218,9 +218,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
         };
         const auto aged = [&](const display::Footprint place) { return worn(dose, machine.screen, shown.index, place.center); };
         const auto landed = [&](const display::Footprint place) { return display::Beam{aged(place) * half_of(picture, place, 0.0F), half_of(picture, place, 1.0F)}; };
-        const auto older = [&](const display::Footprint place, const display::Beam current) {
-            return metal::is_null_texture(prior) ? current.energy : aged(place) * half_of(prior, place, 0.0F);
-        };
+        const auto older = [&](const display::Footprint place, const display::Beam current) { return metal::is_null_texture(prior) ? current.energy : aged(place) * half_of(prior, place, 0.0F); };
         return raster.light(view, sight, landed, older, glow(sight.point, shown), mask);
     };
     const auto held = [&](const display::Sight sight, const display::Wall_face shown) {

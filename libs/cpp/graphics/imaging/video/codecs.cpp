@@ -109,9 +109,8 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto picture = plan.required(imaging_codec_role_picture, plan.picture(scheduling_format_any));
     const auto older = plan.supplied(imaging_codec_role_older, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
     const auto moved = [&](imaging_codec_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
-    const auto kept = [&, pictures = until_replaced(clip, double{columns} * rows)](imaging_codec_pair pair, const scheduling_resource& content) {
-        return plan.kept(pair, forgetting(content, pictures));
-    };
+    const auto kept = [&, pictures = until_replaced(clip, double{columns} * rows)](
+                          imaging_codec_pair pair, const scheduling_resource& content) { return plan.kept(pair, forgetting(content, pictures)); };
     const auto shown = kept(imaging_codec_pair_shown, as_role(imaging_codec_role_shown, image));
     const auto clean = kept(imaging_codec_pair_clean, as_role(imaging_codec_role_clean, image));
     const auto blocks = kept(imaging_codec_pair_blocks, buffer(std::uint64_t{columns} * rows * sizeof(imaging_codec_block)));

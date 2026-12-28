@@ -592,7 +592,9 @@ struct Raster {
     Display display;
     float2 load;
 
-    auto swept() const -> float2 { return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines.count)) * float2(display->screen.face.size); }
+    auto swept() const -> float2 {
+        return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines.count)) * float2(display->screen.face.size);
+    }
 
     auto gathered() const -> float {
         const float2 gain = float2(display->screen.face.size) / swept();
