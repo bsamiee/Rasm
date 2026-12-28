@@ -42,7 +42,7 @@ internal import simd
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(.srgb, in: frame, into: &graph)
         let saved = try saves.isEmpty ? picture : graph.effectTexture(like: picture, format: .rgba16Float, label: "Effects.Saved")
-        try graph.encode(saves.isEmpty ? [] : [.plan(saves.map(\.held).plan(of: picture, into: saved))])
+        try graph.encode(saves.isEmpty ? [] : [.plan(saves.map(\.held).plan(of: picture, holding: encoding, into: saved))])
         try textures.present(saved, as: encoding, in: frame, into: &graph)
     }
 }

@@ -408,6 +408,16 @@ static inline auto display_decoded(const float4 pixel, const metal_pixel_encodin
     }
 }
 
+static inline auto display_codes(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    const float4 held = stored.alpha == metal_pixel_alpha_straight ? premultiply(pixel) : stored.alpha == metal_pixel_alpha_opaque ? float4(pixel.rgb, 1.0F) : pixel;
+    return stored.encoding.transfer == shading_color_transfer_srgb ? held : transfer_encoded(held, {stored.encoding.primaries, shading_color_transfer_srgb});
+}
+
+static inline auto from_display_codes(const float4 codes, const metal_pixel_encoding stored) -> float4 {
+    const float4 held = stored.encoding.transfer == shading_color_transfer_srgb ? codes : transfer_decoded(codes, {stored.encoding.primaries, shading_color_transfer_srgb});
+    return stored.alpha == metal_pixel_alpha_straight ? unpremultiply(held) : stored.alpha == metal_pixel_alpha_opaque ? float4(held.rgb, 1.0F) : held;
+}
+
 // --- [PERCEPTION]
 
 static inline auto rgb_to_cones(const float3 rgb) -> float3 { return float3(shading_rgb_to_cones(packed_float3(rgb))); }

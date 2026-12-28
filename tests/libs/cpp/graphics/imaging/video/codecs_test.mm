@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -12,8 +13,8 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/presets.h"
+#include "graphics/imaging/video/codecs.h"
 #include "graphics/session/session.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -39,6 +40,12 @@ auto portrait(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return
 
 auto earlier(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return coded(220 - 3 * x - 4 * y, 30 + 5 * x, 60 + x + 3 * y); }
 
+auto lit(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> {
+    auto color = portrait(x, y);
+    std::ranges::transform(color | std::views::take(3), color.begin(), [](float code) static { return std::pow((code + 0.055F) / 1.055F, 2.4F); });
+    return color;
+}
+
 auto lossless() -> imaging_codec {
     auto stream = imaging_codec_stream_clean;
     stream.motion.field = motion_field_displacement(-1);
@@ -48,7 +55,7 @@ auto lossless() -> imaging_codec {
     stream.smoothing = 0;
     stream.interval = 1;
     stream.frame = 1U;
-    return {.stream = stream, .fields = nullptr};
+    return {.stream = stream, .fields = nullptr, .pixels = {.encoding = {.transfer = shading_color_transfer_srgb}}};
 }
 
 auto decoder() -> Operation_stage {
@@ -87,13 +94,18 @@ auto gray(double code) -> std::array<float, 4> {
 
 // --- [STREAMS]
 
-TEST_CASE("A stream with nothing broken shows its picture, whatever stood there before", "[gpu][media]") {
+TEST_CASE("A stream with nothing broken shows its picture as it was given, display values or light, whatever stood there before", "[gpu][media]") {
+    const auto transfer = GENERATE(shading_color_transfer_srgb, shading_color_transfer_linear);
+    CAPTURE(transfer);
     @autoreleasepool {
         const auto stage = decoder();
-        const auto clip = lossless();
+        auto clip = lossless();
+        clip.pixels.encoding.transfer = transfer;
+        const bool light = transfer == shading_color_transfer_linear;
+        const auto picture = light ? lit : portrait;
         const std::array before{Supplied{.role = imaging_codec_role_picture, .object = stage.plane(earlier)}};
         stage.run(imaging_codec_plan, clip, std::span<const Supplied>{}, before);
-        check_each(played(stage, clip, {{imaging_codec_role_picture, stage.plane(portrait)}}), 2.1 / 255, portrait);
+        check_each(played(stage, clip, {{imaging_codec_role_picture, stage.plane(picture)}}), (light ? 4.5 : 2.1) / 255, picture);
     }
 }
 
@@ -124,7 +136,7 @@ TEST_CASE("Quality scales the steps of a camera, and those of Annex K where it s
         std::ranges::fill(copy.coding.steps, stated);
         const Operation_stage stage{width, 8U};
         const auto pixels = stage.picture(imaging_jpeg_plan,
-            imaging_jpeg_history{.copies = &copy, .copy_count = 1U},
+            imaging_jpeg_history{.copies = &copy, .copy_count = 1U, .pixels = {.encoding = {.transfer = shading_color_transfer_srgb}}},
             imaging_jpeg_role_saved,
             {{imaging_jpeg_role_picture, stage.plane([&](std::uint32_t x, std::uint32_t y) { return gray(code(x, y)); })}});
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {

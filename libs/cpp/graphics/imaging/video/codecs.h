@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -179,17 +180,18 @@ static_assert(sizeof(imaging_codec_block) == 60U && alignof(imaging_codec_block)
 // --- [ROLES]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_role : uint32_t {
-    imaging_jpeg_role_picture MEANING("Picture before it is saved, in display code values, premultiplied"),
+    imaging_jpeg_role_picture MEANING("Picture before it is saved"),
     imaging_jpeg_role_saved MEANING("Picture as the last file gives it back")
 } imaging_jpeg_role;
 
 typedef struct imaging_jpeg_history {
     const imaging_jpeg_copy* _Nullable copies MEANING("Saves in the order they were made, each of the one before");
     size_t copy_count;
+    metal_pixel_encoding pixels MEANING("How the picture given and the one saved hold color. A file holds display values from 0 to 1, whatever it is handed");
 } imaging_jpeg_history;
 
 typedef enum imaging_codec_role : uint32_t {
-    imaging_codec_role_picture MEANING("Picture the encoder is given, in display code values from 0 to 1"),
+    imaging_codec_role_picture MEANING("Picture the encoder is given"),
     imaging_codec_role_motion MEANING("Motion of that picture"),
     imaging_codec_role_drag MEANING("Motion that moves what was shown, in place of the picture's own"),
     imaging_codec_role_older MEANING("Pictures stale blocks follow, a plane for each: some shown earlier, or any others"),
@@ -202,7 +204,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_pair : ui
 
 typedef struct imaging_codec {
     imaging_codec_stream stream;
-    const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type");
+    const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type. They "
+                                           "read the picture as its numbers stand");
+    metal_pixel_encoding pixels
+        MEANING("How the picture, the older ones and those shown hold color. A stream codes and keeps display values from 0 to 1, whatever it is handed, and gives back what it was given");
 } imaging_codec;
 
 #pragma clang assume_nonnull end
