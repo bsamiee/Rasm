@@ -177,14 +177,7 @@
             "source": "Poly Haven Marble Mosaic Tiles, CC0: the ground between the stones, their mean tone and 0.59 of the face as stone. A tenth of that are fines of 1 to 6 mm, the rest offcuts that show 35 to 100 mm. Kind of marble estimated",
             "matrix": { "base": "white_terrazzo_paste", "body": { "color": [0.115, 0.067, 0.048] } },
             "chips": {
-                "packing": {
-                    "grading": { "sieves": [{ "opening": 0.1, "passing": 1.0 }, { "opening": 0.035, "passing": 0.1 }, { "opening": 0.006, "passing": 0.1 }, { "opening": 0.001 }] },
-                    "shape": "crushed",
-                    "volume": 0.59,
-                    "film": 0.004,
-                    "alignment": 0.35,
-                    "seed": 14
-                },
+                "packing": { "grading": { "sieves": [{ "opening": 0.1, "passing": 1.0 }, { "opening": 0.035, "passing": 0.1 }, { "opening": 0.006, "passing": 0.1 }, { "opening": 0.001 }] }, "shape": "crushed", "volume": 0.59, "film": 0.004, "alignment": 0.35, "seed": 14 },
                 "parts": [{ "name": "marble", "kind": { "base": "botticino", "body": { "color": [0.32, 0.26, 0.215] }, "figure": { "color": [0.25, 0.195, 0.155] } }, "share": 1.0 }]
             },
             "air": { "base": "pinholes", "volume": 0.003 },
@@ -347,7 +340,10 @@
                 "zones": [
                     {
                         "name": "fruit",
-                        "curve": [{ "place": [0.0, 0.5], "bulge": -1.0 }, { "place": [0.0, -0.5], "bulge": -1.0 }],
+                        "curve": [
+                            { "place": [0.0, 0.5], "bulge": -1.0 },
+                            { "place": [0.0, -0.5], "bulge": -1.0 }
+                        ],
                         "closed": 1,
                         "rings": [{ "kind": "flesh" }, { "kind": "flesh" }, { "kind": "outline" }, { "kind": "stretcher" }, { "kind": "stretcher" }],
                         "span": 0.035,
@@ -358,7 +354,10 @@
                     },
                     {
                         "name": "fruit_between",
-                        "curve": [{ "place": [0.0, 0.5], "bulge": -1.0 }, { "place": [0.0, -0.5], "bulge": -1.0 }],
+                        "curve": [
+                            { "place": [0.0, 0.5], "bulge": -1.0 },
+                            { "place": [0.0, -0.5], "bulge": -1.0 }
+                        ],
                         "closed": 1,
                         "rings": [{ "kind": "flesh" }, { "kind": "flesh" }, { "kind": "outline" }, { "kind": "stretcher" }, { "kind": "stretcher" }],
                         "span": 0.035,
