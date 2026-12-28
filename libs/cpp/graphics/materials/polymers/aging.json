@@ -34,7 +34,7 @@
             "splinters": [0.6, 0.6, 0.6],
             "filling": 0.2
         },
-        "hairlines": { "strokes": { "length": 0.012, "length_spread": 0.8, "width": 1.6e-5, "width_spread": 1.0, "depth": -9e-7, "depth_spread": 1.0, "curvature_spread": 8.0, "orientation_spread": 0.08, "density": 0.004, "density_spread": 4.0, "taper": 1.0, "displaced": 0.3, "seed": 2 }, "direction": 0.9 }
+        "hairlines": { "strokes": { "length": 0.012, "length_spread": 0.8, "width": 1.6e-5, "width_spread": 1.0, "depth": -9e-7, "depth_spread": 1.0, "curvature_spread": 8.0, "orientation_spread": 0.08, "density": 0.004, "density_spread": 4.0, "taper": 1.0, "displaced": 0.3, "seed": 2 }, "lay": { "direction": 0.9 } }
     },
     "material_bloom": {
         "rubbed": { "color": [0.6, 0.6, 0.6], "hiding": 0.04, "roughness": 0.38, "cover": 0.35, "patch": 0.035, "contrast": 0.8, "seed": 1 },
@@ -43,7 +43,8 @@
         "antiozonant": { "source": "Color assumed", "color": [0.085, 0.052, 0.028], "hiding": 0.55, "roughness": 0.5, "cover": 0.35, "patch": 0.06, "contrast": 0.8, "seed": 4 }
     },
     "material_abrasion": {
-        "handled": { "source": "Assumed", "passes": [{ "removal": 2e-6, "reference": 0.2, "grit": 1500.0, "hardness": 0.35, "bridging": 0.002, "pad": 0.035, "unevenness": 0.6, "seed": 8 }], "load": 1.0 },
-        "sanded_layers": { "source": "Assumed", "passes": [{ "removal": 4e-5, "bite": 0.07, "roughness": 0.5, "grit": 220.0, "hardness": 0.95, "bridging": 0.01, "seed": 9 }], "load": 1.0 }
+        "handled": { "source": "Assumed", "passes": [{ "tool": { "grit": { "mesh": 1500.0, "hardness": 0.35, "unevenness": 0.6, "pad": 0.035 }, "share": 1.0, "removal": 2e-6, "reference": 0.2, "bridging": 0.002 } }], "load": 1.0, "seed": 1 },
+        "worn_tread": { "source": "4.5 mm of a new 7.5 mm gone, assumed", "passes": [{ "tool": { "share": 1.0, "removal": 0.0045, "bridging": 0.05 }, "roughness": 0.45 }], "load": 1.0, "seed": 4 },
+        "sanded_layers": { "source": "Assumed", "passes": [{ "tool": { "grit": { "mesh": 220.0, "bite": [0.52915, 0.07], "hardness": 0.95 }, "share": 1.0, "removal": 4e-5, "bridging": 0.01 }, "roughness": 0.5 }], "load": 1.0, "seed": 2 }
     }
 }

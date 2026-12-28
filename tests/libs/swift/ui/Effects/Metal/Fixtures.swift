@@ -16,20 +16,21 @@ extension ComputeEffect {
         let device = source.device
         let output = try device.output(texels, source.width, source.height)
         _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(source: source, destination: output, context: context, budget: budget, session: ComputeEffectSession(device: device), into: &graph)
+            try encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
         }.completion()
         return try output.raster(texels)
     }
 }
 
-extension PairedTransition {
+extension RenderedTransition {
     func drawn<Value>(
-        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: CGFloat, as texels: Texels<Value>,
+        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: Double, as texels: Texels<Value>, reading maps: TransitionMaps = TransitionMaps(),
         pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), budget: EffectBudget = .full
     ) async throws -> Raster<Value> {
         let output = try source.device.output(texels, source.width, source.height)
         _ = try await FrameRing(device: source.device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, budget: budget)
+            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, reading: maps, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
         }.completion()
         return try output.raster(texels)
     }
@@ -39,9 +40,11 @@ extension PairedTransition {
 
 extension ComputeEffect {
     func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
-        let source = try GPU.current.device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 0, 1) }
+        let source = try GPU.current.device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 1, 1) }
         let extent = SIMD2(Float(width), Float(height))
-        let positions = try await drawn(over: source, as: .rgba16, context: EffectContext(time: time)).map { texel in SIMD2<Float>(texel.lowHalf) * extent }
+        let positions = try await drawn(over: source, as: .rgba16, context: EffectContext(time: time, destination: .extendedLinearSRGB)).map { texel in
+            texel.z > 0 ? SIMD2<Float>(texel.lowHalf) / Float(texel.z) * extent : .zero
+        }
         try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
         return positions
     }

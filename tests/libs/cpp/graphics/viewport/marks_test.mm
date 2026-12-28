@@ -16,7 +16,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/depth/surface.hpp"
+#include "graphics/imaging/surface.hpp"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 
@@ -56,7 +56,7 @@ auto laid(const Image& image, float unit) -> viewport_marks {
     };
 }
 
-auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
+auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface, .lines = {}, .repeats = {}}; }
 
 auto mean(const std::vector<std::array<float, 4>>& pixels) -> double {
     return std::transform_reduce(pixels.begin(), pixels.end(), 0.0, std::plus{}, [](const auto& texel) static { return static_cast<double>(texel[3]); }) / static_cast<double>(pixels.size());
@@ -99,6 +99,85 @@ TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
             const float border = std::abs(std::abs((-surface.x(y) / 0.4F) - row) - 0.5F);
             CAPTURE(x, y, place);
             CHECK((edge < 0.26F || border < 0.26F || std::abs(texel[3] - (place < 1 ? 1.0F : 0.0F)) < 1e-3F));
+        });
+    });
+}
+
+TEST_CASE("A pattern started again some lines and repeats away draws every stray, stroke and width where it was", "[gpu]") {
+    const auto family = GENERATE(
+        hatch_family{
+            .angle = 0.3F,
+            .spacing = 1,
+            .shift = 0.4F,
+            .wander = 0.3F,
+            .wave = 3,
+            .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
+        },
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}},
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.6F, .thinning = 0.7F}});
+    with_image(side, side, [family](const Image& image) {
+        constexpr std::int32_t lines_away = 37;
+        constexpr std::int32_t repeats_away = -11;
+        const float repeat = family.dashes > 0U ? 2.7F : std::max(0.85F * family.marks.length, 1.0F);
+        const float along = (static_cast<float>(repeats_away) * repeat) + (static_cast<float>(lines_away) * family.shift);
+        const float across = static_cast<float>(lines_away);
+        auto again = family;
+        again.origin = {(along * std::cos(family.angle)) - (across * std::sin(family.angle)), (along * std::sin(family.angle)) + (across * std::cos(family.angle))};
+        again.line = lines_away;
+        again.repeat = repeats_away;
+        const auto drawn = [&](const hatch_family& held) { return image.pass("viewport_marked", {flat(image)}, {image.uniform(laid(image, 0.4F)), image.uniform(lines(held))}); };
+        const auto before = drawn(family);
+        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
+        });
+    });
+}
+
+TEST_CASE("A pattern that grew keeps its strays at a new start, on each of the three planes of a model", "[gpu]") {
+    struct Facing {
+        std::array<float, 3> across;
+        std::array<float, 3> up;
+        std::array<float, 3> right;
+        std::array<float, 3> top;
+    };
+
+    const auto axis = GENERATE(0UZ, 1UZ, 2UZ);
+    CAPTURE(axis);
+    with_image(side, side, [axis](const Image& image) {
+        constexpr std::array<Facing, 3> facings{{{{0, 0, 1}, {0, 1, 0}, {0, 1, 0}, {-1, 0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, -1, 0}}, {{1, 0, 0}, {0, 1, 0}, {1, 0, 0}, {0, 1, 0}}}};
+        constexpr std::int32_t largest = 8;
+        constexpr std::int32_t lines_away = 5 * largest;
+        constexpr std::int32_t repeats_away = -3 * largest;
+        const auto& [across, up, right, top] = facings[axis];
+        const hatch_family family{
+            .angle = 0.3F,
+            .spacing = 1,
+            .shift = 0.4F,
+            .wander = 0.3F,
+            .wave = 3,
+            .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
+        };
+        auto marks = laid(image, 0.1F);
+        marks.paper = viewport_paper_model;
+        marks.least = 5;
+        marks.steps = 3;
+        marks.frame.across = {.x = across[0], .y = across[1], .z = across[2]};
+        marks.frame.up = {.x = up[0], .y = up[1], .z = up[2]};
+        const auto drawn = [&](const viewport_mark& row) { return image.pass("viewport_marked", {flat(image)}, {image.uniform(marks), image.uniform(row)}); };
+        const auto before = drawn(lines(family));
+
+        const float along = (static_cast<float>(repeats_away) * 0.85F * family.marks.length) + (static_cast<float>(lines_away) * family.shift);
+        const float beside = static_cast<float>(lines_away);
+        const float first = marks.unit * ((along * std::cos(family.angle)) - (beside * std::sin(family.angle)));
+        const float second = marks.unit * ((along * std::sin(family.angle)) + (beside * std::cos(family.angle)));
+        marks.frame.origin = {.x = (first * right[0]) + (second * top[0]), .y = (first * right[1]) + (second * top[1]), .z = (first * right[2]) + (second * top[2])};
+        auto again = lines(family);
+        *std::array{&again.lines[0], &again.lines[1], &again.family.line}[axis] = lines_away;
+        *std::array{&again.repeats[0], &again.repeats[1], &again.family.repeat}[axis] = repeats_away;
+        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
         });
     });
 }

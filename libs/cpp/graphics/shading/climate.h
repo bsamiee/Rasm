@@ -63,14 +63,8 @@ typedef struct shading_climate_year {
     float snow MEANING("Share of the water that falls as snow");
 } shading_climate_year;
 
-typedef struct shading_climate_storm {
-    shading_weather_wind wind;
-    shading_weather_precipitation fall;
-    float seconds MEANING("How long it lasts");
-} shading_climate_storm;
-
 static_assert(sizeof(shading_climate) == 108U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
-static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U && sizeof(shading_climate_storm) == 56U);
+static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -136,10 +130,12 @@ static inline float shading_climate_rain_on(const shading_climate climate, const
 
 // --- [STORMS]
 
-static inline shading_climate_storm shading_climate_storm_of(const shading_climate climate, const uint32_t seed) {
+static inline shading_weather_spell shading_climate_storm_of(const shading_climate climate, const shading_climate_year year, const float season, const uint32_t seed) {
     const float depth = climate.rain_days > 0.0F ? climate.rain / climate.rain_days : 0.0F;
-    const float hour = 3600.0F;
-    const shading_climate_storm storm = {
+    const float air = climate.temperature + season * climate.temperature_season;
+    const float melting = 274.15F;
+    const packed_float3 level = {0.0F, 1.0F, 0.0F};
+    const shading_weather_spell storm = {
         .wind =
             {.velocity = {-climate.rain_wind * __builtin_cosf(climate.rain_bearing), 0.0F, -climate.rain_wind * __builtin_sinf(climate.rain_bearing)},
                 .roughness = climate.roughness,
@@ -147,8 +143,11 @@ static inline shading_climate_storm shading_climate_storm_of(const shading_clima
                 .gust_length = 20.0F,
                 .gust_life = 10.0F,
                 .seed = seed},
-        .fall = {.rate = climate.rain_rate, .frozen = 0.0F, .temperature = 258.0F, .mist = 0.0F, .seed = seed},
-        .seconds = climate.rain_rate > 0.0F ? depth * 1000.0F / climate.rain_rate * hour : 0.0F
+        .fall = {.rate = climate.rain_rate, .frozen = 1.0F / (1.0F + __builtin_expf(1.7F * (air - melting) / climate.temperature_spread)), .temperature = 258.0F, .mist = 0.0F, .seed = seed},
+        .seconds = climate.rain_rate > 0.0F ? depth * 3.6e6F / climate.rain_rate : 0.0F,
+        .drying = shading_climate_drying_on(year, level) * (1.0F + season * year.drying_season) * 1000.0F / 8766.0F,
+        .air = air,
+        .sunshine = 0.0F
     };
     return storm;
 }

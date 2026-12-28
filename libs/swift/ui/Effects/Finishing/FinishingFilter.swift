@@ -1,99 +1,13 @@
-internal import EffectsLayout
 internal import Imaging
-internal import ImagingLayout
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-internal import ReconstructionLayout
 public import Rendering
-public import ShadingLayout
-public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension FinishingEffect {
-    // --- [DEPTH]
-
-    @MemberwiseInit(.public) public struct Depth: Sendable {
-        public var texture: any MTLTexture
-        public var coding: shading_camera_depth? = nil
-        public var discontinuity: Float = 0.01
-
-        fileprivate var gap: Float { discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01 }
-
-        fileprivate func view(from camera: Camera) throws(RenderingError) -> shading_camera_view {
-            var view = try camera.view(width: texture.width, height: texture.height)
-            view.depth = coding ?? view.depth
-            return view
-        }
-
-        fileprivate func pass(_ kernel: String, textures: [(any MTLTexture)?], buffers: [Pass.Argument], grid: Pass.Grid? = nil) throws(RenderingError) -> Pass {
-            let isBuffer: Bool =
-                switch texture.pixelFormat {
-                case .depth16Unorm, .depth32Float, .depth32Float_stencil8: true
-                case .r16Float, .r16Unorm, .r32Float: false
-                default: throw .unmet(.pixelFormat(texture.pixelFormat))
-                }
-            let constants: FunctionConstants = [Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)]
-            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, constants: constants, grid: grid)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct MotionBlur: ComputeEffect {
-        private static let mostTile = 64
-
-        public var depth: Depth
-        public var current: Camera
-        public var previous: Camera
-        public var shutterAngle: Angle
-        public var maximumRadius: Float
-        public var taps: UInt8
-        public var tile: Int = 8
-        public var opening: Float = 0
-        public var closing: Float = 0
-        public var phase: Float = 0
-        public var readout: SIMD2<Float> = .zero
-        public var frame: UInt32 = 0
-
-        private var shutter: Float { Float(simd_clamp(shutterAngle.degrees / 360, 0, 1)) }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try RenderingError.require(
-                shutterAngle.radians.isFinite && maximumRadius.isFinite && maximumRadius >= 0 && taps > 0 && 1...Self.mostTile ~= tile
-                    && [opening, closing, phase, readout.x, readout.y].allSatisfy(\.isFinite), .parameters)
-            try textures.destination.requireExtent(of: [source, depth.texture])
-            try shutter > 0 && maximumRadius > 0 && taps > 1
-                ? EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                    input, output, graph throws(RenderingError) in try passes(source: input, destination: output, session: textures.session, graph: graph)
-                } : EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
-        }
-
-        private func passes(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
-            let (width, height) = (source.width, source.height)
-            let side = min(tile, max(width, height))
-            let tiles = MTLSize(width: tilesCovering(width, side: side), height: tilesCovering(height, side: side), depth: 1)
-            let motion = try session.resources(of: Self.self, for: (width, height, side), in: graph) { allocator throws(RenderingError) in
-                (
-                    velocity: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.CameraVelocity"),
-                    maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
-                )
-            }
-            let (now, before) = (try depth.view(from: current), try depth.view(from: previous.measured(from: current.origin)))
-            let velocity = Frame_motion(current: now, previous: before.camera, objects: 0)
-            let blur = Camera_blur(
-                depth: now.depth, discontinuity: depth.gap,
-                motion: metal_motion_blur(
-                    shutter: metal_shutter(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
-                    reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: frame))
-            let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
-            return try velocity.passes(from: depth.texture, into: motion.velocity) + [
-                depth.pass("camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
-                depth.pass("camera_motion_blur", textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(blur)])
-            ]
-        }
-    }
-
     // --- [IMAGE_FILTERS]
 
     @MemberwiseInit(.public) public struct GuidedFilter: ComputeEffect {
@@ -108,16 +22,16 @@ extension FinishingEffect {
             switch radius {
             case 0: try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
             default:
-                let smoothing = ImageGuidedFilter(radius: Int(radius), tolerance: edgeTolerance, downsample: downsample)
+                let smoothing = imaging_guided_filter(radius: Int(radius), tolerance: edgeTolerance, reduction: downsample)
                 try EffectLibrary.filter(Self.self, source: source, image: guide, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                    input, output, _ throws(RenderingError) in try smoothing.passes(from: input, guide: guide, into: output)
+                    input, output, _ throws(RenderingError) in [.plan(smoothing.plan(of: input, guide: guide, into: output))]
                 }
             }
         }
     }
 
     @MemberwiseInit(.public) public struct Detail: ComputeEffect {
-        public var gains: [Float]
+        public var gains: [Detail_gain]
         public var edgeThreshold: Float
         public var shadows: Float
         public var highlights: Float
@@ -126,14 +40,11 @@ extension FinishingEffect {
         public var noise: Float = 0.02
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try RenderingError.require(!gains.isEmpty && [edgeThreshold, shadows, highlights].allSatisfy(\.isFinite) && edgeThreshold > 0, .parameters)
-            var tone = ImageLocalTone(gains: gains.map { gain in gain - 1 })
-            (tone.edge, tone.contrast, tone.lift, tone.noise) = (edgeThreshold, contrast, lift, noise)
-            tone.detail = SIMD2(1 - simd_clamp(shadows, 0, 1), 1 - simd_clamp(highlights, 0, 1))
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try tone.passes(from: input, into: output)
-            }
+            let tone = Local_tone(
+                contrast: contrast, lift: lift, detail: SIMD2(1 - simd_clamp(shadows, 0, 1), 1 - simd_clamp(highlights, 0, 1)), edge: edgeThreshold, noise: noise)
+            try EffectLibrary.filter(
+                Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph
+            ) { input, output, _ throws(RenderingError) in [.plan(tone.plan(of: input, gains: gains, into: output))] }
         }
     }
 
@@ -150,47 +61,34 @@ extension FinishingEffect {
         public var refinement: GuidedFilter? = nil
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let share: (any MTLTexture)? =
-                switch haze {
-                case .measured: nil
-                case .depth(let distances, let density):
-                    try { () throws(RenderingError) in
-                        try textures.destination.requireExtent(of: [distances])
-                        try RenderingError.require(density.isFinite && density >= 0, .parameters)
-                        return try textures.session.resources(of: Depth_veil.self, for: (distances.width, distances.height), in: graph) { allocator throws(RenderingError) in
-                            try allocator.texture(width: distances.width, height: distances.height, pixelFormat: .r16Float, label: "Finishing.Veil")
-                        }
-                    }()
+            let tone = Local_tone(contrast: .one, haze: .init(removing: simd_clamp(strength, 0, 1), air: air ?? .one, minimumTransmission: minimumTransmission))
+            try EffectLibrary.filter(
+                Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph
+            ) { input, output, graph throws(RenderingError) in
+                func cleared(reading measures: [local_tone_role: any MTLTexture] = [:], density: Float = 0) -> Pass {
+                    .plan(tone.plan(of: input, density: density, measuresAir: air == nil, reading: measures, into: output))
                 }
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in
-                switch (haze, share) {
-                case (.depth(let distances, let density), let share?):
-                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .imaging)
-                    let refined = try refinement.map { filter throws(RenderingError) in
-                        let veil = try textures.session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
-                            try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")
-                        }
-                        let smoothing = ImageGuidedFilter(radius: Int(max(1, filter.radius)), tolerance: filter.edgeTolerance, downsample: filter.downsample, averagesRedAlone: true)
-                        return (veil: veil, passes: try smoothing.passes(from: share, guide: filter.guide ?? input, into: veil))
+                switch (haze, refinement) {
+                case (.measured, _): return [cleared()]
+                case (.depth(let distances, let density), nil): return [cleared(reading: [.depth: distances], density: density)]
+                case (.depth(let distances, let density), let filter?):
+                    let veils = try textures.session.resources(of: Self.self, for: (distances.width, distances.height), in: graph) { allocator throws(RenderingError) in
+                        (
+                            stated: try allocator.texture(width: distances.width, height: distances.height, pixelFormat: .r16Float, label: "Finishing.Veil"),
+                            refined: try allocator.texture(width: distances.width, height: distances.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")
+                        )
                     }
-                    return try [measured] + (refined?.passes ?? []) + tone(veiledBy: .given(refined?.veil ?? share)).passes(from: input, into: output)
-                case (.depth, nil), (.measured, _): return try tone(veiledBy: .measured).passes(from: input, into: output)
+                    let smoothing = imaging_guided_filter(radius: Int(max(1, filter.radius)), tolerance: filter.edgeTolerance, reduction: filter.downsample, averagesRedAlone: true)
+                    return [
+                        .plan(Depth_veil(density: density).plan(of: distances, into: veils.stated)),
+                        .plan(smoothing.plan(of: veils.stated, guide: filter.guide ?? input, into: veils.refined)), cleared(reading: [.veil: veils.refined])
+                    ]
                 }
             }
-        }
-
-        private func tone(veiledBy veil: ImageLocalTone.Haze.Veil) -> ImageLocalTone {
-            var haze = ImageLocalTone.Haze(strength: simd_clamp(strength, 0, 1), air: air, veil: veil)
-            haze.minimumTransmission = minimumTransmission
-            return ImageLocalTone(haze: haze)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func tilesCovering(_ extent: Int, side: Int) -> Int { 1 + (extent - 1) / side }
 
 extension SIMD3<Float> { internal var isFinite: Bool { x.isFinite && y.isFinite && z.isFinite } }

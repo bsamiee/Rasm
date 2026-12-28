@@ -4,12 +4,15 @@ from collections.abc import Callable
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
+import time
 
 from expression import Error, Ok
 import pytest
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import move
+from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.workers.exchange import run_with_files
 from rasm.testing.outcomes import refused
 
@@ -86,6 +89,23 @@ def test_a_result_the_caller_refuses_ends_the_program(maps: Path) -> None:
 
     refused(run_with_files((sys.executable, "-c", DRAW, "front", "side"), {"job": b"", "maps": maps}, refuse), Reason.UNWRITABLE, subject="views/front")
     assert offered == ["views/front"]
+
+
+@pytest.mark.parametrize("command", [(), ("sh", "-c")], ids=["here", "command"])
+def test_a_cancelled_call_ends_the_program_and_keeps_what_arrived(maps: Path, command: tuple[str, ...]) -> None:
+    """The one who cancels waits for nothing the program still does."""
+    stopped, offered = Event(), list[str]()
+
+    def take(name: str, _path: Path) -> Outcome[object]:
+        offered.append(name)
+        stopped.set()
+        return Ok(None)
+
+    program = (sys.executable, "-c", DRAW + "\nimport time; time.sleep(60)", "front")
+    started = time.monotonic()
+    refused(run_with_files(program, {"job": b"", "maps": maps}, take, command=command, stopped=stopped), JobReason.CANCELLED)
+    assert offered[0] == "views/front"
+    assert time.monotonic() - started < 30
 
 
 def test_a_machine_that_cannot_be_reached_states_why() -> None:

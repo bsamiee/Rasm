@@ -3,7 +3,6 @@
 #include "coordinate_maps.h"
 #include "displacements.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"

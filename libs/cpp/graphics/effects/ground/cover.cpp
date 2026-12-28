@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -21,14 +20,15 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
-
-constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -106,32 +106,30 @@ auto by_running_share(std::span<const effect_ground_plant> plants) -> std::vecto
 // --- [REFUSALS]
 
 auto plantable(const effect_ground_plant& plant) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    return within("plants.height.x", plant.height.x, least, unbounded)
-        .and_then([&] { return within("plants.height.y", plant.height.y, plant.height.x, unbounded); })
-        .and_then([&] { return within("plants.half_width", plant.half_width, least, unbounded); })
-        .and_then([&] { return within("plants.head", plant.head, 0.0, 0.9); })
-        .and_then([&] { return within("plants.share", plant.share, 0.0, unbounded); });
+    return every(within("plants.height.x", plant.height.x, least_normal, greatest_finite),
+        within("plants.height.y", plant.height.y, plant.height.x, greatest_finite),
+        within("plants.half_width", plant.half_width, least_normal, greatest_finite),
+        within("plants.head", plant.head, 0.0, 0.9),
+        within("plants.share", plant.share, 0.0, greatest_finite));
 }
 
 auto plantable(const effect_ground_cover_scene& scene, std::span<const effect_ground_plant> plants) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
     constexpr auto most = double{effect_ground_cover_most_patches} * double{effect_ground_cover_group};
     const auto& cover = scene.cover;
     const auto shares = std::ranges::fold_left(plants, 0.0, [](double held, const effect_ground_plant& plant) static { return held + double{plant.share}; });
-    return within("plant_count", scene.plant_count, 1.0, effect_ground_cover_most_plants)
-        .and_then([&] { return within("cover.area.x", cover.area.x, least, unbounded); })
-        .and_then([&] { return within("cover.area.y", cover.area.y, least, unbounded); })
-        .and_then([&] { return within("cover.density", cover.density, 0.0, 0.9 * most / (double{cover.area.x} * double{cover.area.y})); })
-        .and_then([&] { return within("cover.distance", cover.distance, least, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("cover.weather.wind.roughness", cover.weather.wind.roughness, least, unbounded); })
-        .and_then([&] { return within("cover.weather.snow.density", cover.weather.snow.density, 1.0, unbounded); })
-        .and_then([&] { return within("time", scene.time, -unbounded, unbounded); })
+    return every(within("plant_count", scene.plant_count, 1.0, effect_ground_cover_most_plants),
+        within("cover.area.x", cover.area.x, least_normal, greatest_finite),
+        within("cover.area.y", cover.area.y, least_normal, greatest_finite),
+        within("cover.density", cover.density, 0.0, 0.9 * most / (double{cover.area.x} * double{cover.area.y})),
+        within("cover.distance", cover.distance, least_normal, unlimited),
+        within("cover.weather.wind.roughness", cover.weather.wind.roughness, least_normal, greatest_finite),
+        within("cover.weather.snow.density", cover.weather.snow.density, 1.0, greatest_finite),
+        within("time", scene.time, -greatest_finite, greatest_finite))
         .and_then([&] {
             return std::ranges::fold_left(
                 plants, std::expected<void, scheduling_refusal>{}, [](const auto& held, const effect_ground_plant& plant) static { return held.and_then([&] { return plantable(plant); }); });
         })
-        .and_then([&] { return within("plants.share", shares, least, unbounded); });
+        .and_then([&] { return within("plants.share", shares, least_normal, greatest_finite); });
 }
 
 // --- [PASSES]
@@ -144,13 +142,12 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
         Plan plan{request, effect_ground_cover_role_picture};
         const auto frame = grown(scene, plants);
         const auto kinds = by_running_share(plants);
-        const auto supplied = [&](effect_ground_cover_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-        const auto terrain = supplied(effect_ground_cover_role_terrain);
-        const auto density = supplied(effect_ground_cover_role_density);
-        const auto held_depth = supplied(effect_ground_cover_role_depth);
+        const auto terrain = plan.supplied(effect_ground_cover_role_terrain);
+        const auto density = plan.supplied(effect_ground_cover_role_density);
+        const auto held_depth = plan.supplied(effect_ground_cover_role_depth);
         const bool tested = held_depth != Resource::none;
-        const auto depth = tested ? held_depth : plan.scratch(plane(scheduling_format_depth32_float, request.width, request.height));
-        const auto picture = plan.result(effect_ground_cover_role_picture, plane(scheduling_format_any, request.width, request.height));
+        const auto depth = tested ? held_depth : plan.scratch(plan.picture(scheduling_format_depth32_float));
+        const auto picture = plan.result(effect_ground_cover_role_picture, plan.picture(scheduling_format_any));
         const auto patches = scene.cover.density > 0.0F ? frame.across * frame.down : 0U;
         std::ranges::for_each(std::views::indices((patches + patches_at_once - 1U) / patches_at_once), [&](std::uint32_t index) {
             auto part = frame;

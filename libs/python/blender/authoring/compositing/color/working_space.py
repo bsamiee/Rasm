@@ -12,16 +12,18 @@ from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Startup
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Startup
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.inputs import interface_input, read_value
 from rasm.compositing.sequencer.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.nodes.interfaces.sockets import interface_sockets
-from rasm.nodes.trees.writes import written_member
+from rasm.nodes.interfaces.controls import Part, parts
+from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.trees.sockets import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
 from rasm.records.transactions import commit
@@ -39,15 +41,15 @@ class PreviousSpace:
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Keep scene effect and sequencer controls in the file's working colorspace."""
 
-    previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _identity: nullcontext(PreviousSpace())))
+    previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _addon: nullcontext(PreviousSpace())))
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Yields the previous-space cell, its startup seed, and the deferred conversion queued when a depsgraph update sees a stale stamp."""
-        stamp = RecordProperty.of(identity.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
+        stamp = RecordProperty.of(addon.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
 
         def start(scene: bpy.types.Scene, target: str) -> Outcome[str]:
-            previous = self.previous[identity]
+            previous = self.previous[addon]
             return stamp.read(scene).map(lambda found: found.or_else(option.of_optional(previous.name)).default_value(target))
 
         def recolored() -> Outcome[Option[str]]:
@@ -70,9 +72,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 with ExitStack() as rollback:
                     writes = completed(
                         read_value(owner)
-                        .bind(lambda value: converted_value(value, tuple[float, float, float, float], owner))
+                        .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
                         .bind(recolor)
-                        .bind(lambda value: written_member(rollback, holder, ("value",), value))
+                        .bind(lambda value: holder().bind(lambda live: write(live, {"value": value}, scope=rollback)).map(bool))
                         for holder in holders
                         for owner in holder().to_option().to_list()
                     )
@@ -82,22 +84,58 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Ok(False) if source == target else processor(source, target).bind(partial(converted, scene))
 
             def remembered(wrote: tuple[bool, ...]) -> Option[str]:
-                self.previous[identity].name = target
+                self.previous[addon].name = target
                 return Some("Convert Effect Colors") if any(wrote) else NOTHING
 
             return accumulated(start(scene, target).bind(partial(each, scene)) for scene in bpy.data.scenes).map(remembered)
 
         def seeded() -> Outcome[None]:
-            self.previous[identity].name = bpy.data.colorspace.working_space
+            self.previous[addon].name = bpy.data.colorspace.working_space
             return Ok(None)
 
-        with identity.scheduler.deferred(recolored) as later:
+        with addon.scheduler.deferred(recolored) as later:
 
             def checked(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 target = bpy.data.colorspace.working_space
                 return start(scene, target).map(lambda source: None if source == target else later())
 
-            yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), checked))
+            yield self.previous, Startup(seeded), Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), checked))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config, /) -> Outcome[T]:
+    """Converts every color a record or a tuple of records holds, in its controls and its color ramps, between two working spaces.
+
+    Returns:
+        The same record with its colors in the target and their opacity kept, or the fault of a space the configuration lacks.
+    """
+
+    def recolored(cpu: PyOpenColorIO.CPUProcessor) -> Outcome[T]:
+        def color(value: tuple[float, ...]) -> Outcome[tuple[float, ...]]:
+            return called(cpu.applyRGB, source, value[:3]).map(lambda rgb: (*rgb, *value[3:]))
+
+        def member(part: Part) -> Outcome[tuple[str, object]]:
+            colored = part.socket.filter(lambda socket: socket.base is bpy.types.NodeSocketColor).is_some()
+            return (converted_value(tuple[float, ...], part.name, part.value).bind(color) if colored else walked(part.value, part.annotation)).map(lambda value: (part.name, value))
+
+        def walked[V](value: V, annotation: object = None) -> Outcome[V]:
+            match value:
+                case ColorRamp(stops=stops) as ramp:
+                    return accumulated(color(stop.color) for stop in stops).map(
+                        lambda colors: msgspec.structs.replace(ramp, stops=tuple(msgspec.structs.replace(stop, color=turned) for stop, turned in zip(stops, colors, strict=True)))
+                    )
+                case msgspec.Struct() as record:
+                    return accumulated(map(member, parts(record, annotation))).map(lambda rows: msgspec.structs.replace(record, **dict(rows)))
+                case tuple() as members:
+                    return accumulated(map(member, parts(members, annotation))).map(lambda rows: type(members)(item for _, item in rows) if rows else members)
+                case _:
+                    return Ok(value)
+
+        return walked(held)
+
+    return Ok(held) if source == target else space_processor(config, source, target).bind(recolored)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

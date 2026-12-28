@@ -1,0 +1,23 @@
+{
+    "chains": {
+        "aged_wall": {
+            "synonyms": ["old wall", "weathered wall"],
+            "width": 2.4,
+            "fields": {
+                "years": { "stage": "material_setting", "base": "years" },
+                "damp_years": { "stage": "material_setting", "base": "years" },
+                "frosts": { "stage": "material_setting", "base": "frosts" },
+                "dust": { "stage": "material_setting", "base": "dust" },
+                "light": { "stage": "material_setting", "base": "light" },
+                "season": { "stage": "material_setting", "base": "drying_season" }
+            },
+            "stages": [
+                { "stage": "material_weathering", "base": "wall_rain" },
+                { "stage": "material_rising_damp", "base": "old_wall", "wall": { "season": { "field": "season" } }, "years": { "field": "damp_years" } },
+                { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frosts" } },
+                { "stage": "material_dust", "base": "city_sill", "fall": { "field": "dust" }, "years": { "field": "years" } },
+                { "stage": "material_fading", "base": "sunlit", "brightness": { "field": "light" }, "sun": 0.0, "years": { "field": "years" } }
+            ]
+        }
+    }
+}

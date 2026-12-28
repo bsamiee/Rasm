@@ -1,1 +1,1 @@
-{ "material_chipping": { "tumbled": { "share": 0.5, "size": 0.03, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "crumbled_lip": { "share": 0.35, "size": 0.012, "slope": 0.3, "jag": 0.3, "raggedness": 0.55, "gathering": 0.006, "halvings": 2 } } }
+{ "material_chipping": { "tumbled": { "share": 0.5, "size": 0.03, "slope": 0.35, "jag": 0.25, "hurst": 0.74, "halvings": 3 }, "crumbled_lip": { "share": 0.35, "size": 0.012, "slope": 0.3, "jag": 0.3, "hurst": 0.86, "gathering": 0.006, "halvings": 2 } } }

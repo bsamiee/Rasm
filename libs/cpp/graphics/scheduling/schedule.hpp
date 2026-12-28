@@ -130,7 +130,7 @@ private:
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
-    Clock clock_;
+    std::shared_ptr<scheduling_clock> clock_;
     std::unique_ptr<Machine, Release> turn_{};
     std::shared_ptr<std::expected<void, Failure>> completion_result_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Command_slot> frame_{};

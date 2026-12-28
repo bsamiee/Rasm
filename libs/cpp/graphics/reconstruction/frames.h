@@ -95,41 +95,14 @@ typedef struct reconstruction_support {
     reconstruction_effect_support temporal_enlargement;
     reconstruction_effect_support denoised_enlargement;
     reconstruction_effect_support interpolation;
-    reconstruction_effect_support light_filter;
 } reconstruction_support;
 
-// --- [LIGHT]
-
-typedef struct reconstruction_light_layer {
-    METAL_OBJECT(MTLTexture) _Nullable light;
-    METAL_OBJECT(MTLTexture) _Nullable albedo MEANING("Divided out before the filter and multiplied back, so its edges stay");
-} reconstruction_light_layer;
-
-typedef struct reconstruction_light {
-    reconstruction_light_layer diffuse;
-    reconstruction_light_layer specular MEANING("Filtered on its own beside the diffuse layer. No light leaves it out");
-    METAL_OBJECT(MTLTexture) depth MEANING("Meters to the surface");
-    METAL_OBJECT(MTLTexture) normal MEANING("Unit normal in world space");
-    METAL_OBJECT(MTLTexture) _Nullable motion MEANING("Pixels to the previous place, null for a still view");
-    METAL_OBJECT(MTLTexture) output;
-    float input_scale MEANING("Factor that brings the light near 1. It may follow the exposure from frame to frame");
-    float depth_tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which two surfaces share light");
-    float normal_exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How fast light stops being shared as surfaces turn");
-    float luminance_tolerance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations of brightness within which pixels share light");
-    float renewal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the newest frame, 0 to average every frame alike");
-    uint32_t rounds PARAMETER(parameter_unit_one, 2.0F, 16.0F, "Passes of the filter, each reaching twice as far");
-    uint32_t reset MEANING("1 for a frame whose history shows something else");
-} reconstruction_light;
-
-static_assert(sizeof(reconstruction_guides) == 56U && sizeof(reconstruction_interval) == 32U && sizeof(reconstruction_light_layer) == 16U);
+static_assert(sizeof(reconstruction_guides) == 56U && sizeof(reconstruction_interval) == 32U);
 static_assert(sizeof(reconstruction_frame) == 256U && alignof(reconstruction_frame) == 8U);
-static_assert(sizeof(reconstruction_light) == 96U && alignof(reconstruction_light) == 8U);
 
 // --- [STREAMS]
 
 typedef struct reconstruction_scaler reconstruction_scaler;
-
-typedef struct reconstruction_light_filter reconstruction_light_filter;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -162,18 +135,6 @@ typedef struct reconstruction_light_filter reconstruction_light_filter;
     void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void reconstruction_scaler_destroy(reconstruction_scaler* _Nullable scaler);
-
-// --- [LIGHT_FILTER]
-
-[[gnu::nothrow]] scheduling_status reconstruction_light_filter_create(METAL_OBJECT(MTLDevice) device, reconstruction_light_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] scheduling_status reconstruction_light_filter_encode(reconstruction_light_filter* filter,
-    const reconstruction_light* light,
-    METAL_OBJECT(MTLCommandBuffer) commands,
-    void* _Nullable* _Nullable resources MEANING("Receives one retained object to release once the commands have ended, null to let the command buffer keep it"),
-    void* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] void reconstruction_light_filter_destroy(reconstruction_light_filter* _Nullable filter);
 
 #pragma clang assume_nonnull end
 

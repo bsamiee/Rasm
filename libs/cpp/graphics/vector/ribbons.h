@@ -19,14 +19,19 @@ typedef enum vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_paints,
     vector_ribbon_slot_media MEANING("A vector_medium for each stroke"),
     vector_ribbon_slot_page,
-    vector_ribbon_slot_widths
+    vector_ribbon_slot_widths,
+    vector_ribbon_slot_sketches MEANING("A vector_sketch for each stroke")
 } vector_ribbon_slot;
 
 typedef enum vector_ribbon_constant : uint32_t {
     vector_ribbon_constant_gathers MEANING("Each line gathers its ink in a second color attachment and is laid once, so it keeps one tone where it crosses itself. Without it the pipeline blends "
                                            "premultiplied color over the target"),
     vector_ribbon_constant_identified MEANING("The third color attachment receives the identity of the line on top"),
-    vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page. Without it they are even")
+    vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page. Without it they are even"),
+    vector_ribbon_constant_moves MEANING(
+        "Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
+        "motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
+    vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says")
 } vector_ribbon_constant;
 
 enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
@@ -51,6 +56,18 @@ typedef struct vector_ribbon_end {
     packed_float4 values MEANING("The four numbers at the end itself, where they can differ from those between its joints");
 } vector_ribbon_end;
 
+typedef struct vector_sketch {
+    uint32_t passes PARAMETER(parameter_unit_one, 0U, 8U, "Times a line is drawn over, each a little beside the others. 0 for once") USUAL(1U, 3U);
+    float overshoot MEANING("Farthest a pass runs on past an end of its path, in units of the stroke. The end of a stretch that goes into hiding stays where it is");
+    float wobble MEANING("Standard deviation by which a pass strays to a side, in equal parts for its whole length and on its way, in units of the stroke");
+    float wavelength PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of path over which it strays and comes back, 0 for a straight pass");
+    float end_pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width left at both ends of a path, 1 for an even hand");
+    float pressing PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Exponent of the way it grows toward the middle. Below 1 it is reached early") USUAL(0.5F, 2.0F);
+    float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ink a line loses as the third of its four values grows, as one that lies deep under a surface");
+    float fading_reach MEANING("Value at which it has lost all of that share");
+    uint32_t seed SEED("Draw of the hand");
+} vector_sketch;
+
 typedef struct vector_ribbon_view {
     metal_packed_float4x4 transform MEANING("Space of the joints to clip space");
     packed_float2 extent MEANING("Pixels of the target");
@@ -60,7 +77,7 @@ typedef struct vector_ribbon_view {
 } vector_ribbon_view;
 
 typedef struct vector_ribbon {
-    uint32_t path MEANING("Path it runs along, over at most 65,536 pieces, half as many with a stroke beneath, and half again where lines gather their ink");
+    uint32_t path MEANING("Path it runs along. Its pieces, times its halo and passes, and twice over where lines gather their ink, come to 65,536 at most");
     vector_ribbon_end start;
     vector_ribbon_end end;
     uint32_t stroke;
@@ -73,4 +90,5 @@ typedef struct vector_ribbon {
 static_assert(sizeof(vector_joint) == 32U && alignof(vector_joint) == 4U && __builtin_offsetof(vector_joint, values) == 16U);
 static_assert(sizeof(vector_ribbon_path) == 12U && sizeof(vector_ribbon_end) == 24U && alignof(vector_ribbon_end) == 4U);
 static_assert(sizeof(vector_ribbon) == 72U && alignof(vector_ribbon) == 4U && __builtin_offsetof(vector_ribbon, stroke) == 52U);
+static_assert(sizeof(vector_sketch) == 36U && alignof(vector_sketch) == 4U);
 static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) == 4U && __builtin_offsetof(vector_ribbon_view, extent) == 64U);

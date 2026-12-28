@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -25,9 +26,8 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "loss.h"
-#include "materials.h"
 #include "records.hpp"
-#include "spacings.hpp"
+#include "spacings.h"
 #include "stage.h"
 
 #pragma clang assume_nonnull begin
@@ -112,9 +112,11 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
+inline constexpr auto absent_constant = 2U;
+
 inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
     const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = scheduling_constant_type_bool}; };
-    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = 2U, .value = absent}, stated(3U, losing)}};
+    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = absent_constant, .value = absent}, stated(3U, losing)}, .omitted = absent_constant};
 }
 
 auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;
@@ -123,7 +125,9 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
-auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel>;
+auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+
+auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, scheduling::Failure>;
 
 struct Program {
     Program(const Library& held, Built made, id<NSObject> _Nullable owner)
@@ -136,7 +140,8 @@ struct Program {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
     }) | std::views::join | std::ranges::to<std::vector>()};
     std::vector<std::uint32_t> absent{surfaces.nodes | std::views::transform([this](const Node& node) { return absent_parts(*library, node); }) | std::ranges::to<std::vector>()};
-    mutable Kept_spacings spacings{};
+    mutable std::mutex spacings_guard{};
+    mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
 
     auto width() const -> float {
         constexpr auto unstated = 1.0F;

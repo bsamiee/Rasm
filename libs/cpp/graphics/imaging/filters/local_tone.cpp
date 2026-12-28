@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -23,7 +24,10 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::halved;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -31,12 +35,14 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto smallest = double{std::numeric_limits<float>::min()};
-constexpr auto greatest = double{std::numeric_limits<float>::max()};
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Bounded {
+    const char* control;
+    float value;
+    double least;
+    double most;
+};
 
 struct Averaged {
     std::uint32_t planes;
@@ -66,15 +72,40 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 auto widening(std::span<const Detail_gain> gains) -> std::expected<void, scheduling_refusal> {
     return each_row(gains, [gains](const Detail_gain& gain, std::uint32_t row) {
         const float least = row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width;
-        return within("gains.width", gain.width, double{least}, greatest, row);
+        return within("gains.width", gain.width, double{least}, greatest_finite, row);
     });
 }
 
 auto tiled(const Tone_equalization& equalization, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = 64U;
-    return within("tone.equalization.columns", equalization.columns, 1.0, std::min(request.width, most))
-        .and_then([&] { return within("tone.equalization.rows", equalization.rows, 1.0, std::min(request.height, most)); })
-        .and_then([&] { return within("tone.equalization.range", equalization.range, smallest, greatest); });
+    return every(within("tone.equalization.columns", equalization.columns, 1.0, std::min(request.width, most)),
+        within("tone.equalization.rows", equalization.rows, 1.0, std::min(request.height, most)),
+        within("tone.equalization.range", equalization.range, least_normal, greatest_finite));
+}
+
+auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, scheduling_refusal> {
+    return each_row(controls, [](const Bounded& control, std::uint32_t) static { return within(control.control, control.value, control.least, control.most); });
+}
+
+auto toned(const Local_tone& tone) -> std::expected<void, scheduling_refusal> {
+    const auto finite = [](const char* control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
+    return bounded(
+        {finite("tone.pivot", tone.pivot),
+            finite("tone.contrast.x", tone.contrast.x),
+            finite("tone.contrast.y", tone.contrast.y),
+            finite("tone.lift.x", tone.lift.x),
+            finite("tone.lift.y", tone.lift.y),
+            finite("tone.detail.x", tone.detail.x),
+            finite("tone.detail.y", tone.detail.y),
+            finite("tone.haze.strength", tone.haze.strength),
+            {.control = "tone.reach", .value = tone.reach, .least = least_normal, .most = greatest_finite},
+            {.control = "tone.noise", .value = tone.noise, .least = 0.0, .most = greatest_finite}});
+}
+
+auto cleared(const Haze& haze) -> std::expected<void, scheduling_refusal> {
+    return bounded(
+        {{.control = "tone.haze.minimum_transmission", .value = haze.minimum_transmission, .least = least_normal, .most = 1.0},
+            {.control = "tone.haze.veil_power", .value = haze.veil_power, .least = least_normal, .most = greatest_finite}});
 }
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -82,16 +113,16 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
     const auto& tone = settings.tone;
     const auto asks = [](std::uint64_t among, local_tone_role role) static { return (among >> std::uint32_t{role} & 1U) != 0U; };
     const bool reads_scene = request.wanted != std::uint64_t{1} << local_tone_role_veil;
-    return within("width", request.width, 1.0, longest_side)
-        .and_then([&] { return within("height", request.height, 1.0, longest_side); })
+    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
         .and_then([&] { return within("scene", asks(request.held, local_tone_role_scene) ? 1.0 : 0.0, reads_scene ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within("tone.edge", tone.edge, smallest, greatest); })
+        .and_then([&] { return within("tone.edge", tone.edge, least_normal, greatest_finite); })
         .and_then([&] {
             const auto darker = double{std::nextafter(tone.darkest, std::numeric_limits<float>::max())};
             return within("tone.brightest", tone.brightest, darker, double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U));
         })
-        .and_then([&] { return within("area", settings.area, 0.0, 1.0); })
-        .and_then([&] { return within("veil", settings.veil, 0.0, 1.0); })
+        .and_then([&] { return toned(tone); })
+        .and_then([&] { return clears(tone) ? cleared(tone.haze) : std::expected<void, scheduling_refusal>{}; })
+        .and_then([&] { return every(within("density", settings.density, 0.0, greatest_finite), within("area", settings.area, 0.0, 1.0), within("veil", settings.veil, 0.0, 1.0)); })
         .and_then([&] { return widening(listed(settings.gains, settings.gain_count)); })
         .and_then([&] { return equalizes(tone) || asks(request.wanted, local_tone_role_curves) ? tiled(tone.equalization, request) : std::expected<void, scheduling_refusal>{}; });
 }
@@ -170,24 +201,22 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
         Plan plan{request, local_tone_role_picture};
         const auto& tone = settings.tone;
         const Record controls{tone};
-        const auto image = [&](scheduling_format format) { return plane(format, request.width, request.height); };
-        const auto supplied = [&](local_tone_role role) { return plan.supplied(role, image(scheduling_format_any)); };
-        const auto scene = supplied(local_tone_role_scene);
+        const auto scene = plan.supplied(local_tone_role_scene);
 
         // --- [HAZE]
 
         const auto veiled = [&] {
             const bool measured = plan.holds(local_tone_role_depth) && !plan.holds(local_tone_role_veil);
             return measured ? plan.run({.function = "imaging_depth_veil"},
-                                  as_role(local_tone_role_veil, image(scheduling_format_r16_float)),
-                                  {.resources = {supplied(local_tone_role_depth)}, .records = {Record{Depth_veil{.density = settings.density}}}})
-                            : supplied(local_tone_role_veil);
+                                  as_role(local_tone_role_veil, plan.picture(scheduling_format_r16_float)),
+                                  {.resources = {plan.supplied(local_tone_role_depth)}, .records = {Record{Depth_veil{.density = settings.density}}}})
+                            : plan.supplied(local_tone_role_veil);
         };
         const auto lit = [&] {
             return settings.measures_air != 0U ? plan.run({.function = "imaging_airlight", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {airlight_side, airlight_side, 1U}},
                                                      as_role(local_tone_role_air, plane(scheduling_format_rgba16_float, airlight_side, airlight_side)),
                                                      {.resources = {scene}, .records = {controls}})
-                                               : supplied(local_tone_role_air);
+                                               : plan.supplied(local_tone_role_air);
         };
         const auto veil = clears(tone) || plan.wants(local_tone_role_veil) ? veiled() : Resource::none;
         const auto air = clears(tone) || plan.wants(local_tone_role_air) ? lit() : Resource::none;
@@ -220,7 +249,7 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
         };
         const auto bases = stored.empty() ? Averaged{} : averages(pass.references / 4U + 1U, stored.front(), stored.back());
         const auto hazes = pass.veil == 0U ? Averaged{} : averages((pass.references + 1U) / 2U, pass.veil, pass.veil);
-        const auto content = image(scheduling_format_rgba16_float);
+        const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto [base_finest, haze_finest] = begun(plan, pass, content, bases, hazes, {scene, air, veil});
         const auto levels = widened(plan, content, bases, base_finest);
         const auto haze = widened(plan, content, hazes, haze_finest);
@@ -229,8 +258,8 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
             std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::transform([&](std::uint32_t index) { return is_read(index + 1U) ? levels[index] : Resource::none; }));
         auto weights = gains;
         weights.resize(std::max(pass.levels, 1U));
-        plan.run({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (pass.levels > 0U && is_read(1U) ? 6.0F : 0.0F)},
-            as_role(local_tone_role_picture, image(scheduling_format_any)),
+        plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (pass.levels > 0U && is_read(1U) ? 6.0F : 0.0F)},
+            as_role(local_tone_role_picture, plan.picture(scheduling_format_any)),
             {.resources = std::move(reads), .records = {Record{pass}, Record{weights}}});
         return plan;
     });

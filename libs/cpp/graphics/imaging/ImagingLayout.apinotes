@@ -16,7 +16,6 @@ Tags:
     - { Name: Tearing_limit, EnumKind: CFClosedEnum }
     - { Name: Fastener_kind, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
-    - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Measured_band, EnumKind: CFClosedEnum }
     - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
@@ -24,7 +23,6 @@ Tags:
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
-    - { Name: Lower_segment_code, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
     - { Name: Code_curve_code, EnumKind: CFClosedEnum }
@@ -43,11 +41,7 @@ Tags:
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
-    - { Name: Video_role, EnumKind: CFClosedEnum }
-    - { Name: Video_pair, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Display_role, EnumKind: CFClosedEnum }
-    - { Name: Display_pair, EnumKind: CFClosedEnum }
     - { Name: Coordinate_map_code, EnumKind: CFClosedEnum }
     - { Name: Displacement_code, EnumKind: CFClosedEnum }
     - { Name: Glyph_coloring_code, EnumKind: CFClosedEnum }
@@ -64,12 +58,8 @@ Tags:
 Enumerators:
     - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
-    - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
-    - { Name: radix_digits, SwiftName: Radix_pass.digits }
-    - { Name: radix_threads, SwiftName: Radix_pass.threads }
-    - { Name: radix_block, SwiftName: Radix_pass.block }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
     - { Name: hue_curve_kind_code_hue_sat, SwiftName: hueVsSaturation }
     - { Name: hue_curve_kind_code_hue_lum, SwiftName: hueVsLuma }
@@ -101,6 +91,10 @@ Enumerators:
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
 Globals:
     - { Name: imaging_flow_footage, SwiftName: Imaging_flow.footage }
+    - { Name: imaging_shutter_focal_plane, SwiftName: imaging_shutter.focalPlane }
+    - { Name: imaging_shutter_leaf, SwiftName: imaging_shutter.leaf }
+    - { Name: imaging_shutter_electronic, SwiftName: imaging_shutter.electronic }
+    - { Name: imaging_shutter_cine, SwiftName: imaging_shutter.cine }
     - { Name: imaging_codec_motion_picture, SwiftName: imaging_codec_motion.picture }
     - { Name: imaging_codec_motion_clip, SwiftName: imaging_codec_motion.clip }
     - { Name: imaging_codec_partition_quadtree, SwiftName: imaging_codec_partition.quadtree }
@@ -244,32 +238,26 @@ Globals:
     - { Name: print_process_screen_print_on_dark, SwiftName: Print_process.screenPrintOnDark }
     - { Name: print_plates_screen_print_on_dark, SwiftName: Print_plate.screenPrintOnDark }
     - { Name: plate_marks_sheetfed, SwiftName: Plate_marks.sheetfed }
-    - { Name: paper_sheet_flat, SwiftName: Paper_sheet.flat }
-    - { Name: paper_sheet_folded, SwiftName: Paper_sheet.folded }
-    - { Name: paper_sheet_crumpled, SwiftName: Paper_sheet.crumpled }
-    - { Name: paper_sheet_torn, SwiftName: Paper_sheet.torn }
-    - { Name: paper_sheet_burned, SwiftName: Paper_sheet.burned }
-    - { Name: paper_sheet_aged, SwiftName: Paper_sheet.aged }
-    - { Name: paper_sheet_pasted, SwiftName: Paper_sheet.pasted }
-    - { Name: paper_sheet_corrugated, SwiftName: Paper_sheet.corrugated }
-    - { Name: paper_sheet_rained_on, SwiftName: Paper_sheet.rainedOn }
-    - { Name: paper_sheet_intaglio, SwiftName: Paper_sheet.intaglio }
-    - { Name: paper_folds_quarter, SwiftName: Sheet_crease.quarter }
-    - { Name: paper_folds_half, SwiftName: Sheet_crease.half }
-    - { Name: paper_curls_dog_ear, SwiftName: Paper_curl.dogEar }
-    - { Name: paper_rips_corner, SwiftName: Paper_rip.corner }
-    - { Name: paper_fastener_clear_tape, SwiftName: Paper_fastener.clearTape }
-    - { Name: paper_fastener_masking_tape, SwiftName: Paper_fastener.maskingTape }
-    - { Name: paper_fastener_staple, SwiftName: Paper_fastener.staple }
-    - { Name: paper_fastener_pin, SwiftName: Paper_fastener.pin }
-    - { Name: paper_fastener_paste, SwiftName: Paper_fastener.paste }
-    - { Name: scan_flatbed, SwiftName: Imaging_scan.flatbed }
-    - { Name: scan_book, SwiftName: Imaging_scan.book }
-    - { Name: scan_dragged, SwiftName: Imaging_scan.dragged }
-    - { Name: page_photograph_book, SwiftName: Imaging_page_photograph.book }
-    - { Name: page_photograph_sheet, SwiftName: Imaging_page_photograph.sheet }
-    - { Name: photocopier_office, SwiftName: Photocopier.office }
-    - { Name: photocopier_worn, SwiftName: Photocopier.worn }
+    - { Name: Paper_sheet_flat, SwiftName: Paper_sheet.flat }
+    - { Name: Paper_sheet_folded, SwiftName: Paper_sheet.folded }
+    - { Name: Paper_sheet_crumpled, SwiftName: Paper_sheet.crumpled }
+    - { Name: Paper_sheet_torn, SwiftName: Paper_sheet.torn }
+    - { Name: Paper_sheet_burned, SwiftName: Paper_sheet.burned }
+    - { Name: Paper_sheet_aged, SwiftName: Paper_sheet.aged }
+    - { Name: Paper_sheet_pasted, SwiftName: Paper_sheet.pasted }
+    - { Name: Paper_sheet_freshly_pasted, SwiftName: Paper_sheet.freshlyPasted }
+    - { Name: Paper_sheet_corrugated, SwiftName: Paper_sheet.corrugated }
+    - { Name: Paper_sheet_rained_on, SwiftName: Paper_sheet.rainedOn }
+    - { Name: Paper_sheet_intaglio, SwiftName: Paper_sheet.intaglio }
+    - { Name: Paper_sheet_dog_eared, SwiftName: Paper_sheet.dogEared }
+    - { Name: Imaging_scan_flatbed, SwiftName: Imaging_scan.flatbed }
+    - { Name: Imaging_scan_book, SwiftName: Imaging_scan.book }
+    - { Name: Imaging_scan_dragged, SwiftName: Imaging_scan.dragged }
+    - { Name: Imaging_scan_open_lid, SwiftName: Imaging_scan.openLid }
+    - { Name: Imaging_page_photograph_book, SwiftName: Imaging_page_photograph.book }
+    - { Name: Imaging_page_photograph_sheet, SwiftName: Imaging_page_photograph.sheet }
+    - { Name: Photocopier_office, SwiftName: Photocopier.office }
+    - { Name: Photocopier_worn, SwiftName: Photocopier.worn }
     - { Name: display_view_front, SwiftName: Display_view.front }
     - { Name: display_primaries_rec709, SwiftName: Display_primaries.rec709 }
     - { Name: display_primaries_p3, SwiftName: Display_primaries.p3 }
@@ -286,15 +274,15 @@ Globals:
     - { Name: display_glass_tinted, SwiftName: Display_glass.tinted }
     - { Name: display_glass_clear, SwiftName: Display_glass.clear }
     - { Name: display_glass_etched, SwiftName: Display_glass.etched }
-    - { Name: display_tube_pvm_20m4u, SwiftName: Display_tube.pvm20m4u }
-    - { Name: display_tube_gdm_fw900, SwiftName: Display_tube.gdmFw900 }
-    - { Name: display_tube_1084s, SwiftName: Display_tube.commodore1084s }
-    - { Name: display_tube_ibm_5153, SwiftName: Display_tube.ibm5153 }
-    - { Name: display_tube_television_27_inch, SwiftName: Display_tube.television27Inch }
-    - { Name: display_tube_delta_gun, SwiftName: Display_tube.deltaGun }
-    - { Name: display_tube_macintosh, SwiftName: Display_tube.macintosh }
-    - { Name: display_tube_ibm_5151, SwiftName: Display_tube.ibm5151 }
-    - { Name: display_tube_amber_terminal, SwiftName: Display_tube.amberTerminal }
+    - { Name: display_tube_pvm_20m4u, SwiftName: imaging_display.pvm20m4u }
+    - { Name: display_tube_gdm_fw900, SwiftName: imaging_display.gdmFw900 }
+    - { Name: display_tube_1084s, SwiftName: imaging_display.commodore1084s }
+    - { Name: display_tube_ibm_5153, SwiftName: imaging_display.ibm5153 }
+    - { Name: display_tube_television_27_inch, SwiftName: imaging_display.television27Inch }
+    - { Name: display_tube_delta_gun, SwiftName: imaging_display.deltaGun }
+    - { Name: display_tube_macintosh, SwiftName: imaging_display.macintosh }
+    - { Name: display_tube_ibm_5151, SwiftName: imaging_display.ibm5151 }
+    - { Name: display_tube_amber_terminal, SwiftName: imaging_display.amberTerminal }
     - { Name: display_layout_stripe, SwiftName: Display_layout.stripe }
     - { Name: display_layout_light_emitting_diodes, SwiftName: Display_layout.lightEmittingDiodes }
     - { Name: display_layout_dots, SwiftName: Display_layout.dots }
@@ -304,15 +292,15 @@ Globals:
     - { Name: display_layout_fourteen_segments, SwiftName: Display_layout.fourteenSegments }
     - { Name: display_glass_cover, SwiftName: Display_glass.cover }
     - { Name: display_glass_matte, SwiftName: Display_glass.matte }
-    - { Name: display_panel_desktop_lcd, SwiftName: Display_panel.desktopLcd }
-    - { Name: display_panel_iphone_4, SwiftName: Display_panel.iphone4 }
-    - { Name: display_panel_pixel_2, SwiftName: Display_panel.pixel2 }
-    - { Name: display_panel_light_wall, SwiftName: Display_panel.lightWall }
-    - { Name: display_panel_digits_red, SwiftName: Display_panel.digitsRed }
-    - { Name: display_panel_fluorescent, SwiftName: Display_panel.fluorescent }
-    - { Name: display_panel_game_boy, SwiftName: Display_panel.gameBoy }
-    - { Name: display_panel_calculator, SwiftName: Display_panel.calculator }
-    - { Name: display_panel_carta, SwiftName: Display_panel.carta }
+    - { Name: display_panel_desktop_lcd, SwiftName: imaging_display.desktopLcd }
+    - { Name: display_panel_iphone_4, SwiftName: imaging_display.iphone4 }
+    - { Name: display_panel_pixel_2, SwiftName: imaging_display.pixel2 }
+    - { Name: display_panel_light_wall, SwiftName: imaging_display.lightWall }
+    - { Name: display_panel_digits_red, SwiftName: imaging_display.digitsRed }
+    - { Name: display_panel_fluorescent, SwiftName: imaging_display.fluorescent }
+    - { Name: display_panel_game_boy, SwiftName: imaging_display.gameBoy }
+    - { Name: display_panel_calculator, SwiftName: imaging_display.calculator }
+    - { Name: display_panel_carta, SwiftName: imaging_display.carta }
     - { Name: video_raster_525, SwiftName: Video_raster.lines525 }
     - { Name: video_raster_262, SwiftName: Video_raster.lines262 }
     - { Name: video_raster_625, SwiftName: Video_raster.lines625 }
@@ -375,10 +363,10 @@ Globals:
     - { Name: video_path_feedback, SwiftName: Video_path.feedback }
     - { Name: display_layout_ribs, SwiftName: Display_layout.ribs }
     - { Name: display_layout_mirrors, SwiftName: Display_layout.mirrors }
-    - { Name: display_panel_television_lcd, SwiftName: Display_panel.televisionLcd }
-    - { Name: display_panel_plasma, SwiftName: Display_panel.plasma }
-    - { Name: display_panel_projector_mirrors, SwiftName: Display_panel.projectorMirrors }
-    - { Name: display_panel_projector_crystals, SwiftName: Display_panel.projectorCrystals }
+    - { Name: display_panel_television_lcd, SwiftName: imaging_display.televisionLcd }
+    - { Name: display_panel_plasma, SwiftName: imaging_display.plasma }
+    - { Name: display_panel_projector_mirrors, SwiftName: imaging_display.projectorMirrors }
+    - { Name: display_panel_projector_crystals, SwiftName: imaging_display.projectorCrystals }
 Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }

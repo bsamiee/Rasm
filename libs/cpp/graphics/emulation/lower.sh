@@ -19,7 +19,7 @@ case ${OSTYPE} in
         library=$("${compiler}" -print-file-name=libc++.a)
         support=$("${compiler}" -print-file-name=libc++abi.a)
         case ${library} in
-            */*) runtime=(-nostdlib++ "-Wl,--exclude-libs,ALL" "${library}" "${support}") ;;
+            */*) runtime=(-nostdlib++ -static-libgcc "-Wl,--exclude-libs,ALL" "${library}" "${support}") ;;
             *) runtime=(-static-libstdc++ -static-libgcc "-Wl,--exclude-libs,ALL") ;;
         esac
         ;;

@@ -29,7 +29,7 @@
             "skin": 0.0022,
             "bundle": 0.0016,
             "flatness": 4.0,
-            "persistence": 0.72,
+            "hurst": 0.47,
             "contrast": 0.07,
             "fuzz": 4e-5
         },
@@ -42,7 +42,7 @@
             "skin": 0.0005,
             "bundle": 0.0022,
             "flatness": 6.0,
-            "persistence": 0.75,
+            "hurst": 0.42,
             "contrast": 0.14,
             "fuzz": 1.5e-5
         }
@@ -279,10 +279,10 @@
                             "seed": 33
                         },
                         "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
-                    }
+                    },
+                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
                 }
-            ],
-            "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
+            ]
         },
         "cork_fine": {
             "base": "cork",

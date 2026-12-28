@@ -372,7 +372,7 @@ Tasks configure what they need, with no step before them:
 - On an unchanged Ninja tree, Ninja updates `build.ninja` before the executor selects targets. The tree keeps earlier `-D` arguments
 
 Executables are classified by the words their targets and the targets they link state:
-- Hosted executables name a `.metal` source, Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package
+- Hosted executables link Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package. A `.metal` file they read marks no host
 - Benchmark executables name `benchmark::benchmark` or `benchmark::benchmark_main`
 - Suites hold hosted or portable executables alone, as one hosted executable moves its whole suite to `test-host`
 - `project()` decides nothing here, so a package can name Metal in its description and keep portable suites
@@ -445,14 +445,18 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package> [<package it draws from>...]` needs only `clang` and `jq`
+- `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package>[:<package>...] [<package it draws from>...]` needs only `clang` and `jq`
+- `target_listing(<target> PACKAGES <targets>... EXPORTS <prefixes>...)` writes `<target>.json` beside a library, with the records of its packages and its C interface
+- `target_presets(<target> <folder>...)` gives C and C++ the looks a folder states in JSON as constants, included as `<folder>/presets.h` and named `<record>_<look>`
+- Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
-- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
+- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
+- `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
 ### [06.3]-[FUZZERS]

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from MaterialX.PyMaterialXCore import createDocument, Input, NodeDef, Output, PortElement, Vector2
+from MaterialX.PyMaterialXCore import createDocument, Input, Node, NodeDef, Output, PortElement, Vector2
 import pytest
 
 from rasm.textures.errors import MaterialXError
@@ -42,7 +42,7 @@ def test_cycle_does_not_alias_or_poison_forwarded_materialx_outputs() -> None:
     cycle.setConnectedOutput(loop)
     loop.setConnectedOutput(cycle)
 
-    def separate(_: NodeDef, output: Output, value: Callable[[Input], object]) -> float:
+    def separate(_node: Node, _definition: NodeDef, output: Output, value: Callable[[Input], object]) -> float:
         components = value(source)
         assert isinstance(components, Vector2)
         return components[{"outx": 0, "outy": 1}[output.getName()]]

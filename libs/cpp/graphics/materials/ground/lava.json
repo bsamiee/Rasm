@@ -20,7 +20,7 @@
                 "seed": 12
             },
             "swell": { "amplitude": 0.041, "wavelength": 1.0, "hurst": 0.44, "ductility": 1.0 },
-            "folds": { "wavelength": 0.025, "index": 4.0, "direction": 1.2, "run": 6.0, "spread": 0.1, "sharpness": -1.0, "seed": 13 },
+            "folds": { "wavelength": 0.025, "steepness": 0.25, "direction": 1.2, "run": 6.0, "spread": 0.1, "sharpness": -1.0, "seed": 13 },
             "refolding": 3.0,
             "drag": 0.09,
             "lobe": 0.7,
@@ -53,8 +53,7 @@
         "blue_glassy": {
             "base": "billowy",
             "crust": { "body": { "color": [0.02, 0.021, 0.026], "roughness": 0.2 }, "relief": 0.00015 },
-            "folds": { "index": 7.0 },
-            "glass": { "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "share": 0.3, "size": [0.05, 0.03], "raggedness": 0.6, "seed": 17 } },
+            "folds": { "steepness": 0.143 },
             "sheen": 0.11,
             "age": 0.0,
             "seed": 18,
@@ -71,50 +70,40 @@
             "source": "studies/evidence/masonry/ground.md [06]: platy pahoehoe, Hurst 0.51 and 85 mm over 1 m"
         },
         "clinkery": {
+            "base": "ropy",
             "crust": {
-                "spots": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.008, "share": 0.45, "relief": -0.6, "raggedness": 0.25, "roughness": 0.9, "halvings": 4, "seed": 31 },
-                "body": { "color": [0.034, 0.03, 0.029], "roughness": 0.85, "ior": 1.58, "hardness": 0.6 },
-                "porosity": 0.4,
+                "spots": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "size": 0.008, "share": 0.45, "relief": -0.6, "raggedness": 0.25, "roughness": 0.9, "running": 0.0, "seed": 31 },
+                "body": { "color": [0.034, 0.03, 0.029], "roughness": 0.85 },
                 "relief": 0.0035,
                 "pitch": 0.022,
-                "hurst": 0.69,
-                "mottle": 0.12,
-                "patch": 0.12,
-                "mottle_hurst": 0.74,
-                "seed": 12
+                "hurst": 0.69
             },
-            "swell": { "amplitude": 0.12, "wavelength": 1.0, "hurst": 0.26, "ductility": 0.0 },
+            "swell": { "amplitude": 0.12, "hurst": 0.26, "ductility": 0.0 },
+            "folds": { "steepness": 0.0 },
+            "refolding": 0.0,
+            "drag": 0.0,
             "toe": "clinker",
             "toes": { "share": 7.0, "least": 0.12, "depth": 0.12, "draping": 0.0, "blades": 1, "disorder": 3.1416, "seed": 32 },
-            "core": 293.0,
-            "cooling": 1000000.0,
-            "age": 5.0,
-            "color": [
-                [0, [0.028, 0.026, 0.027]],
-                [50, [0.055, 0.047, 0.042]],
-                [500, [0.105, 0.072, 0.05]],
-                [5000, [0.17, 0.095, 0.05]]
-            ],
             "seed": 33,
-            "synonyms": ["aa", "aʻā"],
-            "source": "studies/evidence/masonry/ground.md [06]: ʻAʻā, Hurst 0.26 and 120 mm over 1 m, a layer of clinker 0.1 to 2 m deep"
+            "synonyms": ["aa", "aʻā"],
+            "source": "studies/evidence/masonry/ground.md [06]: ʻAʻā, Hurst 0.26 and 120 mm over 1 m, a layer of clinker 0.1 to 2 m deep"
         },
         "pillowed": {
             "base": "billowy",
             "toe": "lava_pillow",
             "toes": { "share": 3.5, "least": 0.5, "depth": 0.5, "draping": 0.3, "disorder": 0.9, "seed": 34 },
-            "folds": { "index": 9.0 },
+            "folds": { "steepness": 0.111 },
             "cracks": { "base": "cooled_lava", "pattern": { "network": { "spread": 0.5, "walls": { "amplitude": 0.0218 }, "seed": 35 } }, "depth": 0.12, "spacing": 0.05, "loss": 0.012 },
             "renewal": 1.0,
             "seed": 36,
             "source": "studies/evidence/masonry/ground.md [06]: pillows 1 m wide. Ponds and sea floors"
         },
-        "weathered": { "base": "ropy", "age": 2000.0, "crust": { "body": { "roughness": 0.85 }, "relief": 0.0008 }, "seed": 37 },
+        "weathered": { "base": "ropy", "age": 2000.0, "crust": { "body": { "roughness": 0.85 }, "relief": 0.0008 }, "seed": 37, "source": "studies/evidence/masonry/ground.md [06]: a weathered face of basalt is paler and browner than a fresh one. The years are a choice" },
         "glowing": {
             "base": "ropy",
             "crust": { "body": { "roughness": 0.75 }, "relief": 0.0025, "pitch": 0.04 },
             "swell": { "amplitude": 0.046, "hurst": 0.49, "ductility": 0.7 },
-            "folds": { "index": 0.0 },
+            "folds": { "steepness": 0.0 },
             "refolding": 0.0,
             "cracks": { "base": "cooled_lava", "loss": 0.045, "curl": 0.1 },
             "core": 1321.0,
@@ -123,18 +112,63 @@
             "seed": 24,
             "source": "studies/evidence/masonry/ground.md [06]: skin temperature and crack depth after 20 minutes. Melt of 1048 C seen in a crack"
         },
-        "crusting": { "base": "ropy", "folds": { "wavelength": 0.03, "index": 5.0, "run": 10.0, "direction": 1.5708 }, "drag": 0.05, "lobe": 0.4, "core": 1321.0, "cooling": 75.0, "age": 0.0, "seed": 34, "source": "studies/evidence/masonry/ground.md [06]: 733 C after one minute" },
-        "molten": { "base": "crusting", "refolding": 0.0, "cooling": 6.0, "seed": 35 },
-        "breakouts": { "base": "billowy", "core": 1321.0, "cooling": 7200.0, "renewal": 7.0, "age": 0.0, "cracks": { "base": "cooled_lava", "pattern": { "network": { "seed": 38 } } }, "seed": 39, "synonyms": ["active pahoehoe"] },
+        "crusting": { "base": "ropy", "folds": { "wavelength": 0.03, "steepness": 0.2, "run": 10.0, "direction": 1.5708 }, "drag": 0.05, "lobe": 0.4, "core": 1321.0, "cooling": 75.0, "age": 0.0, "seed": 34, "source": "studies/evidence/masonry/ground.md [06]: 733 C after one minute" },
+        "molten": { "base": "crusting", "refolding": 0.0, "cooling": 6.0, "seed": 35, "source": "studies/evidence/masonry/ground.md [06]: the fall of skin temperature, carried back to six seconds" },
+        "breakouts": { "base": "billowy", "core": 1321.0, "cooling": 7200.0, "renewal": 7.0, "age": 0.0, "cracks": { "base": "cooled_lava", "pattern": { "network": { "seed": 38 } } }, "seed": 39, "synonyms": ["active pahoehoe"], "source": "studies/evidence/masonry/ground.md [06]: skin temperature and crack depth of toes from seconds to two hours old" },
+        "day_old": {
+            "base": "breakouts",
+            "cooling": 86400.0,
+            "renewal": 1.0,
+            "seed": 42,
+            "synonyms": ["cooling toes", "lava glowing in its cracks"],
+            "source": "studies/evidence/masonry/ground.md [06]: after a day the rule of the skin gives the temperature of the air and the cracks stop near 0.2 m. The melt was 687 to 1048 C at the bottom of one"
+        },
         "columned": {
             "base": "weathered",
-            "folds": { "index": 0.0 },
+            "folds": { "steepness": 0.0 },
             "refolding": 0.0,
             "swell": { "amplitude": 0.05, "hurst": 0.62 },
             "cracks": { "base": "cooled_lava", "pattern": { "network": { "spread": 0.32, "walls": { "amplitude": 0.00873 }, "seed": 40 } }, "depth": 0.15, "spacing": 0.02, "closest": 3.0, "loss": 0.014, "cycles": 9.3 },
             "seed": 41,
             "synonyms": ["basalt columns", "colonnade"],
-            "source": "studies/evidence/masonry/ground.md [06]: columns of the Giant's Causeway 380 to 520 mm wide, width deviating by 0.32 of itself, 68% Y junctions. The tops alone, as no control draws the bands across a column's side"
+            "source": "studies/evidence/masonry/ground.md [06]: columns of the Giant's Causeway 380 to 520 mm wide, width deviating by 0.32 of itself, 68% Y junctions. The tops alone. The chain basalt_colonnade holds their sides"
+        },
+        "striated": {
+            "base": "weathered",
+            "crust": { "spots": { "size": 0.002, "share": 0.05, "running": 0.0 }, "relief": 0.0012 },
+            "swell": { "amplitude": 0.008, "wavelength": 0.6, "hurst": 0.7 },
+            "folds": { "wavelength": 0.063, "steepness": 0.06, "direction": 1.5708, "run": 6.0, "spread": 0.06, "sharpness": 0.4 },
+            "refolding": 0.0,
+            "drag": 0.0,
+            "color": [[0, [0.147, 0.127, 0.102]]],
+            "seed": 43,
+            "synonyms": ["striae", "chisel marks of a column"],
+            "source": "studies/evidence/masonry/ground.md [06]: bands 0.14 of the width of a column high on its sides, and the color of a weathered face of basalt. How far they stand out is a choice"
+        }
+    },
+    "chains": {
+        "blue_glassy_pahoehoe": {
+            "width": 2.5,
+            "synonyms": ["glassy lava", "dense pahoehoe"],
+            "source": "studies/evidence/masonry/ground.md [06]: a dense rind of up to 20 mm. How much of its film is gone is a choice",
+            "stages": [
+                { "stage": "material_lava", "base": "blue_glassy" },
+                { "stage": "material_rind", "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "share": 0.3, "size": [0.05, 0.03], "hurst": 0.74, "seed": 17 } }
+            ]
+        },
+        "basalt_colonnade": {
+            "width": 3.0,
+            "synonyms": ["basalt columns", "columnar jointing", "organ pipes"],
+            "source": "studies/evidence/masonry/ground.md [06]: columns 450 mm wide, their widths deviating by 0.32 of that, with bands 0.14 of it high. The turn of their faces and the stagger of their ends are choices",
+            "stages": [
+                { "stage": "material_lava", "base": "striated" },
+                {
+                    "stage": "material_fractures",
+                    "network": { "walls": { "amplitude": 0.004, "wavelength": 0.5, "hurst": 0.7, "ductility": 0.4 }, "spacing": 0.45, "length": 7.0, "depth": 0.12, "closing": 0.5, "attitude": { "strike": 1.5708 }, "turn": 0.03, "spread": 0.32, "bend": 0.02, "share": 1.0, "aperture": 0.012, "aperture_spread": 0.4, "finest": 0.45, "seed": 44 },
+                    "motion": { "rise": 0.03, "tilt": 0.18 },
+                    "filling": { "base": "open_joint", "open": 1.0 }
+                }
+            ]
         }
     }
 }

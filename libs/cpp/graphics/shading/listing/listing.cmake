@@ -1,25 +1,56 @@
-get_filename_component(listing_include "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
-set(listing_program "${CMAKE_CURRENT_LIST_DIR}")
-set(listing_script "${listing_program}/listing.sh")
+set(listing_script "${CMAKE_CURRENT_LIST_DIR}/listing.sh")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(package_listing output)
-    cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST" "PACKAGES")
-    list(TRANSFORM listing_PACKAGES REPLACE "^([^/].*)$" "${listing_include}/\\1")
-    list(TRANSFORM listing_PACKAGES APPEND "/*.h" OUTPUT_VARIABLE headers)
-    list(TRANSFORM listing_PACKAGES APPEND "/*.json" OUTPUT_VARIABLE documents)
-    list(TRANSFORM listing_PACKAGES APPEND "/listing.jq" OUTPUT_VARIABLE extensions)
+    set(program "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    get_filename_component(include "${program}/../../.." ABSOLUTE)
+    cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST" "EXPORTS;PACKAGES;FROM")
+    list(TRANSFORM listing_PACKAGES REPLACE "^([^/].*)$" "${include}/\\1")
+    list(TRANSFORM listing_FROM REPLACE "^([^/].*)$" "${include}/\\1")
+    set(folders ${listing_PACKAGES} ${listing_FROM})
+    list(TRANSFORM folders APPEND "/*.h" OUTPUT_VARIABLE headers)
+    list(TRANSFORM folders APPEND "/*.json" OUTPUT_VARIABLE documents)
+    list(TRANSFORM folders APPEND "/listing.jq" OUTPUT_VARIABLE extensions)
     file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${headers} ${documents})
-    file(GLOB filters CONFIGURE_DEPENDS "${listing_program}/*" ${extensions})
+    file(GLOB filters CONFIGURE_DEPENDS "${program}/*" ${extensions})
+    list(JOIN listing_PACKAGES ":" packages)
+    list(JOIN listing_EXPORTS " " exports)
     add_custom_command(
         OUTPUT "${output}"
         COMMAND
-            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_DEPFILE=${output}.d" "${listing_script}" "${output}"
-            "${listing_include}" ${listing_PACKAGES}
+            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DEPFILE=${output}.d"
+            "${program}/listing.sh" "${output}" "${include}" "${packages}" ${listing_FROM}
         DEPENDS ${sources} ${filters} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
         DEPFILE "${output}.d"
         CODEGEN
         VERBATIM
     )
+endfunction()
+
+function(target_listing target)
+    cmake_parse_arguments(PARSE_ARGV 1 library "" "" "EXPORTS;PACKAGES;FROM")
+    set(folders "")
+    foreach(package IN LISTS library_PACKAGES)
+        get_property(folder TARGET ${package} PROPERTY SOURCE_DIR)
+        list(APPEND folders "${folder}")
+    endforeach()
+    list(REMOVE_DUPLICATES folders)
+    interface_digest(${target})
+    set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
+    package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" EXPORTS ${library_EXPORTS} PACKAGES ${folders} FROM ${library_FROM})
+    add_custom_target(${target}_listing ALL DEPENDS "${listing}" SOURCES "${listing}")
+    add_dependencies(${target} ${target}_listing)
+    install(FILES "${listing}" DESTINATION "${CMAKE_INSTALL_DATADIR}/${target}")
+endfunction()
+
+function(target_presets target)
+    set(include "${CMAKE_CURRENT_BINARY_DIR}/presets")
+    set(headers "")
+    foreach(package IN LISTS ARGN)
+        set(header "${include}/${package}/presets.h")
+        package_listing("${header}" PACKAGES "${package}" FROM graphics/shading)
+        list(APPEND headers "${header}")
+    endforeach()
+    target_sources(${target} PRIVATE FILE_SET presets TYPE HEADERS BASE_DIRS "${include}" FILES ${headers})
 endfunction()

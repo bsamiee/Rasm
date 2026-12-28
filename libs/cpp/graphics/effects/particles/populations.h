@@ -112,9 +112,9 @@ static_assert(sizeof(population_emission) == 688U && alignof(population_emission
 static_assert(sizeof(effect_population) == 696U && alignof(effect_population) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
-static_assert(sizeof(population_lens) == 52U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 344U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 984U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
+static_assert(sizeof(population_sprite) == 356U && alignof(population_sprite) == 4U);
+static_assert(sizeof(Population_layer) == 1000U && alignof(Population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -422,7 +422,8 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
         return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
     };
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
-        const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
+        const Scatter_numbers there = read(elements, at);
+        const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
         const float side = values.x * lattice.scale;
         const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
         return source_over(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
@@ -519,8 +520,8 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t
-    effect_population_plan(const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
+    const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

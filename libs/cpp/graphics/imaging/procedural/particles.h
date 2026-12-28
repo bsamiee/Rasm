@@ -2,8 +2,8 @@
 
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -46,7 +46,6 @@ typedef struct Particle_layer {
     float cat_eye;
     float drop_range;
     float gravity;
-    uint32_t reserved;
 } Particle_layer;
 
 typedef struct Dust_field {
@@ -55,9 +54,9 @@ typedef struct Dust_field {
     uint32_t height;
 } Dust_field;
 
-static_assert(sizeof(Particle_layer) == 728U && alignof(Particle_layer) == 8U);
-static_assert(sizeof(Dust_field) == 736U && alignof(Dust_field) == 8U);
+static_assert(sizeof(Particle_layer) == 736U && alignof(Particle_layer) == 8U);
+static_assert(sizeof(Dust_field) == 744U && alignof(Dust_field) == 8U);
 static_assert(__builtin_offsetof(Particle_layer, elements) == 256U && __builtin_offsetof(Particle_layer, scene) == 560U);
-static_assert(__builtin_offsetof(Particle_layer, disc) == 568U && __builtin_offsetof(Particle_layer, velocity) == 592U);
-static_assert(__builtin_offsetof(Particle_layer, emitter) == 688U && __builtin_offsetof(Particle_layer, gravity) == 720U);
+static_assert(__builtin_offsetof(Particle_layer, disc) == 568U && __builtin_offsetof(Particle_layer, velocity) == 604U);
+static_assert(__builtin_offsetof(Particle_layer, emitter) == 700U && __builtin_offsetof(Particle_layer, gravity) == 732U);
 static_assert(__builtin_offsetof(Dust_field, width) == sizeof(Particle_layer));

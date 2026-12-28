@@ -13,7 +13,7 @@ from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, 
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Rectangle
+from rasm.rasters.frames import Rectangle
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

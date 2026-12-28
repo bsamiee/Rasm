@@ -28,8 +28,8 @@ def test_half_steps_round_ties_to_even_and_blue_noise_redistributes_color(depth:
     levels = (1 << depth.bits) - 1
     lower = data.draw(strategies.integers(min_value=0, max_value=levels - 1))
     pixel = numpy.full((32, 33, 4), (lower + 0.5) / levels, dtype=numpy.float32)
-    rounded = settled(depth.coded(pixel, Coding.ROUNDED))
-    dithered = settled(depth.coded(pixel, Coding.BLUE_NOISE))
+    rounded = depth.coded(pixel, Coding.ROUNDED)
+    dithered = depth.coded(pixel, Coding.BLUE_NOISE)
     numpy.testing.assert_array_equal(rounded, round(lower + 0.5))
     numpy.testing.assert_array_equal(dithered[..., 3], round(lower + 0.5))
     color = dithered[..., :3].astype(numpy.int32) - lower
@@ -41,7 +41,7 @@ def test_half_steps_round_ties_to_even_and_blue_noise_redistributes_color(depth:
 def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() -> None:
     """A top-center quarter-code residual crosses rows in Floyd-Steinberg proportions."""
     units = numpy.repeat(numpy.array([[16.0, 16.25, 16.40], [16.46, 16.78, 16.84]], dtype=numpy.float32)[..., None], 4, axis=-1)
-    coded = settled(Depth.UINT8.coded(numpy.divide(units, 255, dtype=numpy.float32), Coding.DIFFUSED))
+    coded = Depth.UINT8.coded(numpy.divide(units, 255, dtype=numpy.float32), Coding.DIFFUSED)
     numpy.testing.assert_array_equal(coded, [[[16, 16, 16, 16], [16, 16, 16, 16], [17, 17, 17, 16]], [[17, 17, 17, 16], [17, 17, 17, 17], [17, 17, 17, 17]]])
 
 
@@ -71,7 +71,7 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 2] += err * (1.0 / 16.0)
 
     seq.iter(diffuse)(itertools.product(range(height), range(width)))
-    numpy.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), expected)
+    numpy.testing.assert_array_equal(depth.coded(plane, Coding.DIFFUSED), expected)
 
 
 @pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 4), (5, 0, 4)])
@@ -79,7 +79,7 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
 def test_empty_planes_code_to_matching_empty_integer_arrays(shape: tuple[int, int, int], coding: Coding) -> None:
     """Zero-height and zero-width planes code cleanly with preserved shape and dtype."""
     empty = numpy.empty(shape, dtype=numpy.float32)
-    coded = settled(Depth.UINT8.coded(empty, coding))
+    coded = Depth.UINT8.coded(empty, coding)
     assert coded.shape == shape
     assert coded.dtype == numpy.uint8
 
@@ -91,8 +91,8 @@ def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) ->
     backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(numpy.float32)
     strided = backing[::2, ::3, :]
     snapshot = strided.copy()
-    actual = settled(Depth.UINT8.coded(strided, coding))
-    numpy.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
+    actual = Depth.UINT8.coded(strided, coding)
+    numpy.testing.assert_array_equal(actual, Depth.UINT8.coded(snapshot, coding))
     assert actual.flags.c_contiguous
     numpy.testing.assert_array_equal(strided, snapshot)
 
@@ -104,7 +104,7 @@ def test_diffusion_clamps_after_adding_incoming_error() -> None:
     after = [16.53 / 255, 10.45 / 255, 16.53 / 255]
     plane = numpy.array([[before, outside, after]], dtype=numpy.float32)
     with numpy.errstate(over="raise"):
-        coded = settled(Depth.UINT8.coded(plane, Coding.DIFFUSED))
+        coded = Depth.UINT8.coded(plane, Coding.DIFFUSED)
     numpy.testing.assert_array_equal(coded, [[[17, 10, 17], [255, 0, 255], [17, 10, 17]]])
 
 
@@ -115,7 +115,7 @@ def test_signaling_nan_and_infinities_code_without_fp_exceptions(coding: Coding)
     infs = numpy.array([[[math.inf, -math.inf, math.nan, math.inf]]], dtype=numpy.float32)
     plane = numpy.concatenate((snan, infs), axis=1)
     with numpy.errstate(invalid="raise", over="raise"):
-        coded = settled(Depth.UINT8.coded(plane, coding))
+        coded = Depth.UINT8.coded(plane, coding)
     numpy.testing.assert_array_equal(coded, [[[0, 0, 0, 0], [255, 0, 0, 255]]])
 
 
@@ -123,7 +123,7 @@ def test_signaling_nan_and_infinities_code_without_fp_exceptions(coding: Coding)
 def test_floating_depths_pass_hdr_and_negative_values_through(depth: Depth) -> None:
     """Integer coding and diffusion are bypassed for floating-point storage."""
     plane = numpy.array([[[-0.25, 0.5, 12.5, 1.0]]], dtype=numpy.float32)
-    numpy.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), plane)
+    numpy.testing.assert_array_equal(depth.coded(plane, Coding.DIFFUSED), plane)
 
 
 # --- [CHANNELS]

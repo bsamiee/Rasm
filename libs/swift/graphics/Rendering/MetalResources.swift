@@ -1,4 +1,5 @@
 internal import Foundation
+package import IOSurface
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
@@ -99,11 +100,16 @@ extension MTLDevice {
         }
     }
 
-    package func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {
+    package func texture(_ descriptor: MTLTextureDescriptor, over plane: (surface: IOSurfaceRef, index: Int)? = nil, label: String? = nil) throws(RenderingError) -> any MTLTexture {
         let extent = max(descriptor.width, descriptor.height)
         try RenderingError.require(min(descriptor.width, descriptor.height, descriptor.depth) > 0, .parameters)
         try RenderingError.require(descriptor.textureType != .type2D || extent <= maximumTexture2DExtent, .capacity(extent, limit: maximumTexture2DExtent))
-        return try allocated(makeTexture(descriptor: descriptor), .texture(width: descriptor.width, height: descriptor.height), label: label)
+        let texture: (any MTLTexture)? =
+            switch plane {
+            case (let surface, let index)?: makeTexture(descriptor: descriptor, iosurface: surface, plane: index)
+            case nil: makeTexture(descriptor: descriptor)
+            }
+        return try allocated(texture, .texture(width: descriptor.width, height: descriptor.height), label: label)
     }
 
     private func allocated<Resource: MTLResource>(_ resource: Resource?, _ failure: RenderingError.Resource, label: String?) throws(RenderingError) -> Resource {

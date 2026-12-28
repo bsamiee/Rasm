@@ -34,6 +34,7 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/status.h"
+#include "graphics/scheduling/timing.h"
 #include "graphics/scheduling/timing.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/texture_memory.h"
@@ -244,11 +245,11 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(Cost{});
-        const auto seconds = cost.known() ? cost.estimate(work_of(pass)) : 0.0;
+        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(scheduling_cost{});
+        const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass)) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);
-        held.unmeasured += cost.known() ? 0U : 1U;
+        held.unmeasured += known(cost) ? 0U : 1U;
         return held;
     };
     return std::ranges::fold_left(passes_of(steps), Demand{}, add);
@@ -285,7 +286,7 @@ private:
             const bool ended = emulation::dispatch(*emulation::kernel_named(pass.kernel.name), bindings, workers);
             const auto elapsed = std::chrono::duration<double>{state_.now() - start}.count();
             const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
-            known.timing(pass.workload)->update(false, [&](const Cost& prior) { return prior.observed(work, whole); });
+            known.timing(pass.workload)->update(false, [&](const scheduling_cost& prior) { return scheduling_cost_observe(prior, work, whole); });
             state_.spend(elapsed);
             return ended ? std::expected<void, Failure>{} : failure(Cause::failed, pass.kernel.name + " ends some threads of a group while the others wait at its threadgroup_barrier");
         };

@@ -53,7 +53,7 @@ typedef struct material_unit_kind {
     uint32_t name WORD("Name a glaze, a finish or a kiln finds the kind by");
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line, set back below 0") USUAL(-0.02F, 0.03F);
     uint32_t vacant PARAMETER(parameter_unit_one, 0, 1, "1 where nothing is laid and the place stays open, as a cavity or a pierced wall");
-    uint32_t reserved;
+    float turn PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn of the piece about its height, as a brick set cornerwise in a dogtooth course") USUAL(0.0F, 0.7854F);
     material_lot_rows lots MEANING("Lots it comes from, those of the layout where none is stated");
 } material_unit_kind;
 
@@ -206,12 +206,14 @@ typedef struct material_bond {
     auto jointed(const uint entry) const -> material_joint_width { return entry - 1U < joints.count ? joints.first[entry - 1U] : material_joint_width{}; }
 
     auto spanned(const float3 span, const uint size, const struct Bond_module module) const -> float;
+    auto squared(const material_bond_drawing drawing, const struct Bond_module module) const -> float2;
     auto summed(const material_division_unit_rows row, const struct Bond_module module) const -> struct Row_sum;
     auto met(const material_division_unit_rows row, const float offset, const struct Bond_module module, const float spread, const uint order) const -> struct Row_unit;
 
     auto repeated(const struct Bond_module module, const float most, const int lane) const -> float2;
     auto repeats(const float3 size, const float2 most) const -> float2;
     auto module(const float3 size, const Pattern_period period) const -> struct Bond_module;
+    auto smallest(const struct Bond_module module, const struct Unit_box wall) const -> float3;
     auto smallest(const struct Bond_module module) const -> float3;
     auto at(const float3 point, const struct Unit_box wall, const struct Bond_module module, const Bond_corners corners = {}) const -> struct Unit_place;
 #endif
@@ -290,8 +292,6 @@ struct Row_setting {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto wrapped_place(const int place, const int count) -> int { return count > 0 ? (place % count + count) % count : place; }
-
 static inline auto shortest_shared(const float first, const float second) -> float {
     const float least = (first + second) * 0x1p-12F;
     const auto divided = [](const uint, const float2 held) { return float2(held.y, metal::abs(held.x - held.y * metal::rint(held.x / held.y))); };
@@ -313,6 +313,11 @@ static inline auto shuffled_entry(const uint index, const uint count, const uint
 
 inline auto material_bond::spanned(const float3 span, const uint size, const Bond_module module) const -> float {
     return metal::dot(span, size - 1U < sizes.count ? float3(sizes.first[size - 1U].size) + module.joint : module.pitch);
+}
+
+inline auto material_bond::squared(const material_bond_drawing drawing, const Bond_module module) const -> float2 {
+    const float2 joints(jointed(drawing.perpend).width, jointed(drawing.bed).width);
+    return float2(spanned(float3(drawing.across), 0U, module), spanned(float3(drawing.rise), 0U, module)) + joints - module.joint;
 }
 
 inline auto material_bond::summed(const material_division_unit_rows row, const Bond_module module) const -> Row_sum {
@@ -339,9 +344,8 @@ inline auto material_bond::met(const material_division_unit_rows row, const floa
 
 inline auto material_bond_drawing::letter(const int2 place) const -> uint {
     const int2 size = extent();
-    const int row = wrapped_place(place.y, size.y);
-    const int column = wrapped_place(place.x - int(step) * ((place.y - row) / size.y), size.x);
-    const uint entry = uint((size.y - 1 - row) * size.x + column);
+    const int2 held = Repeating_lattice::homeward<int>(place, int2(size.x, 0), int2(int(step), size.y));
+    const uint entry = uint((size.y - 1 - held.y) * size.x + held.x);
     return entry < marks.count ? marks.first[entry].letter : 0U;
 }
 
@@ -354,10 +358,9 @@ inline auto material_bond::repeated(const Bond_module module, const float most, 
     };
     const auto drawn = [&](const uint entry, const float2 held) {
         const material_bond_drawing drawing = drawings.first[entry - 1U];
-        const float pitch = spanned(float3(lane == 0 ? drawing.across : drawing.rise), 0U, module) + jointed(lane == 0 ? drawing.perpend : drawing.bed).width - module.joint;
-        const float2 places(drawing.extent());
-        const float lifts = safe_div(shortest_shared(places.x, float(drawing.step)), float(drawing.step), 1.0F);
-        return joined(held, pitch * (lane == 0 ? places.x : places.y * lifts));
+        const int2 places = drawing.extent();
+        const float lifts = drawing.step != 0U ? float(places.x) / float(shared_step(uint2(uint(places.x), drawing.step))) : 1.0F;
+        return joined(held, squared(drawing, module)[lane] * (lane == 0 ? float(places.x) : float(places.y) * lifts));
     };
     const auto divided = [&](const uint index, const float2 held) {
         const material_division row = divisions.first[index];
@@ -393,33 +396,54 @@ inline auto material_bond::module(const float3 size, const Pattern_period period
     return {stated.pitch, first, period.length, Lattice_repeat::fitted(period, lengths).count * lengths};
 }
 
-inline auto material_bond::smallest(const Bond_module module) const -> float3 {
-    const auto narrowed = [&](const uint index, const float3 held) {
+inline auto material_bond::smallest(const Bond_module module, const Unit_box wall) const -> float3 {
+    struct Narrowest {
+        float3 least;
+        uint3 inner;
+    };
+
+    constexpr uint known = 32U;
+    const bool3 ended = metal::isfinite(float3(wall.low)) || metal::isfinite(float3(wall.high));
+    const auto squeezed = [&](const int lane, const float pace) {
+        const bool closes = lane < 2 && pace > 0.0F && module.closed[metal::min(lane, 1)] > 0.0F;
+        return closes ? metal::min(1.0F, module.period[lane] / (metal::max(metal::rint(module.closed[lane] / pace), 1.0F) * pace)) : 1.0F;
+    };
+    const auto narrowed = [&](const uint index, const Narrowest held) {
         const material_division row = divisions.first[index];
-        const auto least = [&](const material_division_unit_rows units, const float start) {
-            const float shortest = metal::dot(float3(row.least), module.pitch);
-            return fold(Steps<field_rows_limit>(units.count), start, [&](const uint entry, const float found) {
-                const float span = spanned(float3(units.first[entry].span), units.first[entry].size, module);
-                return span > 0.0F ? metal::min(found, metal::min(span, shortest > 0.0F ? shortest : 0.25F * span) - module.joint + jointed(row.joint).least) : found;
-            });
-        };
-        const auto rowed = [&] {
-            const int lane = row.lane();
-            const float ends = fold(Steps<field_rows_limit>(row.endings.count), held[lane], [&](const uint entry, const float found) { return least(row.endings.first[entry].units, found); });
-            const float found = least(row.last, least(row.units, least(row.first, ends)));
-            return metal::select(held, float3(found), int3(0, 1, 2) == lane);
-        };
+        const bool draws = row.drawing - 1U < drawings.count;
+        const bool3 own = draws ? bool3(true, true, false) : int3(0, 1, 2) == row.lane();
+        const uint3 inner = index < known ? (held.inner >> index) & 1U : uint3(1U);
+        const auto entered = [&](const uint3 parts, const uint inside) { return inside - 1U < known ? parts | ((inner | uint3(own)) << (inside - 1U)) : parts; };
         const auto drawn = [&] {
             const material_bond_drawing drawing = drawings.first[row.drawing - 1U];
-            const float2 joints(jointed(drawing.perpend).least, jointed(drawing.bed).least);
-            const float2 places(spanned(float3(drawing.across), 0U, module), spanned(float3(drawing.rise), 0U, module));
-            return metal::min(held, float3(places - module.joint + joints, INFINITY));
+            const float2 places = squared(drawing, module);
+            const float2 narrower(jointed(drawing.perpend).least - jointed(drawing.perpend).width, jointed(drawing.bed).least - jointed(drawing.bed).width);
+            const float2 least = (places + narrower) * float2(squeezed(0, places.x), squeezed(1, places.y));
+            const auto lettered = [&](const uint entry, const uint3 parts) { return entered(parts, drawing.letters.first[entry].inside); };
+            return Narrowest{metal::min(held.least, float3(least, INFINITY)), fold(Steps<field_rows_limit>(drawing.letters.count), held.inner, lettered)};
         };
-        return row.drawing - 1U < drawings.count ? drawn() : rowed();
+        const auto rowed = [&] {
+            const bool cut = metal::any(own && (ended || inner != 0U));
+            const float shortest = metal::dot(float3(row.least), module.pitch);
+            const float narrower = jointed(row.joint).least - module.joint;
+            const float squeeze = squeezed(row.lane(), summed(row.units, module).laid(jointed(row.joint).width - module.joint));
+            const auto least = [&](const material_division_unit_rows units, const Narrowest start) {
+                return fold(Steps<field_rows_limit>(units.count), start, [&](const uint entry, const Narrowest found) {
+                    const float span = spanned(float3(units.first[entry].span), units.first[entry].size, module);
+                    const float shown = cut ? metal::min(span, shortest > 0.0F ? shortest : 0.25F * span) : span;
+                    return Narrowest{metal::select(found.least, metal::min(found.least, (shown + narrower) * squeeze), own && span > 0.0F), entered(found.inner, units.first[entry].inside)};
+                });
+            };
+            const Narrowest ends =
+                fold(Steps<field_rows_limit>(cut ? row.endings.count : 0U), held, [&](const uint entry, const Narrowest found) { return least(row.endings.first[entry].units, found); });
+            return least(row.units, cut ? least(row.last, least(row.first, ends)) : ends);
+        };
+        return draws ? drawn() : rowed();
     };
-    const float2 tightened = metal::select(float2(1.0F), metal::min(float2(1.0F), safe_div(module.period, module.closed)), module.closed > 0.0F);
-    return fold(Steps<field_rows_limit>(divisions.count), float3(INFINITY), narrowed) * float3(tightened, 1.0F);
+    return fold(Steps<field_rows_limit>(divisions.count), Narrowest{float3(INFINITY), uint3(0U)}, narrowed).least;
 }
+
+inline auto material_bond::smallest(const Bond_module module) const -> float3 { return smallest(module, Unit_box{float3(0.0F), float3(0.0F)}); }
 
 [[gnu::always_inline]] inline auto material_bond::at(const float3 point, const Unit_box wall, const Bond_module module, const Bond_corners corners) const -> Unit_place {
     struct Walk {
@@ -503,7 +527,7 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
                 const float times = metal::min(float(metal::max(row.units.first[index].count, 1U)), held.y);
                 return float2(held.x + times * spanned(float3(row.units.first[index].span), row.units.first[index].size, module), held.y - times);
             };
-            const uint courses = lane == 1 && (walk.parted & 2U) == 0U ? uint(wrapped_place(corners.course, int(again.count))) : 0U;
+            const uint courses = lane == 1 && (walk.parted & 2U) == 0U ? uint(wrapped_index(corners.course, int(again.count))) : 0U;
             const float moved = fold(Steps<field_rows_limit>(row.units.count), float2(0.0F, float(courses)), passed, [](const float2 held) { return held.y > 0.0F; }).x;
             return fraction(safe_div(metal::dot(float3(row.shift) + float3(row.advance) * float(walk.course) + strayed, module.pitch) - moved, again.length));
         };
@@ -512,7 +536,7 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
         const auto searched = [&](const float offset, const float spread, const int turns) {
             const float laid = again.laid(spread);
             const int turn = int(metal::floor(offset / laid));
-            const int wrapped = wrapped_place(turn, turns);
+            const int wrapped = wrapped_index(turn, turns);
             const uint order = row.shuffled != 0U ? mixed_word(walk.held.key + 1U + as_type<uint>(wrapped)) | 1U : 0U;
             return met(row.units, metal::max(offset - float(turn) * laid, 0.0F), module, spread, order).moved(float(turn) * laid, wrapped * int(again.count));
         };
@@ -637,24 +661,25 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
             const material_bond_letter letter = drawing.letters.first[index];
             return held || (letter.joined != material_joining_none && letter.inside == 0U);
         });
-        const auto gridded = [&](const int lane, const float3 span, const uint entry) -> Grid {
+        const float2 places = squared(drawing, module);
+        const auto gridded = [&](const int lane, const uint entry) -> Grid {
             const float low = walk.held.piece.low[lane];
             const float high = walk.held.piece.high[lane];
             const bool2 ends(metal::isfinite(low), metal::isfinite(high));
             const material_joint_width joint = jointed(entry);
             const float2 give = float2(metal::min(joint.least - joint.width, 0.0F), metal::max(joint.most - joint.width, 0.0F)) * float(!rigid);
-            const float stated = spanned(span, 0U, module) + joint.width - module.joint;
+            const float stated = places[lane];
             const auto placed = [&](const float base, const float pitch, const float gap, const int places, const int turns) -> Grid {
                 return {int(metal::floor((metal::clamp(point[lane], low, high) - base + 0.5F * gap) / pitch)), pitch, gap, base, places, turns};
             };
             const auto bounded = [&] {
                 const float room = high - low + joint.width;
-                const float places = metal::max(metal::rint(room / stated), 1.0F);
-                const float growth = (room - places * stated) / metal::max(places - 1.0F, 1.0F);
+                const float count = metal::max(metal::rint(room / stated), 1.0F);
+                const float growth = (room - count * stated) / metal::max(count - 1.0F, 1.0F);
                 const float spare = room - metal::floor(room / stated) * stated;
                 const float base = low + spare * row.margin();
                 const bool fits = growth >= give.x - bond_slack && growth <= give.y + bond_slack;
-                return fits ? placed(low, stated + growth, joint.width + growth, int(places), 0) : placed(base, stated, joint.width, 0, 0);
+                return fits ? placed(low, stated + growth, joint.width + growth, int(count), 0) : placed(base, stated, joint.width, 0, 0);
             };
             const auto closed = [&] {
                 const float turns = metal::max(metal::rint(module.closed[lane] / stated), 1.0F);
@@ -664,7 +689,7 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
             const auto open = [&] { return placed(ends.x ? low : ends.y ? high + joint.width : 0.0F, stated, joint.width, 0, 0); };
             return metal::all(ends) ? bounded() : !metal::any(ends) && module.closed[lane] > 0.0F ? closed() : open();
         };
-        const Grid grids[2] = {gridded(0, float3(drawing.across), drawing.perpend), gridded(1, float3(drawing.rise), drawing.bed)};
+        const Grid grids[2] = {gridded(0, drawing.perpend), gridded(1, drawing.bed)};
         const int2 place(grids[0].place, grids[1].place);
         const uint own = drawing.letter(place);
         const material_bond_letter letter = own - 1U < drawing.letters.count ? drawing.letters.first[own - 1U] : material_bond_letter{};
@@ -683,7 +708,7 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
             const bool endless = grid.places == 0 && whole[lane] > 1 && before + after + 1 >= whole[lane];
             const float2 limits(held.held.piece.low[lane], held.held.piece.high[lane]);
             const float2 edges(grid.base + float(place[lane] - before) * grid.pitch, grid.base + float(place[lane] + after + 1) * grid.pitch - grid.gap);
-            return entered(held, lane, endless ? limits : edges, limits, joint, endless ? 0 : wrapped_place(place[lane] - before, grid.turns));
+            return entered(held, lane, endless ? limits : edges, limits, joint, endless ? 0 : wrapped_index(place[lane] - before, grid.turns));
         };
         return filled(parted(parted(walk, 0, drawing.perpend), 1, drawing.bed), letter.kind, letter.quarters, letter.inside);
     };
@@ -698,8 +723,7 @@ inline auto material_bond::smallest(const Bond_module module) const -> float3 {
     const auto patterned = [&] {
         const material_bond_drawing drawing = drawings.first[diaper - 1U];
         const float2 widths(jointed(drawing.perpend).width, jointed(drawing.bed).width);
-        const float2 stated = float2(spanned(float3(drawing.across), 0U, module), spanned(float3(drawing.rise), 0U, module)) + widths - module.joint;
-        const float2 pitch = stated * metal::select(float2(1.0F), safe_div(module.period, module.closed), module.closed > 0.0F);
+        const float2 pitch = squared(drawing, module) * metal::select(float2(1.0F), safe_div(module.period, module.closed), module.closed > 0.0F);
         const float2 middle = 0.5F * (float3(found.whole.low).xy + float3(found.whole.high).xy);
         const uint own = drawing.letter(int2(metal::floor((middle + 0.5F * widths) / pitch)));
         const material_bond_letter letter = own - 1U < drawing.letters.count ? drawing.letters.first[own - 1U] : material_bond_letter{};

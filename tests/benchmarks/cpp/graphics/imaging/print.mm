@@ -92,12 +92,14 @@ auto separation_table(const Compute_harness& harness, const benchmark::State& st
 auto sheet_form(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const auto extent = extent_of(state);
     const auto sheet_bytes = [&](std::int32_t seed) {
-        auto sheet = paper_sheet_crumpled;
-        sheet.fold_count = static_cast<std::uint32_t>(state.range(2));
-        sheet.seed.seed = seed;
-        const auto folds = std::views::indices(std::size_t{sheet.fold_count})
-                           | std::views::transform([](std::size_t index) static { return paper_folds_quarter[index % std::size(paper_folds_quarter)]; })
-                           | std::ranges::to<std::vector>();
+        const Paper_sheet sheet{
+            .size = {0.21F, 0.297F},
+            .fold_count = static_cast<std::uint32_t>(state.range(2)),
+            .seed = {.seed = seed},
+            .crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U}
+        };
+        const std::vector folds(
+            sheet.fold_count, Sheet_crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = sheet_crossing_turning});
         auto bytes = std::as_bytes(std::span{&sheet, 1U}) | std::ranges::to<std::vector>();
         bytes.append_range(std::as_bytes(std::span{folds}));
         return bytes;

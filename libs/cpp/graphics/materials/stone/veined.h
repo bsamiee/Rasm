@@ -3,7 +3,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
 #include "slabs.h"
@@ -86,11 +85,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     const float own = share * (variety > 0.0F ? lognormal(variety, normal_quantile(draw.x)) : 1.0F);
     const material_constituent bed = at.element != 0U && draw.y < clasts && clast.stated() ? clast : matrix;
     const auto read = [&](const Surface_location place, const Overlay& specks) {
-        const auto enriched = [&] {
-            const Dual<2> load = content.content(foliation, restored(foliation, place), at.strain, seed) * own;
-            const float left = metal::exp(-load.value);
-            return load.mapped(-expm1(-load.value, left), left, -left);
-        };
+        const auto enriched = [&] { return -expm1(content.content(foliation, foliation.restored(place), at.strain, seed) * -own); };
         const Dual<2> fraction = own > 0.0F ? enriched() : Dual<2>();
         const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(bed, impurity, fraction.value) : bed;
         const float hardness = bed.hardness * impurity.hardness > 0.0F ? body.hardness : bed.hardness;
@@ -101,7 +96,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     const auto translucent = [&] {
         const float3 inward = -clarity * at.stock.normal();
         const auto below = [&](const float depth) {
-            const Surface_location place{at.stock.point + depth * inward, at.stock.dx, at.stock.dy};
+            const Surface_location place = at.stock.shifted(depth * inward);
             return read(place, flecks(place)).constituent();
         };
         const material_constituent body = mixed(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
@@ -109,7 +104,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     };
     const material_constituent rock = clarity > 0.0F ? translucent() : skin;
     const auto granular = [&] {
-        const Grain_sample lump = grain(undeformed(foliation, at.stock), branch(seed, crystals));
+        const Grain_sample lump = grain(Strata_point::framed(foliation.attitude, at.stock), branch(seed, crystals));
         return at.above.over(grained(grain, lump, rock), 1.0F, face.rise + lump.relief(), 1.0F, lump.edge, grain.size);
     };
     return grain.size > 0.0F ? granular() : at.above.over(rock, 1.0F, face.rise);

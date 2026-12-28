@@ -1,4 +1,4 @@
-"""`rasm.typography.builds`: a face constructed from its original through every rule of its plan, its UFO, and ufo2ft compilation into bytes."""
+"""`rasm.typography.builds`: a face built from its original through import, every step, its UFO, and ufo2ft compilation."""
 
 from io import BytesIO
 
@@ -6,27 +6,26 @@ lazy from fontTools.ttLib import TTFont
 
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled
-from rasm.typography.builds import constructed, Construction
-from rasm.typography.faces.declaration import Face
-from rasm.typography.faces.joining import Joinings
-from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
+from rasm.typography.builds import Build, built
+from rasm.typography.compiled import CompiledFont
+from rasm.typography.corpora import Corpus
+from rasm.typography.faces import Face
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_constructed(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Joinings, Corpus], compiled: bytes) -> None:
-    """Constructs the probe face from a fresh original through import, every plan rule, its UFO, and ufo2ft compilation to bytes, equal inputs giving the session construction's bytes."""
-    data, joinings, corpus = probe
+def test_built(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Corpus], build: Build) -> None:
+    """Builds the probe face from a fresh original, equal inputs giving the session build's bytes."""
+    data, corpus = probe
 
-    def build() -> bytes:
-        return settled(constructed(Binary(data=data), face, corpus, joinings=joinings).bind(Construction.compiled))
+    def run() -> bytes:
+        return settled(built(CompiledFont(data=data), face, corpus=corpus)).font.data
 
-    result = benchmark(build)
-    assert result == compiled
+    result = benchmark(run)
+    assert result == build.font.data
     with TTFont(BytesIO(result)) as font:
         cmap = font.getBestCmap()
         assert cmap is not None
-        assert set(joinings) <= cmap.keys()
+        assert set(corpus.letters) <= cmap.keys()
         assert {"GDEF", "GPOS", "GSUB", "STAT"} <= set(font.keys())
-    benchmark.extra_info |= {"digest": digest_bytes(result), "font_bytes": len(result), **traced(build)}
+    benchmark.extra_info |= {"digest": digest_bytes(result), "font_bytes": len(result), **traced(run)}

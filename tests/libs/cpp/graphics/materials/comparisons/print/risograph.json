@@ -1,0 +1,14 @@
+[
+    {
+        "name": "parrots",
+        "medium": "print",
+        "families": ["riso", "stencil duplicator"],
+        "missing": "Tracks of the feed roller, whose turn of 11 cm no close view holds in memory",
+        "formed": [
+            { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
+            { "stage": "print_process", "base": "risograph" },
+            { "stage": "print_plates", "base": "risograph", "0": { "press": { "feed": { "lift": 0 } } }, "1": { "press": { "feed": { "lift": 0 } } }, "2": { "press": { "feed": { "lift": 0 } } } },
+            { "stage": "paper_sheet", "size": [0.297, 0.21] }
+        ]
+    }
+]

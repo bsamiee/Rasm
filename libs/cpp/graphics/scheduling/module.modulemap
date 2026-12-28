@@ -5,5 +5,6 @@ module SchedulingLayout {
     header "pace.h"
     header "plan.h"
     header "status.h"
+    header "timing.h"
     export *
 }

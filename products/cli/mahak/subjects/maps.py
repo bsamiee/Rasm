@@ -1,19 +1,21 @@
-"""Map sets of a surface, and the sets a reference library holds by title."""
+"""Map sets of a surface, and the folders a reference library holds by title."""
 
-from collections.abc import Mapping
-from functools import cache, cached_property
+from collections.abc import Iterable, Mapping
+from functools import cache
+import math
 from pathlib import Path
 
 from expression import Error, Ok
 import msgspec
 
-from rasm.mahak.subjects.captures import Provenance, Route, STILLS
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.mahak.subjects.captures import Provenance, Route, Ruler
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
+from rasm.records.mappings import grouped
 from rasm.records.names import words
-from rasm.records.traversal import grouped
-from rasm.textures.materials.channels import map_kind, MapKind
+from rasm.textures.materials.channels import MapKind
+from rasm.textures.materials.texture_sets import TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -23,68 +25,91 @@ class _Stated(msgspec.Struct, frozen=True):
     width_m: Positive | None = None
     height_scale_m: NonNegative | None = None
     provenance: Provenance | None = None
-    reference: str | None = None
+    reference: str = ""
 
 
-class Maps(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """A surface a folder of maps holds, with the meters it spans and its relief in meters where stated."""
+class Maps(msgspec.Struct, frozen=True, kw_only=True):
+    """A surface a folder of maps holds, with its relief in meters where stated and the word of what it stands beside."""
 
     folder: Path
-    width: float | None = None
-    size: tuple[float, float] | None = None
+    textures: TextureSet
     relief: float | None = None
-    provenance: Provenance | None = None
-    reference: Path | None = None
+    provenance: Provenance
+    reference: str = ""
 
     @classmethod
-    def of(cls, folder: Path, width: float | None = None, /) -> "Outcome[Maps]":
-        """Reads a folder with what the `source.json` beside its maps states, `width` standing for one it leaves out."""
+    def of(cls, folder: Path, files: Iterable[Path], width: float | Ruler | None = None, /) -> "Outcome[Maps]":
+        """Reads the maps of a folder with what its supplier states in the `source.json` beside them.
 
-        def spanned(held: _Stated, /) -> "Maps":
+        A `width` its caller states wins over the supplier's, carries the relief with it and leaves both numbers in the settings.
+
+        Returns:
+            The set, or the faults of an unreadable map or statement.
+        """
+
+        def surface(stated: _Stated, textures: TextureSet, /) -> "Maps":
+            columns, rows = textures.extents[next(iter(textures.files))]
+            wide, high = stated.size_m or (stated.width_m, None)
+            across = (width.width(columns) if isinstance(width, Ruler) else width) or wide
+            share = 1.0 if across is None or wide is None else across / wide
+            held = stated.provenance or Provenance(route=Route.MAPS, input=f"{folder.parent.name}/{folder.name}")
+            origin = msgspec.structs.replace(held, route=Route.MAPS) if held.route.recorded else held
+            differs = {} if math.isclose(share, 1.0, rel_tol=0.01) else {"width": f"{across:g} m stated, {wide:g} m by its supplier"}
             return cls(
-                folder=folder.resolve(),
-                width=min(held.size_m) if held.size_m else held.width_m or width,
-                size=held.size_m,
-                relief=held.height_scale_m,
-                provenance=held.provenance,
-                reference=(folder / held.reference).resolve() if held.reference else None,
+                folder=folder,
+                textures=msgspec.structs.replace(textures, size=None if across is None else (across, across * rows / columns if high is None else high * share)),
+                relief=None if stated.height_scale_m is None else stated.height_scale_m * share,
+                provenance=msgspec.structs.replace(origin, settings={**origin.settings, **differs}),
+                reference=stated.reference,
             )
 
-        return RecordFile(path=folder / "source.json", decoder=msgspec.json.Decoder(_Stated)).found().map(lambda found: spanned(found.default_value(_Stated())))
+        stated = RecordFile(path=folder / "source.json", decoder=msgspec.json.Decoder(_Stated)).found().map(lambda found: found.default_value(_Stated()))
+        return stated.bind(lambda held: combined(Ok(held), TextureSet.read(files)).map(surface))
+
+    @staticmethod
+    def recognized(files: Iterable[Path], /) -> bool:
+        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map.
+
+        Returns:
+            True for a map set. A last letter counts only beside both a color and a normal, as `wall-n.jpg` can be its north side and `wall-d.jpg` the fourth picture of it.
+        """
+
+        def lettered(file: Path, /) -> bool:
+            return MapKind.of(file) is not None and MapKind.of(Path("_".join(word for word in words(file.stem) if len(word) > 1))) is None
+
+        told = {file: kind for file, kind in MapKind.of_files(files).items() if kind is not None}
+        roles = frozenset(told.values())
+        held = roles if {MapKind.BASE_COLOR, MapKind.NORMAL} <= roles else frozenset(kind for file, kind in told.items() if not lettered(file))
+        return not held.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in held and len(held) > 1)
 
     @property
-    def origin(self) -> Provenance:
-        """Where the set comes from, its folder standing for an origin nobody states."""
-        return self.provenance or Provenance(route=Route.MAPS, input=str(self.folder))
-
-    @cached_property
     def files(self) -> tuple[Path, ...]:
-        """Maps of the folder, without the picture that previews them."""
-        return tuple(sorted(file for file in self.folder.iterdir() if file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold())))
-
-    @cached_property
-    def channels(self) -> Mapping[MapKind, Path]:
-        """Each map by the role its name gives it."""
-        return {kind: file for file in self.files for kind in map_kind(file).to_list()}
+        """Every map once, a packed one included."""
+        return tuple(dict.fromkeys(self.textures.files.values()))
 
     @property
-    def surface(self) -> bool:
-        """Whether the files describe one surface, by its relief or by a color beside another map."""
-        roles = self.channels.keys()
-        return not roles.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in roles and len(roles) > 1)
+    def size(self) -> tuple[float, float] | None:
+        """Meters it spans across and down."""
+        return self.textures.size
+
+    @property
+    def width(self) -> float | None:
+        """Meters its columns span."""
+        return None if self.size is None else self.size[0]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
-def _shelved(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
+def shelved(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
+    """Folders of a reference library by title, up to three levels below its roots."""
     return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for level in ("*/", "*/*/", "*/*/*/") for folder in root.glob(level)))
 
 
 def titled(library: tuple[Path, ...], title: str, /) -> Outcome[Path]:
-    """Finds the one folder of a reference library with a title, up to three levels below its roots, or at a path below one."""
-    match tuple(folder for root in library if (folder := root / title).is_dir()) or _shelved(library).get(title, ()):
+    """Finds the one folder of a reference library with a title, or at a path below one of its roots."""
+    match tuple(folder for root in library if (folder := root / title).is_dir()) or shelved(library).get(title, ()):
         case (folder,):
             return Ok(folder)
         case ():

@@ -8,7 +8,7 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/imaging/video/frames.h"
+#include "graphics/imaging/video/playback.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
@@ -20,13 +20,13 @@ using test::metal::Operation_stage;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto seen(const Operation_stage& stage, const Display_tube& tube, const Display_view& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
-    const Display_tube_showing showing{.display = tube, .frame = {.view = view, .width = 1U, .height = 1U}};
+auto seen(const Operation_stage& stage, const imaging_display& tube, const Display_view& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
+    const imaging_video video{.display = tube, .view = view, .width = 1U, .height = 1U};
     const auto even = stage.plane({.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return color; });
-    return stage.picture(imaging_tube_plan, showing, display_role_seen, {{display_role_picture, even}});
+    return stage.picture(imaging_video_plan, video, imaging_video_role_seen, {{imaging_video_role_shown, even}});
 }
 
-auto mean_light(const Operation_stage& stage, const Display_tube& tube, const Display_view& view, std::array<float, 4> color) -> std::array<float, 3> {
+auto mean_light(const Operation_stage& stage, const imaging_display& tube, const Display_view& view, std::array<float, 4> color) -> std::array<float, 3> {
     const auto pixels = seen(stage, tube, view, color);
     const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static {
         return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])};
@@ -35,15 +35,15 @@ auto mean_light(const Operation_stage& stage, const Display_tube& tube, const Di
     return {static_cast<float>(summed[0] / count), static_cast<float>(summed[1] / count), static_cast<float>(summed[2] / count)};
 }
 
-auto close_tube() -> Display_tube {
+auto close_tube() -> imaging_display {
     auto tube = display_tube_pvm_20m4u;
     tube.screen.face.curvature = {0.0F, 0.0F};
     tube.screen.face.glass.reflectance = 0.0F;
-    tube.lines = 96U;
-    tube.backscatter = 0.0F;
-    tube.haze = 0.0F;
-    tube.swelling = 0.0F;
-    tube.loosening = 0.0F;
+    tube.beam.lines = 96U;
+    tube.beam.backscatter = 0.0F;
+    tube.beam.haze = 0.0F;
+    tube.beam.swelling = 0.0F;
+    tube.beam.loosening = 0.0F;
     return tube;
 }
 
@@ -97,7 +97,7 @@ TEST_CASE("A mask finer than the pixels of the view leaves an even field even", 
         auto tube = close_tube();
         auto view = close_view(4.0F);
         view.photosite = 1.5F;
-        tube.lines = 480U;
+        tube.beam.lines = 480U;
         tube.screen.pitch = pixels_in_a_tile * tube.screen.face.size.y / (view.zoom * 240.0F);
         const auto pixels = seen({320U, 240U}, tube, view, {0.5F, 0.5F, 0.5F, 1.0F});
         const auto [least, most] = std::ranges::minmax(pixels | std::views::transform([](const auto& pixel) static { return pixel[1]; }));

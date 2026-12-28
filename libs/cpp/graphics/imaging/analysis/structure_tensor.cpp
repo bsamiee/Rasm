@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <expected>
-#include <limits>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -13,25 +12,24 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_structure& structure, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto most = double{std::numeric_limits<float>::max()};
-    return within("deviation", structure.deviation, 0.0, most).and_then([&] { return within("faint", structure.faint, 0.0, most); }).transform([&] {
+    return every(within("deviation", structure.deviation, 0.0, greatest_finite), within("faint", structure.faint, 0.0, greatest_finite)).transform([&] {
         Plan plan{request, imaging_structure_role_form};
-        const auto supplied = [&](imaging_structure_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
         static_cast<void>(form(plan,
-            {{.picture = supplied(imaging_structure_role_strokes), .source = structure_source_vectors},
-                {.picture = supplied(imaging_structure_role_positions), .source = structure_source_positions},
-                {.picture = supplied(imaging_structure_role_normals)},
-                {.picture = supplied(imaging_structure_role_picture)}},
-            as_role(imaging_structure_role_form, plane(scheduling_format_rgba16_float, request.width, request.height)),
+            {{.picture = plan.supplied(imaging_structure_role_strokes), .source = structure_source_vectors},
+                {.picture = plan.supplied(imaging_structure_role_positions), .source = structure_source_positions},
+                {.picture = plan.supplied(imaging_structure_role_normals)},
+                {.picture = plan.supplied(imaging_structure_role_picture)}},
+            as_role(imaging_structure_role_form, plan.picture(scheduling_format_rgba16_float)),
             structure,
-            supplied(imaging_structure_role_outlines)));
+            plan.supplied(imaging_structure_role_outlines)));
         return plan;
     });
 }

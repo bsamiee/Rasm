@@ -319,8 +319,8 @@
         "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "tilt": [0.035, 0.035], "turn": 0.022, "thickness": 0.008, "wander": 0.005, "reach": 0.14, "raggedness": 0.57, "drift": 0.005, "span": 1.2 }
     },
     "material_edge_section": {
-        "arrised": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
-        "hammer_dressed": { "chips": { "share": 0.35, "size": 0.05, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.016, "depth": 0.008, "fullness": 1.8, "corner": 0.01 },
+        "arrised": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "hurst": 0.86, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
+        "hammer_dressed": { "chips": { "share": 0.35, "size": 0.05, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 3 }, "width": 0.016, "depth": 0.008, "fullness": 1.8, "corner": 0.01 },
         "boulder": { "base": "hammer_dressed", "chips": { "share": 0.5, "size": 0.16 }, "width": 0.08, "depth": 0.06, "corner": 0.09 }
     },
     "material_units": {

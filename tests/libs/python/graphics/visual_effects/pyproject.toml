@@ -1,0 +1,16 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-visual-effects-tests"
+version = "0.1.0"
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy",
+    "pytest",
+    "rasm-bindings",
+    "rasm-records",
+    "rasm-testing",
+    "rasm-visual-effects[scenes]", # Library under test: operations by name, and scenes in real units
+]

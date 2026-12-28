@@ -137,7 +137,7 @@ inline auto material_cement::set(const material_matrix matrix, const float ratio
             const Dual<2> place = plane_axis(held.site, float2(axis == 0, axis == 1));
             return spacing[axis] > 0.0F ? abs(place - metal::rint(place.value / grid.pitch[axis]) * grid.pitch[axis]) - 0.5F * width : Dual<2>(INFINITY);
         };
-        const Dual<2> loosened = raveling > 0.0F ? ruggedness(held.stock, 4.0F * width, metal::exp2(-brownian), seed) * raveling : Dual<2>();
+        const Dual<2> loosened = raveling > 0.0F ? rough(held.stock, 4.0F * width, brownian, seed) * raveling : Dual<2>();
         return held.raised(shape_coverage(min(beside(0), beside(1)) + loosened) * -depth);
     };
     return width * depth > 0.0F && metal::any(spacing > 0.0F) ? cut() : held;

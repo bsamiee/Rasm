@@ -3,6 +3,7 @@ public import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
+public import SchedulingLayout
 internal import Synchronization
 public import Tagged
 
@@ -75,7 +76,7 @@ public final class FrameRing: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var depth: RingDepth = .triple
         public var label: String = "MetalPipeline.FrameRing"
-        public var commandLimit: Duration = .seconds(3)
+        public var commandLimit: Duration = .seconds(Double(scheduling_pace_shared.timeout))
         public var passLimit: Int = 4_096
         public var scratch: ScratchArena.Configuration = .standard
         public var residency: ResidencyLedger.Configuration = .standard

@@ -49,7 +49,7 @@ public enum ImageMosaic: Sendable {
                 : Self.tiled(
                     "mosaic_sites", from: source, mean: Self.means(for: source, cell: SIMD2(repeating: settings.pitch)), to: target, grout: grout, finish: settings.finish, settings: .value(settings))
         case .glyphs(let atlas, let glyphCount, let cell, let colors, let settings, let followEdges):
-            try ImageGPU.requireDisjoint([atlas], from: target)
+            try RenderingError.requireDisjoint([atlas], from: target)
             let side = Int(settings.side)
             try RenderingError.require(
                 side > 0 && atlas.width.isMultiple(of: side) && atlas.height.isMultiple(of: side) && glyphCount > 0 && glyphCount <= (atlas.width / side) * (atlas.height / side)
@@ -59,13 +59,13 @@ public enum ImageMosaic: Sendable {
             let inks = try ImageGPU.surface(target, width: glyphCount, height: 1)
             let ranks = try ImageGPU.surface(inks)
             let alignment = try followEdges > 0 ? ImageGPU.surface(target, width: means.width, height: means.height) : nil
-            let record = ImageGPU.attach(settings, [(\.alignment, alignment)])
+            let record = Pass.attach(settings, [(\.alignment, alignment)])
             let aligned = alignment.map { texture in
                 ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(Glyph_alignment(luminance: settings.luminance, follow: followEdges))])
             }
             let measured = try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [ImageGPU.kernel("glyph_inks", into: inks, reading: [glyphMeans])]
             let tiles = ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
-            return try measured + ImageSorting.rows(of: inks, by: inks, into: ranks, channel: 1) + [aligned].compactMap(\.self) + [tiles]
+            return measured + ImageSorting.rows(of: inks, by: inks, into: ranks, channel: 1) + [aligned].compactMap(\.self) + [tiles]
         }
     }
 

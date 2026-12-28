@@ -17,9 +17,9 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::any_size;
+using scheduling::every;
 using scheduling::Handle;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -27,20 +27,20 @@ using scheduling::within;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const Glitch& glitch) -> std::expected<void, scheduling_refusal> {
-    return within("aspect", glitch.aspect, 0.001F, 1000.0F)
-        .and_then([&] { return within("blocks.levels", glitch.blocks.levels, 0U, metal_scatter_levels); })
-        .and_then([&] { return within("stops", glitch.stops, 0.0F, 16.0F); })
-        .and_then([&] { return within("smear", glitch.smear, 0.0F, 1.0F); });
+    return every(within("aspect", glitch.aspect, 0.001F, 1000.0F),
+        within("blocks.levels", glitch.blocks.levels, 0U, metal_scatter_levels),
+        within("stops", glitch.stops, 0.0F, 16.0F),
+        within("smear", glitch.smear, 0.0F, 1.0F));
 }
 
 auto planned(const Glitch& glitch, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(glitch).transform([&] {
         Plan plan{request, imaging_glitch_role_torn};
-        const auto any = plane(scheduling_format_any, request.width, request.height);
+        const auto any = plan.picture(scheduling_format_any);
         const auto texture = [](std::uint32_t slot, Resource resource, scheduling_access access) {
             return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access};
         };
-        const auto moves = plan.wants(imaging_glitch_role_moves) ? plan.result(imaging_glitch_role_moves, plane(scheduling_format_rgba32_float, request.width, request.height)) : Resource::none;
+        const auto moves = plan.wants(imaging_glitch_role_moves) ? plan.result(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)) : Resource::none;
         const auto followed = [&](const std::pair<imaging_glitch_role, std::size_t>& control) {
             return Handle{.record = 0U, .offset = offsetof(Glitch, blocks) + control.second, .texture = plan.supplied(control.first, any_size(any))};
         };

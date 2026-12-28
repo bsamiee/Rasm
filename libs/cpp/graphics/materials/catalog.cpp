@@ -106,9 +106,12 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         .stated = &row,
     };
     const auto keep = [&](const glz::generic& parameter) { return parameter_of(made, parameter).transform([&](const material_parameter& held) { made.parameters.push_back(held); }); };
+    const auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
+        return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == "field_picture_slot";
+    });
     return made.name.empty() ? failure(Cause::invalid, "a listed record needs a name")
            : !role           ? failure(Cause::unsupported, std::format("{} is listed as {}, a role this library does not know", made.name, stated_role))
-                             : each(rows_in(row, "parameters"), keep).transform([&] { return std::move(made); });
+                             : each(read, keep).transform([&] { return std::move(made); });
 }
 
 auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> material_channel {
@@ -179,6 +182,21 @@ auto Record_bytes::list_at(const Address& place) const -> std::size_t {
 auto Record_bytes::at(const Address& place) -> std::span<std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
 
 auto Record_bytes::at(const Address& place) const -> std::span<const std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
+
+auto Record_bytes::laid_at(const Address& place) const -> std::size_t {
+    constexpr auto alignment = 16UZ;
+    const auto aligned = [](const std::vector<std::byte>& block) static { return (block.size() + alignment - 1U) / alignment * alignment; };
+    const auto before = lists | std::views::take(place.list - std::min(place.list, 1UZ)) | std::views::transform(aligned);
+    return std::ranges::fold_left(before, place.list != 0U ? aligned(record) : 0UZ, std::plus{}) + place.offset;
+}
+
+auto Record_bytes::lay(std::span<std::byte> contents, std::uint64_t address) const -> void {
+    std::ranges::copy(record, contents.begin());
+    std::ranges::for_each(std::views::indices(lists.size()), [&](std::size_t list) { std::ranges::copy(lists[list], contents.subspan(laid_at({.list = list + 1U})).begin()); });
+    std::ranges::for_each(links, [&](const List_link& link) {
+        put(contents.subspan(laid_at({.list = link.block, .offset = link.offset})), lists[link.target - 1U].empty() ? std::uint64_t{} : address + laid_at({.list = link.target}));
+    });
+}
 
 Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved)
     : nodes{std::move(stages)}, fields{std::move(drivers)} {

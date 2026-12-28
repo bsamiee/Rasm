@@ -23,10 +23,10 @@
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
-#include "planes.hpp"
 
 namespace {
 
+using graphics::scheduling::greatest_finite;
 using graphics::scheduling::listed;
 using graphics::scheduling::within;
 using graphics::vector::Box;
@@ -117,9 +117,8 @@ auto finite_run(std::span<const float> values) -> std::size_t {
 }
 
 auto finite(const char* control, std::span<const float> values) -> std::expected<void, scheduling_refusal> {
-    constexpr auto most = double{std::numeric_limits<float>::max()};
     const auto run = finite_run(values);
-    return run == values.size() ? std::expected<void, scheduling_refusal>{} : within(control, static_cast<double>(values[run]), -most, most);
+    return run == values.size() ? std::expected<void, scheduling_refusal>{} : within(control, static_cast<double>(values[run]), -greatest_finite, greatest_finite);
 }
 
 template <std::ranges::random_access_range Rows, typename Check>
@@ -134,7 +133,7 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
         const auto own = rows.stops.subspan(paint.first, paint.count);
         const auto wrong = std::ranges::adjacent_find(own, std::ranges::greater{}, &vector_stop::position);
         return wrong == own.end() ? std::expected<void, scheduling_refusal>{}
-                                  : within("stops.position", static_cast<double>(std::next(wrong)->position), static_cast<double>(wrong->position), double{std::numeric_limits<float>::max()});
+                                  : within("stops.position", static_cast<double>(std::next(wrong)->position), static_cast<double>(wrong->position), greatest_finite);
     };
     switch (paint.kind) {
     case vector_paint_kind_solid:

@@ -9,9 +9,8 @@ import OpenImageIO
 import pytest
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm.rasters.geometry.arithmetic import ARRAYS, gaussian, periodic, smoothstep, WaveProfile
-from rasm.rasters.geometry.frames import Quad
-from rasm.rasters.geometry.panoramas import (
+from rasm.rasters.arithmetic import ARRAYS, gaussian, periodic, smoothstep, WaveProfile
+from rasm.rasters.camera.panoramas import (
     Camera,
     CentralCylindrical,
     EquiangularCubemapFace,
@@ -28,6 +27,7 @@ from rasm.rasters.geometry.panoramas import (
     Stereographic,
     to_polar,
 )
+from rasm.rasters.frames import Quad
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

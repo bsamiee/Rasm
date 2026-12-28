@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -17,6 +16,9 @@ namespace {
 
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -33,17 +35,15 @@ struct Averaging {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_guided_filter& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto smallest = double{std::numeric_limits<float>::min()};
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
     const auto variance = settings.tolerance * settings.tolerance;
-    return within("tolerance", double{variance}, smallest, greatest)
-        .and_then([&] { return within("radius", settings.radius, 1.0, 16384.0); })
-        .and_then([&] { return within("reduction", settings.reduction, 0.0, 16384.0); })
-        .and_then([&] { return within("guide.color", double{settings.guide.color}, 0.0, greatest); })
-        .and_then([&] { return within("guide.black", double{settings.guide.black}, 0.0, greatest); })
+    return every(within("tolerance", double{variance}, least_normal, greatest_finite),
+        within("radius", settings.radius, 1.0, 16384.0),
+        within("reduction", settings.reduction, 0.0, 16384.0),
+        within("guide.color", double{settings.guide.color}, 0.0, greatest_finite),
+        within("guide.black", double{settings.guide.black}, 0.0, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_guided_role_smoothed};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
+            const auto any = plan.picture(scheduling_format_any);
             const auto reduction = settings.reduction != 0U ? settings.reduction : imaging_guided_reduction(settings.radius);
             const bool scalar = settings.scalar != 0U;
             const bool colored = settings.guide.color > 0.0F;

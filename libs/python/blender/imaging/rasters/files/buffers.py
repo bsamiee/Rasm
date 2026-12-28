@@ -35,7 +35,11 @@ class Coding(Enum):
     DIFFUSED = auto()
     BLUE_NOISE = auto()
 
-    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> Outcome[NDArray[numpy.uint8 | numpy.uint16]]:
+    @overload
+    def coded(self, plane: NDArray[numpy.float32], depth: "Literal[Depth.UINT8]", /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8]: ...
+    @overload
+    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8 | numpy.uint16]: ...
+    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8 | numpy.uint16]:
         """Returns contiguous integer codes of the same shape, with NaN treated as zero.
 
         Quantization scales samples to float32 code units and rounds ties to even.
@@ -79,7 +83,7 @@ class Coding(Enum):
                 color = values[..., selection]
                 diffused(color, levels)
                 codes[..., selection], codes[..., others] = color, rounded(values[..., others])
-        return Ok(codes)
+        return codes
 
 
 class Depth(IntEnum):
@@ -100,13 +104,13 @@ class Depth(IntEnum):
         """Bits each stored channel holds."""
         return OpenImageIO.TypeDesc(self.basetype).size() * 8
 
-    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None, straight: bool = True) -> Outcome[NDArray[Coded]]:
+    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[Coded]:
         """Quantizes integer depths to straight codes, leaving floating-point planes in their supplied association."""
         match self:
             case Depth.UINT8 | Depth.UINT16 as integer:
                 return coding.coded(plane, integer, alpha_channel=alpha_channel, straight=straight)
             case Depth.HALF | Depth.FLOAT:
-                return Ok(plane)
+                return plane
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -114,15 +118,15 @@ class Depth(IntEnum):
 # --- [THREADS]
 
 
-def by_rows(work: Callable[["slice[int, int, None]"], object], rows: int, width: int, /) -> None:
-    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses."""
+def by_rows[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
+    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses, and returns its results in the order of the rows."""
     held = max(1, 2**19 // max(width, 1))
     match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, rows, held)):
         case (whole,):
-            work(whole)
+            return (work(whole),)
         case bands:
             with ThreadPoolExecutor(OpenImageIO.get_int_attribute("threads") or None) as pool:
-                seq.iter(lambda ran: ran.result())(tuple(pool.submit(copy_context().run, work, band) for band in bands))
+                return tuple(ran.result() for ran in tuple(pool.submit(copy_context().run, work, band) for band in bands))
 
 
 # --- [DITHER]
@@ -258,7 +262,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
             case numpy.dtype(type=numpy.float32):
                 out[band] = _area_means(_area_means(held, edges - upper, 0), across - first, 1)
             case integer:
-                levels = numpy.iinfo(integer).max
+                levels = numpy.iinfo(integer.name).max
                 light = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, levels, dtype=numpy.float32), alpha_channel=-1)
                 means = _area_means(_area_means(light, edges - upper, 0), across - first, 1).astype(numpy.float32)
                 out[band] = numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), means, alpha_channel=-1).clip(0.0, 1.0) * levels)
@@ -267,7 +271,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
     return Ok(out)
 
 
-def _area_means(plane: NDArray[numpy.float32 | numpy.float64], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
+def _area_means(plane: NDArray[numpy.integer | numpy.floating], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
     """Averages between consecutive fractional positions along an axis, each the difference of the running sum there."""
     total = numpy.cumulative_sum(plane, axis=axis, dtype=numpy.float64, include_initial=True)
     below = numpy.minimum(numpy.floor(edges).astype(numpy.intp), plane.shape[axis] - 1)

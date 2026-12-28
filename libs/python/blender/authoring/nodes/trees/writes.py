@@ -1,6 +1,6 @@
-"""Reversible writes to native node tree members and to the records a tree or node stores."""
+"""Members a rollback can write back, and the records a tree or node stores."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import ExitStack
 
 import bpy
@@ -9,10 +9,8 @@ import msgspec
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
 from rasm.records.faults import completed, Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -25,16 +23,7 @@ def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
     return completed(changes).map(any)
 
 
-def written_member(rollback: ExitStack, holder: Callable[[], Outcome[BpyStruct]], path: RnaPath, value: Value | BpyStruct, /) -> Outcome[bool]:
-    """Write a member and restore its prior value on rollback, resolving its owner again."""
-
-    def retained(previous: Value | BpyStruct) -> None:
-        rollback.callback(lambda: holder().bind(lambda live: written(live, path, previous)))
-
-    return holder().bind(lambda live: written(live, path, value)).map(lambda previous: previous.map(retained).is_some())
-
-
-def writable_members(struct: BpyStruct, /) -> dict[RnaPath, Value]:
+def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
     """Copies every member a rollback can write back, the name left out."""
     return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if not descriptor.prop.is_readonly}
 
@@ -69,4 +58,4 @@ def remembered(holder: bpy.types.ID | bpy.types.Node, slot: str, record: object,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["written_member"]
+__all__ = ()

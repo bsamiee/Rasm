@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-brown-leather",
-        "title": "Brown Leather_Poly Haven",
+        "reference": "Brown Leather_Poly Haven",
         "width": 0.4,
         "formed": [
             { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0, "anatomy": { "base": "side", "heading": 1.5708, "stretch": 0.5 }, "grain": { "pitch": [0.0019, 0.0014], "steepness": 0.4, "patching": 0.2 }, "folds": { "base": "folded", "steepness": 0.25 } },
@@ -11,7 +11,7 @@
     },
     {
         "name": "substance-calfskin-leather-mariposa-emboss",
-        "title": "Calfskin Leather Mariposa Emboss_Substance",
+        "reference": "Calfskin Leather Mariposa Emboss_Substance",
         "width": 0.3,
         "missing": "The drawing itself, a picture that embossing.impression follows with a depth of 0.0004, which a chain has no words for",
         "formed": [
@@ -23,7 +23,7 @@
     },
     {
         "name": "distressed-amber",
-        "title": "Distressed Leather, Amber_9245_Poliigon",
+        "reference": "Distressed Leather, Amber_9245_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "calf" },
@@ -32,10 +32,10 @@
             { "stage": "material_leather_wear", "base": "strap" }
         ]
     },
-    { "name": "ambientcg-leather-030", "title": "Leather 030_ambientCG", "width": 0.45, "formed": [{ "stage": "material_hide", "base": "cow" }] },
+    { "name": "ambientcg-leather-030", "reference": "Leather 030_ambientCG", "width": 0.45, "formed": [{ "stage": "material_hide", "base": "cow" }] },
     {
         "name": "ambientcg-leather-037",
-        "title": "Leather 037_ambientCG",
+        "reference": "Leather 037_ambientCG",
         "width": 0.15,
         "formed": [
             { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0, "grain": { "pitch": [0.0022, 0.0019], "irregularity": 0.45, "run": 1.0, "steepness": 0.5, "spread": 0.25, "patching": 0.1 } },
@@ -45,7 +45,7 @@
     },
     {
         "name": "polyhaven-leather-red-02",
-        "title": "Leather Red 02_Poly Haven",
+        "reference": "Leather Red 02_Poly Haven",
         "width": 0.6,
         "formed": [
             { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0, "anatomy": { "base": "side", "heading": 0.1, "stretch": 0.25 }, "grain": { "pitch": [0.0086, 0.0066], "steepness": 0.5 }, "folds": { "base": "folded", "steepness": 0.2 } },
@@ -55,7 +55,7 @@
     },
     {
         "name": "pebble-grain",
-        "title": "Pebble Grain Leather, Teal_9243_Poliigon",
+        "reference": "Pebble Grain Leather, Teal_9243_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0 },
@@ -65,7 +65,7 @@
     },
     {
         "name": "plain-closeup",
-        "title": "Plain Leather_Textures",
+        "reference": "Plain Leather_Textures",
         "width": 0.2,
         "formed": [
             { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "spacing": 0.02, "length": 0.06, "finest": 0.0022, "turn": 0.9, "spread": 0.8, "share": 0.85, "gathered": 0.75 } }, "grain": { "base": "calf", "steepness": 0.12 } },
@@ -76,7 +76,7 @@
     },
     {
         "name": "tanned-worn",
-        "title": "Worn Tanned Leather, Red Orange_9323_Poliigon",
+        "reference": "Worn Tanned Leather, Red Orange_9323_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "calf" },
@@ -87,7 +87,7 @@
     },
     {
         "name": "wrinkled-top-grade",
-        "title": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
+        "reference": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "calf", "folds": { "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "length": 0.09, "finest": 0.0029, "gathered": 0.45 } }, "follicles": [{ "base": "cattle", "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }] },
@@ -98,7 +98,7 @@
     },
     {
         "name": "flesh-side",
-        "title": "Leather Back Side_Textures",
+        "reference": "Leather Back Side_Textures",
         "width": 0.15,
         "formed": [
             {
@@ -116,7 +116,7 @@
     },
     {
         "name": "suede",
-        "title": "Rough Suede Leather_9257_Poliigon",
+        "reference": "Rough Suede Leather_9257_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "suede" },

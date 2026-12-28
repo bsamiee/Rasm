@@ -5,7 +5,6 @@
 #include "frost.h"
 #include "graphics/materials/forming.h"
 #include "growth.h"
-#include "handling.h"
 #include "leaks.h"
 #include "liquids.h"
 #include "soiling.h"

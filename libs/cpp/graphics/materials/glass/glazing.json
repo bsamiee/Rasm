@@ -23,8 +23,8 @@
     "material_glazing": {
         "glass_block": {
             "units": { "cell": "stack", "tolerance": { "shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
-            "glass": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "swell": { "height": 0.0016, "width": 0.045 } }], "thickness": 0.004 }, "side": 1 },
-            "second": { "sheet": { "matrix": "clear_glass", "faces": [{ "swell": { "height": 0.0016, "width": 0.045 }, "seed": 7 }, { "base": "floated" }], "thickness": 0.004 } },
+            "glass": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000662, "wavelength": 0.045 } }], "thickness": 0.004 }, "side": 1 },
+            "second": { "sheet": { "matrix": "clear_glass", "faces": [{ "swell": { "base": "melt", "amplitude": 0.000662, "wavelength": 0.045 }, "seed": 7 }, { "base": "floated" }], "thickness": 0.004 } },
             "cavity": 0.072,
             "joint": { "recess": 0.003, "hollow": 0.002, "fullness": 2.0, "feather": 2.0 },
             "filler": { "color": [0.62, 0.61, 0.58], "roughness": 0.85, "ior": 1.5 },

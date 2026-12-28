@@ -37,22 +37,37 @@
 
 #pragma clang assume_nonnull begin
 
-namespace graphics::denoising {
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::traverse;
+using graphics::scheduling::Cause;
+using graphics::scheduling::contain;
+using graphics::scheduling::Detail;
+using graphics::scheduling::drained;
+using graphics::scheduling::failure;
+using graphics::scheduling::Failure;
+using graphics::scheduling::filled;
+using graphics::scheduling::reported;
+using graphics::scheduling::required;
+using graphics::scheduling::stopped;
+using graphics::scheduling::valid;
+
+namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Run {
     std::mutex lock{};
     std::size_t open{1U};
-    std::expected<void, scheduling::Failure> outcome{};
-    std::function<void(const std::expected<void, scheduling::Failure>&)> report{};
+    std::expected<void, Failure> outcome{};
+    std::function<void(const std::expected<void, Failure>&)> report{};
 
     auto enter() -> void {
         const std::scoped_lock held{lock};
         ++open;
     }
 
-    auto leave(const std::expected<void, scheduling::Failure>& part) -> void {
+    auto leave(const std::expected<void, Failure>& part) -> void {
         const auto ended = [&] {
             const std::scoped_lock held{lock};
             outcome = outcome.and_then([&] { return part; });
@@ -61,7 +76,7 @@ struct Run {
         std::ranges::for_each(ended, [](const Run& run) static { run.report(run.outcome); });
     }
 
-    auto seal(std::function<void(const std::expected<void, scheduling::Failure>&)> answer) -> void {
+    auto seal(std::function<void(const std::expected<void, Failure>&)> answer) -> void {
         report = std::move(answer);
         leave({});
     }
@@ -70,28 +85,28 @@ struct Run {
 }
 
 __attribute__((objc_subclassing_restricted, visibility("hidden")))
-@interface DenoisingQueue : NSObject
+@interface DNOWatchedQueue : NSObject
 @property (nonatomic, readonly) id<MTLCommandQueue> queue;
-@property (nonatomic) std::shared_ptr<graphics::denoising::Run> run;
+@property (nonatomic) std::shared_ptr<Run> run;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue;
 - (id<MTLCommandBuffer> _Nullable)commandBuffer;
 @end
 
-@implementation DenoisingQueue
+@implementation DNOWatchedQueue
 
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
     self = [super init];
     _queue = queue;
+    _run = std::make_shared<Run>();
     return self;
 }
 
 - (id<MTLCommandBuffer> _Nullable)watched:(id<MTLCommandBuffer> _Nullable)commands {
     const auto run = self.run;
-    std::ranges::for_each(run != nullptr ? graphics::scheduling::filled(commands) : std::nullopt, [run](id<MTLCommandBuffer> made) {
+    std::ranges::for_each(filled(commands), [run](id<MTLCommandBuffer> made) {
         run->enter();
         [made addCompletedHandler:^(id<MTLCommandBuffer> done) {
-            run->leave(done.status == MTLCommandBufferStatusError ? graphics::scheduling::failure(done.error, "the GPU could not finish the denoising")
-                                                                  : std::expected<void, graphics::scheduling::Failure>{});
+            run->leave(done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{});
         }];
     });
     return commands;
@@ -123,23 +138,7 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
 
 @end
 
-namespace graphics::denoising {
-
 namespace {
-
-using data::outcomes::borrowed;
-using data::outcomes::each;
-using data::outcomes::traverse;
-using scheduling::Cause;
-using scheduling::contain;
-using scheduling::Detail;
-using scheduling::drained;
-using scheduling::failure;
-using scheduling::Failure;
-using scheduling::reported;
-using scheduling::required;
-using scheduling::stopped;
-using scheduling::valid;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -282,19 +281,6 @@ constexpr auto quality_of(denoising_quality quality) -> oidn::Quality {
     }
 }
 
-constexpr auto input_of(denoising_kind kind) -> const char* {
-    switch (kind) {
-    case denoising_kind_beauty:
-    case denoising_kind_lightmap:
-    case denoising_kind_directional_lightmap:
-        return "color";
-    case denoising_kind_albedo:
-        return "albedo";
-    case denoising_kind_normal:
-        return "normal";
-    }
-}
-
 constexpr auto lightmap(denoising_kind kind) -> bool { return kind == denoising_kind_lightmap || kind == denoising_kind_directional_lightmap; }
 
 auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
@@ -318,7 +304,7 @@ auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
     return refused(Cause::failed);
 }
 
-constexpr auto advanced = [](void* _Nullable context, double done) static noexcept -> bool {
+constexpr auto advanced = [](void* context, double done) static noexcept -> bool {
     const auto& progress = *static_cast<const Progress*>(context);
     std::ranges::for_each(borrowed(progress.share), [&](double& share) { std::atomic_ref<double>{share}.store(progress.done + progress.span * done, std::memory_order_relaxed); });
     return !stopped(borrowed(progress.cancelled));
@@ -376,11 +362,12 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
                      .and_then([&] { return each(pictures, usable); });
 }
 
+}
+
 // --- [FILTER] --------------------------------------------------------------------------
 
-class Filter {
-public:
-    Filter(DenoisingQueue* queue, oidn::DeviceRef device)
+struct denoising_filter {
+    denoising_filter(DNOWatchedQueue* queue, oidn::DeviceRef device)
         : queue_{queue},
           device_{std::move(device)},
           conversion_{[[MPSImageConversion alloc] initWithDevice:queue.queue.device
@@ -388,14 +375,6 @@ public:
                                                        destAlpha:MPSAlphaTypeNonPremultiplied
                                                  backgroundColor:nullptr
                                                   conversionInfo:nullptr]} {}
-
-    static auto open(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<Filter>, Failure> {
-        DenoisingQueue* const watched = [[DenoisingQueue alloc] initWithQueue:queue];
-        std::ignore = oidn::getError();
-        auto device = oidn::newMetalDevice(static_cast<id>(watched));
-        device.commit();
-        return answered(device).transform([&] { return std::make_unique<Filter>(watched, std::move(device)); });
-    }
 
     auto execute(const denoising_request& request) -> std::expected<void, Failure> {
         return accepted(request, queue_.queue.device).and_then([&] {
@@ -408,7 +387,10 @@ public:
                 return drained(recorded, ended.get());
             };
             const auto tell = [&] -> std::expected<void, Failure> {
-                run->seal([reports = reports_, finished = request.finished, context = request.context](const std::expected<void, Failure>& outcome) {
+                const dispatch_queue_t reports = reports_;
+                const auto finished = request.finished;
+                void* const _Nullable context = request.context;
+                run->seal([reports, finished, context](const std::expected<void, Failure>& outcome) {
                     const auto held = outcome;
                     dispatch_async(reports, ^{
                         void* _Nullable error = nullptr;
@@ -429,7 +411,7 @@ public:
             const auto pixel = device_.newBuffer(3U * sizeof(float));
             auto widest = device_.newFilter("RT");
             widest.set("quality", quality_of(denoising_quality_high));
-            std::ranges::for_each(std::array{input_of(denoising_kind_albedo), "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
+            std::ranges::for_each(std::array{"albedo", "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
             widest.commit();
             return answered(device_).transform([&] {
                 return denoising_reach{
@@ -443,8 +425,8 @@ public:
 private:
     auto record(const denoising_request& request, const std::shared_ptr<Run>& run) -> std::expected<void, Failure> {
         const std::scoped_lock held{lock_};
-        const auto when = [this](bool needed) { return needed ? std::optional<Filter&>{*this} : std::nullopt; };
-        std::ranges::for_each(when(request.cancelled != nullptr || request.share != nullptr), &Filter::settle);
+        const auto when = [this](bool needed) { return needed ? std::optional<denoising_filter&>{*this} : std::nullopt; };
+        std::ranges::for_each(when(request.cancelled != nullptr || request.share != nullptr), &denoising_filter::settle);
         queue_.run = run;
         auto outcome = contain([&] {
             return arrange(request, false)
@@ -454,9 +436,9 @@ private:
                 })
                 .and_then([&](const Layout& layout) { return encode(request, layout); });
         });
-        queue_.run = nullptr;
-        std::ranges::for_each(when(!outcome), &Filter::settle);
-        std::ranges::for_each(when(!outcome && outcome.error().cause != Cause::cancelled), [](Filter& filter) static { filter.networks_ = {}; });
+        queue_.run = std::make_shared<Run>();
+        std::ranges::for_each(when(!outcome), &denoising_filter::settle);
+        std::ranges::for_each(when(!outcome && outcome.error().cause != Cause::cancelled), [](denoising_filter& filter) static { filter.networks_ = {}; });
         return outcome;
     }
 
@@ -497,12 +479,12 @@ private:
 
     auto stage(std::array<id<MTLBuffer> _Nullable, 3>& kept, Slot slot, id<MTLTexture> texture, MTLPixelFormat format) -> std::expected<Plane, Failure> {
         const auto index = std::to_underlying(slot);
-        const auto row = scheduling::aligned(texture.width * pixel_bytes(format), [texture.device minimumLinearTextureAlignmentForPixelFormat:format]);
+        const auto row = graphics::scheduling::aligned(texture.width * pixel_bytes(format), [texture.device minimumLinearTextureAlignmentForPixelFormat:format]);
         const auto length = row * texture.height;
         const bool fits = kept[index].length / 2U <= length && length <= kept[index].length;
         const auto make = [&] {
             kept[index] = nil;
-            return scheduling::buffer(texture.device, length, stage_options);
+            return graphics::scheduling::buffer(texture.device, length, stage_options);
         };
         return (fits ? std::expected<id<MTLBuffer>, Failure>{kept[index]} : make()).transform([&](id<MTLBuffer> made) {
             stages_[index] = made;
@@ -570,24 +552,18 @@ private:
         const auto passes = stated | std::views::join | std::ranges::to<std::vector>();
         const auto span = 1.0 / static_cast<double>(passes.size());
         const auto extent = extent_of(image);
-        const auto staged = [extent](id<MTLTexture> _Nullable texture, const Plane& plane) {
-            const id<MTLTexture> from = texture;
-            return laid(plane, extent).transform([from](id<MTLTexture> into) { return Copy{.from = from, .into = into}; });
+        const auto staged = [extent](const Guide& guide) {
+            const id<MTLTexture> from = guide.copied;
+            return laid(guide.source, extent).transform([from](id<MTLTexture> into) { return Copy{.from = from, .into = into}; });
         };
         const auto carried = direct && image != target ? std::optional{Copy{.from = image, .into = target}} : std::nullopt;
-        const auto outside = guides | std::views::join | std::views::filter([](const Guide& guide) static { return guide.copied != nil; }) | std::ranges::to<std::vector>();
-        const auto enter = [&](std::vector<Copy> pairs) {
-            pairs.append_range(carried);
-            return when(!pairs.empty(), [&] { return copy(pairs); });
-        };
-        const auto with_picture = [&](std::vector<Copy> pairs) {
-            return staged(image, picture).and_then([&](const Copy& pair) {
-                pairs.push_back(pair);
-                return copy(pairs);
-            });
-        };
-        return traverse(outside, [&](const Guide& guide) { return staged(guide.copied, guide.source); })
-            .and_then([&](std::vector<Copy> pairs) { return direct ? enter(std::move(pairs)) : with_picture(std::move(pairs)); })
+        auto outside = guides | std::views::join | std::views::filter([](const Guide& guide) static { return guide.copied != nil; }) | std::ranges::to<std::vector>();
+        outside.append_range(direct ? std::nullopt : std::optional{Guide{.source = picture, .cleaned = picture, .copied = image}});
+        return traverse(outside, staged)
+            .and_then([&](std::vector<Copy> pairs) {
+                pairs.append_range(carried);
+                return when(!pairs.empty(), [&] { return copy(pairs); });
+            })
             .and_then([&] {
                 return each(std::views::enumerate(passes), [&](const auto& entry) {
                     const auto& [index, pass] = entry;
@@ -612,20 +588,29 @@ private:
         };
         const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
         return network(setup).and_then([&](oidn::FilterRef filter) {
-            const auto bind = [&](const char* name) {
-                return [&, name](const Plane& plane) {
-                    filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
-                };
+            const auto bind = [&](const char* name, const Plane& plane) {
+                filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
-            bind(input_of(pass.kind))(pass.image);
-            std::ranges::for_each(pass.albedo, bind("albedo"));
-            std::ranges::for_each(pass.normal, bind("normal"));
-            bind("output")(pass.output);
+            const auto bind_image = [&] {
+                switch (pass.kind) {
+                case denoising_kind_beauty:
+                case denoising_kind_lightmap:
+                case denoising_kind_directional_lightmap:
+                    return bind("color", pass.image);
+                case denoising_kind_albedo:
+                    return bind("albedo", pass.image);
+                case denoising_kind_normal:
+                    return bind("normal", pass.image);
+                }
+            };
+            bind_image();
+            std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
+            std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
+            bind("output", pass.output);
             filter.set("inputScale", pass.scale > 0.0F ? pass.scale : std::numeric_limits<float>::quiet_NaN());
             filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, &progress);
             filter.commit();
-            filter.executeAsync();
-            std::ranges::for_each(followed ? std::optional<oidn::DeviceRef&>{device_} : std::nullopt, &oidn::DeviceRef::sync);
+            followed ? filter.execute() : filter.executeAsync();
             return answered(device_);
         });
     }
@@ -650,7 +635,7 @@ private:
         return held && held->setup == setup ? std::expected<oidn::FilterRef, Failure>{held->filter} : make();
     }
 
-    DenoisingQueue* queue_;
+    DNOWatchedQueue* queue_;
     oidn::DeviceRef device_;
     MPSImageConversion* conversion_;
     dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
@@ -659,31 +644,26 @@ private:
     std::array<id<MTLBuffer> _Nullable, 3> stages_{};
 };
 
-}
-
-}
-
-struct denoising_filter {
-    std::unique_ptr<graphics::denoising::Filter> held;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    using graphics::denoising::Filter;
-    return graphics::scheduling::reported(error, [&] {
-        return graphics::scheduling::valid({{.holds = queue != nil, .reason = "a denoiser needs a command queue"}})
-            .and_then([&] { return Filter::open(queue); })
-            .transform([&](std::unique_ptr<Filter> opened) { *filter = std::make_unique<denoising_filter>(std::move(opened)).release(); });
+    return reported(error, [&] {
+        return valid({{.holds = queue != nil, .reason = "a denoiser needs a command queue"}}).and_then([&] {
+            DNOWatchedQueue* const watched = [[DNOWatchedQueue alloc] initWithQueue:queue];
+            std::ignore = oidn::getError();
+            auto device = oidn::newMetalDevice(static_cast<id>(watched));
+            device.commit();
+            return answered(device).transform([&] { *filter = std::make_unique<denoising_filter>(watched, std::move(device)).release(); });
+        });
     });
 }
 
 auto denoising_filter_execute(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return graphics::scheduling::reported(error, [&] { return filter->held->execute(*request); });
+    return reported(error, [&] { return filter->execute(*request); });
 }
 
 auto denoising_filter_reach_read(denoising_filter* filter, denoising_guides guides, denoising_reach* reach, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return graphics::scheduling::reported(error, [&] { return filter->held->reach(guides).transform([&](denoising_reach answer) { *reach = answer; }); });
+    return reported(error, [&] { return filter->reach(guides).transform([&](denoising_reach answer) { *reach = answer; }); });
 }
 
 auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> void {

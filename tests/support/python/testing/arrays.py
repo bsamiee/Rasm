@@ -1,4 +1,4 @@
-"""Deterministic scene-linear image inputs and logical array digests."""
+"""Seeded scene-linear plates and digests of arrays."""
 
 import hashlib
 from typing import Literal
@@ -9,27 +9,9 @@ from numpy.typing import NDArray
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]] | numpy.dtypes.StringDType[object]]", /) -> str:
-    """Computes a 64-bit BLAKE2b digest over shape, dtype, and fixed-width element bytes in C order."""
-    match array.dtype:
-        case numpy.dtypes.StringDType():
-            raise ValueError("Variable-width strings store their contents outside the array's byte buffer")
-        case dtype if dtype.hasobject:
-            raise ValueError("Object arrays contain nondeterministic pointer bytes")
-        case _:
-            pass
-    hasher = hashlib.blake2b(f"{array.shape}:{array.dtype}".encode(), digest_size=8)
-    match array.nbytes, array.flags.c_contiguous:
-        case 0, _:
-            pass
-        case _, True:
-            hasher.update(numpy.asarray(array).reshape(-1).view(numpy.uint8).data)
-        case _:
-            elements = numpy.asarray(array).view((numpy.void, array.itemsize))
-            with numpy.nditer(elements, flags=("external_loop", "buffered"), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
-                for chunk in chunks:
-                    hasher.update(numpy.ascontiguousarray(chunk).view(numpy.uint8).data)
-    return hasher.hexdigest()
+def digest_array(array: NDArray[numpy.number | numpy.bool], /) -> str:
+    """Computes a 64-bit BLAKE2b digest of the shape, element type and values in C order, one digest however the array lies in memory."""
+    return hashlib.blake2b(f"{array.shape}:{array.dtype}".encode() + array.tobytes(), digest_size=8).hexdigest()
 
 
 def synthetic_hdr_grid(height: int, width: int, /, *, channels: Literal[3, 4] = 3, gain: float = 2.0, seed: int) -> NDArray[numpy.float32]:

@@ -11,19 +11,19 @@ import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import decoded
-from rasm.rasters.geometry.frames import Raster
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.interfaces.controls import decode_controls
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.structs import Case
-from rasm.render_outputs.view_layers.passes import PassRequest
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear image, camera geometry and evaluated entry inputs for one view of a preparation."""
 
-    identity: Identity
+    addon: Addon
     values: Mapping[Identifier, Value]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf
@@ -112,7 +112,7 @@ class StagedEffect(PassThrough, frozen=True, kw_only=True):
 
     def prepared(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
         """Reads the controls from the stage's evaluated inputs, then prepares the view."""
-        return decoded(self, stage.values).bind(lambda held: held.prepare(stage))
+        return decode_controls(self, stage.values).bind(lambda held: held.prepare(stage))
 
 
 @final

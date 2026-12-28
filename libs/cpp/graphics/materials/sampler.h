@@ -31,22 +31,22 @@ typedef struct material_points {
     void* steps MEANING("RGBA16Float or RGBA32Float. Meters that point moves to the right and down on the material's plane from one pixel to the next, toward the right of the view in the first two "
                         "lanes and down it in the last two");
     void* _Nullable slots MEANING("R32Uint naming the surface of each point, null where all belong to the first object");
-    const material_sampled_object* _Nullable objects MEANING(
-        "Surfaces to form, each with relief of its own. The planes keep what they hold at the points of any other, so several samplers fill one picture");
+    const material_sampled_object* _Nullable objects
+        MEANING("Surfaces to form, each with relief of its own. The planes keep what they hold at the points of any other, so several samplers fill one picture");
     size_t object_count MEANING("0 for every covered point, with the numbers of the instance");
     float spacing PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Pixels from one point to the next, all of which a point covers. 0 for 1") USUAL(1.0F, 4.0F);
     uint32_t reserved;
     uint64_t contents MEANING("Number the caller gives these points and changes with them. The same number as in the last call leaves them as they were read, 0 reads them anew");
 } material_points;
 
-typedef enum __attribute__((enum_extensibility(closed))) material_sampling : uint32_t {
-    material_sampling_prepared MEANING("Found once over the whole surface, at a pitch that can be coarser than the points"),
-    material_sampling_omitted MEANING("Left out, so the surface before it shows")
-} material_sampling;
+typedef enum __attribute__((enum_extensibility(closed))) material_preparation : uint32_t {
+    material_preparation_prepared MEANING("Found once over the whole surface, at a pitch that can be coarser than the points"),
+    material_preparation_omitted MEANING("Left out, so the surface before it shows")
+} material_preparation;
 
 typedef struct material_sampled_stage {
     uint32_t node MEANING("Stage of the program's graph, counted from 0. The number of stages for a pass of the environment");
-    material_sampling sampling;
+    material_preparation preparation;
     float pitch PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Pitch it was found at, 0 before the first call and where it is left out");
     uint32_t reserved;
 } material_sampled_stage;
@@ -74,9 +74,9 @@ typedef struct material_sampled_stage {
             const material_instance* _Nullable instance, \
             const material_environment* _Nullable environment MEANING("Null keeps the surroundings it has"), \
             const material_error* _Nullable* _Nullable error), \
-        MEANING( \
-            "Goes on with an edited program or another one, or with surroundings measured in the meantime. What was prepared before the first stage that changed stays. New surroundings leave the " \
-            "relief a maker formed, up to the first stage of wear. An unfinished call ends")) \
+        MEANING("Goes on with an edited program or another one, or with surroundings measured in the meantime. What was prepared before the first stage that changed stays. New surroundings leave " \
+                "the " \
+                "relief a maker formed, up to the first stage of wear. An unfinished call ends")) \
     OPERATION(sampler_write, \
         material_status, \
         (material_sampler * sampler, \
@@ -96,8 +96,8 @@ typedef struct material_sampled_stage {
     OPERATION(sampler_stages_read, \
         size_t, \
         (const material_sampler* sampler, const material_sampled_stage* _Nullable* _Nonnull stages), \
-        MEANING( \
-            "Stages that look across the whole surface, which no point can form by itself, and what the planes show for each. Every other stage is formed at each point. Valid until the next call")) \
+        MEANING("Stages that look across the whole surface, which no point can form by itself, and what the planes show for each. Every other stage is formed at each point. Valid until the next " \
+                "call")) \
     OPERATION(sampler_destroy, void, (material_sampler* _Nullable sampler))
 
 MATERIAL_SAMPLER_OPERATIONS(MATERIAL_DECLARATION)

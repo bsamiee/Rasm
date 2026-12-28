@@ -24,6 +24,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -34,8 +37,6 @@ using scheduling::within;
 constexpr auto gravity = 9.80665F;
 constexpr auto water_density = 1000.0F;
 constexpr auto full_turn = 2.0F * std::numbers::pi_v<float>;
-constexpr auto unbounded = double{std::numeric_limits<float>::max()};
-constexpr auto least = double{std::numeric_limits<float>::min()};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -153,10 +154,14 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
         const auto pulse = simulation_ocean_pulse_of(wave, sea.depth, sea.tension / water_density);
         const auto gain = gain_at(sea, full_turn / wave);
         std::ranges::for_each(systems, [&](const simulation_ocean_system& system) {
-            const auto slopes = turned_by(system, pulse.omega).scaled(simulation_ocean_density(system, wave, pulse) * wave * wave * wave * wave * octaves);
+            const auto risen = simulation_ocean_density(system, wave, pulse) * wave * wave * octaves;
+            const auto slopes = turned_by(system, pulse.omega).scaled(risen * wave * wave);
             std::ranges::for_each(std::views::indices(bands.count), [&](std::uint32_t band) {
+                const auto share = gain * gain * share_of(bands, band, width, wave);
                 auto& held = std::span{bands.slopes}[band];
-                held = sum(held, slopes.scaled(gain * gain * share_of(bands, band, width, wave)).turned(system.heading));
+                auto& height = std::span{bands.heights}[band];
+                held = sum(held, slopes.scaled(share).turned(system.heading));
+                height = std::hypot(height, std::sqrt(share * risen));
             });
             raised = raised.plus(slopes.scaled(system.gathering > 0.0F ? simulation_ocean_resolved(sizes.back(), width, wave) : 0.0F));
         });
@@ -174,28 +179,30 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
 auto checked_bands(const effect_water_bands& bands) -> std::expected<void, scheduling_refusal> {
     const std::span sizes{bands.sizes};
     return within("bands.count", bands.count, 0.0, effect_water_most_bands).and_then([&] {
-        return each_row(sizes.first(bands.count), [&](float size, std::uint32_t row) { return within("bands.sizes", double{size}, least, row > 1U ? double{sizes[row - 2U]} : 1.0e6, row); });
+        return each_row(sizes.first(bands.count), [&](float size, std::uint32_t row) { return within("bands.sizes", double{size}, least_normal, row > 1U ? double{sizes[row - 2U]} : 1.0e6, row); });
     });
 }
 
 auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, scheduling_refusal> {
-    const auto positive = [](const char* control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least, unbounded, row); };
+    const auto positive = [](const char* control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least_normal, greatest_finite, row); };
     const auto periodic = [&](const auto& swell, std::uint32_t row) {
         return positive("sea.swells.period", swell.period, row).and_then([&] { return positive("sea.swells.spread", swell.spread, row); }).and_then([&] {
             return positive("sea.swells.irregularity", swell.irregularity, row);
         });
     };
     const auto longer = [&](const auto& gain, std::uint32_t row) {
-        return within("sea.gains.wavelength", double{gain.wavelength}, row > 1U ? double{std::span{sea.gains}[row - 2U].wavelength} : least, unbounded, row);
+        return within("sea.gains.wavelength", double{gain.wavelength}, row > 1U ? double{std::span{sea.gains}[row - 2U].wavelength} : least_normal, greatest_finite, row);
     };
-    return within("sea.wind.velocity", double{std::hypot(sea.wind.velocity.x, sea.wind.velocity.z)}, 0.0, unbounded)
+    return within("sea.wind.velocity", double{std::hypot(sea.wind.velocity.x, sea.wind.velocity.z)}, 0.0, greatest_finite)
         .and_then([&] { return positive("sea.fetch", sea.fetch); })
         .and_then([&] { return positive("sea.depth", sea.depth); })
         .and_then([&] { return positive("sea.shortest", sea.shortest); })
-        .and_then([&] { return within("sea.peak_enhancement", double{sea.peak_enhancement}, 1.0, unbounded); })
-        .and_then([&] { return within("sea.choppiness", double{sea.choppiness}, 0.0, unbounded); })
-        .and_then([&] { return within("sea.repeat", double{sea.repeat}, 0.0, unbounded); })
-        .and_then([&] { return within("sea.swell_count", sea.swell_count, 0.0, simulation_ocean_most_swells); })
+        .and_then([&] {
+            return every(within("sea.peak_enhancement", double{sea.peak_enhancement}, 1.0, greatest_finite),
+                within("sea.choppiness", double{sea.choppiness}, 0.0, greatest_finite),
+                within("sea.repeat", double{sea.repeat}, 0.0, greatest_finite),
+                within("sea.swell_count", sea.swell_count, 0.0, simulation_ocean_most_swells));
+        })
         .and_then([&] { return each_row(std::span{sea.swells}.first(sea.swell_count), periodic); })
         .and_then([&] { return within("sea.gain_count", sea.gain_count, 0.0, simulation_ocean_most_gains); })
         .and_then([&] { return each_row(std::span{sea.gains}.first(sea.gain_count), longer); });
@@ -203,9 +210,7 @@ auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, schedul
 
 auto checked(const simulation_ocean_frame& frame) -> std::expected<void, scheduling_refusal> {
     const auto power = static_cast<double>(std::bit_floor(frame.side));
-    return within("side", frame.side, ocean_radix, ocean_longest_side)
-        .and_then([&] { return within("side", frame.side, power, power); })
-        .and_then([&] { return within("time", frame.time, -1.0e9, 1.0e9); })
+    return every(within("side", frame.side, ocean_radix, ocean_longest_side), within("side", frame.side, power, power), within("time", frame.time, -1.0e9, 1.0e9))
         .and_then([&] { return checked_sea(frame.sea); })
         .and_then([&] { return checked_bands(frame.bands); });
 }
@@ -261,6 +266,27 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
     plan.add(pass("simulation_ocean_columns"), {bound(0U, maps, scheduling_access_updated), scratch});
 }
 
+auto planned(const simulation_foam_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& foam = frame.foam;
+    return every(within("side", frame.side, 1.0, 4096.0),
+        within("foam.window.rings", foam.window.rings, 1.0, effect_water_most_rings),
+        within("foam.window.size", double{foam.window.size}, least_normal, greatest_finite),
+        within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite),
+        within("foam.half_life", double{foam.half_life}, 0.0, greatest_finite))
+        .and_then([&] { return checked_bands(frame.bands); })
+        .transform([&] {
+            Plan plan{request, simulation_foam_role_cover};
+            const auto cover = plan.kept(
+                0U, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_float, .role = simulation_foam_role_cover, .extent = {frame.side, frame.side, foam.window.rings}});
+            const auto waves = plan.supplied(simulation_foam_role_waves, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, effect_water_band_planes * frame.bands.count}});
+            plan.update({.function = "simulation_foam_advance", .grid = {frame.side, frame.side, foam.window.rings}, .cut = scheduling_axis_flags_all},
+                cover.next,
+                {.resources = {cover.previous, waves}, .records = {Record{frame}}},
+                scheduling_access_written);
+            return plan;
+        });
+}
+
 auto planned(const simulation_ocean_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return checked(frame).transform([&] {
         const auto systems = systems_of(frame.sea);
@@ -291,5 +317,9 @@ auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side)
 }
 
 auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
+}
+
+auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
 }

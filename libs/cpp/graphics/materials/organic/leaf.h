@@ -12,13 +12,14 @@
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -540,20 +541,7 @@ static inline auto tissue_light(const material_leaf_tissue tissue, const float m
 }
 
 static inline auto shade_leaf_tissue(const metal_surface_properties surface, const Leaf_light tissue, const uint face) -> metal_surface_properties {
-    const shading::Sheet light = tissue.seen(face);
-    const float returned = metal::max3(light.reflected.x, light.reflected.y, light.reflected.z);
-    const float passed = metal::max3(light.transmitted.x, light.transmitted.y, light.transmitted.z);
-    const float held = metal::min(passed + returned, 1.0F);
-    return with<&metal_surface_properties::base,
-        &metal_surface_properties::subsurface,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::thin_wall,
-        &metal_surface_properties::metamerism>(surface,
-        float4(safe_div(light.reflected, float3(returned)) * held, 1.0F),
-        float4(safe_div(light.transmitted, float3(passed)) * held, safe_div(passed, passed + returned)),
-        float4(surface.subsurface_radius.rgb, 1.0F),
-        1.0F,
-        (face > 0U ? tissue.beneath : tissue.above).metamerism());
+    return with<&metal_surface_properties::metamerism>(shading::lit_through(surface, tissue.seen(face)), (face > 0U ? tissue.beneath : tissue.above).metamerism());
 }
 
 // --- [BLADE]

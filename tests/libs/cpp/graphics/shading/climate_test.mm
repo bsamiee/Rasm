@@ -165,11 +165,14 @@ TEST_CASE("Rain on walls adds up to the driving rain of the standard, most on th
 }
 
 TEST_CASE("The storms of a year bring its rain, and lean as it is driven", "[shading][climate]") {
-    const auto storm = shading_climate_storm_of(rome, 3U);
+    const auto year = shading_climate_year_of(&rome);
+    const auto storm = shading_climate_storm_of(rome, year, 0, 3U);
     const auto approach = shading_weather_slant(storm.wind, storm.fall, 10);
     CHECK_THAT(double{storm.fall.rate} * double{storm.seconds} / 3.6e6 * double{rome.rain_days}, WithinRel(double{rome.rain}, 1e-4));
     CHECK_THAT(std::hypot(double{approach.slant.x}, double{approach.slant.y}), WithinRel(2.0 / 9.0 * double{rome.rain_wind} * std::pow(double{rome.rain_rate}, -1.0 / 9.0), 0.25));
     CHECK(approach.slant.x > 0.0F);
+    CHECK(shading_climate_storm_of(isfahan, shading_climate_year_of(&isfahan), -1, 3U).fall.frozen > storm.fall.frozen);
+    CHECK(shading_climate_storm_of(rome, year, 1, 3U).fall.frozen < 0.01F);
 }
 
 TEST_CASE("Air at its dew point is saturated", "[shading][climate]") {

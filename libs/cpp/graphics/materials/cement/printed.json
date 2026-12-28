@@ -2,13 +2,15 @@
     "material_printed_wall": {
         "walled": {
             "source": "studies/evidence/masonry/cement.md, Bead of 19.1 mm as on ICON walls. How far a bead stands out, its seam, its tone, hardness, pores and the skin the nozzle draws over it are estimates",
-            "paste": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "hurst": 0.86, "mottle": 0.045, "patch": 0.6, "mottle_hurst": 0.51, "porosity": 0.14, "seed": 1, "skin": { "thickness": 0.0004, "leveling": 0.5 } },
             "beads": { "height": 0.0191, "slump": 0.0012, "reach": 0.18, "tone": 0.03, "seam": 0.004, "seed": 2 },
             "bulge": 0.005,
             "fullness": 2.4,
             "stray": 0.0012,
             "drag": { "amplitude": 0.0003, "wavelength": 0.004, "hurst": 0.86, "ductility": 0.5, "stretch": 8.0 },
-            "seed": 2
+            "seed": 2,
+            "paste": {
+                "matrix": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "hurst": 0.86, "mottle": 0.045, "patch": 0.6, "mottle_hurst": 0.51, "porosity": 0.14, "seed": 1, "skin": { "thickness": 0.0004, "leveling": 0.5 } }
+            }
         },
         "restarted": { "base": "walled", "run": 0.72, "splice": 0.025, "stagger": 0.65, "waits": 0.12 },
         "fine_mortar": {
@@ -33,7 +35,7 @@
             "stray": 0.003,
             "drag": { "amplitude": 0.0009, "wavelength": 0.011, "stretch": 4.0 },
             "seed": 4,
-            "stones": {
+            "paste": {
                 "aggregate": {
                     "base": "concrete",
                     "packing": {
@@ -42,17 +44,16 @@
                                 { "opening": 0.01, "passing": 1.0 },
                                 { "opening": 0.006, "passing": 0.62 },
                                 { "opening": 0.003, "passing": 0.3 },
-                                { "opening": 0.0015, "passing": 0.1 }
-                            ],
-                            "finest": 0.0008
+                                { "opening": 0.0015, "passing": 0.1 },
+                                { "opening": 0.0008, "passing": 0.0 }
+                            ]
                         },
                         "volume": 0.4,
                         "film": 0.0004,
                         "seed": 41
                     }
                 },
-                "exposure": { "hold": 0.2, "hold_spread": 0.1 },
-                "roughness": 0.8
+                "exposure": { "hold": 0.2, "hold_spread": 0.1 }
             }
         },
         "bladed": {
@@ -69,14 +70,14 @@
         "clay": {
             "base": "fine_mortar",
             "source": "Clay in a fine bead. No source opened gives a bare clay bead, so its size is an estimate. Color studies/evidence/masonry/cement.md, Munsell 5YR 4/4",
-            "paste": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.9, "hardness": 0.12 }, "porosity": 0.35 },
             "beads": { "height": 0.006, "slump": 0.0005, "tone": 0.03, "seam": 0.0015, "seed": 7 },
             "bulge": 0.0025,
             "fullness": 2.0,
             "sag": 0.25,
             "drag": { "amplitude": 6e-5, "wavelength": 0.0012 },
-            "seed": 7
+            "seed": 7,
+            "paste": { "matrix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.9, "hardness": 0.12 }, "porosity": 0.35 } }
         },
-        "washed_concrete": { "base": "coarse_concrete", "source": "studies/evidence/masonry/cement.md, Stone of 2 to 5 mm washed 1 to 2 mm deep with a retarder, here over a bead with stone up to 10 mm", "stones": { "exposure": { "recess": 0.0018, "fillet": 0.0004 } }, "seed": 8 }
+        "washed_concrete": { "base": "coarse_concrete", "source": "studies/evidence/masonry/cement.md, Stone of 2 to 5 mm washed 1 to 2 mm deep with a retarder, here over a bead with stone up to 10 mm", "seed": 8, "paste": { "exposure": { "recess": 0.0018, "fillet": 0.0004 } } }
     }
 }

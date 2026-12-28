@@ -1,27 +1,27 @@
 [
     {
         "name": "block-grid",
-        "title": "Decorative Glass Block With White Grid_13519_Poliigon",
+        "reference": "Decorative Glass Block With White Grid_13519_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_glazing", "base": "glass_block", "units": { "size": [0.198, 0.198] }, "glass": { "sheet": { "faces": [{ "base": "floated" }, { "swell": { "height": 0.0024, "width": 0.05 } }] } }, "filler": { "color": [0.8, 0.8, 0.79] } }]
+        "formed": [{ "stage": "material_glazing", "base": "glass_block", "units": { "size": [0.198, 0.198] }, "glass": { "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000992, "wavelength": 0.05 } }] } }, "filler": { "color": [0.8, 0.8, 0.79] } }]
     },
-    { "name": "reeded", "title": "Reeded Glass_10294_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "reeded" }] },
-    { "name": "bubbled", "title": "Bubbled Glass_10295_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "bubbled" }] },
+    { "name": "reeded", "reference": "Reeded Glass_10294_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "reeded" }] },
+    { "name": "bubbled", "reference": "Bubbled Glass_10295_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "bubbled" }] },
     {
         "name": "hammered-decorative",
-        "title": "Decorative Hammered Glass_10250_Poliigon",
+        "reference": "Decorative Hammered Glass_10250_Poliigon",
         "width": 0.3,
         "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.0024, 0.0024], "depth": 9e-5, "scatter": 1.0, "spread": 0.5, "rounding": 0.5 }] }] }, "trails": { "spacing": 0.075, "width": 0.0035, "height": 0.0011, "wander": 0.0012, "reach": 0.05 } }]
     },
     {
         "name": "hammered-cathedral",
-        "title": "Hammered Cathedral Glass_13244_Poliigon",
+        "reference": "Hammered Cathedral Glass_13244_Poliigon",
         "width": 0.3,
         "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.017, 0.017], "depth": -0.0016, "scatter": 0.75, "spread": 0.4, "rounding": 0.25 }], "roughness": 0.05 }] } }]
     },
     {
         "name": "scratched",
-        "title": "Scratched Glass_13232_Poliigon",
+        "reference": "Scratched Glass_13232_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_glass", "base": "float" },
@@ -31,7 +31,7 @@
     },
     {
         "name": "fingerprint",
-        "title": "Fingerprint Glass_13236_Poliigon",
+        "reference": "Fingerprint Glass_13236_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_glass", "base": "float" },
@@ -39,5 +39,5 @@
             { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.05 } }
         ]
     },
-    { "name": "raindrop-obscure", "title": "Obscure Raindrop Glass_10241_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "raindrop" }] }
+    { "name": "raindrop-obscure", "reference": "Obscure Raindrop Glass_10241_Poliigon", "width": 0.3, "formed": [{ "stage": "material_glass", "base": "raindrop" }] }
 ]

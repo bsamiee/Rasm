@@ -1,202 +1,170 @@
-"""Configuring and running collection importers and exporters."""
+"""Importers and exporters a collection stores in the file."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack
-from functools import partial, reduce
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 import msgspec
 
-from rasm.blend_files.interchange.usd import ExportHook, UsdShading, write_stage
+from rasm.blend_files.interchange.files import ExportedFile, scene_layer, write_export
+from rasm.blend_files.interchange.usd import UsdHookFactory
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.operators import call_operator, operator_idname, operator_type, OperatorFunction, OperatorValue
+from rasm.datablocks.operators import call_operator, operator_idname, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_text
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import edited
-from rasm.records import transactions
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.transactions import unwrap
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from rasm.datablocks.rna.writes import write
+from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
+from rasm.records.transactions import commit, unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
-    """File and operator settings for a collection import or export through its file handler."""
+class HandlerSettings(msgspec.Struct, frozen=True, kw_only=True):
+    """File handler a collection imports or exports through (`IO_FH_usd`), its file, and the options of its operator."""
 
     handler: str
-    path: str
-    values: Mapping[str, Value] = MappingProxyType({})
-
-    @classmethod
-    def usd_export(cls, path: str | Path, /, *, shading: UsdShading = UsdShading.MATERIALX, **params: Value) -> Self:
-        """Configures Blender's collection USD exporter with the selected material networks and native options."""
-        return cls(handler="IO_FH_usd", path=str(path), values={**shading.settings, **params})
-
-    def applied(self, item: bpy.types.CollectionImport | bpy.types.CollectionExport, /, *, rollback: ExitStack | None = None) -> Outcome[None]:
-        """Writes the file path and operator settings together."""
-        settings = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
-        with ExitStack() as changes:
-            properties = (
-                option.of_optional(settings).to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=self.handler)).bind(lambda group: edited(changes, group, self.values))
-                if self.values
-                else Ok(None)
-            )
-            return transactions.commit(properties.bind(lambda _: edited(changes, item, {"filepath": self.path})), changes, option.of_optional(rollback))
+    filepath: str
+    properties: Mapping[str, Value] = MappingProxyType({})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def operator_id(properties: BpyStruct | None, /) -> str:
-    return rna_definition(properties).identifier.replace("_OT_", ".").lower() if properties is not None else ""
+# --- [EXPORTERS]
 
 
-def exporters_configured(collection: bpy.types.Collection, exporters: Mapping[str, CollectionFile]) -> Outcome[None]:
-    """Prepares every exporter before removing superseded rows."""
+def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str, HandlerSettings], /) -> Outcome[None]:
+    """Gives a collection these exporters by name and removes any other, leaving it as it was on a fault."""
     held = collection.exporters
     existing = dict(held.items())
-    name_field = Descriptor.of(bpy.types.CollectionExport, ("name",), bpy.types.StringProperty).prop
+    name_field = Descriptor.of(bpy.types.CollectionExport, "name", bpy.types.StringProperty).prop
 
     try:
         with ExitStack() as rollback:
             active = collection.active_exporter_index
             rollback.callback(setattr, collection, "active_exporter_index", active)
 
-            def prepared(name: str, spec: CollectionFile) -> Outcome[bpy.types.CollectionExport | None]:
+            def prepared(name: str, settings: HandlerSettings) -> Outcome[bpy.types.CollectionExport | None]:
                 prior = existing.get(name)
                 with ExitStack() as candidate:
-                    override = Some(bpy.context.temp_override(collection=collection))
-                    match call_operator(bpy.ops.collection.exporter_add, {"name": spec.handler}, override=override, accept=frozenset({"FINISHED"})):
+                    override = bpy.context.temp_override(collection=collection)
+                    match call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=override, accept=frozenset({"FINISHED"})):
                         case Error() as error:
                             return error
                         case Ok():
                             made = held[-1]
                     candidate.callback(held.remove, made)
-                    if prior is not None and operator_id(prior.export_properties) == operator_id(made.export_properties):
-                        return spec.applied(prior, rollback=rollback).map(lambda _: None)
-                    return transactions.commit(spec.applied(made).map(lambda _: made), candidate, Some(rollback))
+                    if prior is not None and _operator_name(prior.export_properties) == _operator_name(made.export_properties):
+                        return _configured(prior, settings, rollback).map(lambda _: None)
+                    return commit(_configured(made, settings).map(lambda _: made), candidate, rollback)
 
-            def commit(rows: tuple[bpy.types.CollectionExport | None, ...]) -> Outcome[None]:
+            def replaced(rows: tuple[bpy.types.CollectionExport | None, ...]) -> Outcome[None]:
                 replacements = {name: row for name, row in zip(exporters, rows, strict=True) if row is not None}
                 seq.iter(held.remove)(row for name, row in existing.items() if name in replacements or name not in exporters)
                 seq.iter(lambda pair: setattr(pair[1], "name", pair[0]))(replacements.items())
                 if not replacements:
                     collection.active_exporter_index = active
-                return transactions.commit(Ok(None), rollback)
+                return commit(Ok(None), rollback)
 
-            return accumulated(storable_text(name_field, name).bind(lambda _: prepared(name, exporter)) for name, exporter in exporters.items()).bind(commit)
+            return accumulated(storable_text(name_field, name).bind(lambda _: prepared(name, settings)) for name, settings in exporters.items()).bind(replaced)
 
     except (ReferenceError, RuntimeError, TypeError) as error:
         return Error(Fault.of(BlenderReason.REFUSED, collection, error, member="exporters"))
 
 
-def importer_configured(
-    collection: bpy.types.Collection, importer: CollectionFile, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, replace: bool = False
-) -> Outcome[bpy.types.CollectionImport]:
-    """Sets importer properties. Replacing its handler can remove previously imported data."""
+def run_exporters(
+    collection: bpy.types.Collection, name: str | None = None, /, *, view_layer: bpy.types.ViewLayer | None = None, hook: UsdHookFactory | None = None
+) -> Outcome[Mapping[str, ExportedFile]]:
+    """Runs a collection's exporters in order up to the first fault, or the one of a name.
 
-    def configure(owner: bpy.types.Collection, /) -> Outcome[bpy.types.CollectionImport]:
-        override = Some(bpy.context.temp_override(collection=owner, scene=scene, view_layer=view_layer))
-        fresh = owner.importer is None
-        with ExitStack() as rollback:
+    Each file takes its place once all of its export is written. An exporter without a file of its own writes where Blender names one, as Blender does.
 
-            def applied(item: bpy.types.CollectionImport) -> Outcome[bpy.types.CollectionImport]:
-                if fresh:
-                    rollback.callback(lambda: unwrap(call_operator(bpy.ops.collection.importer_remove, {}, override=override)))
-                return importer.applied(item).map(lambda _: item)
+    Args:
+        collection: Collection holding the exporters.
+        name: Exporter to run alone.
+        view_layer: View layer to evaluate, the context's by default.
+        hook: Translation of the materials of USD ones, which then need a file of their own, as Blender names one only while it writes.
 
-            return transactions.commit(
-                call_operator(bpy.ops.collection.importer_add, {"name": importer.handler}, override=override)
-                .bind(lambda _: option.of_optional(owner.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="importer")))
-                .bind(applied),
-                rollback,
-            )
+    Returns:
+        What each exporter wrote, by its name, or the faults of the first that failed.
+    """
 
-    def replaced() -> Outcome[bpy.types.CollectionImport]:
-        with ExitStack() as temporary:
-            candidate = bpy.data.collections.new(importer.handler)
-            temporary.callback(bpy.data.collections.remove, candidate)
-            override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
-            return configure(candidate).bind(lambda _: call_operator(bpy.ops.collection.importer_remove, {}, override=override)).bind(lambda _: configure(collection))
-
-    operator = bpy_type(bpy.types.FileHandler, importer.handler).map(lambda handler: handler.bl_import_operator).default_value("")
-    match collection.importer:
-        case bpy.types.CollectionImport() as current if operator and operator_id(current.import_properties) == operator:
-            return importer.applied(current).map(lambda _: current)
-        case bpy.types.CollectionImport() if replace:
-            return configure(collection).or_else_with(lambda _: replaced())
-        case _:
-            return configure(collection)
-
-
-def exported(
-    operator: OperatorFunction, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ExportHook | None = None, **params: OperatorValue
-) -> Outcome[Path]:
-    """Exports a collection and publishes the USD layer after its material and texture dependencies. USD material networks require `hook`."""
-    override = Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))
-    values: dict[str, OperatorValue] = {"collection": "" if collection == scene.collection else collection.name, **params}
-
-    def run(target: Path, changes: Mapping[str, bool], /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        return call_operator(operator, {**values, **changes, "filepath": str(target)}, override=override)
-
-    def write(definition: bpy.types.Struct, /) -> Outcome[Path]:
-        def read(name: str, /) -> OperatorValue:
-            prop = definition.properties[name]
-            return values.get(name, prop.default) if isinstance(prop, bpy.types.BoolProperty) else False
-
-        return write_stage(path, read, run, engine=scene.render.engine, hook=hook)
-
-    return operator_type(operator).bind(write) if operator_idname(operator) == operator_idname(bpy.ops.wm.usd_export) else run(path, {}).map(lambda _: path)
-
-
-def usd_exported(
-    collection: bpy.types.Collection,
-    path: Path,
-    /,
-    *,
-    scene: bpy.types.Scene,
-    view_layer: bpy.types.ViewLayer,
-    hook: ExportHook | None,
-    shading: UsdShading = UsdShading.MATERIALX,
-    **params: OperatorValue,
-) -> Outcome[Path]:
-    """Exports native USD, `hook` filling a missing universal surface alongside exported OpenPBR. Shading without material networks takes `None`."""
-    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, hook=hook, **{**shading.settings, **params})
-
-
-def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING, hook: ExportHook | None = None) -> Outcome[None]:
-    """Runs the collection's configured exporters in order, or runs one by name. USD exporters writing material networks require `hook`."""
-    override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
-    operator = bpy.ops.collection.exporter_export
-
-    def export(index: int, /) -> Outcome[None]:
-        run = partial(call_operator, operator, {"index": index}, override=override)
+    def exported(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, index: int) -> Outcome[tuple[str, ExportedFile]]:
         item = collection.exporters[index]
-        props = item.export_properties
-        if props is None or not item.filepath or operator_id(props) != operator_idname(bpy.ops.wm.usd_export):
-            return run().map(lambda _: None)
+        properties, label, filepath = item.export_properties, item.name, item.filepath
+        operator = _operator_name(properties)
+        if properties is None or (not filepath and hook is not None and operator == operator_idname(bpy.ops.wm.usd_export)):
+            return Error(Fault.of(Reason.ABSENT, item, member="filepath" if properties is not None else "export_properties"))
 
-        def write(target: Path, changes: Mapping[str, bool], /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+        def run(target: Path, changes: Mapping[str, bool]) -> Outcome[object]:
             with ExitStack() as temporary:
-                return edited(temporary, item, {"filepath": str(target)}).bind(lambda _: edited(temporary, props, changes)).bind(lambda _: run())
+                placed = write(item, {"filepath": str(target)}, scope=temporary).bind(lambda _: write(properties, changes, scope=temporary)) if filepath else Ok({})
+                override = bpy.context.temp_override(collection=collection, scene=scene, view_layer=layer)
+                return placed.bind(lambda _: call_operator(bpy.ops.collection.exporter_export, {"index": index}, override=override))
 
-        return write_stage(Path(item.filepath), partial(getattr, props), write, engine=scene.render.engine, hook=hook).map(lambda _: None)
+        settings = {prop.identifier: getattr(properties, prop.identifier) for prop in rna_definition(properties).properties}
+        return write_export(operator, Path(filepath) if filepath else None, settings, run, scene=scene, objects=collection.all_objects, hook=hook).map(lambda file: (label, file))
 
-    return exporter.map(
-        lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)
-    ).default_with(lambda: reduce(lambda result, index: result.bind(lambda _: export(index)), range(len(collection.exporters)), Ok(None)))
+    match range(len(collection.exporters)) if name is None else (collection.exporters.find(name),):
+        case (-1,):
+            return Error(Fault.of(Reason.ABSENT, collection, member=name))
+        case indices:
+            return scene_layer(view_layer).bind(lambda held: completed(map(partial(exported, *held), indices))).map(lambda rows: MappingProxyType(dict(rows)))
+
+
+# --- [IMPORTERS]
+
+
+def configure_importer(collection: bpy.types.Collection, settings: HandlerSettings, /, *, view_layer: bpy.types.ViewLayer | None = None, replace: bool = False) -> Outcome[bpy.types.CollectionImport]:
+    """Sets the file a collection is filled from. `replace` lets another handler take over, which removes what the present one imported."""
+
+    def within(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
+        def run(operator: OperatorFunction, owner: bpy.types.Collection, **options: OperatorValue) -> Outcome[object]:
+            return call_operator(operator, options, override=bpy.context.temp_override(collection=owner, scene=scene, view_layer=layer))
+
+        def configured(owner: bpy.types.Collection) -> Outcome[bpy.types.CollectionImport]:
+            """Adds the importer, which Blender leaves as it is on a collection holding one of that handler."""
+            with ExitStack() as rollback:
+                if owner.importer is None:
+                    rollback.callback(lambda: unwrap(run(bpy.ops.collection.importer_remove, owner)) if owner.importer is not None else None)
+                added = run(bpy.ops.collection.importer_add, owner, name=settings.handler)
+                found = added.bind(lambda _: option.of_optional(owner.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="importer")))
+                return commit(found.bind(lambda item: _configured(item, settings).map(lambda _: item)), rollback)
+
+        def replaced(_: Faults) -> Outcome[bpy.types.CollectionImport]:
+            """Proves the settings on a collection of their own before the present importer goes."""
+            with ExitStack() as temporary:
+                candidate = bpy.data.collections.new(settings.handler)
+                temporary.callback(bpy.data.collections.remove, candidate)
+                return configured(candidate).bind(lambda _: run(bpy.ops.collection.importer_remove, collection)).bind(lambda _: configured(collection))
+
+        return configured(collection).or_else_with(replaced) if replace and collection.importer is not None else configured(collection)
+
+    return scene_layer(view_layer).bind(lambda held: within(*held))
+
+
+# --- [SETTINGS]
+
+
+def _operator_name(properties: BpyStruct | None, /) -> str:
+    return rna_definition(properties).identifier.replace("_OT_", ".").lower() if properties is not None else ""
+
+
+def _configured(item: bpy.types.CollectionImport | bpy.types.CollectionExport, settings: HandlerSettings, scope: ExitStack | None = None, /) -> Outcome[None]:
+    """Writes the operator's options, then the file, both or neither."""
+    group = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
+    with ExitStack() as changes:
+        found = option.of_optional(group).to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=settings.handler))
+        written = found.bind(lambda held: write(held, settings.properties, scope=changes)) if settings.properties else Ok(None)
+        return commit(written.bind(lambda _: write(item, {"filepath": settings.filepath}, scope=changes)), changes, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CollectionFile", "exported", "exporters_configured", "exporters_run", "importer_configured", "usd_exported"]
+__all__ = ["HandlerSettings", "configure_exporters", "configure_importer", "run_exporters"]

@@ -215,6 +215,8 @@ struct Light_layer {
 
 static inline auto packed_layer(const float4 premultiplied) -> Light_layer { return {premultiplied.rgb, float4(1.0F - premultiplied.a), premultiplied.a}; }
 
+static inline auto lit_over(const float4 base, const float3 light) -> float4 { return float4(base.rgb + light, metal::max(base.a, metal::saturate(channel_range(light).y))); }
+
 // --- [MODES]
 
 template <typename Laws>

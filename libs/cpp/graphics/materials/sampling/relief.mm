@@ -1,14 +1,11 @@
 #include "relief.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <numbers>
 #include <ranges>
 #include <string>
 #include <utility>
 
 #include "data/outcomes/overloaded.hpp"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/transients.hpp"
 
 using data::outcomes::Overloaded;
@@ -95,8 +92,7 @@ auto Relief_pages::allocate() -> void {
 
 auto Relief_pages::slot_bytes() const -> std::size_t {
     return std::ranges::fold_left(surveys, 0UZ, [](std::size_t held, Survey_pages survey) static {
-        return std::ranges::fold_left(
-            survey.maps(), held, [](std::size_t sum, const Page_map& map) static { return sum + slot_texels * pixel_format_layout(map.format, MTLBlitOptionNone).block.bytes; });
+        return std::ranges::fold_left(survey.maps(), held, [](std::size_t sum, const Page_map& map) static { return sum + slot_texels * texel_bytes(map.format); });
     });
 }
 
@@ -154,12 +150,7 @@ auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uin
 auto Relief_pages::measure(std::size_t survey, std::size_t measure, id<MTLBuffer> records, std::size_t count, const Page_tables& listed, id<MTLTexture> _Nullable mesh) const -> void {
     const auto& own = surveys[survey];
     const auto& wanted = own.measures[measure];
-    const auto opening = [&](const Relief_sky_view& search) {
-        const auto distance = std::clamp(static_cast<double>(search.radius) / static_cast<double>(levels.table.texel), 1.0, static_cast<double>(relief_side));
-        const auto spacing = std::log2(distance) / (search.steps - 1U);
-        const auto refinements = std::ceil(std::log2(std::max(1.0, distance * spacing * std::numbers::ln2)));
-        return std::pair{std::string{"material_pages_opened"}, search.slices * (1.0 + 2.0 * (search.steps + 2.0 * refinements))};
-    };
+    const auto opening = [&](const Relief_sky_view& search) { return std::pair{std::string{"material_pages_opened"}, search_weight(search, levels.table.texel)}; };
     const auto [kernel, weight] = std::visit(Overloaded{opening, [](const Relief_curvature&) static { return std::pair{std::string{"material_pages_curved"}, 1.0}; }}, wanted.settings);
     auto arguments = listed.arguments(levels.table);
     arguments.push_back({.slot = 0U, .value = stated_bytes(wanted)});

@@ -6,7 +6,7 @@ from functools import reduce
 from typing import Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import Ok, Option, option
 import msgspec
 
 from rasm.datablocks.ids.references import IdReference
@@ -45,12 +45,12 @@ class IdUpdate(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def when_updated(
-    ids: tuple[type[bpy.types.ID], ...], body: Callable[[bpy.types.Scene, tuple[bpy.types.DepsgraphUpdate, ...]], Outcome[None]], /, *, changes: Option[UpdateKind] = NOTHING
+    ids: tuple[type[bpy.types.ID], ...], body: Callable[[bpy.types.Scene, tuple[bpy.types.DepsgraphUpdate, ...]], Outcome[None]], /, *, changes: UpdateKind | None = None
 ) -> Callable[[bpy.types.Scene, bpy.types.Depsgraph], Outcome[None]]:
     """Returns a depsgraph handler body running `body` with the updates to these ID types, of any kind unless `changes` names some, and doing nothing when none matches."""
 
     def handled(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
-        updates = tuple(item for item in depsgraph.updates if isinstance(item.id, ids) and changes.map(lambda kinds: bool(UpdateKind.of(item) & kinds)).default_value(value=True))
+        updates = tuple(item for item in depsgraph.updates if isinstance(item.id, ids) and (changes is None or UpdateKind.of(item) & changes))
         return body(scene, updates) if updates else Ok(None)
 
     return handled

@@ -2,9 +2,9 @@
 
 #include <cstdint>
 
+#include "domain.hpp"
 #include "stages.hpp"
 #include "surveys.hpp"
-#include "windows.hpp"
 
 namespace graphics::materials {
 

@@ -16,76 +16,84 @@ private func rectangle(x: Float, y: Float, width: Float, height: Float) -> [Vect
     return zip(corners, corners.dropFirst() + [corners[0]]).map { start, end in .line(start, end) }
 }
 
-private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -> [Raster<SIMD4<Float16>>] {
+private func filling(_ nodes: [VectorNode], width: Int, height: Int) throws(RenderingError) -> VectorScene {
+    VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height))))
+}
+
+private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws -> [Raster<SIMD4<Float16>>] {
     let device = try GPU.current.device
-    let computed = try device.output(.rgba16, width, height, usage: [.shaderRead, .shaderWrite])
-    let rasterized = try device.output(.rgba16, width, height, usage: [.shaderRead, .renderTarget])
-    try #require(!scene.prefersRaster(computed) && scene.prefersRaster(rasterized))
-    _ = try await Renderer.shared(for: device).run([.vector(scene, into: computed), .vector(scene, into: rasterized)])
-    return try [computed, rasterized].map { target in try target.raster(.rgba16) }
+    let scene = try filling(nodes, width: width, height: height)
+    let written = try device.output(.rgba16, width, height, usage: [.shaderRead, .shaderWrite])
+    let blended = try device.output(.rgba16, width, height, usage: [.shaderRead, .renderTarget])
+    _ = try await Renderer.shared(for: device).run([.vector(scene, into: written), .vector(scene, into: blended)])
+    return try [written, blended].map { target in try target.raster(.rgba16) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct VectorSceneTests {
-    @Test func aRepaintedSceneShowsItsNewInkOverTheOutlinesOfTheOldAndAnyRingDrawsThem() async throws {
+    @Test func aSceneIsPreparedOnceAndAnyRingDrawsIt() async throws {
         let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, bundle: VectorScene.shaders)
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
-        let red = VectorScene(paths: [VectorPath(subpaths: .connecting(rectangle(x: 8, y: 4, width: 12, height: 20)), fillColor: SIMD4(1, 0, 0, 1))], width: 32, height: 28)
-        let green = red.painted { _, colors in (.init(SIMD4(0, 1, 0, 1)), .init(colors.stroke), .blending_mode_code_normal) }
-        let first = try await red.prepared(on: ring, using: library)
-        let second = try await green.prepared(on: other, using: library)
-        #expect(second.buffers.outlines.segments === first.buffers.outlines.segments)
-        func expected(_ ink: SIMD4<Float16>) -> Raster<SIMD4<Float16>> {
-            Raster(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? ink : .zero }
-        }
+        let scene = try filling([.fill(VectorPath(rectangle(x: 8, y: 4, width: 12, height: 20)), with: VectorPaint(SIMD4(1, 0, 0, 1)))], width: 32, height: 28)
+        let first = try await scene.prepared(on: ring, using: library)
+        let second = try await scene.prepared(on: other, using: library)
+        let segments = try #require(first.tables.kept[.segments]?.buffer)
+        #expect(second.tables.kept[.segments]?.buffer === segments)
         let target = try device.output(.rgba16, 32, 28, usage: [.shaderRead, .shaderWrite])
-        _ = try await other.submit { graph throws(RenderingError) in try graph.encode(first.passes(into: target)) }.completion()
-        expectNoDifference(try target.raster(.rgba16).snapped(to: expected(SIMD4(1, 0, 0, 1)), within: 0.002), expected(SIMD4(1, 0, 0, 1)))
-        let routes = try await drawn(green, width: 32, height: 28).map { $0.snapped(to: expected(SIMD4(0, 1, 0, 1)), within: 0.002) }
-        expectNoDifference(routes, [expected(SIMD4(0, 1, 0, 1)), expected(SIMD4(0, 1, 0, 1))])
+        _ = try await other.submit { graph throws(RenderingError) in try graph.encode(second.passes(into: [.color: target])) }.completion()
+        let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(1, 0, 0, 1) : .zero }
+        expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
+    }
+
+    @Test func eachViewDrawsItsOwnNodesAtItsPlace() async throws {
+        let device = try GPU.current.device
+        let inks = [SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 1, 0, 1)]
+        let square = VectorPath(rectangle(x: 2, y: 2, width: 12, height: 12))
+        let drawing = try VectorDrawing(inks.enumerated().map { index, ink in .fill(square, with: VectorPaint(ink), id: UInt32(index + 1)) })
+        let views = [1, 2].map { id in VectorView(extent: SIMD2(16, 16), place: SIMD2(16 * (2 - id), 0), nodes: drawing.nodes(identifiedBy: id)) }
+        let target = try device.output(.rgba16, 32, 16, usage: [.shaderRead, .shaderWrite])
+        _ = try await Renderer.shared(for: device).run([.vector(VectorScene(drawing, views: views), into: target)])
+        let expected = Raster<SIMD4<Float16>>(width: 32, height: 16) { x, y in (2..<14).contains(x % 16) && (2..<14).contains(y) ? x < 16 ? SIMD4(0, 1, 0, 1) : SIMD4(1, 0, 0, 1) : .zero }
+        expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
     }
 
     @Test func aDashedStrokeFarFromTheOriginShowsItsImageOnBothRoutes() async throws {
         let device = try GPU.current.device
         let origin = CGFloat(1 << 25)
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: origin, y: origin))
-        path.addLine(to: CGPoint(x: origin + 24, y: origin))
-        let stroke = VectorPath(stroking: path, color: .one, width: 4, dash: [4, 4], phase: 2, transform: .init(translationX: -origin, y: 4 - origin))
+        let line = CGMutablePath()
+        line.move(to: CGPoint(x: origin, y: origin))
+        line.addLine(to: CGPoint(x: origin + 24, y: origin))
+        let style = VectorStrokeStyle(startCap: .butt, endCap: .butt, dashes: [4, 4], dashPhase: 2)
         let image = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
-        let scene = VectorScene(paths: [stroke], width: 24, height: 8).painted { _, _ in (.init(image: image), .init(.zero), .blending_mode_code_normal) }
+        let path = VectorPath(line, transform: .init(translationX: -origin, y: 4 - origin))
         let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }
-        let routes = try await drawn(scene, width: 24, height: 8).map { $0.snapped(to: expected, within: 0.002) }
+        let routes = try await drawn([.stroke(path, with: VectorPaint(image: image), width: 4, style: style)], width: 24, height: 8).map { $0.snapped(to: expected, within: 0.002) }
         expectNoDifference(routes, [expected, expected])
     }
 
     @Test func aPictureIsNotPaintedIntoItself() async throws {
         let device = try GPU.current.device
         let picture = try device.output(.rgba8, 24, 8)
-        let scene = VectorScene(paths: [VectorPath(subpaths: .connecting(rectangle(x: 5, y: 2, width: 11, height: 4)), fillColor: .one)], width: 24, height: 8).painted { _, _ in
-            (.init(image: picture), .init(.zero), .blending_mode_code_normal)
-        }
+        let scene = try filling([.fill(VectorPath(rectangle(x: 5, y: 2, width: 11, height: 4)), with: VectorPaint(image: picture))], width: 24, height: 8)
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await Renderer.shared(for: device).run([.vector(scene, into: picture)]) }
     }
 
-    @Test func nestedClipsAnEvenOddHoleAndABlendModeSurviveTheSceneOnBothRoutes() async throws {
-        let backdrop = VectorPath(subpaths: .connecting(rectangle(x: 2, y: 2, width: 33, height: 23)), fillColor: SIMD4(0.8, 0.5, 0.25, 1))
-        let layer = VectorPath(
-            subpaths: .connecting(rectangle(x: 4, y: 3, width: 29, height: 21) + rectangle(x: 12, y: 8, width: 9, height: 8)), fillColor: SIMD4(0.25, 0.8, 0.5, 1), fillRule: .even_odd,
-            blendMode: .blending_mode_code_multiply,
-            clips: [
-                VectorClip(subpaths: .connecting(rectangle(x: 6, y: 4, width: 23, height: 18)), opacity: 0.5),
-                VectorClip(subpaths: .connecting(rectangle(x: 9, y: 6, width: 18, height: 14)), opacity: 0.5)
-            ])
-        let scene = VectorScene(paths: [backdrop, layer], width: 43, height: 29, configuration: .init(tileSize: 8))
+    @Test func nestedClipsAnEvenOddHoleAndABlendModeCompositeAlikeOnBothRoutes() async throws {
+        func clipped(to outline: [VectorSegment], _ inside: VectorNode) -> VectorNode { VectorNode(.group(VectorGroup(clip: VectorPath(outline)), [inside]), opacity: 0.5) }
+        let holed = VectorPath(rectangle(x: 4, y: 3, width: 29, height: 21) + rectangle(x: 12, y: 8, width: 9, height: 8))
+        let layer = VectorNode.fill(holed, with: VectorPaint(SIMD4(0.25, 0.8, 0.5, 1)), rule: .evenodd, blendMode: .blending_mode_code_multiply)
+        let nodes: [VectorNode] = [
+            .fill(VectorPath(rectangle(x: 2, y: 2, width: 33, height: 23)), with: VectorPaint(SIMD4(0.8, 0.5, 0.25, 1))),
+            clipped(to: rectangle(x: 6, y: 4, width: 23, height: 18), clipped(to: rectangle(x: 9, y: 6, width: 18, height: 14), layer))
+        ]
         let expected = Raster<SIMD4<Float16>>(width: 43, height: 29) { x, y in
             let covered = (2..<35).contains(x) && (2..<25).contains(y)
             let multiplied = (9..<27).contains(x) && (6..<20).contains(y) && !((12..<21).contains(x) && (8..<16).contains(y))
             return covered ? multiplied ? SIMD4(0.65, 0.475, 0.21875, 1) : SIMD4(0.8, 0.5, 0.25, 1) : .zero
         }
-        let routes = try await drawn(scene, width: 43, height: 29).map { $0.snapped(to: expected, within: 0.004) }
+        let routes = try await drawn(nodes, width: 43, height: 29).map { $0.snapped(to: expected, within: 0.004) }
         expectNoDifference(routes, [expected, expected])
     }
 }

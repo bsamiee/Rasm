@@ -19,6 +19,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
+#include "graphics/materials/loss.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
@@ -210,7 +211,8 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
     const auto lined = [&] {
         const Surface_state liner = unformed(held.stock).with<&Surface_state::unit, &Surface_state::element>(mold.unit, key);
-        return tooling(liner, sawing, lumber, divided && mold.edge.value < 0.0F ? mold.height : Dual<2>());
+        const Wood_sample sawn = lumber.grown(liner, sawing.cut(liner, divided && mold.edge.value < 0.0F ? mold.height : Dual<2>()));
+        return Wood_sample::met(worn_by(sawn.state, tooling));
     };
     const Wood_sample wood = boarded ? lined() : Wood_sample{};
     const Dual<2> soft = boarded ? saturate(wood.softness() + wood.pore.share) : Dual<2>();
@@ -249,7 +251,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
     const Surface_state skin = cast.raised(imprint);
     const auto joined = [&] {
-        const Dual<2> broken = saturate(0.5F + ruggedness(held.site, metal::max(leakage, finest_relief), metal::exp2(-brownian), branch(panels.seed, crumbs)) * 0.5F);
+        const Dual<2> broken = saturate(0.5F + rough(held.site, metal::max(leakage, finest_relief), brownian, branch(panels.seed, crumbs)) * 0.5F);
         const Dual<2> standing = joint.recess < 0.0F ? open * broken : open;
         const Surface_state filling = joint.bedded(cast).raised((1.0F - standing) * joint.recess);
         return pierced(pointed(skin, filling.with<&Surface_state::surface>(held.surface))).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);

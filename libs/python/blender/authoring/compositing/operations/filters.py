@@ -3,34 +3,43 @@
 from collections.abc import Iterator, Mapping
 from functools import reduce
 from itertools import starmap
+from math import pi
 from types import MappingProxyType
-from typing import Annotated, Final, Literal
+from typing import Annotated, Literal
 
 import bpy
-from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, uv_mapped
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Component, Expr, float_to_int, integer_math, math, positive, rgba, Scalar, Term, vector, xyz
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import StockInput
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-HIGHLIGHTS: Final = Interface(
-    inputs=(
-        Socket(key="threshold", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")),
-        Socket(key="smoothness", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")),
-    )
-)
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
+from rasm.image_data.generated import GeneratedImage
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, float_to_integer, Input, integer_math, math, mix, positive, socket_type_of, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.sockets import NodeInput
+from rasm.nodes.settings.images import image_texture
+from rasm.records.fields import NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Highlights(msgspec.Struct, frozen=True, kw_only=True):
+    """Bright parts an effect starts from."""
+
+    threshold: Annotated[Input[NonNegative], NodeInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")] = 1.0
+    smoothness: Annotated[Input[NonNegative], NodeInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")] = 0.1
+
+    def isolated(self, image: Expr, /) -> Expr:
+        """Light of an image above the threshold, unclamped, inside a graph."""
+        return glare(image, threshold=self.threshold, smoothness=self.smoothness, output="Highlights")
+
+
+class Bracket(msgspec.Struct, frozen=True):
+    """Range a percentile lies in."""
+
+    low: Expr
+    high: Expr
 
 
 class Lifting(msgspec.Struct, frozen=True, kw_only=True):
@@ -45,34 +54,63 @@ class Lifting(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [HIGHLIGHTS]
+# --- [GLARE]
 
 
 def glare(
-    image: Term,
-    kind: Term = "Fog Glow",
+    image: Input,
+    kind: Input = "Fog Glow",
     /,
     *,
-    quality: Term = "High",
-    threshold: Term = 0.0,
-    smoothness: Term = 0.0,
-    inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({}),
+    quality: Input = "High",
+    threshold: Input = 0.0,
+    smoothness: Input = 0.0,
+    inputs: Mapping[str | int, Input] | Mapping[str, Input] = MappingProxyType({}),
     output: Literal["Image", "Glare", "Highlights"] = "Glare",
 ) -> Expr:
     """Builds glare from the selected optical effect, highlights, and kernel inputs."""
-    merged: dict[str | int, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
+    merged: dict[str | int, Input] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 
 
-def highlight(source: Scalar, threshold: Scalar, smoothness: Scalar) -> Expr:
-    """Read unclamped highlights at full quality."""
-    return glare(source, threshold=threshold, smoothness=smoothness, output="Highlights")
+def bloomed(image: Expr, width: Input[float]) -> Expr:
+    """Averages an image over every octave of blur from one pixel to a width in pixels.
+
+    Returns:
+        The two nearest whole counts of octaves blended. The Glare node runs one whole count, so its bloom jumps in size as a width changes.
+    """
+    shortest = shorter(dimensions(image))
+    octaves = math("LOGARITHM", math("MINIMUM", math("MAXIMUM", width, 2.0), shortest), 2.0)
+    whole, most = math("FLOOR", octaves), math("FLOOR", math("LOGARITHM", shortest, 2.0))
+    lower, upper, part = math("MINIMUM", whole, most), math("MINIMUM", whole + 1.0, most), octaves - whole
+
+    def summed(count: Expr) -> Expr:
+        return vector_math("SCALE", glare(image, "Bloom", inputs={"Size": 2.0 ** (count + 0.5) / shortest}), count)
+
+    return vector_math("DIVIDE", mix(part, summed(lower), summed(upper)), mix(part, lower, upper))
+
+
+def streaked(image: Expr, length: Input[float], angle: Input[float]) -> Expr:
+    """Smears an image both ways along an angle, brightest at its source and gone at a length in pixels.
+
+    Returns:
+        Light fading over the length at any picture size. The Glare node's streaks reach a fixed number of pixels and shorten as a picture grows.
+    """
+    diagonal = vector_math("LENGTH", dimensions(image))
+
+    def arm(share: float, turn: float) -> Expr:
+        reach = math("MULTIPLY", length, share)
+        settings = (("Translation Amount", reach / diagonal), ("Translation Direction", math("ADD", angle, turn)), ("Samples", math("CEIL", math("LOGARITHM", math("MAXIMUM", reach, 2.0), 2.0))))
+        return Expr(kind=bpy.types.CompositorNodeDBlur, inputs=(("Image", image), *settings), socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+    first, *rest = (vector_math("SCALE", arm(share, turn), 1.0 / 6.0) for share in (1.0, 1.0 / 4.0, 1.0 / 16.0) for turn in (0.0, pi))
+    return sum(rest, first)
 
 
 # --- [SMOOTHING]
 
 
-def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallback: Scalar, *, bounds: tuple[float, float], pairs: int, radius: float) -> Expr:
+def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallback: Input[float], *, bounds: tuple[float, float], pairs: int, radius: float) -> Expr:
     """Smooths a value within guide slices through a coverage-weighted bilateral grid, cells holding no coverage reading the fallback."""
     low, high = bounds
     position = math("MULTIPLY_ADD", guide, 1.0 / (high - low), low / (low - high), clamp=True)
@@ -83,7 +121,7 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
     size = frame.pixel_size((radius, radius, 0.0))
 
     def blurred_pair(lower: int, upper: int) -> Expr:
-        return blurred(rgba(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
+        return blurred(combine_color(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
 
     cells = tuple(
         (weights[index], grid[moment], grid[mass]) for lower in range(0, 2 * pairs, 2) for grid in (blurred_pair(lower, lower + 1),) for index, (moment, mass) in zip((lower, lower + 1), sides)
@@ -94,7 +132,7 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
 
 
 def blurred(
-    image: Term, size: Term, *, kind: Term = "Gaussian", extend_bounds: Term | None = None, separable: Term | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
+    image: Input, size: Input, *, kind: Input = "Gaussian", extend_bounds: Input | None = None, separable: Input | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
 ) -> Expr:
     """Blur over a pixel size per axis using the native kernel and bounds controls."""
     controls = (("Extend Bounds", extend_bounds), ("Separable", separable))
@@ -102,12 +140,12 @@ def blurred(
     return Expr(kind=bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
 
 
-def filtered(image: Term, kind: Term, *, factor: Term = 1.0) -> Expr:
+def filtered(image: Input, kind: Input, *, factor: Input = 1.0) -> Expr:
     """Apply a native filter kernel at the supplied factor."""
     return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Fac", factor), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
+def denoised(image: Input, /, *, albedo: Input | None = None, normal: Input | None = None, hdr: Input | None = None, prefilter: Input | None = None, quality: Input | None = None) -> Expr:
     """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
     controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
     return Expr(
@@ -115,24 +153,84 @@ def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None 
     )
 
 
+def antialiased(image: Expr, /) -> Expr:
+    """Smooths the stairs of hard edges in a mask or a picture."""
+    return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=socket_type_of(image))
+
+
+def gradient(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
+    """Slope of a height image across and up, per greater frame side, measured over a span each way."""
+
+    def read(point: Expr) -> Expr:
+        return uv_mapped(height, frame.sampled(point / frame.extent), extension=("Extend", "Extend"), socket_type=bpy.types.NodeSocketFloat)
+
+    return vector_math("SCALE", combine_xyz(*(read(frame.point + shift) - read(frame.point - shift) for shift in (combine_xyz(span), combine_xyz(0.0, span)))), math("DIVIDE", 0.5, span))
+
+
+# --- [STATISTICS]
+
+
+def statistic(image: Input, kind: Literal["Mean", "Standard Deviation", "Minimum", "Maximum"], /, *, channel: Component = "Red") -> Expr:
+    """One number over every pixel of an image's channel."""
+    return Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", image), ("Channel", channel)), socket=kind)
+
+
+def percentile(image: Expr, share: Input[float], /) -> Expr:
+    """Value that a share of an image's nonzero pixels stay below.
+
+    Returns:
+        Value within 1/4096 of the image's largest, found by halving the range that holds it twelve times.
+    """
+    occupied = statistic(image > 0.0, "Mean")
+
+    def halved(_step: Expr, held: Bracket) -> Bracket:
+        middle = (held.low + held.high) * 0.5
+        reached = statistic((image > 0.0) * (image < middle), "Mean") / occupied > share
+        return Bracket(low=switch(reached, middle, held.low), high=switch(reached, held.high, middle))
+
+    return repeat_zone(12, Bracket(low=math("MULTIPLY", occupied, 0.0), high=statistic(image, "Maximum")), halved).high
+
+
 # --- [CONVOLUTION]
 
 
-def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
-    """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
-    kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
-    return Expr(
-        kind=bpy.types.CompositorNodeConvolve,
-        inputs=(("Image", image), ("Kernel Data Type", kernel_type), (kernel_socket, kernel_image), ("Normalize Kernel", normalize)),
-        socket="Image",
-        socket_type=bpy.types.NodeSocketColor,
-    )
+def convolved(image: Input, kernel: GeneratedImage | Expr, /, *, color: bool = True, normalize: bool = False) -> Expr:
+    """Convolves an image with a kernel, generated or computed in the graph.
+
+    Args:
+        image: Image to spread.
+        kernel: Weight of each pixel around the center.
+        color: Whether each channel has a kernel of its own.
+        normalize: Whether the kernel is scaled to sum to one, which keeps the light of the image.
+
+    Returns:
+        Weighted sum around each pixel.
+    """
+    held = image_texture(kernel) if isinstance(kernel, GeneratedImage) else kernel
+    kind, socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
+    inputs = (("Image", image), ("Kernel Data Type", kind), (socket, held), ("Normalize Kernel", normalize))
+    return Expr(kind=bpy.types.CompositorNodeConvolve, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def convolved(source: Term, kernel: Generated) -> Expr:
-    """Convolves a source by a generated color kernel, unnormalized."""
-    image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(kernel.ownership.key)
-    return convolve_psf(source, image)
+def bokeh_blurred(image: Input, bokeh: Expr, radius: Input, /) -> Expr:
+    """Blurs each pixel through a bokeh image at its own radius in pixels."""
+    inputs = (("Image", image), ("Bokeh", bokeh), ("Size", radius))
+    return Expr(kind=bpy.types.CompositorNodeBokehBlur, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+
+def iris_convolved(image: Input, bokeh: Expr, radius: Input[float]) -> Expr:
+    """Blurs a whole image evenly through a bokeh image at a radius in pixels, keeping its light.
+
+    Returns:
+        The image convolved with the bokeh sampled at the exact radius. The Bokeh Blur node rounds one radius for a whole image down to whole pixels.
+    """
+    reach = math("MAXIMUM", radius, 0.5)
+    side = math("MULTIPLY_ADD", math("CEIL", reach), 2.0, 1.0)
+    canvas = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", combine_xyz(side, side)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    pixel = Expr(kind=bpy.types.CompositorNodeImageCoordinates, inputs=(("Image", canvas),), socket="Pixel", socket_type=bpy.types.NodeSocketVector)
+    centered = vector_math("SUBTRACT", pixel, vector_math("MULTIPLY", combine_xyz(side - 1.0, side - 1.0), (0.5, 0.5, 0.0)))
+    uv = vector_math("ADD", vector_math("SCALE", centered, 0.5 / reach), (0.5, 0.5, 1.0))
+    return convolved(image, uv_mapped(bokeh, uv, interpolation="Anisotropic"), normalize=True)
 
 
 # --- [SAMPLING]
@@ -166,14 +264,14 @@ def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) ->
     return reduce(staged, stages, taps)[count - rank][0], sum((valid for _, valid in taps[1:]), taps[0][1])
 
 
-def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[numpy.float64]) -> Expr:
+def tiled(tile: Expr, position: Expr, density: Input[float], correlation: NDArray[numpy.float64]) -> Expr:
     """Samples a wrapped tile of standard normal scores, each channel divided by the deviation bilinear interpolation leaves at its sub-texel phase."""
     step = 1.0 / 256.0
     sides = dimensions(tile)
-    scale = xyz(sides["X"], sides["Y"], 1.0)
-    texel = vector("SNAP", vector("MULTIPLY_ADD", vector("SCALE", position, density), (1.0, 1.0, 0.0), (0.5 * step, 0.5 * step, 0.0)), (step, step, step))
-    sample = uv_mapped(tile, vector("ADD", texel / scale, (0.0, 0.0, 1.0)), extension=("Repeat", "Repeat"))
-    phase = vector("FRACTION", texel - (0.5, 0.5, 0.5))
+    scale = combine_xyz(sides["X"], sides["Y"], 1.0)
+    texel = vector_math("SNAP", vector_math("MULTIPLY_ADD", vector_math("SCALE", position, density), (1.0, 1.0, 0.0), (0.5 * step, 0.5 * step, 0.0)), (step, step, step))
+    sample = uv_mapped(tile, vector_math("ADD", texel / scale, (0.0, 0.0, 1.0)), extension=("Repeat", "Repeat"))
+    phase = vector_math("FRACTION", texel - (0.5, 0.5, 0.5))
     spread = phase * ((1.0, 1.0, 1.0) - phase)
     across, up = spread["X"], spread["Y"]
 
@@ -187,26 +285,26 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[nump
         return sample[channel] / math("SQRT", variance)
 
     red, green, blue, alpha = map(restored, ("Red", "Green", "Blue", "Alpha"), *map(tuple, numpy.asarray(correlation, dtype=numpy.float64).tolist()))
-    return rgba(red, green, blue, alpha)
+    return combine_color(red, green, blue, alpha)
 
 
-def block_mean(frame: FrameSpace, source: Expr, length: Scalar) -> Expr:
+def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
     """Averages occupied displayed-square bins via two separable 1D binary-lifting pyramid Repeat Zones (0 `CompositorNodeConvolve` passes, exact float32 HDR arithmetic on CPU and GPU)."""
     channels: tuple[Component, Component, Component, Component] = ("Red", "Green", "Blue", "Alpha")
     sides = dimensions(source)
-    span = switched(math("GREATER_THAN", length, 0.0), (1.0, 1.0, 0.0), frame.pixel_size(length))
-    origin = vector("MULTIPLY", sides, frame.margin)
+    span = switch(math("GREATER_THAN", length, 0.0), (1.0, 1.0, 0.0), frame.pixel_size(length))
+    origin = vector_math("MULTIPLY", sides, frame.margin)
     grid = PixelGrid.of(source)
-    center = vector("DIVIDE", grid.base, grid.inverse)
-    pixel = vector("FLOOR", center)
-    cell = vector("FLOOR", vector("DIVIDE", vector("SUBTRACT", center, origin), span))
-    lower = vector("MAXIMUM", vector("CEIL", vector("MULTIPLY_ADD", cell, span, origin) - (0.5, 0.5, 0.0)), (0.0, 0.0, 0.0))
-    upper = vector("MINIMUM", vector("CEIL", vector("MULTIPLY_ADD", vector("ADD", cell, (1.0, 1.0, 0.0)), span, origin) - (0.5, 0.5, 0.0)), sides)
-    count = vector("MAXIMUM", upper - lower, (1.0, 1.0, 0.0))
+    center = vector_math("DIVIDE", grid.base, grid.inverse)
+    pixel = vector_math("FLOOR", center)
+    cell = vector_math("FLOOR", vector_math("DIVIDE", vector_math("SUBTRACT", center, origin), span))
+    lower = vector_math("MAXIMUM", vector_math("CEIL", vector_math("MULTIPLY_ADD", cell, span, origin) - (0.5, 0.5, 0.0)), (0.0, 0.0, 0.0))
+    upper = vector_math("MINIMUM", vector_math("CEIL", vector_math("MULTIPLY_ADD", vector_math("ADD", cell, (1.0, 1.0, 0.0)), span, origin) - (0.5, 0.5, 0.0)), sides)
+    count = vector_math("MAXIMUM", upper - lower, (1.0, 1.0, 0.0))
 
     def pass_1d(image: Expr, axis: Literal["X", "Y"]) -> Expr:
         max_count = math("MAXIMUM", math("MINIMUM", math("CEIL", span[axis]), sides[axis]), 1.0)
-        iterations = integer_math("ADD", float_to_int(math("LOGARITHM", max_count + 1.5, 2.0), rounding_mode="FLOOR"), 1)
+        iterations = integer_math("ADD", float_to_integer(math("LOGARITHM", max_count + 1.5, 2.0), rounding_mode="FLOOR"), 1)
 
         def lifted(_iteration: Expr, held: Lifting) -> Lifting:
             left = math("FLOOR", held.remaining * 0.5)
@@ -214,26 +312,45 @@ def block_mean(frame: FrameSpace, source: Expr, length: Scalar) -> Expr:
 
             def sampled_at(along: Expr) -> Expr:
                 x, y = (((along if coordinate == axis else pixel[coordinate]) + 0.5) / sides[coordinate] for coordinate in ("X", "Y"))
-                return uv_mapped(held.block, xyz(x, y, 1.0), interpolation="Nearest")
+                return uv_mapped(held.block, combine_xyz(x, y, 1.0), interpolation="Nearest")
 
             reached, neighbor = sampled_at(held.cursor), sampled_at(pixel[axis] + held.step)
             return Lifting(
-                block=rgba(*(held.block[channel] + neighbor[channel] for channel in channels)),
-                total=where(take, rgba(*(held.total[channel] + reached[channel] for channel in channels)), held.total),
+                block=combine_color(*(held.block[channel] + neighbor[channel] for channel in channels)),
+                total=where(take, combine_color(*(held.total[channel] + reached[channel] for channel in channels)), held.total),
                 cursor=held.cursor + take * held.step,
                 remaining=left,
                 step=held.step * 2.0,
             )
 
-        start = Lifting(block=image, total=rgba(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
+        start = Lifting(block=image, total=combine_color(0.0, 0.0, 0.0, 0.0), cursor=lower[axis], remaining=count[axis], step=positive(1.0))
         finished = repeat_zone(iterations, start, lifted)
         reciprocal = math("DIVIDE", 1.0, count[axis])
-        return rgba(*(finished.total[channel] * reciprocal for channel in channels))
+        return combine_color(*(finished.total[channel] * reciprocal for channel in channels))
 
     averaged = pass_1d(pass_1d(source, "X"), "Y")
-    return switched(math("GREATER_THAN", length, 0.0), source, averaged)
+    return switch(math("GREATER_THAN", length, 0.0), source, averaged)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "denoised", "filtered", "glare", "highlight", "ranked", "tiled"]
+__all__ = [
+    "Highlights",
+    "antialiased",
+    "bilateral",
+    "block_mean",
+    "bloomed",
+    "blurred",
+    "bokeh_blurred",
+    "convolved",
+    "denoised",
+    "filtered",
+    "glare",
+    "gradient",
+    "iris_convolved",
+    "percentile",
+    "ranked",
+    "statistic",
+    "streaked",
+    "tiled",
+]

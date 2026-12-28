@@ -1,22 +1,72 @@
-"""Frame ranges, camera choices and job dependencies in a render queue."""
+"""Jobs of a render queue, the frames and tiles they render, and the order machines take them in."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from functools import cached_property
 from graphlib import TopologicalSorter
 import hashlib
+from heapq import heappop, heappush
 import math
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
-from expression import Option, option
+from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
 
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.structs import Case
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Marker(msgspec.Struct, frozen=True, kw_only=True):
+    """Timeline marker binding camera from its frame on."""
+
+    frame: int
+    camera: str
+
+
+class MarkedCamera(Case, frozen=True, kw_only=True):
+    """Scene camera switched at camera markers."""
+
+    camera: str | None = None
+    markers: tuple[Marker, ...] = ()
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Cameras some frame can render through."""
+        return tuple(dict.fromkeys(marker.camera for marker in self.markers)) or tuple(option.of_optional(self.camera).to_list())
+
+    @property
+    def cuts(self) -> frozenset[int]:
+        """Frames a marker switches the camera at. The first marker's camera shows before it too, so it cuts nothing."""
+        return frozenset(sorted({marker.frame for marker in self.markers})[1:])
+
+    def at(self, frame: int) -> Option[str]:
+        """Returns camera of last marker reached, else first marker, else scene camera."""
+        return option.of_optional(min(self.markers, key=lambda marker: (marker.frame > frame, abs(marker.frame - frame)), default=self).camera)
+
+
+class FixedCamera(Case, frozen=True, kw_only=True):
+    """One camera for every job frame."""
+
+    camera: str
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Cameras some frame can render through."""
+        return (self.camera,)
+
+    @property
+    def cuts(self) -> frozenset[int]:
+        """Frames the camera changes at, none."""
+        return frozenset()
+
+
+type JobCamera = MarkedCamera | FixedCamera
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True):
@@ -36,32 +86,10 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
         """Frames a render writes, the start alone at step zero."""
         return range(self.start, self.end + 1, self.step or self.end - self.start + 1)
 
-
-class Marker(msgspec.Struct, frozen=True, kw_only=True):
-    """Timeline marker binding camera from its frame on."""
-
-    frame: int
-    camera: str
-
-
-class MarkedCamera(Case, frozen=True, kw_only=True):
-    """Scene camera switched at camera markers."""
-
-    camera: str | None = None
-    markers: tuple[Marker, ...] = ()
-
-    def at(self, frame: int) -> Option[str]:
-        """Returns camera of last marker reached, else first marker, else scene camera."""
-        return option.of_optional(min(self.markers, key=lambda marker: (marker.frame > frame, abs(marker.frame - frame)), default=self).camera)
-
-
-class FixedCamera(Case, frozen=True, kw_only=True):
-    """One camera for every job frame."""
-
-    camera: str
-
-
-type JobCamera = MarkedCamera | FixedCamera
+    def neighbors(self, frame: int, camera: JobCamera, /) -> tuple[int | None, int | None]:
+        """Returns the scene frames before and after one, none past the range or across a camera cut."""
+        cuts = camera.cuts
+        return frame - 1 if frame > self.start and frame not in cuts else None, frame + 1 if frame < self.end and frame + 1 not in cuts else None
 
 
 class RenderFrames(Case, frozen=True, kw_only=True):
@@ -71,7 +99,15 @@ class RenderFrames(Case, frozen=True, kw_only=True):
     frames: Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
 
 
-class Job(msgspec.Struct, frozen=True, kw_only=True):
+class Task(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
+    """What a machine renders in one go: a frame of a job, one tile of that frame, or a whole movie under its first frame."""
+
+    job: str
+    frame: int
+    tile: int | None = None
+
+
+class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Scene or view layer render over a frame range, each frame in square tiles of `tile` pixels a side when set. A whole output commits every frame together."""
 
     file: str
@@ -94,13 +130,18 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     extension_render: bool = False
 
     @property
+    def stores_frames(self) -> bool:
+        """Whether frames or tiles wait beside the job's file until something reads them."""
+        return bool(self.raw_frames) or self.tile is not None
+
+    @property
     def requires_extension(self) -> bool:
-        """Whether the job requires extension rendering or temporal frame exchange."""
-        return self.extension_render or bool(self.raw_frames) or self.raw_source is not None
+        """Whether Blender alone cannot render the job, as it stores frames, reads stored ones or prepares its picture first."""
+        return self.extension_render or self.stores_frames or self.raw_source is not None
 
     @property
     def raw_path(self) -> Path:
-        """Raw frame receipts beside this producer snapshot."""
+        """Folder of stored frames and tiles, beside this job's file."""
         return Path(self.file).with_suffix(".raw")
 
     @property
@@ -108,13 +149,18 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
         """Scene, layer when set, and frame range."""
         return " ".join((self.scene, *option.of_optional(self.layer).to_list(), f"{self.frames.start}-{self.frames.end}"))
 
+    @cached_property
+    def tiles(self) -> tuple[tuple[int, int, int, int], ...]:
+        """Region of each tile of a frame, none for frames rendered whole."""
+        return () if self.tile is None else tile_regions(self.pixels, self.tile)
+
     @property
     def weight(self) -> int:
-        """Rendered pixels times samples, pixels alone for an engine whose sample count no host member states."""
+        """Rendered pixels times samples of a frame, pixels alone for an engine whose sample count no host member states."""
         return math.prod(self.pixels, start=option.of_optional(self.samples).default_value(1))
 
 
-class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
+class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Jobs in render order with Blender and extension versions."""
 
     jobs: Annotated[tuple[Job, ...], msgspec.Meta(min_length=1)]
@@ -147,36 +193,112 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
         """Hex key naming queue files and folders."""
         return self.key.hex()
 
+    @cached_property
+    def keys(self) -> tuple[str, ...]:
+        """Key of each job, read from all that decides its pictures and where they go. A job keeps it, and with it its finished frames, when the queue is reordered or its frame range or tile size changes."""
+
+        def key(job: Job) -> str:
+            frames = job.frames if job.whole_output else Frames(start=0, end=0, step=0)
+            return content_hash(
+                Job, msgspec.structs.replace(job, frames=frames, tile=None, prerequisites=(), raw_frames=(), raw_source=None), None if job.raw_source is None else key(self.jobs[job.raw_source])
+            ).hex()
+
+        return tuple(map(key, self.jobs))
+
+    @cached_property
+    def keyed(self) -> Mapping[str, Job]:
+        """Jobs by key."""
+        return dict(zip(self.keys, self.jobs, strict=True))
+
     @property
     def raw_paths(self) -> tuple[Path, ...]:
-        """Raw frame folders beside this queue's own snapshots, leaving out a job file saved anywhere else."""
-        return tuple(
-            job.raw_path for part, job in enumerate(self.jobs) for file in (Path(job.file),) if job.raw_frames and file.match(f"snapshots/*/{part}_*.blend") and saved_key(file.parent.name).is_some()
+        """Folders of stored frames beside this queue's own snapshots, leaving out a job file saved anywhere else."""
+        return tuple(job.raw_path for job in self.jobs for file in (Path(job.file),) if job.stores_frames and file.match("snapshots/*/[0-9]*_*.blend") and saved_key(file.parent.name).is_some())
+
+    # --- [TASKS]
+
+    def tasks(self, lead_frames: int = 0) -> tuple[Task, ...]:
+        """Returns every task in render order: a job after its prerequisites, the first `lead_frames` frames of each ready job before the rest of any, and a frame after its tiles."""
+
+        def ordered() -> Iterator[Task]:
+            graph = TopologicalSorter(self.dependencies)
+            graph.prepare()
+            ready: list[tuple[bool, int, range]] = []
+            while graph.is_active():
+                for part in graph.get_ready():
+                    heappush(ready, (False, part, self.jobs[part].frames.numbers))
+                later, part, frames = heappop(ready)
+                job, key = self.jobs[part], self.keys[part]
+                if 0 < lead_frames < len(frames) and not later and not job.whole_output:
+                    heappush(ready, (True, part, frames[lead_frames:]))
+                    frames = frames[:lead_frames]
+                else:
+                    graph.done(part)
+                for frame in frames[:1] if job.whole_output else frames:
+                    whole = Task(job=key, frame=frame)
+                    yield from self.tiles(whole)
+                    yield whole
+
+        return tuple(dict.fromkeys(ordered()))
+
+    def tiles(self, task: Task) -> tuple[Task, ...]:
+        """Returns the tiles a frame or movie is put together from, none for a tile."""
+        job = self.keyed[task.job]
+        frames = job.frames.numbers if job.whole_output else (task.frame,)
+        return tuple(Task(job=task.job, frame=frame, tile=tile) for frame in frames for tile in range(len(job.tiles))) if task.tile is None else ()
+
+    def whole(self, task: Task) -> Task:
+        """Returns the frame or movie a tile is part of, and any other task itself."""
+        job = self.keyed[task.job]
+        return task if task.tile is None else Task(job=task.job, frame=job.frames.start if job.whole_output else task.frame)
+
+    def frames(self, task: Task) -> int:
+        """Counts the finished frames a task delivers, none for a tile."""
+        job = self.keyed[task.job]
+        return 0 if task.tile is not None else len(job.frames.numbers) if job.whole_output else 1
+
+    def weight(self, task: Task) -> float:
+        """Returns the share of a job's work in a task, a frame in tiles divided evenly between them and joining them."""
+        job = self.keyed[task.job]
+        return job.weight * max(self.frames(task), 1) / (len(job.tiles) + 1)
+
+    # --- [EDITING]
+
+    def arranged(self, order: Iterable[int], /) -> Outcome[Self]:
+        """Keeps the jobs at these positions, in this order.
+
+        Returns:
+            The shorter or reordered queue, or an `OUTSIDE` fault for no job, a position twice or past the end, or one left out that a kept job needs.
+        """
+        kept = tuple(order)
+        places = {part: place for place, part in enumerate(kept)}
+        needed = places.keys() | {needed for part in places if part in range(len(self.jobs)) for needed in self.jobs[part].prerequisites}
+        if not kept or len(places) < len(kept) or needed != places.keys() or not needed <= self.dependencies.keys():
+            return Error(Fault.of(Reason.OUTSIDE, type(self), kept, member="distinct job positions with the prerequisites of each"))
+        return Ok(
+            msgspec.structs.replace(
+                self,
+                jobs=tuple(
+                    msgspec.structs.replace(job, prerequisites=tuple(places[part] for part in job.prerequisites), raw_source=None if job.raw_source is None else places[job.raw_source])
+                    for job in (self.jobs[part] for part in kept)
+                ),
+            )
         )
-
-    @property
-    def steps(self) -> tuple[tuple[int, int], ...]:
-        """Job index and frame of every render, in job order."""
-        return tuple(self)
-
-    def __iter__(self) -> Iterator[tuple[int, int]]:
-        """Yield job indices and frame numbers in render order."""
-        return ((part, frame) for part, job in enumerate(self.jobs) for frame in job.frames.numbers)
-
-    def __contains__(self, step: tuple[int, int], /) -> bool:
-        """Locate a frame within the specified job."""
-        part, frame = step
-        return 0 <= part < len(self.jobs) and frame in self.jobs[part].frames.numbers
-
-    @property
-    def frame_count(self) -> int:
-        """Number of render steps over all jobs."""
-        return sum(len(job.frames.numbers) for job in self.jobs)
 
 
 RENDER_QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def tile_regions(pixels: tuple[int, int], side: int, /) -> tuple[tuple[int, int, int, int], ...]:
+    """Divides a picture into square tiles, in rows from the bottom left as render borders count, those at the far edges cut to the picture.
+
+    Returns:
+        Left, bottom, width and height of each tile in pixels, a task's `tile` its position.
+    """
+    width, height = pixels
+    return tuple((left, bottom, min(side, width - left), min(side, height - bottom)) for bottom in range(0, height, side) for left in range(0, width, side))
 
 
 def saved_key(stem: str) -> Option[ContentHash]:
@@ -186,4 +308,4 @@ def saved_key(stem: str) -> Option[ContentHash]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FixedCamera", "Frames", "Job", "JobCamera", "MarkedCamera", "Marker", "RenderFrames", "RenderQueue"]
+__all__ = ["FixedCamera", "Frames", "Job", "JobCamera", "MarkedCamera", "Marker", "RenderFrames", "RenderQueue", "Task", "tile_regions"]

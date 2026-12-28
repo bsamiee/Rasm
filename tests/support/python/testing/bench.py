@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 import tracemalloc
 from typing import Final, Protocol
 
@@ -34,6 +34,7 @@ if sys.platform != "win32":
 
 _PCORE_SHARE: Final = 0.98
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
+_STARTER: Final = "import resource, subprocess, sys; code = subprocess.call(sys.argv[1:], stdout=subprocess.DEVNULL); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss); sys.exit(code)"
 _SAMPLING = ContextVar("sampling", default=True)
 _MEMRAY_TRACKING = ContextVar("memray_tracking", default=False)
 _BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
@@ -133,14 +134,10 @@ class _RusageInfoV6(ctypes.Structure):
 class DarwinCounters(msgspec.Struct, frozen=True, kw_only=True):
     """Footprint, hardware counter, storage, and energy readings of the running process, each named for its `ri_` field."""
 
-    phys_footprint: int
     lifetime_max_phys_footprint: int
-    interval_max_phys_footprint: int
     instructions: int
-    pinstructions: int
     cycles: int
     pcycles: int
-    diskio_byteswritten: int
     logical_writes: int
     energy_nj: int
 
@@ -214,14 +211,6 @@ def _idle() -> None:
     return None
 
 
-def _positive_calls(calls: int, /) -> None:
-    match calls:
-        case count if count > 0:
-            return
-        case _:
-            raise ValueError("Measurement calls must be positive")
-
-
 def _change[V, R](read: Callable[[], V | None], change: Callable[[V, V], R], run: Callable[[], object], calls: int, /) -> R | None:
     with _settled():
         if (before := read()) is None:
@@ -244,15 +233,13 @@ def _settled() -> Generator[None]:
 
 @_metric
 def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
-    """Returns retired instructions and cycles per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
-    _positive_calls(calls)
-
+    """Returns retired instructions per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
     match _change(darwin_counters, _counted, run, calls):
         case _, cycles, performance_cycles if cycles and performance_cycles < _PCORE_SHARE * cycles:
             pytest.fail(f"p_core_ratio {performance_cycles / cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
-        case instructions, cycles, _:
+        case instructions, _, _:
             idle = _change(darwin_counters, _counted, _idle, calls)
-            return {} if idle is None else {"instructions": (instructions - idle[0]) / calls, "cycles": (cycles - idle[1]) / calls}
+            return {} if idle is None else {"instructions": (instructions - idle[0]) / calls}
         case None:
             return {}
 
@@ -264,35 +251,28 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> tuple[int, int
 @_metric
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns bytes written per call across `calls` calls, logical writes from `proc_pid_rusage` on Darwin and `/proc/self/io` dirtied bytes on Linux, and no metric elsewhere."""
-    _positive_calls(calls)
     spent = _change(_bytes_written, operator.sub, run, calls)
     return {} if spent is None else {"written_bytes": spent / calls}
 
 
 @_metric
 def traced(run: Callable[[], object], /) -> dict[str, float]:
-    """Returns the Python heap peak and collection counts per generation for one call."""
+    """Returns the Python heap peak of one call, NumPy's arrays included."""
     if tracemalloc.is_tracing():
         raise RuntimeError("A tracemalloc trace is already active")
     gc.collect()
-    before = _collections()
     tracemalloc.start()
     try:
         run()
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    return {"peak_bytes": peak, **{f"gen{generation}_collections": end - start for generation, (start, end) in enumerate(zip(before, _collections(), strict=True))}}
-
-
-def _collections() -> tuple[int, ...]:
-    return tuple(generation["collections"] for generation in gc.get_stats())
+    return {"peak_bytes": peak}
 
 
 @_metric
 def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns allocations per call net of an idle Memray pass when Memray can own a capture."""
-    _positive_calls(calls)
     return {} if sys.platform == "win32" or _MEMRAY_TRACKING.get() else {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
 
 
@@ -309,33 +289,16 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
 
 @_metric
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
-    """Returns a child's peak resident bytes where `os.wait4` is available and reports stderr on failure."""
-    match command:
-        case str() | []:
-            raise ValueError("A process measurement requires an executable and its argument sequence")
-        case _:
-            executable = command[0]
-    with TemporaryFile() as errors:
-        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors) as child:
-            if sys.platform == "win32":
-                code, metrics = child.wait(), {}
-            else:
-                try:
-                    _, status, usage = os.wait4(child.pid, 0)
-                except BaseException:
-                    child.kill()
-                    child.wait()
-                    raise
-                code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
-                child.returncode = code
-        match code:
-            case 0:
-                return metrics
-            case _:
-                errors.seek(max(0, errors.seek(0, os.SEEK_END) - DEFAULT_BUFFER_SIZE))
-                diagnostic = errors.read(DEFAULT_BUFFER_SIZE).decode("utf-8", errors="replace").strip()
-    status_line = f"{executable} exited {code}"
-    pytest.fail(f"{status_line}\n{diagnostic}" if diagnostic else status_line, pytrace=False)
+    """Returns the peak resident bytes of a program that runs to its end, and no metric on Windows.
+
+    A small program starts it, as Linux counts what the starting process held into the peak.
+    """
+    if sys.platform == "win32":
+        return {}
+    done = subprocess.run((sys.executable, "-I", "-S", "-c", _STARTER, *command), env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    if done.returncode:
+        pytest.fail(f"{command[0]} exited {done.returncode}\n{done.stderr[-DEFAULT_BUFFER_SIZE:].decode(errors='replace').strip()}", pytrace=False)
+    return {"resident_peak_bytes": float(int(done.stdout) * _MAXRSS_BYTES)}
 
 
 # --- [SELECTION]

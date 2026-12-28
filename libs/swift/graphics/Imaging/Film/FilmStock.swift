@@ -26,15 +26,15 @@ public struct FilmStock: Equatable, Sendable {
         return ImageGPU.kernel("imaging_film_table", into: table, reading: [], buffers: [try settings(for: process, measured: stocks)])
     }
 
-    public static func captured(_ slices: any MTLTexture, as exposure: Film_exposure, beside held: (any MTLTexture)? = nil, on table: any MTLTexture, into layers: any MTLTexture) throws(RenderingError)
-        -> Pass
-    {
+    public static func captured(
+        _ slices: any MTLTexture, as exposure: Film_exposure, beside held: (any MTLTexture)? = nil, on table: any MTLTexture, into layers: any MTLTexture
+    ) throws(RenderingError) -> Pass {
         try requireTable(table)
         try RenderingError.require(exposure.light == .reflectance || exposure.light == .radiance, .parameters)
         try RenderingError.require(slices.textureType == .type2DArray, .textureType(.type2DArray))
         try RenderingError.require(layers.textureType == .type2D, .textureType(.type2D))
         try RenderingError.require(slices.device === layers.device, .sameDevice)
-        try ImageGPU.requireDisjoint([slices] + [held].compactMap(\.self), from: layers)
+        try RenderingError.requireDisjoint([slices] + [held].compactMap(\.self), from: layers)
         return ImageGPU.kernel("imaging_film_exposure", into: layers, reading: [nil, slices, held, table], buffers: [.value(exposure)])
     }
 

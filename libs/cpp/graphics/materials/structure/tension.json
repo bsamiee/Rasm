@@ -12,6 +12,7 @@
             "thickness": 1.9e-5,
             "span": 0.25,
             "gathering": 1.0,
+            "joining": 1.0,
             "seed": 72
         },
         "eyelets": {
@@ -28,6 +29,7 @@
             "ring_roughness": 0.22,
             "span": 1.0,
             "gathering": 1.0,
+            "joining": 1.0,
             "sag": 0.02,
             "seed": 73
         },
@@ -42,11 +44,12 @@
             "thickness": 0.0004,
             "span": 0.12,
             "gathering": 1.0,
+            "joining": 1.0,
             "sag": 0.006,
             "seed": 74
         },
         "loose_film": {
-            "source": "Film of 11.7 um, held at one corner and left slack. Places and pull assumed",
+            "source": "Film of 11.7 um, held at one corner and left slack. Its folds never join, as in a scan of film at 600 dpi where 3 folds run 110 mm. Places and pull assumed",
             "ties": [{ "place": [0.11, 0.01], "radius": 0.002, "pull": 0.04 }],
             "slacks": [
                 {

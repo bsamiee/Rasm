@@ -3,7 +3,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -180,15 +179,15 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
     const Rock_place place = veined(motions, veins, sawn);
     const auto grown_at = [&](const Surface_location at) {
         const auto banded = [&] {
-            const Layer deposit = layering.graded_layer(restored(layering, at), foliation);
-            return Crystal_setting{deposit.normal, banding * log(max(deposit.grade[0], FLT_EPSILON)), fabric_pole(layering.inclination, layering.azimuth)};
+            const Layer deposit = layering.graded_layer(layering.restored(at), foliation);
+            return Crystal_setting{deposit.normal, banding * log(max(deposit.grade[0], FLT_EPSILON)), layering.attitude()[0]};
         };
         const Crystal_section bare{.surface = sawn.surface, .buried = 0.0F, .hardness = sawn.hardness.value * float2(1.0F, sawn.hardness.value), .phase = sawn.constituent, .key = 0U};
         return grown<3, material_crystal_phases>(
             growth,
             [&](const uint index) { return phases[index].growth; },
             at,
-            banding > 0.0F ? banded() : fabric_setting(growth),
+            banding > 0.0F ? banded() : growth.setting(),
             bare,
             [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn.surface);

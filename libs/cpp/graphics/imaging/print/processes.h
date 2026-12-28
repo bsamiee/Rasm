@@ -33,11 +33,11 @@ typedef struct Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
-    uint32_t reserved;
+    uint32_t reserved[2];
 } Print_process;
 
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 56U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -131,13 +131,14 @@ PRESET Print_process print_process_newsprint = {
         .fiber_aspect = 3.0F,
         .formation = 0.035F,
         .formation_size = 0.0012F,
-        .fleck_spacing = 0.0041F,
-        .fleck_length = 6.0e-4F,
-        .fleck_depth = 0.6F,
         .roughness = 0.95F,
         .relaxation = 0.03F,
         .softness = 0.45F,
-        .crossing = 0.004F
+        .crossing = 0.004F,
+        .flecks = {
+            .scattered = {.shape = mark_shape_line, .spacing = 0.0041F, .size = 0.00042F, .size_spread = 0.3F, .width = 2.8e-05F, .curl = 3.0F, .angle_spread = 3.1415927F, .variation = 1.0F},
+            .charring = 0.45F
+        }
     }
 };
 
@@ -180,13 +181,14 @@ PRESET Print_process print_process_risograph = {
         .fiber_aspect = 3.0F,
         .formation = 0.02F,
         .formation_size = 0.002F,
-        .fleck_spacing = 0.011F,
-        .fleck_length = 7.0e-4F,
-        .fleck_depth = 0.6F,
         .roughness = 0.95F,
         .relaxation = 0.02F,
         .softness = 0.45F,
-        .crossing = 0.004F
+        .crossing = 0.004F,
+        .flecks = {
+            .scattered = {.shape = mark_shape_line, .spacing = 0.011F, .size = 0.00049F, .size_spread = 0.3F, .width = 3.2e-05F, .curl = 3.0F, .angle_spread = 3.1415927F, .variation = 1.0F},
+            .charring = 0.45F
+        }
     }
 };
 
@@ -277,13 +279,14 @@ PRESET Print_process print_process_letterpress = {
         .fiber_aspect = 3.0F,
         .formation = 0.015F,
         .formation_size = 0.004F,
-        .fleck_spacing = 0.011F,
-        .fleck_length = 7.0e-4F,
-        .fleck_depth = 0.6F,
         .roughness = 0.95F,
         .relaxation = 0.05F,
         .softness = 0.45F,
-        .crossing = 0.004F
+        .crossing = 0.004F,
+        .flecks = {
+            .scattered = {.shape = mark_shape_line, .spacing = 0.011F, .size = 0.00049F, .size_spread = 0.3F, .width = 6e-05F, .curl = 3.0F, .angle_spread = 3.1415927F, .variation = 1.0F},
+            .charring = 0.45F
+        }
     }
 };
 
@@ -392,13 +395,14 @@ PRESET Print_process print_process_linocut = {
         .fiber_aspect = 3.0F,
         .formation = 0.03F,
         .formation_size = 0.003F,
-        .fleck_spacing = 0.0063F,
-        .fleck_length = 9.0e-4F,
-        .fleck_depth = 0.6F,
         .roughness = 0.95F,
         .relaxation = 0.03F,
         .softness = 0.45F,
-        .crossing = 0.004F
+        .crossing = 0.004F,
+        .flecks = {
+            .scattered = {.shape = mark_shape_line, .spacing = 0.0063F, .size = 0.00063F, .size_spread = 0.3F, .width = 6.5e-05F, .curl = 3.0F, .angle_spread = 3.1415927F, .variation = 1.0F},
+            .charring = 0.45F
+        }
     }
 };
 
@@ -439,13 +443,14 @@ PRESET Print_process print_process_woodblock = {
         .fiber_aspect = 3.0F,
         .formation = 0.05F,
         .formation_size = 0.0025F,
-        .fleck_spacing = 0.005F,
-        .fleck_length = 1.6e-3F,
-        .fleck_depth = 0.6F,
         .roughness = 1.0F,
         .relaxation = 0.05F,
         .softness = 0.45F,
-        .crossing = 0.004F
+        .crossing = 0.004F,
+        .flecks = {
+            .scattered = {.shape = mark_shape_line, .spacing = 0.005F, .size = 0.0011F, .size_spread = 0.3F, .width = 7.5e-05F, .curl = 3.0F, .angle_spread = 3.1415927F, .variation = 1.0F},
+            .charring = 0.45F
+        }
     }
 };
 

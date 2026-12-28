@@ -1,8 +1,11 @@
-"""Tasks side by side: steps started together, with their results in the order they were given."""
+"""Tasks side by side: steps started together, with their results in the order they were given or the order they are reached."""
 
-from collections.abc import Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable
+from contextlib import asynccontextmanager
+import math
 
 import anyio
+from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -15,7 +18,20 @@ async def gathered[T](*steps: Coroutine[object, object, T]) -> tuple[T, ...]:
     return tuple(task.return_value for task in tasks)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
+@asynccontextmanager
+async def finished[T](steps: Iterable[Callable[[], Awaitable[T]]], /) -> AsyncGenerator[MemoryObjectReceiveStream[T]]:
+    """Runs steps side by side and lends their results as each is reached. Leaving early cancels the rest."""
+    send, receive = anyio.create_memory_object_stream[T](math.inf)
 
+    async def run(step: Callable[[], Awaitable[T]], out: MemoryObjectSendStream[T], /) -> None:
+        async with out:
+            await out.send(await step())
 
-__all__ = ()
+    async with anyio.create_task_group() as group, receive:
+        async with send:
+            for step in steps:
+                group.start_soon(run, step, send.clone())
+        try:
+            yield receive
+        finally:
+            group.cancel_scope.cancel()

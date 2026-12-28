@@ -5,12 +5,11 @@ name    = "rasm-bench-graphics"
 version = "0.1.0"
 
 dependencies = [
-    "expression",          # Results the typography operations answer in
     "fonttools",           # TrueType reads of constructed builds
-    "msgspec",             # Records the plans and builds hold
-    "pytest",              # Benchmark discovery, parametrization, and fixtures
-    "rasm-records",        # Fault results and the record file the corpus is read through
+    "msgspec",
+    "pytest",
+    "rasm-records",
     "rasm-testing[fonts]", # Probe fonts and benchmark passes
-    "rasm-typography",     # Shaping, outlines, rules, requirements, and builds under test
+    "rasm-typography",
     "uharfbuzz",           # Independent shaping oracle
 ]

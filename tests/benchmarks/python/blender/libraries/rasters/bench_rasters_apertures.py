@@ -5,8 +5,8 @@ from functools import partial
 import numpy
 import PyOpenColorIO
 
-from rasm.rasters.geometry.apertures import Aperture, Pupil
-from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.rasters.camera.apertures import Aperture, Pupil
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

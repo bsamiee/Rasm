@@ -1,23 +1,24 @@
-"""Native class registration, dependency order, and scoped property-group derivation."""
+"""Native classes registered in the order they depend on each other, and released in reverse."""
 
-from contextlib import ExitStack
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager, contextmanager, ExitStack
+from dataclasses import dataclass
 from functools import cache
 import graphlib
 from inspect import getattr_static
-from itertools import chain
 from typing import TypeIs
 
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Acquisition, Classes, each
-from rasm.addons.registration.forms import hosted, scoped_group_name
+from rasm.addons.addon import Addon
+from rasm.addons.registration.lifetimes import class_name
+from rasm.addons.settings.definitions import annotated_subclass, group_target, property_definitions
+from rasm.addons.settings.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
-from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import completed, Fault, Outcome
 from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -40,63 +41,82 @@ type _RegistrableClass = type[
     | bpy.types.Gizmo
     | bpy.types.GizmoGroup
 ]
+type Groups = dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Interface:
+    """Classes to build, or host state to enter, once every setting, preference and operator of the add-on is registered."""
+
+    build: Callable[[], Outcome[tuple[type, ...]] | AbstractContextManager[Outcome[None]]]
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def entered(
-    identity: Identity, stack: ExitStack, acquisitions: tuple[Acquisition, ...], /, *, scoped_groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] | None = None
-) -> Outcome[None]:
-    """Registers a band's classes after the pointer targets and parent panels they name, then its managers and deferred builds."""
-    groups = {} if scoped_groups is None else scoped_groups
-    classes = dict.fromkeys(item for item in acquisitions if isinstance(item, type))
-    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
-    annotations = cache(annotated)
-    prefix = f"{identity.manifest.id.upper()}_"
+@contextmanager
+def registered(*classes: type) -> Generator[Outcome[None]]:
+    """Register native classes in the order given until scope exit."""
+    with ExitStack() as stack:
+        yield completed(registered_class(stack, kind) for kind in classes).map(lambda _: None)
+
+
+def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | AbstractContextManager[Outcome[None]], ...], groups: Groups, /) -> Outcome[None]:
+    """Register the classes after the groups and parent panels they name, then enter the rest in order.
+
+    `groups` maps each property group of an extension to the class registered for it, which pointers and collections take in its place.
+
+    Returns:
+        The faults of what Blender refused, with everything before it left on the stack.
+    """
+    classes = dict.fromkeys(item for item in items if isinstance(item, type))
+    panels = {class_name(panel): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
+    annotations = cache(property_definitions)
+    prefix = f"{addon.manifest.id.upper()}_"
 
     @cache
-    def dependencies(cls: type) -> tuple[type, ...]:
-        parent = panels.get(getattr_static(cls, "bl_parent_id", None))
-        targets = (pointed for prop in annotations(cls).values() if (pointed := group_target(prop)) is not None and pointed not in groups and "bl_rna" not in vars(pointed))
+    def dependencies(kind: type) -> tuple[type, ...]:
+        parent = panels.get(getattr_static(kind, "bl_parent_id", None))
+        targets = (target for prop in annotations(kind).values() if (target := group_target(prop)) is not None and target not in groups and "bl_rna" not in vars(target))
         return (*targets, *((parent,) if parent is not None else ()))
 
-    def register(cls: type) -> Outcome[None]:
-        if cls in groups:
+    def register(kind: type) -> Outcome[None]:
+        if kind in groups:
             return Ok(None)
-        name = cls.__name__
-        scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
-        fields = {key: hosted(prop, remap=groups) for key, prop in annotations(cls).items()}
-        declared = vars(cls).get("__annotations__", {})
-        target = annotated_subclass(cls, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else cls
-        outcome = registered_class(stack, target, declaration=cls)
-        if outcome.is_ok() and issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
-            groups.update({cls: target, target: target})
-            stack.callback(groups.pop, cls, None)
+        name = kind.__name__
+        scoped = scoped_group_name(addon, kind) if issubclass(kind, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
+        fields = {key: hosted(prop, remap=groups) for key, prop in annotations(kind).items()}
+        declared = vars(kind).get("__annotations__", {})
+        target = annotated_subclass(kind, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else kind
+        outcome = registered_class(stack, target, declaration=kind)
+        if outcome.is_ok() and issubclass(kind, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
+            groups.update({kind: target, target: target})
+            stack.callback(groups.pop, kind, None)
             stack.callback(groups.pop, target, None)
         return outcome
 
-    def installed(item: Acquisition) -> Outcome[None]:
-        match item:
-            case type() as cls:
-                return register(cls)
-            case Classes(build=build):
-                return build().bind(lambda built: entered(identity, stack, built, scoped_groups=groups))
-            case manager:
-                return stack.enter_context(manager)
+    def built(item: Interface | AbstractContextManager[Outcome[None]]) -> Outcome[None]:
+        match item.build() if isinstance(item, Interface) else item:
+            case AbstractContextManager() as held:
+                return stack.enter_context(held)
+            case made:
+                return made.bind(lambda kinds: entered(addon, stack, kinds, groups))
 
-    graph = graphlib.TopologicalSorter({cls: dependencies(cls) for cls in reachable(classes, dependencies)})
+    graph = graphlib.TopologicalSorter({kind: dependencies(kind) for kind in reachable(classes, dependencies)})
     return (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
-        .map_error(lambda error: Fault.of(BlenderReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))
-        .bind(lambda order: each(installed, chain(order, (item for item in acquisitions if not isinstance(item, type)))))
+        .map_error(lambda error: Fault.of(BlenderReason.UNREGISTERED, ", ".join(kind.__name__ for kind in classes), error))
+        .bind(lambda order: completed(map(register, order)))
+        .bind(lambda _: completed(built(item) for item in items if not isinstance(item, type)))
+        .map(lambda _: None)
     )
 
 
 def registered_class(stack: ExitStack, target: type, /, *, declaration: type | None = None) -> Outcome[None]:
-    """Registers a prepared Blender class and releases it with the owning scope."""
+    """Register a class as it is and release it with the stack, refusing a name whose class Blender would unregister to make room."""
     name = (declaration or target).__name__
     if not _registrable(target):
-        return Error(Fault.of(BlenderReason.UNREGISTERED, name, member="registrable class"))
+        return Error(Fault.of(BlenderReason.UNREGISTERED, name, "Blender registers no class of its kind"))
 
     def release() -> None:
         if "bl_rna" in vars(target):
@@ -104,8 +124,8 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
 
     try:
         if "bl_rna" not in vars(target):
-            if issubclass(target, bpy.types.Operator | bpy.types.Macro) and operator_type(target.bl_idname).is_ok():
-                return Error(Fault.of(BlenderReason.UNREGISTERED, name, member=target.bl_idname))
+            if (held := _holder(target)) is not None:
+                return Error(Fault.of(BlenderReason.TAKEN, class_name(target), member=held))
             stack.callback(release)
         bpy.utils.register_class(target)
     except (ValueError, RuntimeError, AttributeError) as error:
@@ -113,10 +133,19 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
     return Ok(None)
 
 
-def _registrable(cls: type, /) -> TypeIs[_RegistrableClass]:
-    return issubclass(cls, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
+def _holder(kind: type, /) -> str | None:
+    """Module already holding the class's name, for the kinds of class Blender keeps one of under a name."""
+    if issubclass(kind, bpy.types.PropertyGroup | bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences):
+        return None
+    if issubclass(kind, bpy.types.Operator | bpy.types.Macro):
+        return "bpy.ops" if operator_type(kind.bl_idname).is_ok() else None
+    return "bpy.types" if hasattr(bpy.types, class_name(kind)) else None
+
+
+def _registrable(kind: type, /) -> TypeIs[_RegistrableClass]:
+    return issubclass(kind, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["entered", "registered_class"]
+__all__ = ["Interface", "registered"]

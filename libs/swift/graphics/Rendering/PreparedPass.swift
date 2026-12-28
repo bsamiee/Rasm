@@ -91,21 +91,21 @@ struct PreparedPass: Sendable {
     let work: CommandCosts.Work
     private let body: Body
 
-    init(_ label: String, _ command: ComputeCommand) {
+    init(_ label: String, _ command: ComputeCommand, weight: Double = 1) {
         self.label = label
         body = .command(command)
         work =
             switch command {
-            case .dispatch(let pipeline, _, let grid, let group, _): CommandCosts.Work(.pipeline(ObjectIdentifier(pipeline)), grid.threadCount(inGroupsOf: group))
+            case .dispatch(let pipeline, _, let grid, let group, _): CommandCosts.Work(.pipeline(ObjectIdentifier(pipeline)), weight * grid.threadCount(inGroupsOf: group))
             case .copy(_, let target): CommandCosts.Work(.transfer, Double(target.allocatedSize))
             case .copyBuffer(_, _, _, _, let size): CommandCosts.Work(.transfer, Double(size))
             case .fill(_, let range, _): CommandCosts.Work(.transfer, Double(range.count))
             }
     }
 
-    init(_ label: String, filling target: (any MTLTexture)? = nil, _ encode: @escaping @Sendable (inout PassGraph) throws(RenderingError) -> Void) {
+    init(_ label: String, filling target: (any MTLTexture)? = nil, weight: Double = 1, _ encode: @escaping @Sendable (inout PassGraph) throws(RenderingError) -> Void) {
         self.label = label
-        work = CommandCosts.Work(.pass(label), target.map { texture in MTLSize(width: texture.width, height: texture.height, depth: texture.depth * texture.arrayLength).count } ?? 1)
+        work = CommandCosts.Work(.pass(label), weight * (target.map { texture in MTLSize(width: texture.width, height: texture.height, depth: texture.depth * texture.arrayLength).count } ?? 1))
         body = .encoded(encode)
     }
 
@@ -137,15 +137,16 @@ struct PreparedPass: Sendable {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =
                 switch shader {
-                case .function(let name, let constants, let source, let linkage): (try load(source).prepared(ComputeRequest(name, constants: constants, linkage: linkage)), name)
+                case .function(let name, let constants, let source, let linkage):
+                    (try library(source, holding: name, load).prepared(ComputeRequest(name, constants: constants, linkage: linkage)), name)
                 case .compiled(let pipeline): (pipeline, pipeline.label ?? "Compiled compute")
                 }
-            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device, allowsSpare: pass.allowsSpareArguments))
+            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device, allowsSpare: pass.allowsSpareArguments), weight: pass.weight)
         case .render(let render, let commands):
             let attachments = try render.attachments(on: device)
             let attempts = commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, device: device, load: load) } }
             let prepared = try attempts.map { attempt throws(RenderingError) in try attempt.get() }
-            self.init(render.label, filling: attachments.usages.first?.resource as? any MTLTexture) { graph throws(RenderingError) in
+            self.init(render.label, filling: attachments.usages.first?.resource as? any MTLTexture, weight: pass.weight) { graph throws(RenderingError) in
                 let tables = try prepared.map { command throws(RenderingError) in try command.tables(in: &graph) }
                 try render.descriptor.withLock { descriptor throws(RenderingError) in
                     descriptor.imageblockSampleLength = prepared.reduce(descriptor.imageblockSampleLength) { length, command in max(length, command.pipeline.imageblockSampleLength) }
@@ -183,6 +184,11 @@ struct PreparedPass: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func library(_ source: Pass.Library?, holding function: String, _ load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> PipelineLibrary {
+    let stated = try load(source)
+    return stated.holds(function) ? stated : try load(.rendering)
+}
 
 // --- [COMPUTE]
 
@@ -260,7 +266,10 @@ extension RenderCommand {
             case .mesh(let shader, let grid, let meshThreads, let objectThreads):
                 try Self.mesh(try shader.pipeline(for: attachments, load: load), grid, meshThreads: meshThreads, objectThreads: objectThreads)
             case .tile(let function, let source, let constants, let threads):
-                (try load(source).prepared(RenderRequest(.tile(function), attachments: attachments.formats(), constants: constants, sampleCount: attachments.sampleCount)), .tile(threads), [.tile], [])
+                (
+                    try library(source, holding: function, load).prepared(
+                        RenderRequest(.tile(function), attachments: attachments.formats(), constants: constants, sampleCount: attachments.sampleCount)), .tile(threads), [.tile], []
+                )
             }
         try RenderingError.require(pipeline.device === device && command.state.depthStencil.map { $0.device === device } ?? true, .sameDevice)
         let reflected = try stages.map { stage throws(RenderingError) in (stage: stage, bindings: try pipeline.reflection.bindings { stage.bindings(in: $0) }) }
@@ -278,9 +287,11 @@ extension RenderCommand {
     }
 
     private static func mesh(
-        _ pipeline: any MTLRenderPipelineState, _ grid: Pass.MeshGrid, meshThreads: MTLSize, objectThreads stated: MTLSize?
+        _ pipeline: any MTLRenderPipelineState, _ grid: Pass.MeshGrid, meshThreads: MTLSize?, objectThreads: MTLSize?
     ) throws(RenderingError) -> (any MTLRenderPipelineState, Invocation, [Pass.RenderCommand.Stage], [PassResourceUsage]) {
-        let objectThreads = stated ?? pipeline.requiredThreadsPerObjectThreadgroup.nonempty ?? .one
+        func row(_ most: Int) -> MTLSize { MTLSize(width: min(max(most, 1), pipeline.device.maxThreadsPerThreadgroup.width), height: 1, depth: 1) }
+        let objectThreads = objectThreads ?? pipeline.requiredThreadsPerObjectThreadgroup.nonempty ?? row(pipeline.maxTotalThreadsPerObjectThreadgroup)
+        let meshThreads = meshThreads ?? pipeline.requiredThreadsPerMeshThreadgroup.nonempty ?? row(pipeline.maxTotalThreadsPerMeshThreadgroup)
         let usages = try grid.usages(for: pipeline, meshThreads: meshThreads, objectThreads: objectThreads)
         return (pipeline, .mesh(grid, meshThreads: meshThreads, objectThreads: objectThreads), [.object, .mesh, .fragment], usages)
     }
@@ -298,12 +309,12 @@ extension Pass.RenderShader {
         switch self {
         case .compiled(let state): state
         case .functions(let vertex, let fragment, let source, let constants, let geometry, let linkage, let blends, let masks):
-            try load(source).prepared(
+            try library(source, holding: vertex, load).prepared(
                 RenderRequest(
                     .vertex(vertex), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, geometryConstants: geometry, linkage: linkage,
                     sampleCount: attachments.sampleCount))
         case .mesh(let mesh, let object, let fragment, let source, let constants, let linkage, let blends, let masks):
-            try load(source).prepared(
+            try library(source, holding: mesh, load).prepared(
                 RenderRequest(
                     .mesh(mesh, object: object), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, linkage: linkage,
                     sampleCount: attachments.sampleCount))

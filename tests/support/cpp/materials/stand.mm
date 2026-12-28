@@ -288,15 +288,15 @@ auto shot_of(NSDictionary* stated, float side) -> material_shot {
     NSArray<NSNumber*>* const pixels = stated[@"pixels"];
     const auto across = number(stated, @"across") * (parallel ? side : 1.0F / away);
     const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
-    auto shot = material_shot_quick;
+    material_shot shot{.sampling = material_sampling_quick};
     shot.view.camera = {
         .view_to_world = {.rows = {row(right, 0.0F), row(up, 0.0F), row(back, 0.0F), row(eye, 1.0F)}},
         .lens = {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear, .size = {across, across * pixels[1].floatValue / pixels[0].floatValue}}
     };
-    shot.samples = samples_at_once;
-    shot.bounces = 32U;
-    shot.scatterings = 128U;
-    shot.brightest = std::numeric_limits<float>::infinity();
+    shot.sampling.samples = samples_at_once;
+    shot.sampling.bounces = 32U;
+    shot.sampling.scatterings = 128U;
+    shot.sampling.brightest = std::numeric_limits<float>::infinity();
     return shot;
 }
 
@@ -312,7 +312,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     };
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
         const material_light_rig rig{
-            .lights = &distant, .light_count = lamp != nil ? 1U : 0U, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
+            .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
         };
         return made<material_lighting, material_lighting_destroy>([&](auto into, auto error) { return material_lighting_create(&stand.library.handle(), &rig, into, error); });
     });
@@ -346,7 +346,7 @@ auto gathered(const Stand& stand, material_scene& scene, const material_lighting
     const auto passes = (stand.samples + samples_at_once - 1U) / samples_at_once;
     return each(std::views::indices(passes), [&](std::uint32_t pass) {
         auto next = shot;
-        next.samples = std::min(samples_at_once, stand.samples - pass * samples_at_once);
+        next.sampling.samples = std::min(samples_at_once, stand.samples - pass * samples_at_once);
         const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); });
         return test::metal::require(given.status == material_status_done, Compute_failure::command, given.message);
     });

@@ -239,7 +239,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
-        const float hidden = shown ? shading::removed_share(safe_div((left + laid).value, covered) * hiding) : 1.0F;
+        const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
         return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown))
             .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose>(around, left + laid), under + laid);
     };

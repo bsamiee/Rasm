@@ -1,31 +1,44 @@
-"""Darkroom exchange of editable MaterialX documents and shaded USD collections."""
+"""Material designs in Properties, and MaterialX and USD in the menus that import and export files."""
 
-from contextlib import ExitStack
+from enum import Enum
+from functools import partial
+from itertools import chain
 from typing import Annotated, Final
 
+from bl_ui.properties_material import MATERIAL_MT_context_menu
+from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
-from expression import Error, Some
+from expression import Error
 
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Open, Save
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done, tallied
-from rasm.blend_files.interchange.collections import usd_exported
-from rasm.blend_files.interchange.usd import usd_imported, UsdShading
-from rasm.datablocks.ids.blocks import build_id
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append
+from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.blend_files.interchange.files import export_collection, import_file
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
-from rasm.materials.exchange.exports.usd_hook import export_hook
-from rasm.materials.exchange.imports.materials import import_material
-from rasm.materials.exchange.imports.usd_hook import import_hook
-from rasm.materials.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.designs.rows import MATERIAL_PANEL
+from rasm.materials.interchange import materials
+from rasm.materials.interchange.stages import export_hook, import_hook
+from rasm.materials.registration import MaterialRegistration
+from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _USD: Final = (".usd", ".usdc", ".usda", ".usdz")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class UsdShading(Enum):
+    """Material networks of a USD file. MaterialX comes with the Preview Surface most viewers read."""
+
+    NONE = False, False, False
+    VIEWPORT = True, False, False
+    PREVIEW = True, True, False
+    MATERIALX = True, True, True
 
 
 class StageExport(bpy.types.PropertyGroup):
@@ -47,47 +60,58 @@ class MaterialDefinition(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(MaterialDefinition, condition=Some(ACTIVE_OBJECT), invoke=Some(Open[MaterialDefinition](extensions=lambda _: (".mtlx",))), icon=Some("IMPORT"))
-def import_materialx(call: Call[MaterialDefinition]) -> Outcome[Answer]:
+@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT", label="Import MaterialX")
+def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
     """Opens a MaterialX surface, its textures and relief as editable nodes on the active object."""
-    item = call.context.active_object
-    if item is None:
-        return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
-    data = item.evaluated_get(call.context.evaluated_depsgraph_get()).data
-    charts = tuple(layer.name for layer in data.uv_layers) if isinstance(data, bpy.types.Mesh) else ()
-    made = import_material(call.paths[0], call.identity.manifest.id, material_path=call.properties.material_path or None, uv_maps=charts)
-    with ExitStack() as scope:
-        return commit(build_id(made, lambda material: assign_material(scope, item, material)), scope).map(lambda _: Done())
+    opened = materials.import_materialx(call.context, call.paths[0], call.addon.manifest.id, call.context.active_object, material_path=call.properties.material_path or None)
+    return opened.map(lambda held: Finished(skipped=held.losses))
 
 
-@Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: _USD)), icon=Some("IMPORT"))
-def import_usd(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
+def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
-    scene, layer = call.context.scene, call.context.view_layer
-    if scene is None or layer is None:
-        return Error(Fault.of(Reason.ABSENT, call.context, member="scene view layer"))
-    results = tuple(usd_imported(path, call.identity, scene=scene, view_layer=layer, hook=import_hook, import_subdivision=True) for path in call.paths)
+    layer = call.context.view_layer
+    if layer is None:
+        return Error(Fault.of(Reason.ABSENT, call.context, member="view layer"))
+    hook = partial(import_hook, call.addon)
+    results = tuple(import_file(bpy.ops.wm.usd_import, path, view_layer=layer, hook=hook, import_subdivision=True) for path in call.paths)
     imported = tuple(stage for result in results for stage in result.to_option().to_list())
-    skipped = tuple(fault for stage in imported for faults in stage.fallbacks.values() for fault in faults)
-    return tallied(results, tuple(("INFO", f"{stage.path.name} imported {len(stage.editable)} editable materials") for stage in imported)).map(
-        lambda done: Done(notes=done.notes, skipped=(*done.skipped, *skipped))
+    skipped = tuple(fault for stage in imported for faults in (*stage.translated.values(), *stage.untranslated.values()) for fault in faults)
+    return Finished.of(results, reports=tuple(("INFO", f"{stage.path.name} imported {len(stage.translated)} editable materials") for stage in imported)).map(
+        lambda done: Finished(reports=done.reports, skipped=(*done.skipped, *skipped))
     )
 
 
-@Operator.of(StageExport, invoke=Some(Save[StageExport](extensions=lambda form: (form.extension,))), icon=Some("EXPORT"), options=frozenset())
-def export_usd_collection(call: Call[StageExport]) -> Outcome[Answer]:
+@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset(), label="Export USD Collection")
+def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
     context, form = call.context, call.properties
-    if context.scene is None or context.view_layer is None or context.collection is None:
-        return Error(Fault.of(Reason.ABSENT, context, member="collection in a scene view layer"))
-    return usd_exported(
+    if context.view_layer is None or context.collection is None:
+        return Error(Fault.of(Reason.ABSENT, context, member="collection in a view layer"))
+    shaded, preview, materialx = UsdShading[form.shading].value
+    exported = export_collection(
+        bpy.ops.wm.usd_export,
         context.collection,
         call.paths[0],
-        scene=context.scene,
         view_layer=context.view_layer,
         hook=export_hook,
-        shading=UsdShading[form.shading],
+        export_materials=shaded,
+        generate_preview_surface=preview,
+        generate_materialx_network=materialx,
+        rename_uvmaps=False,
         export_animation=form.export_animation,
         use_instancing=form.use_instancing,
         export_hair=form.export_hair,
-    ).map(lambda path: Done.wrote((path,)))
+    )
+    return exported.map(lambda file: Finished(reports=Finished.wrote((file.path,)).reports, skipped=tuple(chain.from_iterable(file.translated.values()))))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+declarations: Final = (
+    MaterialRegistration(),
+    MATERIAL_PANEL,
+    Append(target=MATERIAL_MT_context_menu, items=(Button(import_texture_set, text="Import Texture Set..."), Button(import_materialx, text="Import MaterialX..."))),
+    Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text="MaterialX (.mtlx)"), Button(import_usd, text="USD with Editable Materials (.usd*)"))),
+    Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
+)

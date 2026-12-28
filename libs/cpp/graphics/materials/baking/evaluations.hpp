@@ -20,7 +20,6 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/preparation.h"
 #include "steps.hpp"
-#include "windows.hpp"
 
 #pragma clang assume_nonnull begin
 

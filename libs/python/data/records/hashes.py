@@ -10,12 +10,12 @@ from typing import Annotated, Final, Protocol
 
 import cbor2
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
+from rasm.records.files import read_with
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -90,12 +90,11 @@ def content_hash(
 def file_hash(path: Path, /) -> Outcome[ContentHash]:
     """Hashes a file's bytes as a stream, `UNREADABLE` fault for a failed read. Pass the answers to `content_hash` as records to hash files together with other values."""
 
-    @catch(exception=OSError)
-    def digest() -> bytes:
+    def digest(path: Path) -> bytes:
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, partial(hashlib.blake2b, digest_size=_DIGEST_SIZE)).digest()
 
-    return digest().map_error(partial(Fault.of, Reason.UNREADABLE, path))
+    return read_with(digest, path)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

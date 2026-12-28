@@ -13,6 +13,7 @@
 
 #include "outcome.hpp"
 #include "pace.h"
+#include "timing.h"
 
 #pragma clang assume_nonnull begin
 
@@ -22,111 +23,73 @@ namespace graphics::scheduling {
 
 // --- [TURNS]
 
-class Turn;
-
-class Clock {
-public:
-    explicit Clock(std::shared_ptr<scheduling_clock> record, std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now)
-        : record_{std::move(record)}, now_{&now} {}
-
-    auto completed() const -> std::chrono::steady_clock::time_point;
-
-    auto enter(scheduling_pace pace, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<Turn, Failure>;
-
-private:
-    friend class Turn;
-
-    std::shared_ptr<scheduling_clock> record_;
-    std::chrono::steady_clock::time_point (*now_)() noexcept;
+struct Taken {
+    double occupied{};
+    std::optional<double> measured{};
 };
 
 class Turn {
 public:
+    Turn(std::shared_ptr<scheduling_clock> clock,
+        scheduling_pace pace,
+        std::optional<const std::uint32_t&> cancelled = {},
+        std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now)
+        : clock_{std::move(clock)}, pace_{scheduling_pace_resolve(pace)}, cancelled_{cancelled}, now_{&now} {}
+
+    Turn(Turn&&) = delete;
+
+    ~Turn();
+
+    auto enter() -> std::expected<void, Failure>;
     auto commit() -> std::expected<void, Failure>;
-    auto land(std::chrono::steady_clock::time_point ended, std::optional<std::chrono::steady_clock::duration> measured) -> std::chrono::steady_clock::duration;
+    auto land(std::chrono::steady_clock::time_point ended, double measured = 0.0) -> Taken;
+    auto due() const -> std::chrono::steady_clock::time_point;
 
 private:
-    friend class Clock;
-
-    struct Claim {
-        std::shared_ptr<scheduling_clock> record;
-        std::int64_t until;
-        std::int64_t opens{};
-    };
-
-    struct Yield {
-        auto operator()(Claim* claim) const noexcept -> void;
-    };
-
-    Turn(Clock clock, scheduling_pace pace, std::optional<const std::uint32_t&> cancelled, std::unique_ptr<Claim, Yield> claim)
-        : clock_{std::move(clock)}, pace_{pace}, cancelled_{cancelled}, claim_{std::move(claim)} {}
-
-    Clock clock_;
+    std::shared_ptr<scheduling_clock> clock_;
     scheduling_pace pace_;
     std::optional<const std::uint32_t&> cancelled_;
-    std::unique_ptr<Claim, Yield> claim_;
-    std::chrono::steady_clock::time_point committed_{};
+    std::chrono::steady_clock::time_point (*now_)() noexcept;
+    std::int64_t claim_{};
+    std::int64_t committed_{};
 };
 
 // --- [COSTS]
 
-struct Cost {
-    double work{};
-    double seconds{};
-    double rate{};
-    double largest{};
-    double proven{};
-
-    auto known() const -> bool { return work > 0.0; }
-
-    auto estimate(double size) const -> double;
-    auto permits(double size, double budget) const -> bool;
-    auto observed(double size, double elapsed) const -> Cost;
-    auto scaled(double change, double size) const -> Cost;
-
-private:
-    auto fixed() const -> double;
-};
-
 class Timing {
 public:
     Timing() = default;
-    explicit Timing(const Cost& neighbor);
+    explicit Timing(const scheduling_cost& neighbor);
 
-    auto read() const -> Cost {
-        const std::unique_lock held{lock_};
-        return cost_.known() ? cost_ : guess();
-    }
+    auto read() const -> scheduling_cost;
 
-    auto tried() const -> Cost {
-        const std::unique_lock held{lock_};
-        return trial_;
-    }
-
-    auto measured() const -> Cost {
+    auto measured() const -> scheduling_cost {
         const std::unique_lock held{lock_};
         return cost_;
     }
 
-    auto update(bool trial, std::invocable<Cost> auto learn) -> void {
+    auto tried() const -> scheduling_cost {
+        const std::unique_lock held{lock_};
+        return trial_;
+    }
+
+    auto update(bool trial, std::invocable<scheduling_cost> auto learn) -> void {
         const std::unique_lock held{lock_};
         auto& learned = trial ? trial_ : cost_;
         learned = std::invoke(std::move(learn), learned);
     }
 
 private:
-    auto guess() const -> Cost;
-
-    Cost cost_{};
-    Cost trial_{};
-    Cost neighbor_{};
+    scheduling_cost cost_{};
+    scheduling_cost trial_{};
+    scheduling_cost neighbor_{};
     mutable std::mutex lock_{};
 };
 
 class Timings {
 public:
     auto timing(std::uint64_t workload) -> std::shared_ptr<Timing>;
-    auto cost(std::uint64_t workload) const -> Cost;
+    auto cost(std::uint64_t workload) const -> scheduling_cost;
 
 private:
     struct Entry {
@@ -139,6 +102,10 @@ private:
     mutable std::mutex lock_{};
     std::vector<Entry> recent_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto known(const scheduling_cost& cost) -> bool { return cost.work > 0.0; }
 
 }
 

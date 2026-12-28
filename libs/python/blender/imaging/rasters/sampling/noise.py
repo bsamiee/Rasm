@@ -13,8 +13,8 @@ from scipy import fft, ndimage
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
+from rasm.rasters.arithmetic import ARRAYS, gaussian
 from rasm.rasters.files.buffers import by_rows, Depth, native_blue_noise, pixels
-from rasm.rasters.geometry.arithmetic import ARRAYS, gaussian
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -28,7 +28,7 @@ UINT53_SCALE: Final = 1.0 / float(1 << 53)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND)]
+type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND, description="Number selecting the pattern")]
 
 
 class Specks(msgspec.Struct, frozen=True, kw_only=True):

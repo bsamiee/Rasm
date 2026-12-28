@@ -3,7 +3,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
@@ -34,7 +33,7 @@ typedef struct material_porosity {
 
 typedef struct material_stratum {
     uint32_t name WORD("Name of the kind, as crust, shrub or mud. Its beds stay where they are when the list is reordered");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Part of the rock its beds take against the other kinds") SHARE("beds");
+    float share SHARE("Part of the rock its beds take against the other kinds");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Usual thickness of its beds, which it takes from the rhythm of the rock, 0 for beds of any thickness") USUAL(0.002F, 0.3F);
     packed_float3 content PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume shares of the second, third and fourth mineral, the first taking what they leave");
     float lamination PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast of its laminae over the one its minerals state, 0 for a bed without them");
@@ -404,13 +403,13 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
 // --- [BEDS]
 
 inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> joint) const -> Rock_reading {
-    enum Stream : uint { splits = material_fold_generations, crystals, clouds, floors, bushes, seams = 16U, bodies = 32U };
+    enum Stream : uint { splits = 3U, crystals, clouds, floors, bushes, seams = 16U, bodies = 32U };
 
     const auto stream = [&](const uint index) { return branch(layering.seed, index); };
     const Surface_location block = at.stock;
     const float3 outward = block.normal();
-    const Strata_point blank = undeformed(layering, block, float3(quarry));
-    const auto crusted = [&](const Strata_point held) { return growth.grown(restored(layering, held), stream(floors)); };
+    const Strata_point blank = Strata_point::framed(layering.attitude, block, float3(quarry));
+    const auto crusted = [&](const Strata_point held) { return growth.grown(layering.restored(held), stream(floors)); };
     const auto cleft = [&] {
         return splitting.split(
             blank,

@@ -9,6 +9,7 @@
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/imaging/relief/transport.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -138,6 +139,7 @@ typedef struct material_plane {
     material_lane lanes MEANING("What each channel holds. Channels past them hold 0, and 1 in alpha")[4];
     uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
     uint32_t reserved;
+    const Viewing_lamp* _Nullable light MEANING("Lamp its colors are seen under, null for daylight. Light the surface gives off keeps its color");
 } material_plane;
 
 typedef struct material_window {

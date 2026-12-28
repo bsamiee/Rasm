@@ -19,7 +19,8 @@
         "squint": { "name": "squint" },
         "sunk": { "name": "sunk", "source": "Estimate, as no source states the depth", "projection": -0.03 },
         "raised": { "name": "raised", "projection": 0.009 },
-        "plug": { "name": "plug", "projection": -0.008 },
+        "plug": { "source": "Smith 1936, Manars, 5 mm at Gar", "name": "plug", "projection": -0.005 },
+        "cornerwise": { "name": "cornerwise", "turn": 0.7854 },
         "cavity": { "name": "cavity", "vacant": 1 }
     },
     "material_joint_width": {
@@ -454,12 +455,20 @@
             ]
         },
         "rat_trap": {
-            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["shiner", "rowlock", "cavity"],
+            "source": "McKay, Building Construction 2, p. 50, fig. 18 F",
+            "kinds": ["shiner", "rowlock", "three_quarter_bat", "cavity"],
             "joints": ["perpend", "bed", "tight"],
             "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [0, 0, 1], "inside": "course" }] },
-                { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "advance": [0.5, 0.5, 0], "least": [0.5, 0, 0], "units": [{ "base": "shiner", "inside": "trap" }, "rowlock"] },
+                {
+                    "axis": "up",
+                    "joint": "bed",
+                    "units": [
+                        { "span": [0, 0, 1], "inside": "rowlock_first" },
+                        { "span": [0, 0, 1], "inside": "bat_first" }
+                    ]
+                },
+                { "name": "rowlock_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": ["rowlock", { "base": "shiner", "inside": "trap" }] },
+                { "name": "bat_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.5, 0.5, 0], "least": [0.5, 0, 0], "first": ["three_quarter_bat"], "units": ["rowlock", { "base": "shiner", "inside": "trap" }] },
                 { "name": "trap", "axis": "through", "joint": "tight", "first": [{ "span": [0, 1, 0] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 1, 0] }] }
             ]
         },

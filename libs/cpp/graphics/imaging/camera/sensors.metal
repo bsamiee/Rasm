@@ -48,18 +48,18 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     const uint2 extent = texture_extent(output);
     const imaging_sensor_capture capture = parameters;
     const imaging_sensor sensor = capture.sensor;
-    const imaging_sensor_scale scale = sensor_scale(capture);
+    const Sensor_scale scale = sensor_scale(capture);
     const uint2 sensel = position + uint2(capture.origin.x, capture.origin.y);
     const float seconds = capture.exposure.shutter.seconds;
 
     const auto lit = [&] {
         const float4 stored = placed_average(scene, position, extent);
-        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, (float2(sensel) + 0.5F) / float2(extent));
+        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, (float2(sensel) + 0.5F) / float2(capture.whole.x, capture.whole.y));
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * placed_average(lamp, position, extent).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(position.x * columns.get_width() / extent.x, 0U)).rgb;
         const float3 rgb = gamut_conversion(capture.working, rec709_gamut) * smeared;
-        const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.infrared), rgb), 0.0F) : placed_average(infrared, position, extent).r);
+        const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.assumed_infrared), rgb), 0.0F) : placed_average(infrared, position, extent).r);
         const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), light); };
         return sensor.quantity == imaging_sensor_quantity_heat ? float3(heat_glow(stored.r)) : float3(seen(0), seen(1), seen(2));
     };
@@ -101,7 +101,7 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     const uint2 extent = texture_extent(raw);
     const imaging_sensor_capture capture = parameters;
     const imaging_sensor sensor = capture.sensor;
-    const imaging_sensor_scale scale = sensor_scale(capture);
+    const Sensor_scale scale = sensor_scale(capture);
     const uint2 origin(capture.origin.x, capture.origin.y);
     const float3 whites = sensor_whites(sensor);
     const float3 balance = safe_div(float3(scale.full), scale.unit * whites);
@@ -129,8 +129,9 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
         return metal::select(safe_div(found.light, found.weight, float3(itself)) + detail, float3(itself), uint3(0U, 1U, 2U) == center);
     };
     const auto colored = [&](const float3 camera) {
-        const auto row = [&](const int color) { return float4(sensor.response[color]).rgb / whites[color]; };
-        return primary_amounts(metal::transpose(metal::float3x3(row(0), row(1), row(2))), camera);
+        const metal::float3x3 seen(float4(sensor.response[0]).rgb / whites.r, float4(sensor.response[1]).rgb / whites.g, float4(sensor.response[2]).rgb / whites.b);
+        const metal::float3x3 facing(metal::cross(seen[1], seen[2]), metal::cross(seen[2], seen[0]), metal::cross(seen[0], seen[1]));
+        return facing * camera / metal::dot(seen[0], facing[0]);
     };
     const auto toned = [&](const float light) {
         const float2 span(capture.development.span);

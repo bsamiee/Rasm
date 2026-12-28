@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -21,6 +20,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::Digest;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -83,7 +85,7 @@ auto planned(const Imaging_film_burning& burning, const scheduling_request& requ
     constexpr auto pictures = std::uint64_t{1} << imaging_film_burn_role_picture | std::uint64_t{1} << imaging_film_burn_role_dyes;
     return within("picture", (request.held & pictures) != 0U ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return accepted(burning); }).transform([&] {
         Plan plan{request, imaging_film_burn_role_transmitted};
-        const auto any = plane(scheduling_format_any, request.width, request.height);
+        const auto any = plan.picture(scheduling_format_any);
         const bool filmed = plan.holds(imaging_film_burn_role_dyes);
         const auto film = plan.supplied(filmed ? imaging_film_burn_role_dyes : imaging_film_burn_role_picture, any);
         const auto table = plan.supplied(imaging_film_burn_role_table, plane(scheduling_format_any, film_table_width, film_table_height));
@@ -95,19 +97,17 @@ auto planned(const Imaging_film_burning& burning, const scheduling_request& requ
 }
 
 auto accepted(const Imaging_film_burning& burning) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
     const auto& [center, beam, pace, heating, cooling, spreading, soaking, absorption, unevenness, unevenness_size] = burning.burn.lamp;
-    return within("frame.pixel", double{burning.frame.pixel}, least, most)
-        .and_then([&] { return within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least, most); })
-        .and_then([&] { return within("burn.lamp.beam", double{beam}, least, most); })
-        .and_then([&] { return within("burn.lamp.pace", double{pace}, 0.0, most); })
-        .and_then([&] { return within("burn.lamp.heating", double{heating}, 0.0, most); })
-        .and_then([&] { return within("burn.lamp.soaking", double{soaking}, least, most); })
-        .and_then([&] { return within("burn.lamp.unevenness_size", double{unevenness_size}, least, most); })
-        .and_then([&] { return within("burn.blisters.size", double{burning.burn.blisters.size}, least, most); })
-        .and_then([&] { return within("burn.base.shards", double{burning.burn.base.shards}, least, most); })
-        .and_then([&] { return within("seconds", burning.seconds, 0.0, most); });
+    return every(within("frame.pixel", double{burning.frame.pixel}, least_normal, greatest_finite),
+        within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least_normal, greatest_finite),
+        within("burn.lamp.beam", double{beam}, least_normal, greatest_finite),
+        within("burn.lamp.pace", double{pace}, 0.0, greatest_finite),
+        within("burn.lamp.heating", double{heating}, 0.0, greatest_finite),
+        within("burn.lamp.soaking", double{soaking}, least_normal, greatest_finite),
+        within("burn.lamp.unevenness_size", double{unevenness_size}, least_normal, greatest_finite),
+        within("burn.blisters.size", double{burning.burn.blisters.size}, least_normal, greatest_finite),
+        within("burn.support.shards", double{burning.burn.support.shards}, least_normal, greatest_finite),
+        within("seconds", burning.seconds, 0.0, greatest_finite));
 }
 
 auto burned(Plan& plan, const Imaging_film_burning& burning, const scheduling_resource& output, const Burning_film& film, std::uint32_t pair) -> Resource {

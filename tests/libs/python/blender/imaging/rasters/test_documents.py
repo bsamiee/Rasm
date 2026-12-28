@@ -9,8 +9,9 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
+from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.rasters.geometry.lenses import Optics
+from rasm.rasters.files.exif import Camera
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -60,11 +61,24 @@ def test_layered_tiff_preserves_unicode_tree_and_native_planes(ocio_config: PyOp
     numpy.testing.assert_array_equal(decoded.mask.to_list()[0], mask, strict=True)
 
 
+def test_a_layer_of_one_color_keeps_its_rectangle_in_the_document(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
+    """A small layer stores its own pixels alone and reads back where it was placed."""
+    alpha = numpy.arange(1, 7, dtype=numpy.uint8).reshape(2, 3)
+    tint = PixelLayer(name="Tint", color=numpy.array((10, 20, 30), dtype=numpy.uint8), alpha=alpha, origin=(4, 1), mask=Some(alpha[::-1]))
+    doc = Document(layers=(tint,), composite=numpy.zeros((5, 9, 4), dtype=numpy.uint8), colorspace="sRGB - Display", density=2834.6)
+    (layer,) = settled(Document.read(settled(doc.written(tmp_path / "tint.tif", ocio_config)))).layers
+    assert isinstance(layer, PixelLayer)
+    assert layer.origin == (4, 1)
+    numpy.testing.assert_array_equal(layer.color, numpy.broadcast_to(tint.color, (2, 3, 3)))
+    numpy.testing.assert_array_equal(layer.alpha, alpha)
+    numpy.testing.assert_array_equal(layer.mask.to_list()[0], alpha[::-1])
+
+
 def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(tmp_path: pathlib.Path) -> None:
     """LinearRaw DNG writes DNGVersion, inverted ColorMatrix1, exposure, and optics tags, and refuses singular bases."""
     camera_basis = numpy.array([[2.0, 1.0, 0.0], [0.0, 4.0, 2.0], [0.0, 0.0, 5.0]])
     frame = numpy.linspace(-0.125, 1.25, 72, dtype=numpy.float32).reshape(4, 6, 3)
-    raw = LinearRaw(make="Camera", model="Model A", exposure=-1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
+    raw = LinearRaw(camera=Camera(make="Camera", model="Model A"), exposure=-1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
     dng_path = tmp_path / "frame.dng"
     assert settled(raw.written(dng_path, frame, camera_basis)) == dng_path
 

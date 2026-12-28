@@ -25,7 +25,7 @@ public struct ColorMatch: Sendable {
     public static func fit(
         source: any MTLTexture, references: [any MTLTexture], by fit: Fit = Fit(), settings: Color_match = .standard, protection: (any MTLTexture)? = nil
     ) throws(RenderingError) -> (match: Self, passes: [Pass]) {
-        try ImageGPU.requireCompatible(references, source)
+        try RenderingError.requireCompatible(references, source)
         try RenderingError.require(0...256 ~= fit.rounds, .capacity(fit.rounds, limit: 256))
         try RenderingError.require(
             !references.isEmpty && 2...128 ~= fit.size && 0...64 ~= fit.smoothing && 0...1 ~= fit.adaptation && fit.span > 0 && fit.span.isFinite && fit.clipping > 0, .parameters)

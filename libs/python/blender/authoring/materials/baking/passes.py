@@ -1,100 +1,69 @@
-"""Bake passes, shader signals and projection settings."""
+"""What each pass of a bake samples, and how its image stores it."""
 
-from collections.abc import Mapping
-from typing import NotRequired, TYPE_CHECKING, TypedDict
+from collections.abc import Callable, Mapping
+from typing import Literal, TYPE_CHECKING
 
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.terms import Term
+from rasm.nodes.expressions.values import Input
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Signal = bpy.types.NodeSocket | Channel | tuple[Channel, Channel, Channel]
-type Source = rna_enums.BakePassTypeItems | ShaderField | Normals | Mapping[bpy.types.Material, Signal]
+type Signal = bpy.types.NodeSocket | tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bpy.types.NodeSocket]
 
 
-class Channel(msgspec.Struct, frozen=True, kw_only=True):
-    """Live scalar encoded as socket times scale plus offset."""
+class Closures(msgspec.Struct, frozen=True, kw_only=True):
+    """Three values of every closure of the sampled materials, each closure giving its own from the inputs it is wired to.
 
-    socket: bpy.types.NodeSocket
-    scale: float = 1.0
-    offset: float = 0.0
-
-
-class Normals(msgspec.Struct, frozen=True, kw_only=True):
-    """Live shader normals. Omit sockets to select the named group output."""
-
-    sockets: Mapping[bpy.types.Material, bpy.types.NodeSocket] | None = None
-
-
-class ShaderField(msgspec.Struct, frozen=True, kw_only=True):
-    """A shader term evaluated on all sampled material slots."""
-
-    value: Term
-
-
-class Projection(msgspec.Struct, frozen=True, kw_only=True):
-    """Project selected donors onto the receiver through native Cycles rays.
-
-    An object cage shares the receiver's face and corner order. A numeric cage
-    offsets the receiver by that distance. Zero ray distance leaves rays unbounded.
+    The shaders that mix and add closures weigh the values as they weigh the closures. An input holds
+    its number, or an expression where something is linked to it, and `None` where it has neither.
     """
 
-    sources: tuple[bpy.types.Object, ...]
-    cage: bpy.types.Object | float | None = None
-    max_ray_distance: float = 0.0
+    lanes: Callable[[bpy.types.Node, Mapping[str, Input]], tuple[Input[float], Input[float], Input[float]]]
+
+
+class Displacement(msgspec.Struct, frozen=True, kw_only=True):
+    """The offset each sampled material asks of the mesh, in scene units along the axes of the world, 0 without one."""
 
 
 class Bake(msgspec.Struct, frozen=True, kw_only=True):
-    """One Cycles pass or unlit field, stored in an image or new float32 buffer.
+    """One image Cycles bakes.
 
-    Use width and height to allocate an image. `is_data` sets the new image's
-    color interpretation. A three-channel binding packs RGB. An omitted source
-    uses the map key to select an output from each supplied live shader group.
-    Deterministic fields sample once to avoid accumulating identical float32
-    values. Increase `field_samples` for stochastic nodes such as occlusion.
-    Native passes retain the scene's sample count.
-    An unset margin or pass filter inherits the scene setting. Clearing affects
-    every tile. Cycles uses Extend margins for tangent normals and UV passes.
+    - `image`: Image to write into, or the width and height of a new one in 32-bit floats
+    - `source`: A bake type of Cycles, an expression evaluated on every material, or a socket of each material, three of them packed as red, green and blue.
+      Left out, the output of each material's shader group that has the name of the pass
+    - `kind`: `NORMAL` where an expression or socket states a shading normal, which Cycles turns into `normal_space`
+    - `normal_space`, `normal_swizzle`: Space of a normal, and the axis each channel stores
+    - `samples`: Samples of an expression or socket. One is exact, except for nodes that draw at random such as Ambient Occlusion. A bake type takes the count of the scene
+    - `displaced`: Keep the mesh as its materials displace it while an expression or socket is baked. Rays that measure the object itself need the shape before
+    - `clear`: Empty every tile of the image first
+    - `margin`, `margin_type`, `pass_filter`: Settings of the scene where unset. Tangent normals and UVs are always extended
+    - `is_data`: Store a new image without a color space
     """
 
     image: bpy.types.Image | tuple[int, int]
-    source: Source | None = None
+    source: "rna_enums.BakePassTypeItems | Input[float | tuple[float, ...]] | Mapping[bpy.types.Material, Signal] | Closures | Displacement | None" = None
+    kind: Literal["EMIT", "NORMAL"] = "EMIT"
     normal_space: "rna_enums.NormalSpaceItems" = "TANGENT"
     normal_swizzle: "tuple[rna_enums.NormalSwizzleItems, rna_enums.NormalSwizzleItems, rna_enums.NormalSwizzleItems]" = ("POS_X", "POS_Y", "POS_Z")
+    samples: int = 1
+    displaced: bool = True
     clear: bool = False
     margin: int | None = None
     margin_type: "rna_enums.BakeMarginTypeItems | None" = None
     pass_filter: "frozenset[rna_enums.BakePassFilterTypeItems] | None" = None
     is_data: bool = True
-    field_samples: int = 1
 
     @property
-    def kind(self) -> "rna_enums.BakePassTypeItems":
-        """Native sampling pass."""
-        match self.source:
-            case Normals():
-                return "NORMAL"
-            case None | ShaderField() | Mapping():
-                return "EMIT"
-            case native:
-                return native
-
-
-class BakeOptions(TypedDict):
-    """UV selection, projection, shader groups and image tiles shared by a bake."""
-
-    uv_map: str
-    projection: NotRequired[Projection | None]
-    namespace: NotRequired[str]
-    groups: NotRequired[Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup]]
-    tiles: NotRequired[tuple[int, ...]]
+    def bake_type(self) -> "rna_enums.BakePassTypeItems":
+        """What Cycles samples."""
+        return self.source if isinstance(self.source, str) else self.kind
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bake", "BakeOptions", "Channel", "Normals", "Projection", "ShaderField", "Signal", "Source"]
+__all__ = ["Bake"]

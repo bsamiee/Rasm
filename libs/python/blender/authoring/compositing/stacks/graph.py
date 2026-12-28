@@ -13,37 +13,35 @@ from expression.collections import Seq
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import with_alpha
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import Blend, mixed_back, MODE, OPACITY
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import KEY, luminance_group, mask_coverage, matte, relayed, TRACK_MATTE
-from rasm.compositing.render_layers.nodes import OutputPorts, render_layer
-from rasm.compositing.render_layers.recombination import Recombined, TermFilter
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, EFFECTS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
+from rasm.compositing.stacks.recombination import Recombined, TermFilter
 from rasm.datablocks.rna.structs import bpy_type
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import INPUTS, Members, Node, NodeGroup
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.sockets import DATA_TYPES
+from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import Expr, math, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import Graph, INPUTS, Node
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
+from rasm.nodes.interfaces.socket_types import DATA_TYPES
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
+from rasm.render.files.nodes import FileItem, FileItems
+from rasm.render.files.render_layers import OutputPorts, render_layer
+from rasm.render.formats.images import OutputFormat
+from rasm.render.paths.templates import Pathed
+from rasm.render.view_layers.passes import lobe_group, PassFlags
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.files.nodes import FileItem, FileItems
-from rasm.render_outputs.formats.images import OutputFormat
-from rasm.render_outputs.paths.templates import Pathed
-from rasm.render_outputs.view_layers.passes import lobe_group, PassFlags
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -90,7 +88,7 @@ class LayerUnit(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def planned(
-    identity: Identity,
+    addon: Addon,
     rows: SceneEffects,
     filtering: Option[TermFiltering],
     flags: PassFlags,
@@ -101,14 +99,14 @@ def planned(
     uid: int,
     *,
     files: bool = True,
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[NodeGroup]:
     """Builds every layer and its matte even when its composite is hidden, framed per layer and filed to one multilayer data frame."""
     shown = frozenset(layer.key for layer, _ in record.composited())
     frame = {socket.key: group_input(socket) for socket in FRAME}
     aspect, scale = frame[FRAME_ASPECT.key], frame[FRAME_SCALE.key]
     ramp = Expr(kind=bpy.types.ShaderNodeTexGradient, members={"gradient_type": "LINEAR"}, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    canvas = with_alpha(ramp, 0.0, masked=True).keyed("canvas")
+    canvas = set_alpha(ramp, 0.0, mask=True).keyed("canvas")
 
     def unit(layer: StackLayer, below: Expr, base: Expr, luminance: NodeGroup, lobe: NodeGroup) -> Outcome[LayerUnit]:
         layer_key = layer.key
@@ -136,21 +134,21 @@ def planned(
 
         def grouped_entry(prefix: Identifier, entry: Entry) -> Outcome[tuple[Identifier, CompositorEffect, NodeGroup]]:
             view_layer = Some(layer.source.layer) if isinstance(layer.source, RenderPass | Recombined) else NOTHING
-            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(identity, scene, entry, config, view_layer=view_layer, scope=scope).map(lambda group: (prefix, row, group)))
+            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(addon, scene, entry, config, view_layer=view_layer, scope=scope).map(lambda group: (prefix, row, group)))
 
         def chained(source: Expr, entries: tuple[tuple[Identifier, CompositorEffect, NodeGroup], ...]) -> Expr:
             def step(entering_color: Expr, held: tuple[Identifier, CompositorEffect, NodeGroup]) -> Expr:
                 prefix, _, group = held
                 inputs = relayed(lambda key: entering_color if key == COLOR_INPUT.key else frame[key] if key in frame else group_input(item_key(prefix, key)), group.interface)
-                return switched(group_input(prefix), entering_color, place_group(group, inputs, COLOR_RESULT.key).keyed(prefix))
+                return switch(group_input(prefix), entering_color, group.node(inputs, COLOR_RESULT.key).keyed(prefix))
 
             ordered_entries = sorted(entries, key=lambda held: rows.rank(held[1]))
-            return switched(outer(EFFECTS), source, reduce(step, ordered_entries, source))
+            return switch(outer(EFFECTS), source, reduce(step, ordered_entries, source))
 
         def covered(original: Expr, content: Expr, panel: InterfacePanel) -> Outcome[LayerUnit]:
             keyed_masks = mask_coverage(layer.blend.masks, original, aspect, scale, lambda inner: outer(StackLayer.blend, Blend.masks, inner), config)
             matted = (
-                matte(luminance).map(lambda group: Some(place_group(group, relayed(lambda inner: below if inner == COLOR_INPUT.key else outer(StackLayer.matte, inner), group.interface), KEY.key)))
+                matte(luminance).map(lambda group: Some(group.node(relayed(lambda inner: below if inner == COLOR_INPUT.key else outer(StackLayer.matte, inner), group.interface), KEY.key)))
                 if layer.matte
                 else Ok(NOTHING)
             )
@@ -161,7 +159,7 @@ def planned(
                 weight = mask.map(lambda held: math("MULTIPLY", opacity, held)).default_value(opacity)
                 items = ((layer_key, content), *((layer.mask_part, held) for held in mask.to_list()))
                 mixing = mixed_back(layer_key, base, content, outer(StackLayer.blend, MODE.key), weight).map(Some) if layer_key in shown else Ok(NOTHING)
-                return mixing.map(lambda mixed: LayerUnit(content=with_alpha(content, weight, masked=True), composite=mixed, parts=items, panel=panel))
+                return mixing.map(lambda mixed: LayerUnit(content=set_alpha(content, weight, mask=True), composite=mixed, parts=items, panel=panel))
 
             return combined(keyed_masks, matted).bind(lambda keyed_m, matted_m: weighed((*keyed_m.to_list(), *matted_m.to_list())))
 
@@ -208,7 +206,7 @@ def planned(
         )
 
         def group(*extra: Expr) -> Outcome[NodeGroup]:
-            return build_group(OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(*extra, *rooted_terms)}, bpy.types.CompositorNodeTree, name=Some(TITLE))
+            return NodeGroup.of(OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(*extra, *rooted_terms)}, bpy.types.CompositorNodeTree, name=TITLE)
 
         def enframed(built: NodeGroup, claimed: tuple[frozenset[Identifier], ...]) -> NodeGroup:
             frames = {f"{layer.key}_frame": Node(kind=bpy.types.NodeFrame, members={"label": layer.name}) for layer in record.layers}
@@ -217,7 +215,7 @@ def planned(
             return msgspec.structs.replace(built, graph=msgspec.structs.replace(built.graph, nodes={**frames, **nodes}))
 
         def exported(output: OutputFormat) -> Outcome[NodeGroup]:
-            members: Members = {Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: stack_file(uid), **output.members(("format",))}
+            members: Mapping[str, Value] = {Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: stack_file(uid), **output.members("format")}
             parts = {str(index): part for index, part in enumerate(filed)}
             file_node = Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
@@ -225,8 +223,8 @@ def planned(
                 members=members,
                 content=Some(FileItems(items={key: FileItem(name=label, socket_type=DATA_TYPES[term.socket_type]) for key, (label, term) in parts.items()})),
             )
-            backdrop = lower_expressions(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes) | {INPUTS})
-            claimed = backdrop.bind(lambda shared: accumulated(lower_expressions(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared) for held in roots))
+            backdrop = Graph.of(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes) | {INPUTS})
+            claimed = backdrop.bind(lambda shared: accumulated(Graph.of(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared) for held in roots))
             return combined(group(canvas, file_node), claimed).map(enframed)
 
         return OutputFormat.exr(Output.DATA, layered=True).bind(exported) if files else group()

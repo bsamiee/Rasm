@@ -63,7 +63,7 @@ extension CIImage {
         let target = CGRect(x: 0, y: 0, width: width, height: height)
         let transform = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
         let scale = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
-        let image = transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size)
+        let image = clampedToExtent().transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size)
         return (image.cropped(to: target), width, height)
     }
 }
@@ -85,24 +85,25 @@ extension CGImage {
         case (...0, _), (_, ...0): throw .unmet(.parameters)
         case (_, let side) where side < longest:
             let (scaled, _, _) = try CIImage(cgImage: self).fitted(longestSide: longestSide)
-            let floating = bitmapInfo.component == .float
-            let model = colorSpace?.model ?? .unknown
-            let format: CIFormat =
-                switch (bitsPerComponent, model) {
-                case (...8, .monochrome): .LA8
-                case (9...16, .monochrome): floating ? .LAh : .LA16
-                case (_, .monochrome): .LAf
-                case (...8, _): .RGBA8
-                case (9...16, _): floating ? .RGBAh : .RGBA16
-                default: .RGBAf
+            let layout = StreamingPixelLayout(bitsPerComponent: bitsPerComponent, isFloating: bitmapInfo.component == .float)
+            let (format, outputSpace): (CIFormat, CGColorSpace?) =
+                switch colorSpace?.model {
+                case .monochrome?: (layout.grayFormat, colorSpace)
+                case .rgb?: (layout.ciFormat, colorSpace)
+                default: (layout.ciFormat, nil)
                 }
-            let outputSpace: CGColorSpace? =
-                switch model {
-                case .rgb, .monochrome: colorSpace
-                default: nil
-                }
-            return try await (context ?? ImagingContextCache.displayP3).cgImage(of: scaled, in: scaled.extent, format: format, colorSpace: outputSpace)
+            return try await (context ?? ImagingContextCache.displayP3(for: layout)).cgImage(of: scaled, in: scaled.extent, format: format, colorSpace: outputSpace).stating(contentHeadroom)
         default: return self
+        }
+    }
+
+    private func stating(_ headroom: Float) -> CGImage {
+        switch (colorSpace, dataProvider) {
+        case (let space?, let provider?) where headroom > 1:
+            unsafe CGImage(
+                headroom: headroom, width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel, bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo,
+                provider: provider, decode: nil, shouldInterpolate: shouldInterpolate, intent: renderingIntent) ?? self
+        default: self
         }
     }
 

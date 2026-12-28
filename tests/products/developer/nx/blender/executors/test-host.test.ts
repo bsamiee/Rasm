@@ -41,7 +41,7 @@ const FILES = {
     'apps/marker/pyproject.toml': pyproject('marker-tools'),
     [`${SUPPORT}/pyproject.toml`]: `${pyproject('rasm-blender-host')}\n[project.scripts]\n${SCRIPT} = "rasm.blender_host.runner:main"\n`,
     'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
-    'tests/apps/marker/test_panel.py': 'def test_panel():\n    pass\n',
+    'tests/apps/marker/panels/test_panel.py': 'def test_panel():\n    pass\n',
     'tests/apps/marker/bench_render.py': 'def test_render(benchmark):\n    pass\n',
 };
 const LOCK = 'environment/uv.lock';

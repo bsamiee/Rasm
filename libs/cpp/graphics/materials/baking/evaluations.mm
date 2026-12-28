@@ -18,12 +18,10 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/fields/types.hpp"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/lists.hpp"
 #include "graphics/scheduling/transients.hpp"
 
 using data::outcomes::each;
 using graphics::scheduling::Argument;
-using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
@@ -40,6 +38,18 @@ auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return viewed(sta
 
 auto handles_of(std::span<const id<MTLTexture>> textures) -> std::vector<std::uint64_t> {
     return textures | std::views::transform([](id<MTLTexture> texture) static { return std::bit_cast<std::uint64_t>(texture.gpuResourceID); }) | std::ranges::to<std::vector>();
+}
+
+auto guides_of(const Part& part, const Record_bytes& record) -> std::vector<Address> {
+    return part.definition->parameters
+           | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_guide; })
+           | std::views::transform([&](const material_parameter& held) {
+                 return std::views::indices(std::max(held.count, 1U))
+                        | std::views::transform([&part, &held](std::size_t entry) { return Address{.list = part.at.list, .offset = part.at.offset + held.offset + entry * sizeof(material_guide)}; });
+             })
+           | std::views::join
+           | std::views::filter([&](const Address& at) { return got<material_guide>(record.at(at)).field != 0U; })
+           | std::ranges::to<std::vector>();
 }
 
 }
@@ -219,18 +229,19 @@ auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::
 auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, Failure> {
     static_assert(offsetof(material_guide, map) == 0U);
     const auto& library = *program_->library;
-    const auto record = settled(graph({}), followed.settled, node.made);
-    return blocks_of(*library.catalog->record(node.stage), record, node.place).and_then([&](const Record_blocks& blocks) {
-        return linked(library.device(), record, blocks).and_then([&](id<MTLBuffer> made) {
+    const auto& definition = *library.catalog->record(node.stage);
+    auto stated = settled(graph({}), followed.settled, node.made);
+    const auto guided = parts_of(definition, stated, {}, {}) | std::views::transform([&](const Part& part) { return guides_of(part, stated); }) | std::views::join | std::ranges::to<std::vector>();
+    return with_made_lists(definition, std::move(stated), node.place).and_then([&](const Record_bytes& record) {
+        return uploaded(library.device(), record).and_then([&](id<MTLBuffer> made) {
             auto& stage = stages_.emplace_back(Stage{.record = made});
             std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
                 const auto texture = borrowed(got<field_picture_slot>(record.at(held.at)).texture);
                 stage.textures.insert(stage.textures.end(), texture != nil ? 1U : 0U, texture);
             });
-            const auto guided = blocks.guides | std::views::filter([&](const Address& at) { return got<material_guide>(record.at(at)).field != 0U; });
             return each(guided, [&](const Address& at) {
                 return guide_for(got<material_guide>(record.at(at))).transform([&](const Guide& guide) {
-                    put(contents_of(made).subspan(blocks.place(at)), guide.plane.map);
+                    put(contents_of(made).subspan(record.laid_at(at)), guide.plane.map);
                     stage.textures.push_back(guide.plane.texture);
                 });
             });
@@ -328,13 +339,7 @@ auto Evaluations::follow() -> void {
     const auto followers = std::views::zip(stages_, plan.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
     std::ranges::for_each(followers, [&](const auto& entry) {
         auto& [stage, followed] = entry;
-        const auto blocks = blocks_of(followed, addresses, sample_size_ * texels_, measured);
-        stage.following = recorder.storing.kept([&] {
-            return buffer(recorder.storing.device, blocks.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
-                blocks.write(contents_of(made), made.gpuAddress);
-                return made;
-            });
-        });
+        stage.following = recorder.storing.kept([&] { return uploaded(recorder.storing.device, followed_record(followed, addresses, sample_size_ * texels_, measured)); });
     });
 }
 

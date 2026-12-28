@@ -6,7 +6,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import uniforms
 from rasm.records.fields import NonNegative, Positive
 
@@ -34,7 +34,7 @@ class Stripes(msgspec.Struct, frozen=True, kw_only=True):
         edges = (raster.bounds.left + (raster.bounds.right - raster.bounds.left) * numpy.arange(columns + 1) / columns) / self.spacing
         first, last, row = (int(numpy.floor(place)) for place in (edges[0], edges[-1], height))
         strips, near = numpy.arange(first, last + 1, dtype=numpy.int64), numpy.arange(-1, 2, dtype=numpy.int64)
-        cells = numpy.stack(numpy.meshgrid(numpy.arange(first - 1, last + 2, dtype=numpy.int64), row + near, indexing="ij"), axis=-1)
+        cells = numpy.stack(numpy.meshgrid(numpy.arange(first - 1, last + 2), row + near, indexing="ij"), axis=-1, dtype=numpy.int64)
         draws = uniforms(cells.reshape(-1, 2), stream, 2).reshape(cells.shape)[numpy.arange(strips.size)[:, None] + near + 1].reshape(strips.size, -1, 2)
 
         x, y = numpy.moveaxis(draws + numpy.stack(numpy.meshgrid(near, near, indexing="ij"), axis=-1).reshape(-1, 2) - (0.0, height - row), -1, 0)

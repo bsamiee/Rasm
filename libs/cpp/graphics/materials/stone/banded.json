@@ -4,7 +4,7 @@
         "sutured": { "size": 0.001, "spread": 0.45, "raggedness": 0.4, "elongation": 1.0, "shade": 0.2, "polish": 0.05 },
         "sand": { "size": 0.0003, "spread": 0.35, "elongation": 0.9, "shade": 0.4, "relief": 0.00016 }
     },
-    "material_cloud": { "buff": { "size": 0.05, "stretch": 6.0, "contrast": 0.2, "persistence": 0.65 } },
+    "material_cloud": { "buff": { "size": 0.05, "stretch": 6.0, "contrast": 0.2, "hurst": 0.62 } },
     "material_layering": {
         "schist": {
             "folds": [
@@ -14,8 +14,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0012, "variation": 1.0, "correlation": 0.25, "extent": 26.0, "pinching": 1.0, "gradation": 0.4, "fading": 0.7, "doublings": 7, "seed": 1 },
-            "inclination": 1.45,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.1208 },
             "seed": 4
         },
         "nodular": {
@@ -25,8 +24,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0008, "variation": 1.0, "correlation": 0.35, "extent": 50.0, "pinching": 0.5, "gradation": 0.8, "fading": 0.4, "doublings": 6, "seed": 13 },
-            "inclination": 0.6,
-            "azimuth": 0.4,
+            "attitude": { "strike": -1.1708, "lean": 0.9708 },
             "seed": 37
         },
         "dune": {
@@ -36,8 +34,7 @@
             ],
             "beds": { "thickness": 0.1, "variation": 0.88, "correlation": 0.2, "extent": 5.0, "pinching": 1.2, "doublings": 4, "seed": 1 },
             "laminae": { "thickness": 0.004, "variation": 0.8, "correlation": 0.25, "extent": 60.0, "pinching": 0.6, "gradation": 0.9, "fading": 0.9, "doublings": 5, "seed": 5 },
-            "inclination": 1.5,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.0708 },
             "foreset": 0.44,
             "tangency": 0.45,
             "wander": 0.8,
@@ -47,8 +44,7 @@
             "folds": [{ "name": "major", "amplitude": 0.003, "wavelength": 0.06, "hinge": 0.08, "persistence": 0.04, "roughness": 0.5, "octaves": 3 }],
             "beds": { "thickness": 0.06, "variation": 1.0, "correlation": 0.3, "extent": 9.0, "pinching": 1.0, "doublings": 4, "seed": 7 },
             "laminae": { "thickness": 0.006, "variation": 1.0, "correlation": 0.3, "extent": 14.0, "pinching": 1.0, "gradation": 1.0, "fading": 0.5, "doublings": 5, "seed": 8 },
-            "inclination": 1.5,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.0708 },
             "seed": 57
         },
         "cleavage": {
@@ -58,8 +54,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.3, "extent": 200.0, "pinching": 1.0, "doublings": 5, "seed": 5 },
-            "inclination": 0.012,
-            "azimuth": 0.6,
+            "attitude": { "strike": -0.9708, "lean": 1.5588 },
             "seed": 91
         }
     },
@@ -79,7 +74,7 @@
                 { "name": "ochre", "body": { "color": [0.27, 0.25, 0.055], "free_path": [8e-5, 6.4e-5, 5.6e-5], "roughness": 0.12, "ior": 1.6, "hardness": 0.3 }, "laminae": { "contrast": 3.0, "coherence": 0.2 }, "gathering": -1.0 },
                 { "name": "mica", "body": { "color": [0.34, 0.45, 0.47], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.3 }, "laminae": { "contrast": 1.6, "coherence": 0.3 }, "gathering": -0.667, "flake": 0.0008 }
             ],
-            "mottle": { "size": 0.012, "stretch": 5.0, "contrast": 0.522, "persistence": 0.75 },
+            "mottle": { "size": 0.012, "stretch": 5.0, "contrast": 0.522, "hurst": 0.42 },
             "porosity": { "laminae": { "contrast": 0.5, "coherence": 0.3 } },
             "strata": [{ "name": "schist", "share": 1.0, "content": [0.27, 0.09, 0.3], "lamination": 1.0, "grain": { "base": "sutured", "size": 0.0011, "elongation": 0.9, "shade": 0.3 }, "purity": 1.0, "bodies": [1.0, 1.0, 1.0] }],
             "source": "Marble with chlorite and mica in folded layers. Colors, layer and crystal sizes are estimates"
@@ -103,8 +98,7 @@
                 ],
                 "beds": { "thickness": 0.0165, "variation": 1.3, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
                 "laminae": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.8, "gradation": 0.5, "doublings": 5, "seed": 2 },
-                "inclination": 1.45,
-                "azimuth": 1.7,
+                "attitude": { "strike": 0.1292, "lean": 0.1208 },
                 "seed": 9
             },
             "minerals": [
@@ -113,7 +107,7 @@
                 { "name": "ankerite", "body": { "color": [0.3438, 0.2701, 0.2068], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.37 }, "gathering": -0.6, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
                 { "name": "graphite", "body": { "color": [0.0786, 0.0802, 0.0833], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.13, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.4, "laminae": { "contrast": 0.7, "coherence": 0.3 } }
             ],
-            "mottle": { "size": 0.02, "stretch": 12.0, "contrast": 0.7, "persistence": 0.6 },
+            "mottle": { "size": 0.02, "stretch": 12.0, "contrast": 0.7, "hurst": 0.74 },
             "porosity": { "laminae": { "contrast": 0.8, "coherence": 0.3 } },
             "strata": [
                 { "name": "cream", "share": 24, "thickness": 0.08, "content": [0.01, 0.05, 0.01], "lamination": 0.7, "grain": { "base": "sugar" }, "purity": 0.8, "porosity": 0.004, "bodies": [1.0, 0.0, 0.0] },
@@ -137,8 +131,7 @@
                 ],
                 "beds": { "thickness": 0.022, "variation": 1.3, "correlation": 0.25, "extent": 12.0, "pinching": 1.3, "gradation": 0.12, "fading": 0.8, "doublings": 5, "seed": 4 },
                 "laminae": { "thickness": 0.001, "variation": 0.9, "correlation": 0.35, "extent": 24.0, "pinching": 1.0, "gradation": 0.8, "fading": 0.8, "doublings": 4, "seed": 3 },
-                "inclination": 1.5,
-                "azimuth": 1.5708,
+                "attitude": { "lean": 0.0708 },
                 "seed": 21
             },
             "minerals": [
@@ -147,7 +140,7 @@
                 { "name": "clay", "body": { "color": [0.3436, 0.2978, 0.2489], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.36, "ior": 1.6, "hardness": 0.27 }, "gathering": -0.7, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
                 { "name": "spar", "body": { "color": [0.6839, 0.6347, 0.5725], "free_path": [0.0008, 0.00064, 0.00056], "roughness": 0.25, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.4, "laminae": { "contrast": 0.9, "coherence": 0.3 } }
             ],
-            "mottle": { "size": 0.03, "stretch": 3.5, "contrast": 0.6, "persistence": 0.6 },
+            "mottle": { "size": 0.03, "stretch": 3.5, "contrast": 0.6, "hurst": 0.74 },
             "porosity": { "gathering": 1.0, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
             "strata": [
                 { "name": "crust", "share": 5.0, "thickness": 0.035, "content": [0.04, 0.03, 0.55], "lamination": 0.8, "grain": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 }, "purity": 0.3, "porosity": 0.025, "bodies": [0.3, 0.0, 0.0] },
@@ -252,7 +245,7 @@
                 { "name": "bitumen", "body": { "color": [0.2, 0.18, 0.16], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.5, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.417 },
                 { "name": "spar", "body": { "color": [0.62, 0.58, 0.52], "free_path": [0.0009, 0.00072, 0.00063], "roughness": 0.35, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.667 }
             ],
-            "mottle": { "size": 0.05, "stretch": 1.4, "contrast": 0.348, "persistence": 0.72 },
+            "mottle": { "size": 0.05, "stretch": 1.4, "contrast": 0.348, "hurst": 0.47 },
             "porosity": { "gathering": 1.0, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
             "strata": [
                 { "name": "shelly", "share": 1.0, "content": [0.22, 0.1, 0.06], "lamination": 1.0, "grain": { "size": 0.0005, "elongation": 1.0, "shade": 0.12 }, "purity": 0.3, "bodies": [2.4, 1.6, 1.8], "porosity": 0.05 },
@@ -301,7 +294,7 @@
                 { "name": "residue", "body": { "color": [0.11, 0.085, 0.07], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.2, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.625 },
                 { "name": "spar", "body": { "color": [0.64, 0.59, 0.52], "free_path": [0.001, 0.0008, 0.0007], "roughness": 0.08, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.5 }
             ],
-            "mottle": { "size": 0.05, "stretch": 2.0, "contrast": 0.464, "persistence": 0.72 },
+            "mottle": { "size": 0.05, "stretch": 2.0, "contrast": 0.464, "hurst": 0.47 },
             "porosity": { "gathering": 0.75, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
             "strata": [{ "name": "lime mud", "share": 1.0, "content": [0.22, 0.1, 0.06], "lamination": 1.0, "grain": { "size": 0.0005, "elongation": 1.0, "shade": 0.12 }, "purity": 0.3, "bodies": [1.0, 1.0, 1.0] }],
             "partings": [{ "name": "stylolite", "seam": { "thickness": 0.0011, "occupancy": 0.8, "reach": 0.06, "swelling": 1.2, "suture": 0.007, "tooth": 0.005, "contact": "bed" }, "mineral": "residue" }],
@@ -320,7 +313,7 @@
                 { "name": "ochre", "body": { "color": [0.4, 0.33, 0.24], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.6, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.4, "coherence": 0.3 }, "gathering": 1.0 },
                 { "name": "sparite", "body": { "color": [0.74, 0.71, 0.65], "free_path": [0.0009, 0.00072, 0.00063], "roughness": 0.4, "ior": 1.6, "hardness": 0.3 }, "gathering": -0.5 }
             ],
-            "mottle": { "size": 0.08, "stretch": 2.5, "contrast": 0.348, "persistence": 0.7 },
+            "mottle": { "size": 0.08, "stretch": 2.5, "contrast": 0.348, "hurst": 0.51 },
             "porosity": { "gathering": 0.667, "beds": { "contrast": 0.6, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
             "strata": [{ "name": "oolite", "share": 1.0, "content": [0.12, 0.08, 0.05], "lamination": 1.0, "grain": { "size": 0.0004, "elongation": 1.0, "shade": 0.08, "relief": 5e-5 }, "purity": 0.2, "bodies": [1.0, 1.0, 1.0], "porosity": 0.12 }],
             "inclusions": [
@@ -345,8 +338,7 @@
                 ],
                 "beds": { "thickness": 0.02, "variation": 1.0, "correlation": 0.3, "extent": 10.0, "pinching": 1.6, "gradation": 0.4, "fading": 0.7, "doublings": 5, "seed": 6 },
                 "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.4, "extent": 24.0, "pinching": 1.2, "gradation": 0.8, "fading": 0.7, "doublings": 5, "seed": 3 },
-                "inclination": 1.45,
-                "azimuth": 1.1,
+                "attitude": { "strike": -0.4708, "lean": 0.1208 },
                 "seed": 27
             },
             "growth": { "nuclei": [0.24, 0.14], "relief": 0.045, "leveling": 0.42 },
@@ -356,7 +348,7 @@
                 { "name": "blue", "body": { "color": [0.42, 0.47, 0.52], "free_path": [0.012, 0.011, 0.0105], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": -0.4, "beds": { "contrast": 1.2, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
                 { "name": "milk", "body": { "color": [0.9, 0.89, 0.87], "free_path": [0.0022, 0.0019, 0.0017], "roughness": 0.06, "ior": 1.6, "hardness": 0.3 }, "gathering": -1.0, "beds": { "contrast": 1.1, "coherence": 0.3 }, "laminae": { "contrast": 1.4, "coherence": 0.3 } }
             ],
-            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.6, "persistence": 0.55 },
+            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.6, "hurst": 0.86 },
             "porosity": { "gathering": 0.5, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
             "strata": [
                 { "name": "fringe", "share": 3.0, "thickness": 0.04, "content": [0.25, 0.1, 0.12], "lamination": 0.5, "grain": { "size": 0.006, "spread": 0.5, "elongation": 5.0, "raggedness": 0.12, "shade": 0.22, "polish": 0.02 }, "purity": 0.25, "bodies": [1.0, 0.0, 0.0] },
@@ -530,14 +522,14 @@
         },
         "agate": {
             "source": "Chalcedony bands under 1 mm that follow the wall of a cavity. Cavity and band sizes are estimates",
-            "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "inclination": 0.6 },
+            "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "attitude": { "lean": 0.9708 } },
             "minerals": [
                 { "name": "chalcedony", "body": { "color": [0.36, 0.345, 0.34], "free_path": [0.006, 0.0054, 0.005], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 } },
                 { "name": "white", "body": { "color": [0.78, 0.77, 0.75], "free_path": [0.0008, 0.00076, 0.00072], "roughness": 0.05, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 2.0, "coherence": 0.3 }, "gathering": -0.667 },
                 { "name": "carnelian", "body": { "color": [0.3, 0.07, 0.02], "free_path": [0.0024, 0.0009, 0.0004], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 2.6, "coherence": 0.36 }, "gathering": 1.0 },
                 { "name": "gray", "body": { "color": [0.13, 0.16, 0.2], "free_path": [0.004, 0.0044, 0.005], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 1.8, "coherence": 0.34 }, "gathering": 0.333 }
             ],
-            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.522, "persistence": 0.6 },
+            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.522, "hurst": 0.74 },
             "strata": [{ "name": "banded", "share": 1.0, "content": [0.24, 0.2, 0.22], "lamination": 1.0, "grain": { "size": 0.0006, "elongation": 2.0, "shade": 0.06 }, "purity": 0.1, "bodies": [1.0, 1.0, 1.0] }],
             "growth": { "nuclei": [0.05, 0.045], "relief": 0.02, "leveling": 0.07 },
             "thickness": 0.006
@@ -548,8 +540,7 @@
                 "beds": { "thickness": 1.0, "extent": 10.0 },
                 "laminae": { "thickness": 0.0007, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.6, "doublings": 6, "seed": 11 },
                 "folds": [{ "name": "swell", "amplitude": 0.01, "wavelength": 0.2, "hinge": 0.2, "persistence": 0.2, "octaves": 1 }],
-                "inclination": 0.5,
-                "azimuth": 0.9,
+                "attitude": { "strike": -0.6708, "lean": 1.0708 },
                 "seed": 71
             },
             "minerals": [
@@ -558,7 +549,7 @@
                 { "name": "pale", "body": { "color": [0.24, 0.55, 0.36], "free_path": [0.0002, 0.00034, 0.00026], "roughness": 0.1, "ior": 1.72, "hardness": 0.38 }, "laminae": { "contrast": 1.8, "coherence": 0.28 }, "gathering": -0.75 },
                 { "name": "black", "body": { "color": [0.0025, 0.016, 0.011], "free_path": [3e-5, 4e-5, 4e-5], "roughness": 0.06, "ior": 1.8, "hardness": 0.38 }, "laminae": { "contrast": 2.8, "coherence": 0.2 }, "gathering": 1.0 }
             ],
-            "mottle": { "size": 0.03, "stretch": 4.0, "contrast": 0.464, "persistence": 0.65 },
+            "mottle": { "size": 0.03, "stretch": 4.0, "contrast": 0.464, "hurst": 0.62 },
             "strata": [{ "name": "banded", "share": 1.0, "content": [0.36, 0.22, 0.06], "lamination": 1.0, "grain": { "size": 0.0005, "elongation": 4.0, "shade": 0.18 }, "purity": 0.15, "bodies": [1.0, 1.0, 1.0] }],
             "growth": { "nuclei": [0.032, 0.032], "relief": 0.015, "leveling": 0.045 }
         },
@@ -622,7 +613,7 @@
                 { "name": "hematite", "body": { "color": [0.193, 0.029, 0.016], "free_path": [3e-5, 2.4e-5, 2.1e-5], "roughness": 0.7, "ior": 2.6, "hardness": 0.55 }, "gathering": 0.6, "beds": { "contrast": 1.4, "coherence": 0.3 }, "laminae": { "contrast": 1.2, "coherence": 0.3 } },
                 { "name": "quartz", "body": { "color": [0.36, 0.31, 0.25], "free_path": [0.0004, 0.00032, 0.00028], "roughness": 0.6, "ior": 1.544, "hardness": 0.7 }, "gathering": -0.6, "laminae": { "contrast": 0.8, "coherence": 0.3 } }
             ],
-            "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "persistence": 0.65 },
+            "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "hurst": 0.62 },
             "porosity": { "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
             "strata": [{ "name": "ironstone", "share": 1.0, "content": [0.3, 0.06, 0.16], "lamination": 1.0, "grain": { "base": "sand", "size": 0.0001, "relief": 5e-5 }, "purity": 0.5, "porosity": 0.12, "bodies": [1.0, 1.0, 1.0] }],
             "veins": [
@@ -701,7 +692,7 @@
                 { "name": "iron", "body": { "color": [0.24, 0.125, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.7, "ior": 1.6, "hardness": 0.5 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "gathering": 1.0 },
                 { "name": "quartz", "body": { "color": [0.23, 0.215, 0.19], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.36, "ior": 1.6, "hardness": 0.7 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "gathering": 0.615 }
             ],
-            "mottle": { "size": 0.05, "stretch": 9.0, "contrast": 0.754, "persistence": 0.75 },
+            "mottle": { "size": 0.05, "stretch": 9.0, "contrast": 0.754, "hurst": 0.42 },
             "strata": [{ "name": "slate", "share": 1.0, "content": [0.45, 0.02, 0.12], "lamination": 1.0, "grain": { "size": 5e-5, "elongation": 0.2, "shade": 0.35, "relief": 7.5e-6 }, "purity": 0.8, "bodies": [1.0, 1.0, 1.0], "porosity": 0.006 }],
             "inclusions": [{ "name": "nodules", "spacing": 0.02, "elongation": 3.0, "size": 0.35, "occupancy": 0.3, "gathering": 1.0, "cluster": 8.0, "raggedness": 0.8, "concentration": 0.8, "scales": 3, "mineral": "quartz" }],
             "splitting": { "walls": { "amplitude": 0.000938, "wavelength": 0.3, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1 }
@@ -722,7 +713,7 @@
                 { "name": "ochre", "body": { "color": [0.42, 0.31, 0.19], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.34, "ior": 1.6, "hardness": 0.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.385 },
                 { "name": "milk", "body": { "color": [0.66, 0.63, 0.56], "free_path": [0.002, 0.0016, 0.0014], "roughness": 0.26, "ior": 1.6, "hardness": 0.7 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.615 }
             ],
-            "mottle": { "size": 0.016, "stretch": 2.5, "contrast": 0.754, "persistence": 0.75 },
+            "mottle": { "size": 0.016, "stretch": 2.5, "contrast": 0.754, "hurst": 0.42 },
             "porosity": { "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
             "strata": [{ "name": "sugar", "share": 1.0, "content": [0.08, 0.2, 0.25], "lamination": 1.0, "grain": { "base": "sutured", "size": 0.0012, "shade": 0.12 }, "purity": 0.4, "bodies": [1.0, 1.0, 1.0] }],
             "inclusions": [{ "name": "lens", "base": "lens", "mineral": "mica" }]

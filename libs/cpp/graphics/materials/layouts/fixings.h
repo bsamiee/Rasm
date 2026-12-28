@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_fixings_uphill = 16 };
+enum { material_fixings_uphill = 16, material_fixings_cycle = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ typedef struct material_fixings {
         10.0F,
         "Distance from the ends and the sides of a unit to the nearest of them, one row down the middle of units too narrow for two. Where no unit is laid, the place of the first, right and down")
         USUAL(0.01F, 0.1F);
-    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest one stands beside its place") USUAL(0.0F, 0.01F);
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Farthest one stands beside its place") USUAL(0.0F, 0.01F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row along itself over the one before, in spacings, unless it follows such lines") USUAL(0.0F, 0.5F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the rows where no unit is laid");
     uint32_t supported PARAMETER(
@@ -36,11 +36,19 @@ typedef struct material_fixings {
 #ifdef __METAL_VERSION__
     auto stated(const Surface_state held) const -> bool { return spacing.x > 0.0F && (spacing.y > 0.0F || present(float3(held.unit.half_extent).xy)); }
 
-    auto steps(const float2 cycle = 1.0F) const -> Pattern_steps { return {float2(cycle.x * spacing.x, 0.0F), cycle.y * float2(stagger * spacing.x, spacing.y), angle}; }
+    auto cycled(const float2 change) const -> float2 {
+        const auto apart = [&](const float rows) { return metal::abs(stagger * rows - metal::rint(stagger * rows)) > 0x1p-10F || metal::fmod(rows, change.y) > 0.0F; };
+        return float2(change.x, fold(Steps<material_fixings_cycle>(), 1.0F, [](const uint, const float rows) { return rows + 1.0F; }, apart));
+    }
+
+    auto steps(const float2 change = 1.0F) const -> Pattern_steps {
+        const float2 repeat = cycled(change) * float2(spacing);
+        return {float2(repeat.x, 0.0F), float2(0.0F, repeat.y), angle};
+    }
 
     auto owned(const Surface_object by) const -> uint { return (by.object | by.instance) != 0U ? hashed(int4(int(by.object), int(by.instance), 0, 0), seed).x : seed; }
 
-    auto on(const Surface_location at, const Pattern_period period, const Surface_object object = {}, const float2 cycle = 1.0F) const -> struct Fixing_rows;
+    auto on(const Surface_location at, const Pattern_period period, const Surface_object object = {}, const float2 change = 1.0F) const -> struct Fixing_rows;
 
     auto rows(const Surface_state held) const -> struct Fixing_rows;
 
@@ -92,11 +100,11 @@ struct Fixing_rows {
     int2 closing MEANING("Lines and courses that differ before the tile comes round, 0 where they never do") = 0;
     float course MEANING("Meters across the unit to the course counted next, 0 where nothing runs on behind the units") = 0.0F;
     Repeating_lattice lattice = {};
-    float2 cycle MEANING("Fixings and rows after which what a family changes from one to the next comes round") = 1.0F;
+    float2 cycle MEANING("Fixings and rows after which their shift, and what a family changes from one to the next, comes round") = 1.0F;
 
     auto limited(const float number, const int axis) const -> float { return metal::isinf(most[axis]) ? number : metal::clamp(number, 0.0F, most[axis]); }
 
-    auto shifted(const float row) const -> float { return ground == Fixing_ground::wall ? stagger * row : metal::fract(stagger * row); }
+    auto shifted(const float row) const -> float { return metal::fract(stagger * row); }
 
     auto named(const float2 number, const float courses) const -> int4 {
         const bool turned = course < 0.0F;
@@ -122,16 +130,20 @@ struct Fixing_rows {
     template <typename State, typename Step>
     [[gnu::always_inline]] auto near(const State initial, const Step step) const -> State {
         const float2 local = safe_div(place.value() - origin, pitch);
-        const bool beside = stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y);
-        const auto passed = [&](const float number, const uint further) { return beside ? metal::floor(number) + float(further) : metal::rint(number); };
-        return fold(Steps<4U>(beside ? 4U : 1U), initial, [&](const uint index, const State before) {
-            const float row = limited(passed(local.y, index >> 1U), 1);
-            return step(before, at(float2(limited(passed(local.x - shifted(row), index & 1U), 0), row)));
+        return fold(Steps<4U>(), initial, [&](const uint index, const State before) {
+            const float row = limited(metal::floor(local.y) + float(index >> 1U), 1);
+            return step(before, at(float2(limited(metal::floor(local.x - shifted(row)) + float(index & 1U), 0), row)));
         });
     }
 
     [[gnu::always_inline]] auto nearest() const -> Fixing {
-        return near(Fixing{}, [](const Fixing before, const Fixing next) { return next.distance().value < before.distance().value ? next : before; });
+        const auto level = [&] {
+            const float2 local = safe_div(place.value() - origin, pitch);
+            const float row = limited(metal::rint(local.y), 1);
+            return at(float2(limited(metal::rint(local.x), 0), row));
+        };
+        const auto closest = [&] { return near(Fixing{}, [](const Fixing before, const Fixing next) { return next.distance().value < before.distance().value ? next : before; }); };
+        return stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y) ? closest() : level();
     }
 
     template <typename State, typename Step>
@@ -159,8 +171,8 @@ struct Fixing_rows {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_fixings::on(const Surface_location at, const Pattern_period period, const Surface_object object, const float2 cycle) const -> Fixing_rows {
-    const Repeating_lattice lattice = repeating(steps(cycle), period);
+[[gnu::always_inline]] inline auto material_fixings::on(const Surface_location at, const Pattern_period period, const Surface_object object, const float2 change) const -> Fixing_rows {
+    const Repeating_lattice lattice = repeating(steps(change), period);
     const metal::float2x2 axes = metal::transpose(lattice.stated);
     return {
         .place = {{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}},
@@ -172,7 +184,7 @@ struct Fixing_rows {
         .seed = owned(object),
         .ground = Fixing_ground::wall,
         .lattice = lattice,
-        .cycle = cycle
+        .cycle = cycled(change)
     };
 }
 

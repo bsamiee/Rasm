@@ -3,21 +3,18 @@
 from contextlib import ExitStack
 
 import bpy
-from expression import NOTHING, Option
 import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import property_identifier
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, unwrap
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def subdivided(
-    receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: Option[ExitStack] = NOTHING
-) -> Outcome[None]:
+def subdivided(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[None]:
     """Divides an object until its edges are at most `spacing_m` meters long while a material on it asks for that, `None` ending the request.
 
     An object takes the finest spacing its slots ask for and keeps one modifier through renames.
@@ -45,15 +42,19 @@ def _spaced(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Ma
         raise TypeError(modifier)
     if held is None:
         scope.callback(receiver.modifiers.remove, modifier)
-    temporary(
-        scope,
-        modifier,
-        subdivision_type="SIMPLE",
-        uv_smooth="NONE",
-        levels=0,
-        use_adaptive_subdivision=True,
-        adaptive_space="OBJECT",
-        adaptive_object_edge_length=spacing / meters_per_unit / float(numpy.linalg.norm(numpy.asarray(receiver.matrix_world.to_3x3(), dtype=numpy.float64), ord=2)),
+    unwrap(
+        write(
+            modifier,
+            {
+                "subdivision_type": "SIMPLE",
+                "uv_smooth": "NONE",
+                "levels": 0,
+                "use_adaptive_subdivision": True,
+                "adaptive_space": "OBJECT",
+                "adaptive_object_edge_length": spacing / meters_per_unit / float(numpy.linalg.norm(numpy.asarray(receiver.matrix_world.to_3x3(), dtype=numpy.float64), ord=2)),
+            },
+            scope=scope,
+        )
     )
     _marked(scope, receiver, key, modifier.persistent_uid)
 
@@ -73,4 +74,4 @@ def _marked(scope: ExitStack, owner: bpy.types.Object | bpy.types.Material, key:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["subdivided"]
+__all__ = ()

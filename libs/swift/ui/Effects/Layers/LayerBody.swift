@@ -3,6 +3,8 @@ internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -24,7 +26,7 @@ internal enum LayerFunction: String, EffectFunction {
     }
 }
 
-@MemberwiseInit(.public) public struct LayerBody: DrawnEffect {
+@MemberwiseInit(.public) public struct LayerBody: RenderedEffect {
     @unsafe internal struct Lowered {
         let record: effect_layer_body
         let regions: [effect_layer_region]
@@ -88,6 +90,27 @@ internal enum LayerFunction: String, EffectFunction {
                 body: record, flakes: flakes?.scatter.record(at: frame.context.time).elements ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
                 foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
             return unsafe EffectDraw(LayerFunction.finish, finish, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        }
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let (source, target) = (try textures.content(), textures.destination)
+        switch (foil, flakes) {
+        case (nil, nil):
+            let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
+            let reads = UInt32(frame.reads())
+            let plan = Pass.Plan(
+                size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: .texture(source), .beside: textures.picture.map { picture in .texture(picture) }],
+                writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
+            ) { request, storage, bytes, refusal in
+                unsafe rows.withLayers { layers in
+                    let none = packed_float4(x: 0, y: 0, z: 0, w: 0)
+                    let drawing = unsafe effect_layer_drawing(layer: layers[0], margin: none, pixel: rows.pixel, encoding: rows.encoding, reads: reads)
+                    return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
+                }
+            }
+            try graph.encode(plan)
+        default: try draw(in: frame).encode(source: source, destination: target, context: frame.context, budget: frame.budget, into: &graph, image: textures.picture)
         }
     }
 

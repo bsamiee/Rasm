@@ -63,6 +63,7 @@
 
     "files.associations": {
         ".clangd": "yaml",
+        "**/emulation/metal_*": "cpp",
         "*.{apinotes,ocio}": "yaml",
         "*.globalconfig": "properties",
         "*.ips": "jsonl",

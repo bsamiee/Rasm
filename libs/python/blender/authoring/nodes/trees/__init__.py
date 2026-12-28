@@ -1,1 +1,1 @@
-"""Native node trees, layout, links and transaction lifetimes."""
+"""Live node trees and the edits that bring them to a definition."""

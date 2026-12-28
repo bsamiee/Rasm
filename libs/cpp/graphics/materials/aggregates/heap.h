@@ -8,6 +8,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
 #include "graphics/materials/structure/blades.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
@@ -83,6 +84,14 @@ struct Heap_reach {
     auto seen(const Surface_location at) const -> float { return frequency_clamp(at.footprint() / width); }
 };
 
+struct Heaped_section {
+    Dual<2> edge MEANING("Meters outside its outline");
+    Dual<2> rise MEANING("Meters its face stands over its foot");
+    bool lies = true;
+    bool whole MEANING("Hides what is beneath all over its outline") = true;
+    float2 drawn MEANING("Meters its face lies aside of the place it is drawn at, as on the flank of a curled margin") = 0.0F;
+};
+
 struct Heaped {
     float2 point;
     float2 heading;
@@ -98,13 +107,10 @@ struct Heaped {
     auto along(const Surface_location at) const -> Dual<2> { return {point.x, at.differential(float3(heading, 0.0F))}; }
 
     auto across(const Surface_location at) const -> Dual<2> { return {point.y, at.differential(float3(-heading.y, heading.x, 0.0F))}; }
-};
 
-struct Heaped_section {
-    Dual<2> edge;
-    Dual<2> rise;
-    bool lies = true;
-    bool whole = true;
+    auto over(
+        const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness = 0.0F, const float body = 0.0F) const
+        -> Surface_state;
 };
 
 struct Heap {
@@ -145,7 +151,7 @@ static inline auto flat_location(const Dual<2> along, const Dual<2> across, cons
 }
 
 static inline auto guided(const material_guide guide, const float2 middle, const float breadth, const float otherwise) -> float {
-    return guide.field != 0U || guide.response.knots.count > 0U ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
+    return guide.stated() ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
 }
 
 // --- [PIECE]
@@ -181,6 +187,23 @@ inline auto material_piece::section(const Heaped piece, const Dual<2> along, con
 inline auto material_piece::broken(const Heaped piece, const Surface_location own) const -> Dual<2> {
     const float breadth = width * length * piece.size;
     return raggedness > 0.0F ? rough(own, breadth, brownian, piece.name) * (0.5F * raggedness * breadth) : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto Heaped::over(
+    const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness, const float body) const -> Surface_state {
+    constexpr float overhang = 0.004F;
+    const Surface_location at = beneath.stock;
+    const Dual<2> resting = beneath.coat * metal::mix(heap.draping, 1.0F, limpness) + heap.standoff + foot * (1.0F - limpness) + lying.rise;
+    const float gap = metal::max(resting.value - beneath.coat.value, 0.0F);
+    const float lip = metal::min(0.5F * gap, overhang);
+    const float2 moved = lying.drawn + planar_normal(at, lying.edge) * (lip * metal::exp(metal::min(safe_div(lying.edge.value, lip), 0.0F)));
+    const float2 displaced(metal::dot(moved, safe_normalize(at.dx.xy)), metal::dot(moved, safe_normalize(at.dy.xy)));
+    const Dual<2> height = max(resting, beneath.coat + body) + top.height;
+    const auto piled = [&] {
+        return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::displacement, &Surface_state::contact, &Surface_state::element>(
+            at, height, height, lying.edge, displaced, gap, name);
+    };
+    return area.value > 0.0F ? covered(beneath, piled(), area) : beneath;
 }
 
 // --- [HEAP]

@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-decrepit-wallpaper",
-        "title": "Decrepit Wallpaper_Poly Haven",
+        "reference": "Decrepit Wallpaper_Poly Haven",
         "width": 2.5,
         "missing": "Paint has to run and tear along the wall: a stretch of the loss fronts along gravity (owner paint)",
         "formed": [
@@ -11,7 +11,7 @@
     },
     {
         "name": "ambientcg-wallpaper-002a",
-        "title": "Wallpaper 002A_ambientCG",
+        "reference": "Wallpaper 002A_ambientCG",
         "missing": "Seam between strips of 0.53 m: a layout whose joint is a butted edge of 0.1 mm, before the paper (owner layouts)",
         "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.742, 0.748, 0.717], "formation": 0.017 }, "tooth": { "amplitude": 0.000157, "wavelength": 0.0022 } }]
     }

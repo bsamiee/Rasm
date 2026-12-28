@@ -11,7 +11,7 @@ internal import simd
 
 extension hatch_family {
     public static let lines = Self(
-        angle: 0, origin: .zero, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
+        angle: 0, origin: .zero, line: 0, repeat: 0, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
         marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, unevenness: 0, leaning: 0, pressure: .zero, taper: .zero), dashes: 0,
         lengths: (0, 0, 0, 0, 0, 0))
 
@@ -29,7 +29,7 @@ extension hatch_family {
 
 extension viewport_mark {
     public init(_ family: hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut: UInt32 = viewport_every_surface) {
-        self.init(family: family, ink: ink, material: material, cut: cut)
+        self.init(family: family, ink: ink, material: material, cut: cut, lines: (0, 0), repeats: (0, 0))
     }
 
     public static func hatch(angle: Float, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {

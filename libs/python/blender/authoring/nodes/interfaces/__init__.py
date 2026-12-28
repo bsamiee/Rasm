@@ -1,1 +1,1 @@
-"""Group interfaces and dynamic socket collections."""
+"""What a node group takes and returns."""

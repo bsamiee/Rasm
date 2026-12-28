@@ -5,6 +5,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "lightning.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -19,6 +20,6 @@
     const float2 pixel = shading::sample_position(position) - float2(view.jitter);
     const Ray ray = world_ray(view.camera, pixel);
     const float3 light = bolt.light(ray, world_ray(view.camera, pixel + float2(1.0F, 0.0F)), shading::surface_distance(view, ray, depth, position));
-    const float4 base = metal::is_null_texture(scene) ? float4(0.0F) : display_decoded(scene.read(position), bolt.drawing.source);
+    const float4 base = display_decoded(read_or(scene, position, float4(0.0F)), bolt.drawing.source);
     output.write(display_encoded(bolt.over(base, light), bolt.drawing.destination), position);
 }

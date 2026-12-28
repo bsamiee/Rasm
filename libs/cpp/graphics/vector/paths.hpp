@@ -12,7 +12,6 @@
 #include <iterator>
 #include <numbers>
 #include <numeric>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -210,7 +209,7 @@ struct Limit {
     double least;
     double most;
 
-    Limit(std::string_view named, auto stated, auto low, auto high)
+    Limit(std::string_view named [[clang::lifetimebound]], auto stated, auto low, auto high)
         : control{named}, value{static_cast<double>(stated)}, least{static_cast<double>(low)}, most{static_cast<double>(high)} {}
 };
 
@@ -240,7 +239,7 @@ inline auto limited(std::span<const Limit> limits, std::uint32_t row = 0U) -> st
 
 inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {
     auto closed = contour | std::ranges::to<std::vector>();
-    closed.append_range(contour.empty() ? std::nullopt : std::optional{vector_line(contour.back().end, contour.front().start)});
+    std::ranges::for_each(contour | std::views::take(1), [&](const vector_curve& first) { closed.push_back(vector_line(contour.back().end, first.start)); });
     return closed
            | std::views::transform([flatness](const vector_curve& curve) { return Cubic::of(curve).flattened(flatness); })
            | std::views::join

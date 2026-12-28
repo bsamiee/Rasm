@@ -1,9 +1,10 @@
 """Baked surface properties over a raster, restated as OpenPBR inputs and exchanged as OpenEXR."""
 
 from collections import Counter
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Callable, Container, Generator, Iterable, Mapping
+from contextlib import ExitStack
 from functools import partial
-from itertools import chain, islice
+from itertools import chain, islice, repeat
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -16,23 +17,30 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import distance_transform_edt
+from typing_extensions import TypeForm
 
-from rasm.rasters.files.formats import Deflate, Storage
+from rasm.rasters.analysis.texture import height_slope
+from rasm.rasters.files.bands import BandFile
+from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import opened
 from rasm.rasters.files.multilayer import Layer, Multilayer, Pass, PassRole
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
-from rasm.records.files import atomic_write
+from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COVERAGE: Final = "coverage"
 _PITCH: Final = "material:texel-meters"
-_CHART: Final = "material:uv_map"
+_CHART: Final = "material:texcoord"
 _EDGE: Final = "material:edge-meters"
 _UNIFORM: Final = "material:texel"
+_LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
+_IDENTITY: Final = "material:identity"
+_ADDRESSES: Final = ("material:vaddressmode", "material:uaddressmode")
 _WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
+_HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy"})
 _RELIEF: Final = frozenset({"height", "coat_height", "slope", "coat_slope", "slope_variance", "coat_slope_variance", "slope_covariance", "coat_slope_covariance", COVERAGE})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -58,7 +66,7 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
 
     - `terms`: `(rows, columns, lanes)` by input name, `(1, 1, lanes)` where one value holds everywhere. Lobes of zero weight are left out
     - `axes`: Stretch of the `specular`, `coat` and `haze` highlights as a vector at twice its angle, x right and y up, its length the anisotropy
-    - `haze`: Share and roughness of the wider highlight, which OpenPBR has no input for
+    - `haze`: Share of the reflection in each band that a second highlight takes, and its roughness, which OpenPBR has no input for
     - `omitted`: Properties the bake holds that no term carries
     """
 
@@ -66,6 +74,14 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     axes: Mapping[str, Plane]
     haze: Plane
     omitted: tuple[str, ...]
+
+    @staticmethod
+    def properties(listing: Listing, /) -> tuple[str, ...]:
+        """Stored properties a restatement reads, so a bake for shading forms these alone."""
+        read = _WIRED | _HAZE | (_RELIEF - {"slope", "coat_slope"}) | {"thickness"}
+        fed = {channel.exchange for channel in listing.properties if channel.inputs}
+        parents = {parent for name, (parent, _) in listing.subchannels.items() if name in fed}
+        return tuple(name for name in listing.stored if name in read | fed | parents)
 
 
 class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
@@ -75,6 +91,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     - `uv_map`: UV layer the texels follow, `None` for a tile that repeats
     - `edge`: Longest mesh edge in meters the relief needs to show in the outline, `None` to leave relief to shading
     - `limits`: Least and most of each lane by property, `(2, lanes)`, over the surface these texels are a window of
+    - `repeats`: Whether the rows, and the columns, go on at the opposite side as those of a tile do. Those of a UV layer never do
     """
 
     listing: Listing
@@ -85,6 +102,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     uv_map: str | None = None
     edge: float | None = None
     limits: Mapping[str, Plane] = MappingProxyType({})
+    repeats: tuple[bool, bool] = (True, True)
 
     @property
     def extent(self) -> tuple[int, int]:
@@ -92,7 +110,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         return self.shape or max((plane.shape[:2] for plane in self.values.values()), default=(1, 1))
 
     def sampled(self, name: str, /) -> Plane | None:
-        """Finds a baked property, including a lane of a packed property."""
+        """Finds a stated property, a lane of a packed one included, or `None` for one that `maps[name]` forms or takes from an untouched surface."""
         match self.values.get(name), self.listing.subchannels.get(name):
             case None, (parent, lanes) if parent in self.values:
                 return self.values[parent][..., lanes]
@@ -100,14 +118,11 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
                 return plane
 
     def __getitem__(self, name: str, /) -> Plane:
-        """Returns sampled values, using the untouched texel only for omitted stored properties."""
-        plane = self.sampled(name)
+        """Returns a property as stated. A stored one nobody stated has the value of an untouched surface, and a derived one is formed at each read, as the shader library forms it."""
+        plane, channel = self.sampled(name), self.listing.channels[name]
         if plane is not None:
             return plane
-        channel = self.listing.channels[name]
-        if channel.derived:
-            raise KeyError(name)
-        return numpy.array([[channel.unformed]], numpy.float32)
+        return _DERIVED[name](self).astype(numpy.float32) if channel.derived else numpy.array([[channel.unformed]], numpy.float32)
 
     def reach(self, name: str, /) -> Plane:
         """Least and most of each lane of a property over the whole surface."""
@@ -117,8 +132,20 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             case None, _:
                 plane = self[name]
                 return numpy.stack((plane.min(axis=(0, 1)), plane.max(axis=(0, 1))))
-            case stated, _:
+            case numpy.ndarray() as stated, _:
                 return stated
+
+    @property
+    def _covered_limits(self) -> Mapping[str, Plane]:
+        """Least and most of each lane over the covered texels, which alone say whether a property varies, and of coverage itself over all."""
+        coverage = self[COVERAGE][..., 0] > 0.0
+
+        def ends(name: str, plane: Plane, /) -> Plane:
+            lanes = plane.reshape(-1, plane.shape[-1]) if name == COVERAGE or coverage.shape == (1, 1) or plane.shape[:2] == (1, 1) else plane[coverage]
+            return numpy.stack((lanes.min(axis=0, initial=numpy.inf), lanes.max(axis=0, initial=-numpy.inf)))
+
+        shown = coverage.any()
+        return {name: ends(name, plane) if shown or name == COVERAGE else ends(name, plane[:0]) for name, plane in self._planes.items()}
 
     @property
     def varying(self) -> Mapping[str, Plane]:
@@ -133,7 +160,8 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     @property
     def laid(self) -> Plane:
         """Depth in meters of the coat that lies on the substance, its reference depth where neither height tells."""
-        return numpy.where(self.outermost > self["height"], self.outermost - self["height"], self["coat_thickness"])
+        outer, body, thickness = self.outermost, self["height"], self["coat_thickness"]
+        return thickness if outer is body else numpy.where(outer > body, outer - body, thickness)
 
     @classmethod
     def of(
@@ -146,11 +174,12 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         pitch: float | None = None,
         uv_map: str | None = None,
         limits: Mapping[str, Plane] = MappingProxyType({}),
+        repeats: tuple[bool, bool] = (True, True),
     ) -> Self:
         """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
         held = {name: (plane.shape[:2], plane if numpy.ptp(plane, axis=(0, 1)).any() else plane[:1, :1].copy()) for name, plane in values}
         rows, columns = numpy.broadcast_shapes((1, 1), *(extent for extent, _ in held.values()))
-        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), metadata, pitch, uv_map, limits=limits)
+        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), metadata, pitch, uv_map, limits=limits, repeats=repeats)
 
     @classmethod
     def composed(cls, parts: Iterable[tuple[NDArray[numpy.bool_], Self]], /) -> Self:
@@ -172,10 +201,16 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         )
 
     def window(self, window: Window, /) -> Self:
-        """Cuts every varying property to one window, keeping the limits of the whole."""
+        """Cuts every varying property to one window, which keeps the limits of the whole and goes on at the opposite side only where it spans it."""
         columns, rows = slice(window.left, window.left + window.width), slice(window.top, window.top + window.height)
-        limits = {name: self.reach(name) for name in self.values}
-        return msgspec.structs.replace(self, values={**self.values, **{name: plane[rows, columns] for name, plane in self.varying.items()}}, shape=(window.height, window.width), limits=limits)
+        height, width = self.extent
+        return msgspec.structs.replace(
+            self,
+            values={**self.values, **{name: plane[rows, columns] for name, plane in self.varying.items()}},
+            shape=(window.height, window.width),
+            limits={**self.limits, **{name: self.reach(name) for name in self.values}},
+            repeats=(self.repeats[0] and window.height == height, self.repeats[1] and window.width == width),
+        )
 
     def extended(self, texels: float = math.inf, /, *, periodic: tuple[bool, bool] = (False, False)) -> Self:
         """Extends covered texels by distance, with optional row and column wrapping, leaving coverage as baked."""
@@ -200,7 +235,8 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         """Restates the bake as OpenPBR 1.1, with emission of `white_luminance` cd/m² as 1.0.
 
         Metal and body share the base and specular inputs by metalness. The medium takes a scattering
-        coefficient over a depth that keeps its extinction and every coefficient at most 1. A window
+        coefficient over a depth that keeps its extinction and every coefficient at most 1. Each highlight
+        widens by the relief a texel hides, along the way that relief leans. A window
         scales by the limits of the whole surface, so windows of one bake meet.
 
         Returns:
@@ -210,29 +246,36 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         stored = tuple(channel for channel in self.listing.properties if not channel.derived)
         fed = {term: (channel.exchange, lanes) for channel in stored for term, lanes in zip(channel.inputs, (slice(3), slice(3, None)), strict=False)}
         given = {term: self[name][..., lanes] for term, (name, lanes) in fed.items()}
-        conductor, scattering, rough, moment = (self[name] for name in ("conductor", "scattering", "specular_roughness", "anisotropy"))
-        metalness = numpy.maximum(conductor[..., 3:], given["base_metalness"])
+        conductor, scattering, haze = (self[name] for name in ("conductor", "scattering", "haze"))
+        metalness, share = numpy.maximum(conductor[..., 3:], given["base_metalness"]), haze[..., :3] * haze[..., 3:]
 
         def joined(body: Plane, metal: Plane, /) -> Plane:
-            return body + metalness * (metal - body)
+            return body if numpy.array_equal(body, metal) or not metalness.any() else body + metalness * (metal - body)
 
-        def highlight(roughness: Plane, slopes: Plane, /) -> tuple[Plane, Plane]:
-            steep = slopes / numpy.maximum(1.0, numpy.linalg.norm(slopes, axis=-1, keepdims=True) / (1.0 - 2.0**-12))
-            strength = numpy.linalg.norm(steep, axis=-1, keepdims=True)
+        def highlight(roughness: Plane, moment: Plane, variance: Plane, covariance: Plane, /) -> tuple[Plane, Plane]:
+            if not (moment.any() or covariance.any()):
+                return (numpy.minimum(roughness**4 + variance, 1.0) ** 0.25 if variance.any() else roughness), numpy.zeros((1, 1, 2), numpy.float32)
+            power = roughness**4
+            hidden = power + variance
+            leaning = power * moment + covariance
+            slant = numpy.linalg.norm(leaning, axis=-1, keepdims=True)
+            strength = slant / numpy.maximum(numpy.maximum(hidden, slant / (1.0 - 2.0**-12)), tiny)
             narrowed = numpy.sqrt(1.0 - strength**2)
-            return roughness * narrowed**0.25, steep * numpy.array((2.0, -2.0), numpy.float32) / (1.0 + strength + narrowed)
+            widths = 2.0 * strength / (1.0 + strength + narrowed)
+            return (numpy.minimum(hidden, 1.0) * narrowed) ** 0.25, leaning / numpy.maximum(slant, tiny) * widths * numpy.array((1.0, -1.0), numpy.float32)
 
-        specular, along = highlight(rough, moment)
-        coat, across = highlight(given["coat_roughness"], self["coat_anisotropy"])
-        wide, crossed = highlight(rough + self["haze_spread"] * (1.0 - rough), (1.0 - 2.0 * self["haze_crossing"]) * moment)
+        body, outer = ((self[f"{layer}slope_variance"], self[f"{layer}slope_covariance"]) for layer in ("", "coat_"))
+        specular, along = highlight(given["specular_roughness"], self["anisotropy"], *body)
+        coat, across = highlight(given["coat_roughness"], self["coat_anisotropy"], *outer)
+        wide, crossed = highlight(self["haze_roughness"], self["haze_anisotropy"], *body)
 
         optical, densest = (-numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) for color in (self["transmission_color"], self.reach("transmission_color")[0]))
-        clearing = 1.0 / max(1.0, float((self.reach("scattering")[1, :3] * densest).max()), float(densest.max()) / -math.log(1e-5))
+        clearing = 1.0 / max(1.0, float((self.reach("scattering")[1] * densest).max()), float(densest.max()) / -math.log(1e-5))
         span = numpy.where(given["transmission_depth"] > 0.0, numpy.float32(clearing), numpy.float32(1.0))
-        farthest = self.reach("subsurface_radius_scale")[1, :3].max(keepdims=True).reshape(1, 1, 1)
+        farthest = self.reach("subsurface_radius_scale")[1].max(keepdims=True).reshape(1, 1, 1)
         reference, one = self["coat_thickness"], numpy.ones((1, 1, 1), numpy.float32)
         terms = given | {
-            "base_color": joined(given["base_color"] * given["base_weight"], conductor[..., :3]),
+            "base_color": joined(given["base_color"] if (given["base_weight"] == 1.0).all() else given["base_color"] * given["base_weight"], conductor[..., :3]),
             "base_weight": one,
             "base_metalness": metalness,
             "specular_color": joined(given["specular_color"], self["edge_tint"]),
@@ -240,8 +283,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             "specular_roughness": specular,
             "transmission_color": numpy.exp(-span * optical),
             "transmission_depth": span * given["transmission_depth"],
-            "transmission_scatter": span * scattering[..., :3] * optical,
-            "transmission_scatter_anisotropy": scattering[..., 3:],
+            "transmission_scatter": span * scattering * optical,
             "transmission_dispersion_scale": self["dispersion"],
             "transmission_dispersion_abbe_number": one,
             "subsurface_radius": farthest,
@@ -256,64 +298,20 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             for measure in ("weight", "luminance")
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
-        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()}
+        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() else _HAZE)
         return OpenPBR(
-            terms={term: plane for term, plane in terms.items() if not term.startswith(idle)},
+            terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
-            haze=numpy.concatenate(numpy.broadcast_arrays(self["haze"], wide), axis=-1),
+            haze=_beside(share, wide) if share.any() else numpy.zeros((1, 1, 4), numpy.float32),
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
     # --- [FILES]
 
-    @classmethod
-    def read(cls, path: Path, listing: Listing | None = None, /, *, window: Window | None = None) -> Outcome[Self]:
-        """Reads varying and uniform properties, whole or in one window. Self-describing bakes reopen without the shader library."""
-
-        def decoded(file: Multilayer, schema: Listing, /) -> Outcome[Self]:
-            def named(layer: Layer, /) -> str:
-                spec = file.parts[layer.part]
-                return layer.name or spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
-
-            layers = tuple((name, layer) for layer in file.layers if (name := named(layer)) in schema.channels)
-            if not layers:
-                return Error(Fault.of(Reason.ABSENT, path, member="material layers"))
-            repeated = tuple(name for name, count in Counter(name for name, _ in layers).items() if count > 1)
-            if repeated:
-                return Error(Fault.of(Reason.UNMET, path, repeated, member="one layer for each property"))
-
-            def stated(uniform: dict[str, tuple[float, ...]], /) -> Outcome[dict[str, Plane]]:
-                strangers = tuple(name for name, lanes in uniform.items() if name not in schema.channels or len(lanes) != schema.channels[name].lanes)
-                return Error(Fault.of(Reason.OUTSIDE, path, strangers, member=_UNIFORM)) if strangers else Ok({name: numpy.array([[lanes]], numpy.float32) for name, lanes in uniform.items()})
-
-            def built(whole: dict[str, Plane], read: tuple[Plane, ...], /) -> Self:
-                pitch, edge = (float(text) if (text := texts.get(name)) else None for name in (_PITCH, _EDGE))
-                planes = chain(whole.items(), zip((name for name, _ in layers), read, strict=True))
-                return msgspec.structs.replace(cls.of(schema, planes, metadata=metadata, pitch=pitch, uv_map=texts.get(_CHART) or None), edge=edge)
-
-            uniform = (
-                catch(msgspec.json.Decoder(dict[str, tuple[float, ...]]).decode, exception=msgspec.DecodeError)(file.parts[0].get_string_attribute(_UNIFORM, "{}"))
-                .map_error(lambda error: Fault.of(Reason.INVALID, path, error, member=_UNIFORM))
-                .bind(stated)
-            )
-            picks = tuple(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(schema.channels[name])) for name, layer in layers)
-            texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
-            metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _EDGE, _UNIFORM, _PROPERTIES}}
-            return combined(uniform, file.display_planes(picks) if window is None else _windowed(file, picks, window)).map(built)
-
-        def schema(file: Multilayer, /) -> Outcome[Listing]:
-            if listing is not None:
-                return Ok(listing)
-            stated = file.parts[0].get_string_attribute(_PROPERTIES)
-            if not stated:
-                return packaged_listing()
-            return (
-                catch(msgspec.json.Decoder(tuple[Channel, ...]).decode, exception=msgspec.DecodeError)(stated)
-                .map_error(lambda error: Fault.of(Reason.INVALID, path, error, member=_PROPERTIES))
-                .map(lambda channels: Listing(formations=(), components=(), properties=channels))
-            )
-
-        return Multilayer.read(path).bind(lambda file: schema(file).bind(partial(decoded, file)))
+    @staticmethod
+    def read(path: Path, listing: Listing | None = None, /, *, window: Window | None = None) -> "Outcome[MaterialMaps]":
+        """Reads a file whole or in one window. Self-describing bakes reopen without the shader library."""
+        return MaterialFile.read(path, listing).bind(lambda file: file.maps(window=window))
 
     @property
     def _planes(self) -> Mapping[str, Plane]:
@@ -321,13 +319,22 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         return {name: plane for name, plane in self.values.items() if name not in redundant}
 
     def attributes(self, layers: Container[str] = (), /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> dict[str, str]:
-        """Physical metadata and the constant stored properties omitted from image layers."""
-        uniform = {name: plane[0, 0].tolist() for name, plane in self._planes.items() if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived}
-        placed = {_PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge)}
-        return {**self.metadata, **metadata, **{name: text for name, text in placed.items() if text}, _UNIFORM: msgspec.json.encode(uniform).decode()}
+        """States where the texels lie, the limits of every property, and the values of the uniform ones the image layers omit."""
+        planes = self._planes
+        uniform = {name: numpy.nan_to_num(plane[0, 0]).tolist() for name, plane in planes.items() if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived}
+        addresses = {name: "periodic" if repeated and self.uv_map is None else "clamp" for name, repeated in zip(_ADDRESSES, self.repeats, strict=True)}
+        placed = {_PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge), **addresses}
+        return {
+            **self.metadata,
+            **metadata,
+            **{name: text for name, text in placed.items() if text},
+            _UNIFORM: msgspec.json.encode(uniform).decode(),
+            _LIMITS: _limits_text({name: self.reach(name) for name in planes}),
+            _PROPERTIES: msgspec.json.encode(self.listing.properties).decode(),
+        }
 
-    def written(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
-        """Publishes one lossless part per varying or derived property, with uniform stored lanes in the texel header."""
+    def write(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
+        """Writes one lossless OpenEXR part for each varying or derived property, and the uniform stored ones into its header."""
         planes = self._planes
         layers = {name: plane for name, plane in planes.items() if plane.shape[:2] != (1, 1) or self.listing.channels[name].derived}
         published = layers or dict(islice(planes.items(), 1))
@@ -340,92 +347,286 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             parts,
             Storage(),
             (columns, rows),
-            self.attributes(published, metadata=metadata),
+            {},
             lambda part: Ok(numpy.broadcast_to(published[part.layer], (rows, columns, len(part.channels)))),
-            part_fields={parts[0]: {_PROPERTIES: msgspec.json.encode(self.listing.properties).decode()}},
+            part_fields={parts[0]: self.attributes(published, metadata=metadata)},
         )
 
     @classmethod
-    def stream(cls, path: Path, shape: tuple[int, int], bands: Iterable[Outcome[Self]], /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
-        """Writes a surface of `shape` rows and columns from full-width bands that follow each other down it, one band in memory at a time.
+    def stream(
+        cls,
+        path: Path,
+        shape: tuple[int, int],
+        read: Callable[[Window], Generator[float, None, Outcome[Self]]],
+        /,
+        *,
+        texels: int = 2**22,
+        identity: str = "",
+        metadata: Mapping[str, str] = MappingProxyType({}),
+        repeats: tuple[bool, bool] = (True, True),
+    ) -> Generator[float, None, Outcome[Path]]:
+        """Writes a surface of `shape` rows and columns that `read` forms in full-width windows from the top down, about `texels` of it in memory at once.
 
-        The first band names the properties of the file, and every band holds them.
+        The first window names the properties of the file, and every other one holds them. Closing the
+        generator before its end leaves the path as it was. `identity` states what the texels were
+        formed from, for whoever would form them again, and `repeats` whether the rows and columns of
+        the whole surface go on at the opposite side.
 
         Returns:
-            Path, or the fault of the first band that failed or did not fit, with no file left behind.
+            Path, or the fault of the window that failed.
+
+        Yields:
+            Share done.
         """
+        rows, columns = shape
 
-        def encoded(stage: Path, output: OpenImageIO.ImageOutput, /) -> Outcome[object]:
-            def answered(*, done: bool) -> Outcome[None]:
-                return Ok(None) if done else Error(Fault.of(Reason.UNWRITABLE, path, output.geterror()))
+        def opened(scope: ExitStack, first: Self, /) -> Outcome[tuple[BandFile, Mapping[str, Plane]]]:
+            planes, channels = first._planes, first.listing.channels
+            limits = {name: numpy.repeat(numpy.array(((math.inf,), (-math.inf,)), numpy.float32), channels[name].lanes, axis=1) for name in planes}
+            whole = msgspec.structs.replace(first, repeats=repeats)
+            stated = {**whole.attributes(planes, metadata={**metadata, **({_IDENTITY: identity} if identity else {})}), _LIMITS: _limits_text(limits)}
+            return BandFile.open(scope, path, shape, tuple(f"{name}.{lane}" for name in planes for lane in _lanes(channels[name])), stated).map(lambda file: (file, limits))
 
-            def started(band: Self, /) -> Outcome[None]:
-                channels = [f"{name}.{lane}" for name in band._planes for lane in _lanes(band.listing.channels[name])]
-                spec = OpenImageIO.ImageSpec(shape[1], shape[0], len(channels), OpenImageIO.FLOAT)
-                spec.channelnames = tuple(channels)
-                listed = {_PROPERTIES: msgspec.json.encode(band.listing.properties).decode()}
-                for name, text in {**band.attributes(band._planes, metadata=metadata), **listed}.items():
-                    spec.attribute(name, text)
-                for name, kind, value in Deflate().attributes:
-                    spec.attribute(name, kind, value)
-                return answered(done=output.open(str(stage), spec))
+        def appended(scope: ExitStack, window: Window, held: tuple[BandFile, Mapping[str, Plane]] | None, maps: Self, /) -> Outcome[tuple[BandFile, Mapping[str, Plane]]]:
+            if held is None:
+                return opened(scope, maps).bind(lambda made: appended(scope, window, made, maps))
+            file, limits = held
+            missing = tuple(name for name in limits if maps.sampled(name) is None)
+            if missing or maps.extent != (window.height, window.width):
+                return Error(Fault.of(Reason.OUTSIDE, path, missing or maps.extent, member=f"windows of {window.width} by {window.height} texels holding every property"))
+            pixels = numpy.broadcast_to(joined := _beside(*(maps[name] for name in limits)), (window.height, window.width, joined.shape[-1]))
+            found = maps._covered_limits
+            reached = {name: numpy.stack((numpy.minimum(least, found[name][0]), numpy.maximum(most, found[name][1]))) for name, (least, most) in limits.items()}
+            return file.write(window.top, pixels).map(lambda _: (file, reached))
 
-            def appended(top: int, names: tuple[str, ...], band: Self, /) -> Outcome[int]:
-                rows, columns = band.extent
-                missing = tuple(name for name in names if band.sampled(name) is None)
-                if missing or columns != shape[1] or top + rows > shape[0]:
-                    return Error(Fault.of(Reason.OUTSIDE, path, missing or band.extent, member=f"bands of {shape[1]} columns holding every property"))
-                pixels = numpy.concatenate(tuple(numpy.broadcast_to(band[name], (rows, columns, band.listing.channels[name].lanes)) for name in names), axis=-1, dtype=numpy.float32)
-                return answered(done=output.write_scanlines(top, top + rows, 0, pixels)).map(lambda _: top + rows)
+        def published(held: tuple[BandFile, Mapping[str, Plane]] | None, /) -> Outcome[Path]:
+            if held is None:
+                return Error(Fault.of(Reason.ABSENT, path, member="texels"))
+            file, limits = held
+            return file.publish(_limits_text({name: numpy.broadcast_to(((math.inf,), (-math.inf,)), reached.shape) for name, reached in limits.items()}), _limits_text(limits))
 
-            def rows(first: Self, following: Iterable[Outcome[Self]], /) -> Outcome[int]:
-                names = tuple(first._planes)
-                state: Outcome[int] = started(first).bind(lambda _: appended(0, names, first))
-                for band in following:
-                    state = combined(state, band).bind(lambda top, held: appended(top, names, held))
-                    if state.is_error():
-                        break
-                return state.filter_with(lambda bottom: bottom == shape[0], lambda bottom: Fault.of(Reason.UNMET, path, f"{bottom} rows", member=f"{shape[0]} rows"))
+        with ExitStack() as scope:
+            held: Outcome[tuple[BandFile, Mapping[str, Plane]] | None] = Ok(None)
+            for window in Window.cut(shape, (max(1, texels // columns), columns)):
+                band = yield from portion(read(window), start=window.top / rows, share=window.height / rows)
+                held = combined(held, band).bind(partial(appended, scope, window))
+                if held.is_error():
+                    break
+            return held.bind(published)
 
-            source = iter(bands)
-            first = next(source, None)
-            try:
-                written = Error(Fault.of(Reason.ABSENT, path, member="material bands")) if first is None else first.bind(lambda band: rows(band, source))
-            finally:
-                closed = output.close()
-            return written.bind(lambda _: answered(done=closed))
 
-        output = OpenImageIO.ImageOutput.create("openexr")
-        return Error(Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror())) if output is None else atomic_write(path, lambda stage: encoded(stage, output))
+# --- [FILES]
+
+
+class MaterialFile(msgspec.Struct, frozen=True, eq=False):
+    """Maps in an OpenEXR file, its header read once and its texels whole or in windows.
+
+    - `summary`: What the header states of the maps, every uniform property with its value and the limits of all of them
+    - `layers`: Where the texels of the other properties lie
+    """
+
+    file: Multilayer
+    summary: MaterialMaps
+    layers: Mapping[str, Layer]
+
+    @property
+    def source(self) -> str:
+        """Identity of what its texels were formed from, blank where the file states none."""
+        return self.summary.metadata.get(_IDENTITY, "")
+
+    @property
+    def identity(self) -> str:
+        """Tells its texels from those of another file, by their source or else by when the file was written."""
+        written = self.file.path.stat()
+        return self.source or f"{written.st_mtime_ns} {written.st_size}"
+
+    @classmethod
+    def read(cls, path: Path, listing: Listing | None = None, /) -> Outcome[Self]:
+        """Reads what a file holds without its texels, by the properties it lists itself where no `listing` is given."""
+
+        def stated[T](file: Multilayer, name: str, form: TypeForm[T], /) -> Outcome[T | None]:
+            text = file.parts[0].get_string_attribute(name)
+            decoded = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
+            return decoded(text).map_error(lambda error: Fault.of(Reason.INVALID, path, error, member=name)) if text else Ok(None)
+
+        def schema(file: Multilayer, /) -> Outcome[Listing]:
+            if listing is not None:
+                return Ok(listing)
+            channels = stated(file, _PROPERTIES, tuple[Channel, ...])
+            return channels.bind(lambda held: packaged_listing() if held is None else Ok(Listing(formations=(), components=(), properties=held)))
+
+        def indexed(file: Multilayer, held: Listing, /) -> Outcome[Self]:
+            def named(layer: Layer, /) -> str:
+                spec = file.parts[layer.part]
+                return layer.name or spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
+
+            layers = tuple((name, layer) for layer in file.layers if (name := named(layer)) in held.channels)
+            repeated = tuple(name for name, count in Counter(name for name, _ in layers).items() if count > 1)
+            if not layers or repeated:
+                return Error(Fault.of(Reason.UNMET, path, repeated, member="one layer for each property") if repeated else Fault.of(Reason.ABSENT, path, member="material layers"))
+
+            def summarized(uniform: dict[str, tuple[float, ...]] | None, limits: dict[str, tuple[tuple[float, ...], tuple[float, ...]]] | None, /) -> Outcome[Self]:
+                rows = chain((uniform or {}).items(), chain.from_iterable(zip(repeat(name), ends) for name, ends in (limits or {}).items()))
+                strangers = tuple(dict.fromkeys(name for name, lanes in rows if name not in held.channels or len(lanes) != held.channels[name].lanes))
+                if strangers:
+                    return Error(Fault.of(Reason.OUTSIDE, path, strangers, member="properties of the listing with all their lanes"))
+                reaches = {name: numpy.array(ends, numpy.float32) for name, ends in (limits or {}).items()}
+                level = {name: reach[None, :1] for name, reach in reaches.items() if (reach[0] == reach[1]).all()}
+                values = level | {name: numpy.array([[lanes]], numpy.float32) for name, lanes in (uniform or {}).items()}
+                texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
+                pitch, edge = (float(texts[name]) if name in texts else None for name in (_PITCH, _EDGE))
+                spec = file.parts[layers[0][1].part]
+                metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _EDGE, _UNIFORM, _LIMITS, _PROPERTIES, *_ADDRESSES}}
+                rows_repeat, columns_repeat = (texts.get(name) != "clamp" for name in _ADDRESSES)
+                summary = MaterialMaps(held, values, (spec.full_height, spec.full_width), metadata, pitch, texts.get(_CHART) or None, edge, reaches, (rows_repeat, columns_repeat))
+                return Ok(cls(file, summary, {name: layer for name, layer in layers if name not in values}))
+
+            return combined(stated(file, _UNIFORM, dict[str, tuple[float, ...]]), stated(file, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]])).bind(summarized)
+
+        return Multilayer.read(path).bind(lambda file: schema(file).bind(partial(indexed, file)))
+
+    def maps(self, channels: Iterable[str] | None = None, /, *, window: Window | None = None) -> Outcome[MaterialMaps]:
+        """Reads the texels of every property or of some, over the whole surface or one window that keeps the limits of the whole."""
+        listing = self.summary.listing
+        wanted = self.layers.keys() if channels is None else {held for name in channels for held in (name, *listing.subchannels.get(name, ())[:1])}
+        layers = {name: layer for name, layer in self.layers.items() if name in wanted}
+        picks = tuple(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(listing.channels[name])) for name, layer in layers.items())
+        planes = self.file.display_planes(picks) if window is None else _windowed(self.file, picks, window)
+
+        def held(read: tuple[Plane, ...], /) -> MaterialMaps:
+            texels = dict(zip(layers, read, strict=True))
+            if window is None and any(name not in self.summary.limits for name in texels):
+                texels = dict(MaterialMaps.of(listing, texels.items()).values)
+            stated = self.summary if window is None else self.summary.window(window)
+            return msgspec.structs.replace(stated, values={**stated.values, **texels})
+
+        return planes.map(held)
+
+    def surveyed(self, *, texels: int = 2**22) -> Outcome[Self]:
+        """Finds the limits a file of another program leaves out, reading it once in windows of about `texels`."""
+        absent = tuple(name for name in self.layers if name not in self.summary.limits)
+        if not absent:
+            return Ok(self)
+        rows, columns = self.summary.extent
+
+        def ends(maps: MaterialMaps, /) -> dict[str, Plane]:
+            return {name: numpy.stack((maps[name].min(axis=(0, 1)), maps[name].max(axis=(0, 1)))) for name in absent}
+
+        def joined(parts: tuple[dict[str, Plane], ...], /) -> Self:
+            limits = {name: numpy.stack((numpy.min([part[name][0] for part in parts], axis=0), numpy.max([part[name][1] for part in parts], axis=0))) for name in absent}
+            level = {name: reach[None, :1] for name, reach in limits.items() if (reach[0] == reach[1]).all()}
+            summary = msgspec.structs.replace(self.summary, values={**self.summary.values, **level}, limits={**self.summary.limits, **limits})
+            return msgspec.structs.replace(self, summary=summary, layers={name: layer for name, layer in self.layers.items() if name not in level})
+
+        windows = Window.cut((rows, columns), (max(1, texels // columns), columns))
+        return completed(self.maps(absent, window=window).map(ends) for window in windows).map(joined)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DERIVED]
+
+
+def _color(maps: MaterialMaps, /) -> Plane:
+    body, metal = maps["base_color"], maps["conductor"]
+    base = body[..., :3] * body[..., 3:]
+    return _beside(base + metal[..., 3:] * (metal[..., :3] * maps["conductor_weight"] - base), maps["geometry_opacity"])
+
+
+def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
+    """Slope of a layer as stated, else of its height. A coat of unstated relief lies on that of the body."""
+    stated, height, pitch = maps.sampled(f"{layer}slope"), maps.sampled(f"{layer}height"), maps.pitch or 0.0
+    if stated is not None:
+        return stated
+    if height is None and layer:
+        return _slope("", maps)
+    if height is None or height.shape[:2] == (1, 1) or pitch <= 0.0:
+        return numpy.zeros((1, 1, 2), numpy.float32)
+    covered = numpy.broadcast_to(maps[COVERAGE][..., 0] > 0.0, height.shape[:2])
+    return height_slope(height[..., 0], covered, pitch, periodic=maps.repeats if maps.uv_map is None else (False, False))
+
+
+def _normal(layer: str, maps: MaterialMaps, /) -> Plane:
+    slope = _slope(layer, maps)
+    facing = _beside(slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones((1, 1, 1), numpy.float32))
+    return facing / numpy.linalg.norm(facing, axis=-1, keepdims=True)
+
+
+def _highlight(roughness: str, moment: str, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
+    """Roughness and moment of a highlight widened by the relief a texel hides."""
+    power = maps[roughness] ** 4
+    whole, leaning = power + maps[f"{layer}slope_variance"], power * maps[moment] + maps[f"{layer}slope_covariance"]
+    most = numpy.maximum(whole, numpy.linalg.norm(leaning, axis=-1, keepdims=True))
+    return numpy.minimum(whole, 1.0) ** 0.25, leaning / numpy.where(most > 0.0, most, 1.0)
+
+
+def _direction(highlight: Callable[[MaterialMaps], tuple[Plane, Plane]], maps: MaterialMaps, /) -> Plane:
+    """Strength of a stretched highlight and its angle in radians with y up."""
+    _, moment = highlight(maps)
+    strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1), 1.0)
+    turn = numpy.where(strength > 0.0, -0.5 * numpy.arctan2(moment[..., 1], moment[..., 0]), 0.0)
+    return numpy.stack((1.0 - numpy.sqrt((1.0 - strength) / (1.0 + strength)), turn), axis=-1)
+
+
+# --- [PLANES]
+
+
+def _beside(*planes: Plane) -> Plane:
+    """Puts the lanes of planes beside each other, over the raster any of them has."""
+    shape = numpy.broadcast_shapes(*(plane.shape[:2] for plane in planes))
+    return numpy.concatenate([numpy.broadcast_to(plane, (*shape, plane.shape[-1])) for plane in planes], axis=-1, dtype=numpy.float32)
 
 
 def _lanes(channel: Channel, /) -> tuple[str, ...]:
     return tuple(("RGBA" if channel.color else "XYZW")[: channel.lanes])
 
 
-def _windowed(file: Multilayer, picks: tuple[tuple[tuple[int, str], ...], ...], window: Window, /) -> Outcome[tuple[Plane, ...]]:
-    """Reads the rows a window crosses and cuts its columns, one property after the other."""
-    bottom = window.top + window.height
+def _limits_text(limits: Mapping[str, Plane], /) -> str:
+    """States the least and most of each lane as JSON whose length follows from the names alone, so a header can take it once the texels are written."""
 
-    def plane(image: OpenImageIO.ImageInput, pick: tuple[tuple[int, str], ...], /) -> Outcome[Plane]:
-        part = pick[0][0]
-        spec = file.parts[part]
-        lanes = tuple(spec.channelindex(name) for _, name in pick)
-        first, last = min(lanes), max(lanes) + 1
+    def row(lanes: Plane, /) -> str:
+        return ",".join(f"{value: .8e}" for value in numpy.nan_to_num(numpy.asarray(lanes, numpy.float32)).tolist())
+
+    return f"{{{','.join(f'"{name}":[[{row(least)}],[{row(most)}]]' for name, (least, most) in limits.items())}}}"
+
+
+def _windowed(file: Multilayer, picks: tuple[tuple[tuple[int, str], ...], ...], window: Window, /) -> Outcome[tuple[Plane, ...]]:
+    """Reads the rows a window crosses once from each part and cuts its columns."""
+    bottom = window.top + window.height
+    lanes = {part: tuple(file.parts[part].channelindex(name) for pick in picks for held, name in pick if held == part) for part in dict.fromkeys(part for pick in picks for part, _ in pick)}
+
+    def rows(image: OpenImageIO.ImageInput, part: int, indices: tuple[int, ...], /) -> Outcome[tuple[int, Plane]]:
+        spec, first, last = file.parts[part], min(indices), max(indices) + 1
         if (spec.x, spec.y, spec.width, spec.height) != (spec.full_x, spec.full_y, spec.full_width, spec.full_height) or first < 0 or bottom > spec.height or window.left + window.width > spec.width:
             return Error(Fault.of(Reason.OUTSIDE, file.path, window, member=f"windows of {spec.width} by {spec.height} texels"))
-        rows = image.read_scanlines(part, 0, spec.y + window.top, spec.y + bottom, 0, first, last, OpenImageIO.FLOAT)
-        if rows is None:
+        held = image.read_scanlines(part, 0, spec.y + window.top, spec.y + bottom, 0, first, last, OpenImageIO.FLOAT)
+        if held is None:
             return Error(Fault.of(Reason.UNREADABLE, file.path, image.geterror()))
-        columns = numpy.asarray(rows, numpy.float32).reshape(window.height, spec.width, last - first)[:, window.left : window.left + window.width]
-        return Ok(numpy.ascontiguousarray(columns[..., [lane - first for lane in lanes]]))
+        return Ok((first, numpy.asarray(held, numpy.float32).reshape(window.height, spec.width, last - first)[:, window.left : window.left + window.width]))
 
-    return opened(file.path, lambda image: completed(plane(image, pick) for pick in picks))
+    def cut(held: Mapping[int, tuple[int, Plane]], pick: tuple[tuple[int, str], ...], /) -> Plane:
+        first, plane = held[pick[0][0]]
+        return numpy.ascontiguousarray(plane[..., [file.parts[part].channelindex(name) - first for part, name in pick]])
 
+    read = opened(file.path, lambda image: completed(rows(image, part, indices).map(lambda held, part=part: (part, held)) for part, indices in lanes.items()))
+    return read.map(lambda held: tuple(cut(dict(held), pick) for pick in picks))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+_HIGHLIGHTS: Final[Mapping[str, Callable[[MaterialMaps], tuple[Plane, Plane]]]] = MappingProxyType({
+    "": partial(_highlight, "specular_roughness", "anisotropy", ""),
+    "coat_": partial(_highlight, "coat_roughness", "coat_anisotropy", "coat_"),
+    "haze_": partial(_highlight, "haze_roughness", "haze_anisotropy", ""),
+})
+_DERIVED: Final[Mapping[str, Callable[[MaterialMaps], Plane]]] = MappingProxyType({
+    "color": _color,
+    "geometry_normal": partial(_normal, ""),
+    "geometry_coat_normal": partial(_normal, "coat_"),
+    **{f"{lobe}resolved_roughness": lambda maps, highlight=highlight: highlight(maps)[0] for lobe, highlight in _HIGHLIGHTS.items()},
+    **{f"{lobe}direction": partial(_direction, highlight) for lobe, highlight in _HIGHLIGHTS.items()},
+})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COVERAGE", "MaterialMaps", "OpenPBR", "Window"]
+__all__ = ["COVERAGE", "MaterialFile", "MaterialMaps", "OpenPBR", "Window"]

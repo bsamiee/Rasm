@@ -37,9 +37,9 @@ namespace {
 
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::listed;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -145,12 +145,11 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
     const imaging_distance_transform transform{
         .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {pixel, pixel}
     };
-    return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height)
-        .field(plan, as_role(effect_layer_role_beside, plane(scheduling_format_rgba16_float, request.width, request.height)));
+    return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
 
-auto softened(Plan& plan, Resource layer, const scheduling_request& request, shading_color_encoding encoding) -> Resource {
-    const auto light = plane(scheduling_format_rgba16_float, request.width, request.height);
+auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Resource {
+    const auto light = plan.picture(scheduling_format_rgba16_float);
     const auto linear = shading_color_encoding{.primaries = encoding.primaries, .transfer = shading_color_transfer_linear};
     const auto decoded = [&] {
         const Present_color color{
@@ -184,9 +183,9 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
             .and_then([&] { return within_list("styles.knot_count", style.first_knot, style.knot_count, rows.knots.size(), row); })
             .and_then([&] { return within_list("styles.first_color", style.first_color, style.ink == effect_layer_ink_regions ? rows.regions.size() : 0U, rows.colors.size(), row); });
     };
-    return within("body.regions", layer.body.regions, 0.0, effect_layer_most_regions)
-        .and_then([&] { return within("body.styles", layer.body.styles, 0.0, effect_layer_most_styles); })
-        .and_then([&] { return within("body.light.lamps", layer.body.light.lamps, 0.0, effect_layer_most_lamps); })
+    return every(within("body.regions", layer.body.regions, 0.0, effect_layer_most_regions),
+        within("body.styles", layer.body.styles, 0.0, effect_layer_most_styles),
+        within("body.light.lamps", layer.body.light.lamps, 0.0, effect_layer_most_lamps))
         .and_then([&] { return each(rows.styles, styled); })
         .and_then([&] {
             return each(rows.lines, [&](const effect_layer_line& line, std::uint32_t row) { return within_list("lines.color_count", line.first_color, line.color_count, rows.colors.size(), row); });
@@ -197,8 +196,7 @@ auto carried(const effect_layer_drawing& drawing, const Plan& plan) -> std::expe
     const auto rows = Rows::of(drawing.layer);
     const auto measures = measures_opacity(drawing, rows);
     return carried(drawing.layer)
-        .and_then([&] { return within("pixel", drawing.pixel, 0x1p-10, 1024.0); })
-        .and_then([&] { return within("reads", drawing.reads, 1.0, effect_most_reads); })
+        .and_then([&] { return every(within("pixel", drawing.pixel, 0x1p-10, 1024.0), within("reads", drawing.reads, 1.0, effect_most_reads)); })
         .and_then([&] { return holding(plan, measures, effect_layer_role_layer, "layer"); })
         .and_then([&] { return holding(plan, reads_outline(drawing, rows) || reads_relief(drawing), effect_layer_role_beside, "beside"); })
         .and_then(
@@ -255,7 +253,7 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
 auto planned(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, effect_layer_role_picture};
     return carried(drawing, plan).transform([&] {
-        const auto whole = plane(scheduling_format_any, request.width, request.height);
+        const auto whole = plan.picture(scheduling_format_any);
         const auto layer = plan.supplied(effect_layer_role_layer, whole);
         const auto width = static_cast<float>(request.width) * drawing.pixel;
         const auto height = static_cast<float>(request.height) * drawing.pixel;
@@ -266,7 +264,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto rows = measures ? stated.outlined_by(traced) : stated;
         const auto levels = !softens(drawing, stated) || !plan.holds(effect_layer_role_layer) ? Resource::none
                             : plan.holds(effect_layer_role_levels)                            ? plan.supplied(effect_layer_role_levels, any_size(whole))
-                                                                                              : softened(plan, layer, request, drawing.encoding);
+                                                                                              : softened(plan, layer, drawing.encoding);
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto record = rows.behind(rows.counted_by(drawing.layer.body));
         const auto spread = thrown(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
@@ -279,7 +277,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             .spread = {spread, spread},
             .reads = drawing.reads
         };
-        plan.run({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
+        plan.output({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
             as_role(effect_layer_role_picture, whole),
             {.resources = {layer, beside, Resource::none, levels}, .records = {Record{frame}, record, Record{rows.colors}, Record{placement}}});
         return std::move(plan);
@@ -289,7 +287,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
 auto planned(const effect_layer_sheet& sheet, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, effect_layer_sheet_role_target};
     return carried(sheet, plan).transform([&] {
-        const auto whole = plane(scheduling_format_any, request.width, request.height);
+        const auto whole = plan.picture(scheduling_format_any);
         const auto target = plan.result(effect_layer_sheet_role_target, whole);
         const auto pictures = std::views::indices(std::uint32_t{effect_layer_most_pictures})
                               | std::views::transform([&](std::uint32_t place) { return plan.supplied(effect_layer_sheet_role_pictures + place, any_size(whole)); })

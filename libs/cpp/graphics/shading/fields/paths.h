@@ -23,9 +23,9 @@ enum : uint32_t { field_none = ~0U, field_tree_children = 4U, field_tree_levels 
 // --- [STROKES]
 
 typedef struct field_waypoint {
-    packed_float3 position MEANING("Place on the path, in the units distances are asked in");
-    float width MEANING("Half width of the stroke there");
-    packed_float3 facing MEANING("Outward normal of the surface the path lies on, 0, 0, 1 on a page. 0 for a path on no surface, which has no sides");
+    packed_float3 position PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place on the path, in the units distances are asked in");
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half width of the stroke there");
+    packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Outward normal of the surface the path lies on, 0, 0, 1 on a page. 0 for a path on no surface, which has no sides");
     float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the hand");
     uint32_t from MEANING("Earlier waypoint the path runs here from, field_none where a path begins. Several name the same one where a path forks");
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "A corner at 0, a curve through the place at 1");
@@ -46,8 +46,8 @@ typedef struct field_branch_station {
     float radius MEANING("Half the width there. 0 ends a branch in a point");
     float distance MEANING("Way from the start to here along the branches");
     float arrival MEANING("Seconds after the start at which growth came here. 0 throughout for a tree drawn at once");
-    uint32_t parent MEANING(
-        "Row it grew from, counted from 1 and earlier than its own. 0 where a tree starts. A row that names the one before it goes on with the same path, any other opens a new one");
+    uint32_t parent
+        MEANING("Row it grew from, counted from 1 and earlier than its own. 0 where a tree starts. A row that names the one before it goes on with the same path, any other opens a new one");
     uint32_t order MEANING("0 on the way that reached its target, one more at each fork off it. Rows of order 0 come first");
 } field_branch_station;
 
@@ -376,9 +376,7 @@ struct Path_tree {
         return place.found() ? found() : field_nearest{packed_float3(0.0F), place.distance, packed_float3(0.0F), 0.0F, 0.0F, 0.0F, 0.0F, field_none, field_none};
     }
 
-    MEANING("Change of half width and of pressure in a unit of the way, at a place that was found")
-
-    auto swelling(const Path_place place) const -> float2 {
+    MEANING("Change of half width and of pressure in a unit of the way, at a place that was found") auto swelling(const Path_place place) const -> float2 {
         const field_tree_leaf leaf = leaves()[place.leaf];
         const auto eased = [&] {
             const field_waypoint to = waypoints()[leaf.source];
@@ -489,20 +487,29 @@ static inline field_waypoint field_branch_waypoint(const field_branch_station st
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
-    field_branches_bend(const field_branch_station* _Nullable stations, size_t count, const field_branch_bends* _Nonnull bends, field_branch_station* _Nullable bent, size_t capacity);
+[[gnu::nothrow]] MEANING("Draw from -1 to 1 that one use makes of one node of a row, and that changes with the drift") float field_branch_draw(
+    const field_branch_bends* _Nonnull bends, uint32_t row, uint32_t node, uint32_t use);
 
-[[gnu::nothrow]] MEANING("Bytes of the tree over these waypoints, 0 where they need more than field_tree_leaf_limit leaves") size_t
-    field_tree_size(const field_waypoint* _Nullable waypoints, uint32_t count);
+[[gnu::nothrow]]
+MEANING("Unit direction that turns off a heading by an angle, to a side the second angle picks around it. On the sheet the bends keep to, the sign of the first picks the side") packed_float3
+field_branch_turned(const field_branch_bends* _Nonnull bends, packed_float3 heading, float turn, float around);
+
+[[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
+field_branches_bend(const field_branch_station* _Nullable stations, size_t count, const field_branch_bends* _Nonnull bends, field_branch_station* _Nullable bent, size_t capacity);
+
+[[gnu::nothrow]] MEANING("Bytes of the tree over these waypoints, 0 where they need more than field_tree_leaf_limit leaves") size_t field_tree_size(
+    const field_waypoint* _Nullable waypoints, uint32_t count);
 
 [[gnu::nothrow]] MEANING("Writes the tree a stroke is read through, of any 4-byte alignment and with no addresses in it. corner is the least turn that counts as a corner, in "
-                         "radians") void field_tree_write(const field_waypoint* _Nullable waypoints, uint32_t count, float corner, field_tree* _Nonnull tree);
+                         "radians") void
+field_tree_write(const field_waypoint* _Nullable waypoints, uint32_t count, float corner, field_tree* _Nonnull tree);
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
 
 [[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left, none of them lying on another of its own shape. Two leaves hold the halves of "
                          "each piece and stay neighbors in the "
-                         "tree") void field_outline_tree_write(const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
+                         "tree") void
+field_outline_tree_write(const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus
 }

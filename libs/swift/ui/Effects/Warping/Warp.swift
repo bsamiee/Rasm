@@ -14,7 +14,7 @@ internal import simd
 internal enum WarpFunction: String, EffectFunction {
     case warp = "effect_warp"
     case ripples = "effect_ripples"
-    case sorted = "Spans_parameters"
+    case sorted = "effect_sort"
     case emboss = "effect_emboss"
 
     var name: String { "\(rawValue)_view" }

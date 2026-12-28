@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <numbers>
 
 #include "graphics/imaging/analysis/pyramids.h"
@@ -25,14 +24,15 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto density = 998.0F;
 constexpr auto gravity = 9.81F;
 
@@ -124,20 +124,19 @@ auto frame_of(const effect_drops_scene& scene, const scheduling_request& request
 
 auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_cells = 1024.0;
-    constexpr double least = std::numeric_limits<float>::min();
     const auto& drops = scene.drops;
-    return within("drops.size.x", drops.size.x, 0.001, most_cells * 0.002)
-        .and_then([&] { return within("drops.size.y", drops.size.y, 0.001, most_cells * 0.002); })
-        .and_then([&] { return within("drops.contact.x", drops.contact.x, 0.05, 3.0); })
-        .and_then([&] { return within("drops.contact.y", drops.contact.y, drops.contact.x, 3.0); })
-        .and_then([&] { return within("drops.tension", drops.tension, least, unbounded); })
-        .and_then([&] { return within("drops.viscosity", drops.viscosity, least, unbounded); })
-        .and_then([&] { return within("drops.capacity", drops.capacity, 16.0, effect_drops_most); })
-        .and_then([&] { return within("drops.angle", drops.angle, least, 3.0); })
-        .and_then([&] { return within("drops.wind.roughness", drops.wind.roughness, least, unbounded); })
-        .and_then([&] { return within("elapsed", scene.elapsed, 0.0, 0.1); })
-        .and_then([&] { return within("stroke_count", scene.stroke_count, 0.0, effect_drops_most_strokes); })
-        .and_then([&] { return within("time", scene.time, -unbounded, unbounded); });
+    return every(within("drops.size.x", drops.size.x, 0.001, most_cells * 0.002),
+        within("drops.size.y", drops.size.y, 0.001, most_cells * 0.002),
+        within("drops.contact.x", drops.contact.x, 0.05, 3.0),
+        within("drops.contact.y", drops.contact.y, drops.contact.x, 3.0),
+        within("drops.tension", drops.tension, least_normal, greatest_finite),
+        within("drops.viscosity", drops.viscosity, least_normal, greatest_finite),
+        within("drops.capacity", drops.capacity, 16.0, effect_drops_most),
+        within("drops.angle", drops.angle, least_normal, 3.0),
+        within("drops.wind.roughness", drops.wind.roughness, least_normal, greatest_finite),
+        within("elapsed", scene.elapsed, 0.0, 0.1),
+        within("stroke_count", scene.stroke_count, 0.0, effect_drops_most_strokes),
+        within("time", scene.time, -greatest_finite, greatest_finite));
 }
 
 // --- [PASSES]
@@ -155,7 +154,7 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
 
         auto kept_drops = buffer(std::uint64_t{frame.held_drops} * sizeof(effect_drop));
         kept_drops.role = effect_drops_role_drops;
-        auto kept_film = plane(scheduling_format_rg16_float, request.width, request.height);
+        auto kept_film = plan.picture(scheduling_format_rg16_float);
         kept_film.role = effect_drops_role_film;
         const auto drops = plan.kept(drops_pair, kept_drops);
         const auto film = plan.kept(film_pair, kept_film);
@@ -179,17 +178,15 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         auto filming = each_pixel;
         filming.function = "effect_drops_filmed";
         plan.update(filming, film.next, {.resources = {film.previous, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}, strokes}}, scheduling_access_written);
-        const auto light = plane(scheduling_format_rgba16_float, request.width, request.height);
+        const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto form =
             plan.run({.function = "effect_drops_formed"}, as_role(effect_drops_role_form, light), {.resources = {film.next, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
 
-        const auto picture = plan.supplied(effect_drops_role_scene, plane(scheduling_format_any, request.width, request.height));
+        const auto picture = plan.supplied(effect_drops_role_scene);
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
         const bool seen = picture != Resource::none;
         const auto softened = seen ? imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F}) : Resource::none;
-        plan.run({.function = "effect_drops_drawn"},
-            as_role(effect_drops_role_picture, plane(scheduling_format_any, request.width, request.height)),
-            {.resources = {softened, form}, .records = {Record{frame}}});
+        plan.output({.function = "effect_drops_drawn"}, as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)), {.resources = {softened, form}, .records = {Record{frame}}});
         return plan;
     });
 }

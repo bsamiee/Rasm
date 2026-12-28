@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -22,14 +21,16 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
-constexpr auto tile_halvings = 2U;
+constexpr auto tile_halvings = std::uint32_t{effect_indirect_light_tile_halvings};
 constexpr auto worth_skipping = 4.0F;
 
 struct Cascade {
@@ -69,10 +70,10 @@ auto cascade(const effect_indirect_light& light, const scheduling_request& reque
 }
 
 auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> {
-    return within("reach", double{light.reach}, 1.0, std::numeric_limits<double>::infinity())
-        .and_then([&] { return within("falloff", double{light.falloff}, 0.0, unbounded); })
-        .and_then([&] { return within("interval", double{light.interval}, 0.0, unbounded); })
-        .and_then([&] { return within("levels", light.levels, 0.0, effect_indirect_light_level_limit); });
+    return every(within("reach", double{light.reach}, 1.0, unlimited),
+        within("falloff", double{light.falloff}, 0.0, greatest_finite),
+        within("interval", double{light.interval}, 0.0, greatest_finite),
+        within("levels", light.levels, 0.0, effect_indirect_light_level_limit));
 }
 
 auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> {
@@ -109,20 +110,19 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
     const auto levels = cascade(light, request);
     return carried(light).and_then([&] { return carried(levels); }).transform([&] {
         Plan plan{request, effect_indirect_light_role_picture};
-        const auto picture = [&](scheduling_format format) { return plane(format, request.width, request.height); };
-        const auto supplied = [&](effect_indirect_light_role role) { return plan.supplied(role, picture(scheduling_format_any)); };
         const auto settings = Record{light};
-        const auto scene = supplied(effect_indirect_light_role_scene);
-        const auto walls = supplied(effect_indirect_light_role_walls);
+        const auto scene = plan.supplied(effect_indirect_light_role_scene);
+        const auto walls = plan.supplied(effect_indirect_light_role_walls);
         const auto matter = plan.run({.function = "effect_indirect_light_matter"},
-            as_role(effect_indirect_light_role_matter, picture(scheduling_format_rgba16_float)),
-            {.resources = {scene, supplied(effect_indirect_light_role_sources), walls}, .records = {settings}});
+            as_role(effect_indirect_light_role_matter, plan.picture(scheduling_format_rgba16_float)),
+            {.resources = {scene, plan.supplied(effect_indirect_light_role_sources), walls}, .records = {settings}});
         const auto tiles = levels.longest() >= worth_skipping ? occupancy(plan, levels, matter) : Resource::none;
         const auto arriving = plan.run({.function = "effect_indirect_light_gather"},
-            as_role(effect_indirect_light_role_light, picture(scheduling_format_rgba16_float)),
-            {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), supplied(effect_indirect_light_role_normals)}, .records = {settings}});
-        plan.run(
-            {.function = "effect_indirect_light_join"}, as_role(effect_indirect_light_role_picture, picture(scheduling_format_any)), {.resources = {scene, arriving, walls}, .records = {settings}});
+            as_role(effect_indirect_light_role_light, plan.picture(scheduling_format_rgba16_float)),
+            {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), plan.supplied(effect_indirect_light_role_normals)}, .records = {settings}});
+        plan.output({.function = "effect_indirect_light_join"},
+            as_role(effect_indirect_light_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = {scene, arriving, walls}, .records = {settings}});
         return plan;
     });
 }

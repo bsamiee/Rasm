@@ -11,12 +11,12 @@ from expression import Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.materials.designs.controls import control_value, hold, is_usual, list_size, nested, Outline, outline, path_steps
-from rasm.nodes.graphs.content import NodeSettings
+from rasm.nodes.settings.contents import NodeSettings
 from rasm.records.faults import Outcome
 from rasm.records.names import label
 from rasm.textures.materials.listing import Control, Listing, Role, Stage, Value
@@ -37,17 +37,17 @@ class DesignClasses(msgspec.Struct, frozen=True, kw_only=True):
     control: str
 
     @classmethod
-    def of(cls, identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> Self:
+    def of(cls, addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> Self:
         """Derives every name from the extension that registers them."""
         return cls(
-            namespace=identity.manifest.id,
+            namespace=addon.manifest.id,
             listing=listing,
-            tree=identity.name(bpy.types.NodeTree, "material_design"),
-            stage=identity.name(bpy.types.Node, "design_stage"),
-            output=identity.name(bpy.types.Node, "design_output"),
-            surface=identity.name(bpy.types.NodeSocket, "design_surface"),
-            field=identity.name(bpy.types.NodeSocket, "design_field"),
-            control=identity.name(bpy.types.NodeSocket, "design_control"),
+            tree=addon.name(bpy.types.NodeTree, "material_design"),
+            stage=addon.name(bpy.types.Node, "design_stage"),
+            output=addon.name(bpy.types.Node, "design_output"),
+            surface=addon.name(bpy.types.NodeSocket, "design_surface"),
+            field=addon.name(bpy.types.NodeSocket, "design_field"),
+            control=addon.name(bpy.types.NodeSocket, "design_control"),
         )
 
     def cases(self, enumeration: str, /) -> Mapping[str, int]:
@@ -441,7 +441,7 @@ class StageSettings(NodeSettings, frozen=True, kw_only=True):
         return Ok(isinstance(live, StageNode) and StageSettings.of(live) == self)
 
     @override
-    def apply(self, live: bpy.types.Node, _namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, _namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         if isinstance(live, StageNode) and live.stage:
             rollback.callback(StageSettings.of(live).write, live)
         return bpy_call(live, self.write, live)

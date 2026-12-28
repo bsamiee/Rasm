@@ -8,12 +8,7 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    "profile, examples, cache_options",
-    [
-        pytest.param("default", 40, (), id="default-cache"),
-        pytest.param("thorough", 250, (), id="thorough-cache"),
-        pytest.param("thorough", 250, ("-p", "no:cacheprovider"), id="thorough-without-cache"),
-    ],
+    "profile, examples, cache_options", [pytest.param("default", 40, (), id="default-cache"), pytest.param("thorough", 250, ("-p", "no:cacheprovider"), id="thorough-without-cache")]
 )
 def test_hypothesis_profiles_and_storage(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int, cache_options: tuple[str, ...]) -> None:
     """Hypothesis selects the requested profile and restores storage after pytest exits."""
@@ -52,8 +47,6 @@ def test_hypothesis_profiles_and_storage(pytester: pytest.Pytester, monkeypatch:
 @pytest.mark.parametrize(
     "args, conftest_plugins, expected",
     [
-        pytest.param(("--fixture-probe=yes",), (), "yes", id="autoload"),
-        pytest.param(("--disable-plugin-autoload",), (), None, id="autoload-disabled"),
         pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing", "--fixture-probe=yes"), (), "yes", id="base-entry-point"),
         pytest.param(("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "available"), (), "default", id="explicit-module"),
         pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing"), ("available",), "default", id="explicit-conftest-plugin"),

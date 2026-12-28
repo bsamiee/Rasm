@@ -30,18 +30,10 @@ constexpr MTLStages work_stages = MTLStageDispatch | MTLStageBlit | MTLStageAcce
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PACING]
-
-auto normalized_pace(scheduling_pace pace) -> scheduling_pace {
-    const auto chosen = [&](float scheduling_pace::* field) {
-        const auto value = pace.*field > 0.0F ? pace.*field : scheduling_pace_shared.*field;
-        return std::fmin(std::fmax(value, scheduling_pace_least.*field), scheduling_pace_most.*field);
-    };
-    return {.command = chosen(&scheduling_pace::command), .share = chosen(&scheduling_pace::share), .timeout = chosen(&scheduling_pace::timeout)};
-}
+// --- [TIMING]
 
 auto Workloads::add(const std::shared_ptr<Timing>& timing, double work) -> void {
-    const auto expected = timing->read().estimate(work);
+    const auto expected = scheduling_cost_estimate(timing->read(), work);
     auto& entry = entries[timing];
     entry = {.work = entry.work + work, .predicted = entry.predicted + expected, .largest = std::fmax(entry.largest, work), .dispatches = entry.dispatches + 1U};
     predicted += expected;
@@ -63,9 +55,9 @@ auto Workloads::learn(double elapsed, bool trial) const -> void {
         const auto count = static_cast<double>(workload.dispatches);
         const bool alone = entries.size() == 1U && workload.dispatches == 1U;
         const auto taken = elapsed * workload.work / whole / count;
-        timing->update(trial, [&](const Cost& prior) {
-            const auto adjusted = [&] { return prior.scaled(std::pow(elapsed / predicted, workload.predicted / predicted), workload.largest); };
-            return alone || !prior.known() ? prior.observed(workload.work / count, taken) : std::isfinite(predicted) ? adjusted() : prior;
+        timing->update(trial, [&](const scheduling_cost& prior) {
+            const auto adjusted = [&] { return scheduling_cost_scale(prior, std::pow(elapsed / predicted, workload.predicted / predicted), workload.largest); };
+            return alone || !known(prior) ? scheduling_cost_observe(prior, workload.work / count, taken) : std::isfinite(predicted) ? adjusted() : prior;
         });
     });
 }
@@ -316,8 +308,8 @@ auto need_of(const Pipelines& pipelines, const Pass& pass) -> std::expected<Need
             const auto cost = pipeline.cost(pass.workload);
             const auto extent = extent_of(pass);
             const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
-            const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
-            return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !cost.known()};
+            const auto estimate = [&](simd_ulong3 part) { return known(cost) ? scheduling_cost_estimate(cost, dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
+            return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !known(cost)};
         });
     };
     return pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Need, Failure>{Need{.unmeasured = true}});
@@ -326,18 +318,20 @@ auto need_of(const Pipelines& pipelines, const Pass& pass) -> std::expected<Need
 auto need_of(const Pipelines& pipelines, const Drawing& drawing) -> std::expected<Need, Failure> {
     return valid_drawing(drawing).transform([&] {
         const auto cost = cost_of(pipelines, drawing);
-        const auto seconds = cost.known() ? cost.estimate(work_of(drawing, extent_of(drawing))) : 0.0;
-        return Need{.accesses = storages(accesses_of(drawing)), .seconds = seconds, .indivisible = seconds, .unmeasured = !cost.known()};
+        const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(drawing, extent_of(drawing))) : 0.0;
+        return Need{.accesses = storages(accesses_of(drawing)), .seconds = seconds, .indivisible = seconds, .unmeasured = !known(cost)};
     });
 }
 
-auto need_of(const Transfer& transfer, const Cost& cost) -> Need {
+auto need_of(const Transfer& transfer, const scheduling_cost& cost) -> Need {
     const auto work = static_cast<double>(transfer.bytes);
     const auto parts = static_cast<double>(std::max(transfer.units, 1UZ));
-    return {.accesses = storages(transfer.touched), .seconds = cost.known() ? cost.estimate(work) : 0.0, .indivisible = cost.known() ? cost.estimate(work / parts) : 0.0};
+    return {
+        .accesses = storages(transfer.touched), .seconds = known(cost) ? scheduling_cost_estimate(cost, work) : 0.0, .indivisible = known(cost) ? scheduling_cost_estimate(cost, work / parts) : 0.0
+    };
 }
 
-auto need_of(const Pipelines& pipelines, const Cost& transfers, const Step& step) -> std::expected<Need, Failure> {
+auto need_of(const Pipelines& pipelines, const scheduling_cost& transfers, const Step& step) -> std::expected<Need, Failure> {
     const auto lent = [](std::span<const Access> touched) static { return Need{.accesses = storages(touched)}; };
     const auto moved = [&](const Transfer& transfer) { return need_of(transfer, transfers); };
     return step.visit<std::expected<Need, Failure>>(data::outcomes::Overloaded{
@@ -383,7 +377,7 @@ auto summed(const auto& items, auto need) -> std::expected<Demand, Failure> {
 
 namespace {
 
-auto priced(const Cost& cost, double work) -> double { return cost.known() ? cost.estimate(work) : work * unmeasured_seconds; }
+auto priced(const scheduling_cost& cost, double work) -> double { return known(cost) ? scheduling_cost_estimate(cost, work) : work * unmeasured_seconds; }
 
 }
 
@@ -408,7 +402,7 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
     });
 }
 
-auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(normalized_pace(pace).command), indivisible); }
+auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(scheduling_pace_resolve(pace).command), indivisible); }
 
 auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure> {
     return summed(steps, [&, cost = transfers->read()](const Step& step) { return need_of(pipelines, cost, step); });
@@ -553,11 +547,9 @@ auto Command_slot::clear() -> void {
     in_flight = {};
     completion_result.reset();
     error = nil;
-    occupied = 0.0;
-    seconds.reset();
+    taken = {};
     completes = 0.0;
     turn.reset();
-    clock.reset();
     commit_result = {};
     timed_out = false;
     trial = false;

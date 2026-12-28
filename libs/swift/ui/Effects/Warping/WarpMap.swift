@@ -1,5 +1,6 @@
 internal import EffectsLayout
 internal import Foundation
+public import Imaging
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import Rendering
@@ -8,13 +9,6 @@ public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public protocol WarpRecord: BitwiseCopyable, Sendable {
-    static var kind: Warp_map_code { get }
-    var map: Warp_map { get set }
-}
-
-public protocol WarpRow: BitwiseCopyable, Sendable { static var kind: Warp_map_code { get } }
 
 public struct WarpMap: Sendable {
     public enum Plane: Equatable, Sendable {
@@ -105,7 +99,7 @@ extension WarpMap {
         }
     }
 
-    public init(_ plane: Plane, reading: Warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, in frame: EffectFrame) {
+    public init(_ plane: Plane, reading: Warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, in frame: EffectFrame) {
         let extent = frame.bounds.size.extent
         func measured(_ texel: CGFloat, _ source: effect_plane_source, _ field: Data = Data()) -> Data {
             let count = simd_max(.one, (extent / Float(max(texel, frame.context.pixelLength))).rounded(.up))
@@ -120,7 +114,9 @@ extension WarpMap {
             case .coverage(let coverage, let texel): measured(texel, .coverage, Data(elements: [coverage.record(at: frame.context.time)]))
             }
         self.init(.picture, payload: payload, picture: plane.picture, texture: plane.texture) { map in
-            Data(padded: Warp_picture(map: map, reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: .linear, reach: 1, carried: 0, reserved: 0))
+            var stated = Warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling)
+            stated.map = map
+            return Data(padded: stated)
         }
     }
 
@@ -133,19 +129,6 @@ extension WarpMap {
     }
 }
 
-// --- [RECORDS]
-
-extension Warp_homography: WarpRecord { public static var kind: Warp_map_code { .homography } }
-extension Warp_lens: WarpRecord { public static var kind: Warp_map_code { .lens } }
-extension Warp_polar: WarpRecord { public static var kind: Warp_map_code { .polar } }
-extension Warp_waves: WarpRecord { public static var kind: Warp_map_code { .waves } }
-extension Warp_turbulence: WarpRecord { public static var kind: Warp_map_code { .turbulence } }
-extension Warp_edges: WarpRecord { public static var kind: Warp_map_code { .edges } }
-extension Warp_ripple: WarpRow { public static var kind: Warp_map_code { .ripples } }
-extension Warp_pole: WarpRow { public static var kind: Warp_map_code { .poles } }
-extension Warp_stroke: WarpRow { public static var kind: Warp_map_code { .strokes } }
-extension Warp_face: WarpRow { public static var kind: Warp_map_code { .faces } }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Data {
@@ -156,8 +139,6 @@ extension Data {
 }
 
 extension metal_packed_float4x4 {
-    public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
-
     internal init(_ matrix: simd_float3x3) {
         let (x, y, z) = matrix.columns
         self.init(rows: (SIMD4(x.x, x.y, 0, x.z), SIMD4(y.x, y.y, 0, y.z), SIMD4(0, 0, 1, 0), SIMD4(z.x, z.y, 0, z.z)))

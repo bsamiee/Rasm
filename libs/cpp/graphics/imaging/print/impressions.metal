@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
@@ -75,8 +74,7 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
         const float reached = mark.x * (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
-        const Boolean_model drops{.size = press.splatter.size, .least = 0.5F, .falloff = 2.0F, .levels = press.splatter.halvings + 1U, .spacing = press.splatter.spacing};
-        const float thrown = press.splatter.spacing > 0.0F ? specks(drops, point, texel, branch(own, 5U)) : 0.0F;
+        const float thrown = scattered(press.splatter, point, texel, branch(own, 5U)).covered;
         const auto again = [&](const float2 offset) { return inked(edge_at(point + offset)).x; };
         const float ghost = press.ghost > 0.0F ? again(float2(press.ghost_offset)) : 0.0F;
         const uint later = metal::subsat(process.count, index + 1U);

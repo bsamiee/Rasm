@@ -10,7 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-from rasm.addons.lifecycle.identity import Identity
+
+from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.records import Mix
@@ -18,10 +19,10 @@ from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
 from rasm.compositing.operations.filters import bilateral, block_mean
 from rasm.compositing.operations.shapes import Join
-from rasm.nodes.expressions.terms import Expr, rgba, vector, xyz
-from rasm.nodes.geometry.fields import column
-from rasm.nodes.geometry.sampling import sampled
-from rasm.rasters.geometry.frames import Homography, Quad
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -32,33 +33,33 @@ type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], ND
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(identity: Identity) -> None:
+def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(addon: Addon) -> None:
     """Compare signed distances, coverage, gradients, and smooth joins with analytic values."""
     pts = numpy.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.25, 0.25, 0.0], [1.5, 0.0, 0.0], [0.4, 0.2, 0.0], [0.25, 0.7, 0.0]], dtype=numpy.float32)
-    p = column("p", bpy.types.NodeSocketVector)
-    box = shapes.box(p, xyz(0.8)["X"], xyz(0.4)["X"], xyz(0.0)["X"])
-    ellipse = shapes.ellipse(p, xyz(1.0)["X"], xyz(1.0)["X"], xyz(2.0)["X"])
-    heart = shapes.heart(p, xyz(1.0)["X"])
-    lattice_distance, cell = shapes.lattice(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.1)["X"])
-    grid = shapes.grid(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.1)["X"], xyz(0.5)["X"])
-    joined = tuple(box.joined(ellipse, xyz(0.1)["X"], join).distance for join in (Join.UNION, Join.INTERSECTION, Join.DIFFERENCE))
+    p = named_attribute("p", bpy.types.NodeSocketVector)
+    box = shapes.box(p, combine_xyz(0.8)["X"], combine_xyz(0.4)["X"], combine_xyz(0.0)["X"])
+    ellipse = shapes.ellipse(p, combine_xyz(1.0)["X"], combine_xyz(1.0)["X"], combine_xyz(2.0)["X"])
+    heart = shapes.heart(p, combine_xyz(1.0)["X"])
+    lattice_distance, cell = shapes.lattice(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.1)["X"])
+    grid = shapes.grid(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.1)["X"], combine_xyz(0.5)["X"])
+    joined = tuple(box.joined(ellipse, combine_xyz(0.1)["X"], join).distance for join in (Join.UNION, Join.INTERSECTION, Join.DIFFERENCE))
     cases = (
         ("box", box.distance, (0, 1), (-0.2, 0.1), 1e-4),
         ("ellipse", ellipse.distance, (0, 1), (-0.5, 0.0), 1e-4),
-        ("stroke", shapes.stroke(p, xyz(-0.2, 0.0), xyz(0.2, 0.0), 0.1, 0.1).distance, (0, 1), (-0.1, 0.2), 1e-4),
-        ("cross", shapes.cross(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(1.0)["X"], xyz(0.0)["X"]).distance, (0, 4), (-0.1, 1.0), 1e-4),
-        ("triangle", shapes.triangle(p, xyz(-0.5, -0.5), xyz(0.5, -0.5), xyz(0.0, 0.5), xyz(0.0)["X"]).distance, (0, 4), (-0.2236068, 1.118034), 1e-4),
-        ("polygon", shapes.polygon(p, xyz(0.5)["X"], 4.0, xyz(0.0)["X"], xyz(0.0)["X"]).distance, (0, 1, 4), (-0.3535534, 0.0, 1.0), 1e-4),
-        ("line", shapes.line(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(0.0)["X"], xyz(1.0)["X"]).distance, (0,), (-0.1,), 1e-4),
+        ("stroke", shapes.stroke(p, combine_xyz(-0.2, 0.0), combine_xyz(0.2, 0.0), 0.1, 0.1).distance, (0, 1), (-0.1, 0.2), 1e-4),
+        ("cross", shapes.cross(p, combine_xyz(1.0)["X"], combine_xyz(0.2)["X"], combine_xyz(1.0)["X"], combine_xyz(0.0)["X"]).distance, (0, 4), (-0.1, 1.0), 1e-4),
+        ("triangle", shapes.triangle(p, combine_xyz(-0.5, -0.5), combine_xyz(0.5, -0.5), combine_xyz(0.0, 0.5), combine_xyz(0.0)["X"]).distance, (0, 4), (-0.2236068, 1.118034), 1e-4),
+        ("polygon", shapes.polygon(p, combine_xyz(0.5)["X"], 4.0, combine_xyz(0.0)["X"], combine_xyz(0.0)["X"]).distance, (0, 1, 4), (-0.3535534, 0.0, 1.0), 1e-4),
+        ("line", shapes.line(p, combine_xyz(1.0)["X"], combine_xyz(0.2)["X"], combine_xyz(0.0)["X"], combine_xyz(1.0)["X"]).distance, (0,), (-0.1,), 1e-4),
         ("coverage", shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), (0, 4, 5), (1.0, 0.0, 0.5), 1e-5),
-        ("linear", shapes.linear(p, xyz(1.0)["X"], xyz(0.0)["X"]), (1,), (0.5,), 1e-5),
-        ("radial", shapes.radial(p, xyz(1.0)["X"], xyz(1.0)["X"]), (1,), (0.5,), 1e-5),
+        ("linear", shapes.linear(p, combine_xyz(1.0)["X"], combine_xyz(0.0)["X"]), (1,), (0.5,), 1e-5),
+        ("radial", shapes.radial(p, combine_xyz(1.0)["X"], combine_xyz(1.0)["X"]), (1,), (0.5,), 1e-5),
         ("angular", shapes.angular(p), (2,), (0.25,), 1e-5),
-        ("diamond", shapes.diamond(p, xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
-        ("rectangular", shapes.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
+        ("diamond", shapes.diamond(p, combine_xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
+        ("rectangular", shapes.rectangular(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
     )
     *values, heart_distance, mortar, grid_distance, cells, union, intersection, difference = settled(
-        sampled(identity.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lattice_distance, grid.distance, cell, *joined)
+        evaluate_fields(addon.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lattice_distance, grid.distance, cell, *joined)
     )
     for (label, _, indices, expected, atol), value in zip(cases, values, strict=True):
         numpy.testing.assert_allclose(value[list(indices)], expected, atol=atol, err_msg=label)
@@ -85,16 +86,16 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
         (Border.MIRROR, (0.25, 0.3, 0.75, 0.75), (1.0, 1.0, 1.0, 1.0)),
     ],
 )
-def test_folded_border_coordinates(identity: Identity, border: Border, expected: tuple[float, ...], coverage: tuple[float, ...]) -> None:
+def test_folded_border_coordinates(addon: Addon, border: Border, expected: tuple[float, ...], coverage: tuple[float, ...]) -> None:
     """Check folded coordinates and coverage across four border modes."""
     coords = numpy.array([-0.25, 0.3, 1.25, 2.75], dtype=numpy.float32)
-    folded_coord, mask = folded(border, column("u"))
-    out, visible = settled(sampled(identity.manifest.id, {"u": coords}, folded_coord, xyz(mask)["X"]))
+    folded_coord, mask = folded(border, named_attribute("u"))
+    out, visible = settled(evaluate_fields(addon.manifest.id, {"u": coords}, folded_coord, combine_xyz(mask)["X"]))
     numpy.testing.assert_allclose(out, expected, atol=1e-5)
     numpy.testing.assert_allclose(visible, coverage, atol=1e-5)
 
 
-def test_corner_pin_maps_both_directions_and_preserves_coverage(identity: Identity) -> None:
+def test_corner_pin_maps_both_directions_and_preserves_coverage(addon: Addon) -> None:
     """Project points through a known homography in both directions."""
     matrix = numpy.array([[0.72, 0.06, 0.12], [-0.04, 0.7, 0.19], [0.24, -0.15, 1.0]])
 
@@ -104,7 +105,7 @@ def test_corner_pin_maps_both_directions_and_preserves_coverage(identity: Identi
 
     unit_corners = numpy.array([[0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
     rows = pin_rows(settled(Homography.of(Quad.of(project(unit_corners)))))
-    first, second, third = (xyz(*msgspec.convert(rows[name], tuple[float, float, float])) for name in ("first", "second", "third"))
+    first, second, third = (combine_xyz(*msgspec.convert(rows[name], tuple[float, float, float])) for name in ("first", "second", "third"))
     corners = (first, second, third)
     unit = numpy.array([[0.2, 0.3, 1.0], [0.7, 0.4, 1.0], [0.5, 0.8, 1.0]])
     coverage = numpy.array([1.0, 0.25, 0.0])
@@ -113,7 +114,12 @@ def test_corner_pin_maps_both_directions_and_preserves_coverage(identity: Identi
     vector_type = bpy.types.NodeSocketVector
 
     forward, inverse = settled(
-        sampled(identity.manifest.id, {"unit": unit, "warped": mapped}, pinned(column("unit", vector_type), corners, forward=True), pinned(column("warped", vector_type), corners, forward=False))
+        evaluate_fields(
+            addon.manifest.id,
+            {"unit": unit, "warped": mapped},
+            pinned(named_attribute("unit", vector_type), corners, forward=True),
+            pinned(named_attribute("warped", vector_type), corners, forward=False),
+        )
     )
     numpy.testing.assert_allclose(forward, mapped, atol=1e-5)
     numpy.testing.assert_allclose(inverse, unit, atol=1e-5)
@@ -154,7 +160,7 @@ def test_extended_samples_the_full_shifted_row(eval_graph: EvaluateGraph, border
 
     def graph(shell: GraphInputs) -> Expr:
         space = shell.space
-        uv = space.sampled(vector("ADD", space.fraction, (0.5, 0.0, 0.0)))
+        uv = space.sampled(vector_math("ADD", space.fraction, (0.5, 0.0, 0.0)))
         return extended(shell.color, uv, border, clipped=False, interpolation="Nearest")
 
     expected = numpy.zeros_like(ramp)
@@ -171,7 +177,7 @@ def test_ranked_matches_signed_order_statistics_at_each_pixel(eval_graph: Evalua
 
     def graph(shell: GraphInputs) -> Expr:
         value, count = filters.ranked(shell.color["Red"], offsets, rank)
-        return rgba(value, count, 0.0, 1.0)
+        return combine_color(value, count, 0.0, 1.0)
 
     height, width = values.shape
     y, x = numpy.indices(values.shape)
@@ -189,7 +195,7 @@ def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadran
 
     def filtered(shell: GraphInputs) -> Expr:
         value = bilateral(shell.color["Red"], shell.color["Green"], shell.color["Alpha"], shell.space, 0.0, bounds=(0.0, 1.0), pairs=2, radius=0.5)
-        return rgba(value, value, value, 1.0)
+        return combine_color(value, value, value, 1.0)
 
     const = numpy.full((4, 4, 4), (0.35, 0.35, 0.35, 1.0), dtype=numpy.float32)
     assert_pixels_close(eval_graph(filtered, const, Mix.REPLACE)[..., 0], const[..., 0], atol=1e-3, label="bilateral-constant")

@@ -1,7 +1,10 @@
+internal import Algorithms
 public import Color
+internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import OrderedCollections
 public import Rendering
 public import ShadingLayout
 
@@ -35,85 +38,64 @@ public enum BlendingSpace: Hashable, Sendable {
 @MemberwiseInit(.public) public struct ImageComposite: Sendable {
     @MemberwiseInit(.public) public struct Placement: Sendable {
         public var picture: any MTLTexture
-        public var frame: metal_packed_float3x2
+        public var frame: metal_packed_float3x2? = nil
         public var crop: (middle: SIMD2<Float>, size: SIMD2<Float>) = (SIMD2(repeating: 0.5), .one)
         public var corner: Float = 0
         public var composite: ImageComposite = ImageComposite()
+
+        fileprivate var named: [any MTLTexture] { [picture, composite.transmission, composite.mask].compactMap(\.self) }
+
+        fileprivate func record(numbering number: (any MTLTexture) -> UInt64, chain: Int?) throws(RenderingError) -> Layer_parameters {
+            try RenderingError.require((0...1).contains(composite.opacity) && crop.size.x > 0 && crop.size.y > 0 && corner.isFinite && corner >= 0, .parameters)
+            return Layer_parameters(
+                picture: .init(handle: number(picture)), transmission: .init(handle: composite.transmission.map(number) ?? 0), mask: .init(handle: composite.mask.map(number) ?? 0),
+                blending: try composite.space.parameters(composite.mode, luminance: composite.luminance), opacity: composite.opacity, alpha: composite.alpha,
+                fields: chain.map { index in UInt32(index + 1) } ?? 0, seed: composite.seed, placed: frame == nil ? 0 : 1, corner: corner, frame: frame ?? .init(), crop_middle: crop.middle,
+                crop_size: crop.size)
+        }
     }
 
     public var mode: Blending_mode_code = .blending_mode_code_normal
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
     public var alpha: Pixel_alpha_composition_mode_code = .sourceOver
-    public var selection: ImageSelection = ImageSelection()
+    public var mask: (any MTLTexture)? = nil
+    public var selection: Field? = nil
     public var transmission: (any MTLTexture)? = nil
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
     public var seed: UInt32 = 0
 
-    private func record(ground: (any MTLTexture)?, placement: Placement? = nil) throws(RenderingError) -> ImageRecord {
-        try RenderingError.require((0...1).contains(opacity), .parameters)
-        let terms = try selection.records()
-        let settings = Layer_parameters(
-            ground: .init(), transmission: .init(), blending: try space.parameters(mode, luminance: luminance), opacity: opacity, alpha: alpha, terms: UInt32(terms.count), seed: seed,
-            placed: placement == nil ? 0 : 1, corner: placement?.corner ?? 0, frame: placement?.frame ?? .init(), crop_middle: placement?.crop.middle ?? .zero, crop_size: placement?.crop.size ?? .zero
-        )
-        return ImageRecord(settings, attaching: [(\.ground, ground), (\.transmission, transmission)], prefixed: false, followedBy: terms)
-    }
-
-    public func passes(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try Self.passes([(layer, self)], over: backdrop, into: target) }
-
-    public static func passes(_ layers: [(texture: any MTLTexture, composite: Self)], over backdrop: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let isHeld = backdrop === target
-        let records = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.composite.record(ground: isHeld || index > 0 ? nil : backdrop) }
-        try ImageGPU.match(isHeld ? [] : [backdrop], target, sampling: layers.map(\.texture) + records.flatMap(\.reads))
-        return [try drawn(zip(layers, records).map { layer, record in (picture: layer.texture, record: record) }, into: target, load: isHeld ? .load : .dontCare)]
-    }
-
-    public static func passes(_ layers: [Placement], onto target: any MTLTexture, load: MTLLoadAction = .load) throws(RenderingError) -> [Pass] {
+    public static func plan(
+        _ layers: [Placement], over ground: (any MTLTexture)? = nil, on canvas: imaging_canvas = .pixels, into target: any MTLTexture,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> Pass.Plan {
+        let isOnto = ground === target
+        let named = layers.flatMap(\.named).uniqued(on: ObjectIdentifier.init)
+        let numbers = Dictionary(uniqueKeysWithValues: zip(named.map(ObjectIdentifier.init), UInt64(1)...))
+        let fields = OrderedSet(layers.compactMap(\.composite.selection))
+        let chains = try fields.map { field throws(RenderingError) in try field.chain(on: canvas, over: target, made: made) }
         let records = try layers.map { layer throws(RenderingError) in
-            try RenderingError.require(layer.crop.size.x > 0 && layer.crop.size.y > 0 && layer.corner.isFinite && layer.corner >= 0, .parameters)
-            return try layer.composite.record(ground: nil, placement: layer)
+            try layer.record(numbering: { texture in numbers[ObjectIdentifier(texture)] ?? 0 }, chain: layer.composite.selection.flatMap(fields.firstIndex(of:)))
         }
-        let reads = layers.map(\.picture) + records.flatMap(\.reads)
-        try ImageGPU.requireCompatible(reads, target)
-        try ImageGPU.requireDisjoint(reads, from: target)
-        return [try drawn(zip(layers, records).map { layer, record in (picture: layer.picture, record: record) }, into: target, load: load)]
-    }
-
-    private static func drawn(_ layers: [(picture: any MTLTexture, record: ImageRecord)], into target: any MTLTexture, load: MTLLoadAction) throws(RenderingError) -> Pass {
-        try requireLayers(layers.count)
-        let extent = SIMD2(UInt32(target.width), UInt32(target.height))
-        let draws = try layers.map { layer throws(RenderingError) in
-            let buffer = try target.device.buffer(copying: layer.record.bytes.span)
-            let accesses = layer.record.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
-            return Pass.RenderCommand.draw(
-                .functions(vertex: "present_vertex", fragment: "imaging_layer", library: .imaging), .primitives(.triangle, vertexCount: 3),
-                fragmentBindings: [.texture(1): .texture(layer.picture), .buffer(0): .buffer(buffer, accesses: accesses), .buffer(1): .value(extent)])
+        let pictures = named + chains.flatMap(\.pictures)
+        try RenderingError.requireDisjoint(pictures, from: target)
+        let laid = pictures.enumerated().compactMap { index, texture in
+            imaging_layers_role(rawValue: imaging_layers_role.laid.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
         }
-        return .render(into: target, load: load, label: "Layers") { draws }
-    }
-
-    private static func requireLayers(_ count: Int) throws(RenderingError) {
-        let limit = Int(Layer_limit.layer_limit_layers.rawValue)
-        try RenderingError.require(1...limit ~= count, .capacity(count, limit: limit))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ImageWarp {
-    public static func refraction(
-        of source: any MTLTexture, through relief: (any MTLTexture) throws(RenderingError) -> [Pass], depth: SIMD2<Float>, refractiveIndex: Float = 1.5, dispersion: Float = 0,
-        light: (any MTLTexture)? = nil, sampling: metal_sampling_code = .linear, share: Float = 1, coverage: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source] + (light.map { [$0] } ?? []), target)
-        try RenderingError.require(refractiveIndex.isFinite && refractiveIndex > 0, .parameters)
-        let surface = try ImageGPU.surface(target, format: .rgba16Float)
-        let gain = metal_packed_float3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
-        let slopes = try Self.slopes(of: surface)
-        let map = Map(
-            .gradient(slopes: slopes.texture, offsets: surface, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,
-            down: .mirror)
-        return try relief(surface) + slopes.passes + Self([map], share: share, shareCoverage: coverage).passes(from: source, into: target)
+        let reading = Dictionary(uniqueKeysWithValues: laid).merging([.ground: isOnto ? nil : ground.map { .texture($0) }]) { _, ground in ground }
+        let starts = chains.reductions(0) { start, chain in RecordArena.aligned(start + chain.record.chain.count) }.dropLast()
+        let bytes = chains.reduce(into: Data()) { bytes, chain in bytes += Data(count: RecordArena.aligned(bytes.count) - bytes.count) + chain.record.chain }
+        return Pass.Plan(reading: reading, writing: [.picture: .texture(target)], library: .imaging) { request, storage, size, refusal in
+            unsafe records.withUnsafeBufferPointer { records in
+                unsafe bytes.withUnsafeBytes { bytes in
+                    let fields = unsafe starts.map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start }
+                    return unsafe fields.withUnsafeBufferPointer { fields in
+                        let stack = unsafe imaging_layers(
+                            layers: records.baseAddress, layer_count: records.count, fields: fields.baseAddress, field_count: fields.count, canvas: canvas, onto: isOnto ? 1 : 0)
+                        return unsafe withUnsafePointer(to: stack) { stack in unsafe imaging_layers_plan(stack, request, storage, size, refusal) }
+                    }
+                }
+            }
+        }
     }
 }

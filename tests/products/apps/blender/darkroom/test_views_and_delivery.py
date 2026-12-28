@@ -1,0 +1,100 @@
+"""A building with a view for each camera: its shared model and lights, the grade it takes from another view, and the files its renders are delivered as."""
+
+from pathlib import Path
+
+import bpy
+from expression import Some
+import OpenImageIO
+import pytest
+
+from rasm.addons.addon import Addon
+from rasm.blender_host.compositing import EffectPlacement
+from rasm.blender_host.plugin import Extension
+from rasm.blender_host.scenes import emission_plane, use_cycles
+from rasm.compositing.effects.inputs import entered
+from rasm.datablocks.operators import call_operator
+from rasm.render.execution.render import RenderCall
+from rasm.testing.outcomes import settled
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def views_of(extension: Extension, addon: Addon, scene: bpy.types.Scene, cameras: int) -> tuple[bpy.types.Scene, ...]:
+    """Adds cameras to a scene until it has the number asked for, and gives each a view."""
+    for index in range(1, cameras):
+        scene.collection.objects.link(bpy.data.objects.new(f"Camera {index:02}", bpy.data.cameras.new(f"Camera {index:02}")))
+    views = extension.module("views")
+    assert settled(call_operator(addon.name(bpy.types.Operator, views.set_up_views.key), {})) == {"FINISHED"}
+    listed: tuple[bpy.types.Scene, ...] = settled(views.listed(addon, bpy.context))
+    return listed
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+
+def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+    """Twelve cameras share a lamp, and take a grade twice. Three of them were corrected between the copies and stay as they were."""
+    exposure = extension.module("effects.grade.exposure")
+    enter = extension.vendored(entered)
+    lamp = bpy.data.objects.new("Evening", bpy.data.lights.new("Evening", "SUN"))
+    camera_scene.collection.objects.link(lamp)
+    graded = place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
+
+    scenes = views_of(extension, addon, camera_scene, 12)
+    assert len({scene.camera for scene in scenes}) == len(scenes) == 12
+    assert all(scene.objects.get(lamp.name) == lamp for scene in scenes)
+
+    others = tuple(scene for scene in scenes if scene != camera_scene)
+    corrected = dict(zip(others[:3], (0.25, 1.5, -1.0), strict=True))
+    for scene, stops in corrected.items():
+        (entry,) = exposure.exposure.entries(addon, scene)
+        settled(enter(addon, entry, {"stops": stops}))
+
+    settled(enter(addon, graded, {"stops": 2.0}))
+    assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("views").copy_grade.key), {})) == {"FINISHED"}
+    held = {scene.name: settled(exposure.exposure.read(addon, entry)).record.stops for scene in scenes for entry in exposure.exposure.entries(addon, scene)}
+    assert held == pytest.approx({scene.name: corrected.get(scene, 2.0) for scene in scenes}, abs=1e-5)
+
+
+def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
+    """Two views of one lit wall are rendered. Each comes up in the editor with its view, and is written as a 16-bit TIFF and a smaller 8-bit JPEG."""
+    views, delivery = extension.module("views"), extension.module("render.export").delivery
+    camera = camera_scene.camera
+    assert camera is not None
+    camera.location.z = 6.0
+    _, emitter = emission_plane(camera_scene, size=40.0, name="Wall")
+    emitter.default_value = (0.18, 0.18, 0.18, 1.0)
+    use_cycles(camera_scene, resolution=(64, 48))
+    camera_scene.view_settings.view_transform = "Standard"
+    assert bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "building.blend")) == {"FINISHED"}
+    scenes = views_of(extension, addon, camera_scene, 2)
+    bpy.data.objects["Camera 01"].location.z = 3.0
+
+    manager = bpy.context.window_manager
+    assert manager is not None
+    window = manager.windows[0]
+    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
+    area.type = "IMAGE_EDITOR"
+    editor = area.spaces.active
+    assert isinstance(editor, bpy.types.SpaceImageEditor)
+    render, request = extension.module("catalog").effect_chain.render, extension.vendored(RenderCall)()
+    with bpy.context.temp_override(window=window, area=area):
+        for scene in scenes:
+            assert settled(render.rendered(addon, scene, request)) == {"FINISHED"}
+        editor.image = camera_scene.render_image
+        for scene in reversed(scenes):
+            window.scene = scene
+            settled(views.follow_views(addon))
+            assert views.HISTORY[addon].shown(bpy.context).map(lambda shown: shown.origin.camera_name) == Some(scene.camera.name)
+
+    assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}
+    (web,) = (row for row in settled(delivery.settings(addon)).deliverables if row.name == "Web")
+    web.longest_side = 32
+    paths = tuple(settled(write()) for write in settled(delivery.files(addon, settled(views.of_views(addon, bpy.context)))))
+    assert all(path.is_relative_to(render_output_directory) for path in paths)
+    files = {(path.parent.name, path.stem): OpenImageIO.ImageBuf(str(path)) for path in paths}
+    assert files.keys() == {(name, scene.camera.name) for name in ("Print", "Web") for scene in scenes}
+    for (name, _), file in files.items():
+        spec = file.spec()
+        assert (file.file_format_name, spec.format.basetype, (spec.width, spec.height)) == {"Print": ("tiff", OpenImageIO.UINT16, (64, 48)), "Web": ("jpeg", OpenImageIO.UINT8, (32, 24))}[name]
+        assert file.get_pixels(OpenImageIO.FLOAT)[..., :3] == pytest.approx(0.4614, abs=0.01), name

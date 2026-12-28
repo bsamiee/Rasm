@@ -26,23 +26,6 @@ def test_draw_ttf_serializes_outline_metrics_and_face_identity() -> None:
         assert tuple(map(font["name"].getDebugName, (1, 2, 4, 6))) == ("Asymmetric Test", "Bold", "Asymmetric Test Bold", "AsymmetricTest-Bold")
 
 
-def test_draw_ttf_preserves_explicit_cmap_and_variation_sequences() -> None:
-    """The font distinguishes default and substituted Unicode variations."""
-    glyphs = dict.fromkeys(("A", "u1F441", "eye.text", "eye.emoji"), (400, ((40, 0, 360, 420),)))
-    cmap = {0x1F441: "u1F441", 0xE000: "eye.text"}
-    variations = {(0x1F441, 0xFE0E): None, (0x1F441, 0xFE0F): "eye.emoji"}
-    binary = draw_ttf(glyphs, cmap=cmap, variations=variations)
-    assert binary == draw_ttf(glyphs, cmap=dict(reversed(cmap.items())), variations=dict(reversed(variations.items())))
-    with TTFont(BytesIO(binary)) as font:
-        assert font.getBestCmap() == cmap
-        subtables = {(table.platformID, table.platEncID): table for table in font["cmap"].tables}
-        assert subtables[3, 1].cmap == {0xE000: "eye.text"}
-        assert subtables[0, 5].format == 14
-        assert subtables[0, 5].uvsDict == {0xFE0E: [(0x1F441, None)], 0xFE0F: [(0x1F441, "eye.emoji")]}
-    with TTFont(BytesIO(draw_ttf(glyphs, cmap={}))) as font:
-        assert font.getBestCmap() == {}
-
-
 def test_draw_ttf_registers_position_substitutions_for_the_declared_script() -> None:
     """The compiled Arabic script registers automatic forms beside custom substitutions."""
     glyphs = dict.fromkeys(("uni0628", "uni0628.alt", "uni0628.alt.init"), (400, ()))

@@ -3,6 +3,8 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/nap.h"
 #include "graphics/materials/structure/tufts.h"
+#include "graphics/shading/fields/pressing.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "motif.h"
@@ -34,6 +36,7 @@ typedef struct ROLE(substance, 0.1F) material_pile {
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, tufts within a clump leaning together");
     material_swaths swaths;
+    field_pressing wale MEANING("Ridge the pile is cut to across its rows, in meters, its depth standing for a full length of pile. None leaves it level");
     material_carving carving;
     material_hairs hairs;
     packed_float3 backing COLOR("Color of the ground cloth, linear Rec.709");
@@ -81,7 +84,10 @@ inline auto material_swaths::laid(const Nap_lie lie, const float2 point, const f
 
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     const uint row_yarns = uint(order_extent(rows).yarns);
-    const Lattice_repeat grid = Lattice_repeat::fitted(held.period, tufts.pitch, float2(1.0F, float(yarn_repeat(2U, row_yarns))));
+    const bool ridged = wale.pitch.x > 0.0F && wale.depth != 0.0F;
+    const float abreast = ridged ? metal::max(metal::rint(wale.pitch.x / tufts.pitch.x), 1.0F) : 1.0F;
+    const Lattice_repeat grid = Lattice_repeat::fitted(held.period, tufts.pitch, float2(abreast, float(yarn_repeat(2U, row_yarns))));
+    const field_pressing ridge = with<&field_pressing::pitch>(wale, packed_float2(abreast * grid.pitch.x, 0.0F));
     const float narrow = metal::min(grid.pitch.x, grid.pitch.y);
     const bool drawn = carving.figure.drawn();
     const material_weave_figure figure = drawn ? with<&material_weave_figure::extent>(carving.figure, Lattice_repeat::fitted(held.period, carving.figure.extent).pitch) : carving.figure;
@@ -111,7 +117,12 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             const Dual<2> shorn = mix(Dual<2>(1.0F), carving.length, inside);
             return {carving.groove * carving.depth > 0.0F ? shorn * grooved() : shorn, inside.value};
         };
-        return drawn ? carved() : Cut{1.0F, 0.0F};
+        const auto ridging = [&] {
+            const Dual<2> rise = ridge(Dual<2>(at.x, float2(width, 0.0F)), Dual<2>(at.y, float2(0.0F, width)), ridge.corners.first);
+            return max(rise.pulled_back(metal::float2x2(1.0F / width)) * (1.0F / nap.length), 0.0F);
+        };
+        const Cut worked = drawn ? carved() : Cut{1.0F, 0.0F};
+        return ridged ? Cut{worked.length * ridging(), worked.inside} : worked;
     };
     const auto swept = [&](const float2 at, const float width) { return swaths.laid(nap.lying(at, width), at, width); };
     const auto lying = [&](const float2 at, const float width) { return nap.tufted(at, width, swept(at, width)); };
@@ -150,7 +161,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         return shaded(with<&Cloth_sample::power>(cloth, cloth.power + float3(hidden, hidden, 0.0F)), depth);
     };
     const auto searched = [&](const float2 at, const float width) {
-        const float tallest = drawn ? metal::max(carving.length, 1.0F) : 1.0F;
+        const float peak = ridged ? metal::max(drawn_section(ridge.corners.first, ridge.corners.count, 0.0F).levels().y * ridge.depth / nap.length, 0.0F) : 1.0F;
+        const float tallest = peak * (drawn ? metal::max(carving.length, 1.0F) : 1.0F);
         const Tuft_growth most{swept(at, width).lean, nap.disorder, longest * tallest, drawn ? metal::max(tufts.looped, carving.looped) : tufts.looped, nap.cover};
         return trod.around(at, grid, most, spun, width, seed);
     };
@@ -217,7 +229,10 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         };
 
         const Nap_tuft tuft = lying(center, width);
-        const Cut cut = cut_at(center, width);
+        const Cut whole_cut = cut_at(center, width);
+        const float mean = whole_cut.length.value;
+        const float standing = mean > 0.0F ? mean * mean / (mean * mean + whole_cut.length.variance) : 1.0F;
+        const Cut cut{whole_cut.length * safe_div(1.0F, standing), whole_cut.inside};
         const Dual<2> upright = tuft.lie.upright();
         const Dual<2> crown = longest * cut.length * upright;
         const float2 lean = tuft.lie.lean;
@@ -253,7 +268,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const material_fiber loose = with<&material_fiber::disorder>(yarn.fiber, metal::length(float2(yarn.fiber.disorder, 1.0F - coherence)));
         const float3 tangent = safe_normalize(float3(way * canopy.lay.x, canopy.lay.y));
         const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
-        const Dual<2> cover = canopy.ground * filled;
+        const Dual<2> cover = canopy.ground * (filled * standing);
         return with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * cover
                + ground(center, width, crown.value) * (1.0F - cover);
     };

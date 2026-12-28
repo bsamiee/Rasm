@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/section.h"
@@ -56,24 +57,25 @@ typedef struct ROLE(finish, 1.0F) material_profile {
 typedef struct ROLE(finish, 0.2F) material_stamping {
     material_section section MEANING("Section across an outline, outside at its right, over the gauge");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size that section is formed at: height of a lug or thickness of the sheet cut through, 0 for a plain sheet") USUAL(0.0005F, 0.006F);
-    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between shapes along a row and between rows") USUAL(0.002F, 0.06F);
+    material_fixings rows MEANING("Where the shapes stand on the sheet");
+    material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of a drawn shape, below 0 inside, beside those in rows. None where it follows no field");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and width of a shape") USUAL(0.001F, 0.05F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radius of its corners");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width lost toward the ends, 0 keeping the sides straight and 1 drawing both ends to a point");
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row over the one before, in shapes");
-    float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the rows");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of a shape against its row");
     packed_float2 alternate PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Further turn of each shape over the one before in its row, and of each row over the one before");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between bars of one group");
     float open PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet removed inside a shape, 0 raising it and 1 cutting it through");
-    float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a shape from its place") USUAL(0.0F, 0.0002F);
+    float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of an edge from its line, as cut yarns end where they please") USUAL(0.0F, 0.0003F);
+    float failing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shapes that wore or collapsed");
+    float slump PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Most of its height one of those lost at its crown, 0 for none");
+    float crumple PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between places of one that gave way more, 0 where each sank whole") USUAL(0.001F, 0.02F);
     float worn PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Most that traffic took off the crests") USUAL(0.0F, 0.0005F);
     float traffic PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between a path walked and one left alone, 0 for none") USUAL(0.2F, 2.0F);
     uint32_t sides PARAMETER(parameter_unit_one, 0, material_most_sides, "Sides of a shape before its corners are rounded, fewer than 3 for a round or a slot");
     uint32_t bars PARAMETER(parameter_unit_one, 0, material_most_bars, "Bars side by side in one group, up to 1 for shapes that stand alone");
-    uint32_t seed MEANING("Draw of the shapes");
+    uint32_t finished PARAMETER(parameter_unit_one, 0, 1, "Laid out at 0 on the stock, as a coil is punched before it is bent, at 1 on the finished face, as cloth and leather are punched last");
 #ifdef __METAL_VERSION__
-    auto shapes() const -> float2;
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
@@ -118,23 +120,22 @@ typedef struct ROLE(finish, 0.1F) material_weld {
 #ifdef __METAL_VERSION__
 
 #include "finishes.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 
-enum class Sheet_formation : uint { profile, stamp, fastener, weld };
+enum class Sheet_formation : uint { profile, fastener, weld };
 
 struct Periodic_sheet_coordinates {
     Strand_guide guide;
     Repeating_lattice lattice;
-    float2 multiple;
     bool upright;
 
     auto key(const float2 cell, const Sheet_formation formation, const uint field, const uint stream = 0U) const -> uint4 {
-        const float2 whole = metal::floor(cell / multiple);
-        const int2 closed = upright ? lattice.wrapped(int2(int(whole.y), 0)).yx : lattice.wrapped(int2(whole));
-        return pcg(uint4(as_type<uint2>(closed * int2(multiple) + int2(cell - whole * multiple)), field, 4U * stream + uint(formation)));
+        const int2 closed = upright ? lattice.wrapped(int2(int(cell.y), 0)).yx : lattice.wrapped(int2(cell));
+        return pcg(uint4(as_type<uint2>(closed), field, 4U * stream + uint(formation)));
     }
 };
 
@@ -147,11 +148,10 @@ static inline auto sheet_steps(const float angle, const float2 cell) -> Pattern_
     return {upright ? float2(0.0F, cell.y) : float2(cell.x, 0.0F), upright ? float2(0.0F) : float2(0.0F, cell.y), angle};
 }
 
-static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const Pattern_period period, const float2 multiple = float2(1.0F))
-    -> Periodic_sheet_coordinates {
-    const Repeating_lattice lattice = repeating(sheet_steps(angle, module * multiple), period);
+static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const Pattern_period period) -> Periodic_sheet_coordinates {
+    const Repeating_lattice lattice = repeating(sheet_steps(angle, module), period);
     const metal::float2x2 axes = metal::transpose(lattice.stated);
-    return {{plane_axis(at, axes[0]), plane_axis(at, axes[1]), false}, lattice, multiple, module.x <= 0.0F};
+    return {{plane_axis(at, axes[0]), plane_axis(at, axes[1]), false}, lattice, module.x <= 0.0F};
 }
 
 // --- [PROFILES]
@@ -304,12 +304,7 @@ inline auto material_fasteners::driven(const Dual<2> down, const Dual<2> across,
 
 // --- [STAMPING]
 
-inline auto material_stamping::shapes() const -> float2 {
-    const float rows = metal::max(metal::rint(safe_div(1.0F, stagger)), 1.0F);
-    return float2(2.0F, rows * (1.0F + metal::fmod(rows, 2.0F)));
-}
-
-inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1> { return {{sheet_steps(angle, float2(pitch) * shapes())}}; }
+inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1> { return {{rows.steps(2.0F)}}; }
 
 [[gnu::always_inline]] inline auto material_stamping::operator()(const Surface_state held) const -> Surface_state {
     struct Stamped {
@@ -317,10 +312,11 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         uint key;
     };
 
+    const bool repeated = metal::min3(extent[1], rows.spacing[0], rows.spacing[1]) > 0.0F;
     const auto stamped = [&] {
-        const float2 step(pitch);
-        const Periodic_sheet_coordinates run = sheet_coordinates(held.stock, angle, step, held.period, shapes());
-        const float across = metal::floor(run.guide.across.value / step.y);
+        const Surface_location at = finished != 0U ? held.site : held.stock;
+        const Fixing_rows laid = rows.on(at, held.period, held.object, 2.0F);
+        const float2 step = laid.pitch;
         const float members = float(Steps<material_most_bars>(metal::max(bars, 1U)).count);
 
         const float half_width = 0.5F * extent[1];
@@ -329,7 +325,7 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         const float core = half_width - radius;
         const float sector = math_tau / float(metal::max(sides, 3U));
         const float half_side = core * metal::tan(0.5F * sector);
-        const auto outline = [&](const Dual<2> x, const Dual<2> y) -> Dual<2> {
+        const auto contour = [&](const Dual<2> x, const Dual<2> y) -> Dual<2> {
             const Dual<2> reached = x * (1.0F / (half_width + drawn));
             const Dual<2> along = max(abs(x) - drawn, 0.0F);
             const Dual<2> up = y + reached * reached * metal::copysign(taper * half_width, y.value);
@@ -340,32 +336,38 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         };
         const float around = 2.0F * math_tau / sector * half_side;
         const float area = 0.5F * core * around + radius * (around + M_PI_F * radius) + 4.0F * half_width * drawn - 4.0F * taper * half_width * (half_width + drawn) / 3.0F;
-        const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * (members / (step.x * step.y));
+        const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
 
-        const Stamped nearest = fold(Steps<4>(), Stamped{Dual<2>(INFINITY), 0U}, [&](const uint index, const Stamped before) {
-            const float row = across + float(index >> 1U);
-            const float shift = metal::fract(stagger * row);
-            const float column = metal::floor(run.guide.along.value / step.x - shift) + float(index & 1U);
-            const uint4 words = run.key(float2(column, row), Sheet_formation::stamp, seed);
-            const float2 strayed = float2(column + shift, row) * step + tolerance * normal_quantile(unit_draws(words)).xy;
-            const Dual<2> u = run.guide.along - strayed.x;
-            const Dual<2> v = run.guide.across - strayed.y;
-            const float2 heading = bearing(turn + metal::dot(float2(alternate), float2(column, row)));
-            const Dual<2> beside = v * heading.x - u * heading.y;
-            const float bar = metal::clamp(metal::rint(safe_div(beside.value, gap) + 0.5F * (members - 1.0F)), 0.0F, members - 1.0F);
-            const Dual<2> outside = outline(u * heading.x + v * heading.y, beside - (bar - 0.5F * (members - 1.0F)) * gap);
-            return outside.value < before.outside.value ? Stamped{outside, branch(words.x, uint(bar))} : before;
-        });
-        const Section_sample rim = section(nearest.outside, gauge);
-        const float visible = frequency_clamp(2.0F * held.stock.footprint() / metal::min(step.x, step.y));
-        const Dual<2> pressed = rim.height * visible;
+        const Stamped figure = outline.field != 0U ? Stamped{outline(at), branch(rows.seed, 2U)} : Stamped{Dual<2>(INFINITY), 0U};
+        const auto lined = [&] {
+            return laid.near(figure, [&](const Stamped before, const Fixing shape) {
+                const float2 heading = bearing(turn + metal::dot(float2(alternate), shape.number));
+                const Dual<2> beside = shape.across * heading.x - shape.along * heading.y;
+                const float bar = metal::clamp(metal::rint(safe_div(beside.value, gap) + 0.5F * (members - 1.0F)), 0.0F, members - 1.0F);
+                const Dual<2> outside = contour(shape.along * heading.x + shape.across * heading.y, beside - (bar - 0.5F * (members - 1.0F)) * gap);
+                return outside.value < before.outside.value ? Stamped{outside, branch(shape.key.x, uint(bar))} : before;
+            });
+        };
+        const Stamped whole = repeated ? lined() : figure;
+        const Dual<2> strayed = raggedness > 0.0F ? rough(at, 2.0F * raggedness, brownian, branch(rows.seed, 3U)) * raggedness : Dual<2>();
+        const Stamped nearest{whole.outside + strayed, whole.key};
+        const float visible = repeated ? frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y)) : 1.0F;
+        const Dual<2> formed = section(nearest.outside, gauge).height * visible;
+        const float2 draw = unit_draws(nearest.key, 1U).xy;
+        const auto sunken = [&] {
+            const Dual<2> given = crumple > 0.0F ? shape_coverage(-undulation(at, float3(crumple), nearest.key), farthest_deviation) : Dual<2>(draw.y);
+            return formed - formed * abs(formed) * given * (slump / gauge);
+        };
+        const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
-        const auto trodden = [&] { return (gauge - saturate(undulating(run.guide, traffic, 1.0F, branch(seed, 1U)) * (0.5F / noise_deviation) + 0.5F) * worn) * visible; };
+        const auto trodden = [&] {
+            return (gauge - saturate(undulating({laid.place[0], laid.place[1], false}, traffic, 1.0F, branch(rows.seed, 1U)) * (0.5F / noise_deviation) + 0.5F) * worn) * visible;
+        };
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = nearest.outside.value < 0.0F;
         const float cut = open * metal::mix(metal::min(measure.x, 1.0F), shape_coverage(nearest.outside).value, visible);
-        return held.raised(min(pressed, crest) + held.stock.hidden(rim.power * measure.y, visible))
+        return held.raised(min(pressed, crest) + at.hidden(gauge * section.energy() * measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::element, &Surface_state::wear>(
                 with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - cut)),
                 held.recess - min(pressed, crest),
@@ -373,7 +375,7 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
                 open < 1.0F && inside ? nearest.key : held.element,
                 metal::max(held.wear, rubbed));
     };
-    return gauge > 0.0F && metal::min3(extent[1], pitch[0], pitch[1]) > 0.0F ? stamped() : held;
+    return gauge > 0.0F && (repeated || outline.field != 0U) ? stamped() : held;
 }
 
 // --- [MESHES]

@@ -1,19 +1,19 @@
 [
     {
         "name": "studded-floor",
-        "title": "Industrial Rubber Studded Flooring_12993_Poliigon",
+        "reference": "Industrial Rubber Studded Flooring_12993_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.6 } },
             { "stage": "material_marks", "base": "vdi_36" },
-            { "stage": "material_bosses", "base": "studs" },
+            { "stage": "material_stamping", "base": "studs" },
             { "stage": "material_bloom", "base": "wax", "name": "wax" },
             { "stage": "material_dust", "base": "household", "years": 0.146, "up": [0.0, 0.0, 1.0] }
         ]
     },
     {
         "name": "epdm-poured",
-        "title": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon",
+        "reference": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.124, 0.041, 0.027] } },
@@ -23,7 +23,7 @@
     },
     {
         "name": "polyhaven-rubber-tiles",
-        "title": "Rubber Tiles_Poly Haven",
+        "reference": "Rubber Tiles_Poly Haven",
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.5], "joint": [0.002, 0.002], "depth": 0.004, "angle": 1.5708, "cell": "running", "tolerance": { "shift": [0.0008, 0.0008], "thickness": 0.0004 }, "edge": { "width": 0.002, "depth": 0.0008 } },
@@ -36,8 +36,8 @@
     },
     {
         "name": "ambientcg-rubber-004",
-        "title": "Rubber 004_ambientCG",
-        "width": 0.3,
+        "reference": "Rubber 004_ambientCG",
+        "width": 0.75,
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.45 } },
             {
@@ -55,12 +55,14 @@
     },
     {
         "name": "tire-tread",
-        "title": "Zigzag Tread Rubber Tire_12034_Poliigon",
+        "reference": "Zigzag Tread Rubber Tire_12034_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013] } },
             { "stage": "material_marks", "base": "vdi_30" },
-            { "stage": "material_tire_face", "base": "road" },
+            { "stage": "material_stamping", "base": "vent_hairs" },
+            { "stage": "material_tread_face", "base": "road" },
+            { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
             { "stage": "material_bloom", "base": "wax", "name": "wax" }
         ]
     }

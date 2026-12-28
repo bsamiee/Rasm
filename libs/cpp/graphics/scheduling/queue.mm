@@ -426,7 +426,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
             const auto refused = [&] {
                 return needed.unmeasured > 0U
                            ? std::format("{} passes have no time on this device yet. Prepare them before recording", needed.unmeasured)
-                           : std::format("the work is predicted to take {:.1f} ms, longer than one command of {:.1f} ms", needed.seconds * 1.0e3, normalized_pace(pace).command * 1.0e3F);
+                           : std::format("the work is predicted to take {:.1f} ms, longer than one command of {:.1f} ms", needed.seconds * 1.0e3, scheduling_pace_resolve(pace).command * 1.0e3F);
             };
             return (needed.fits(pace) ? pipelines.ready(kernels_of(steps)) : failure(Cause::unsupported, refused())).and_then(recorded);
         });

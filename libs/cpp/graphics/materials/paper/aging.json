@@ -5,7 +5,21 @@
         "acid_newsprint": { "base": "shelved", "color": [0.72, 0.5, 0.24], "yellowing": 1.3, "rim": 2.2, "reach": 0.02, "seed": 3 }
     },
     "material_foxing": {
-        "iron": { "source": "Colors, sizes and spacing estimated", "core": [0.42, 0.17, 0.06], "halo": [0.78, 0.55, 0.28], "rusting": 2.5, "browning": 0.8, "spacing": 0.018, "size": 0.005, "least": 0.15, "middle": 0.12, "raggedness": 0.35, "clustering": { "reach": [0.06, 0.06, 0.0], "contrast": 1.2 }, "seed": 1 },
+        "iron": {
+            "source": "Colors, sizes, spacing and variation estimated",
+            "core": [0.42, 0.17, 0.06],
+            "halo": [0.78, 0.55, 0.28],
+            "rusting": 2.5,
+            "browning": 0.8,
+            "spacing": 0.018,
+            "size": 0.005,
+            "least": 0.15,
+            "middle": 0.12,
+            "variation": 0.5,
+            "raggedness": 0.35,
+            "clustering": { "reach": [0.06, 0.06, 0.0], "contrast": 1.2 },
+            "seed": 1
+        },
         "mold": { "base": "iron", "halo": [0.82, 0.66, 0.4], "rusting": 0.0, "browning": 1.1, "spacing": 0.022, "size": 0.009, "seed": 2 }
     },
     "material_cockling": {

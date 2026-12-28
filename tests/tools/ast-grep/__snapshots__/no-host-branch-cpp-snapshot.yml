@@ -1,5 +1,15 @@
 id: no-host-branch-cpp
 snapshots:
+  "#pragma once\n#ifdef __METAL_VERSION__\n#else\nvoid f(bool drawn) { drawn ? draw() : void(); }\n#endif":
+    labels:
+    - source: "drawn ? draw() : void()"
+      style: primary
+      start: 65
+      end: 88
+    - source: void()
+      style: secondary
+      start: 82
+      end: 88
   "template <typename T> int f(T held) { if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; } }":
     labels:
     - source: if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; }

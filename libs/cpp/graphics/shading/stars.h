@@ -277,7 +277,8 @@ template <uint Most = metal_star_budget, typename Read, typename Read_cluster, t
         return scatter_tint(elements, level, tint) * (moments.x * moments.y);
     };
     const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 light) {
-        const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
+        const Scatter_numbers there = read(elements, at);
+        const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
         const float air = air_mass(metal::dot(float3(stars.zenith), float3(at, 1.0F)));
         return held + light * metal::exp(-air * float3(stars.extinction)) * (count * lattice.scale * lattice.scale * star_light(values.x, values.y));
     };

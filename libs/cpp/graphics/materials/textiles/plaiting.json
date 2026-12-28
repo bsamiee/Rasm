@@ -1,7 +1,7 @@
 {
     "material_plaiting": {
         "randed_willow": {
-            "source": "One rod over and under each stake. The spacing of the stakes is an estimate",
+            "source": "One rod over and under each stake. Stakes 25 to 38 mm apart, from a summary of a craft guide",
             "cords": [
                 { "name": "stake", "base": "willow", "strand": { "color": [0.4, 0.23, 0.1], "diameter": 0.0055 } },
                 { "name": "weaver", "base": "willow" }
@@ -87,13 +87,13 @@
             "seed": 5
         },
         "tatami": {
-            "source": "4,000 to 5,000 rushes in a mat of 1.91 m, kusaka-tatami.com/knowledge/structure/mat, over pairs of warps 1.4 cm apart. The warps are an estimate",
+            "source": "4,000 to 5,000 rushes in a mat of 1.91 m, kusaka-tatami.com/knowledge/structure/mat, over warps 7 mm apart, 130 on 910 mm in a grower's table of grades, so two make an eye of 14 mm. Their thickness is an estimate",
             "cords": [
                 { "name": "warp", "base": "tatami_warp" },
                 { "name": "rush", "base": "rush" }
             ],
             "ways": [
-                { "name": "warps", "cord": "warp", "direction": 1.5708, "pitch": 0.014, "grouped": 2, "spacing": 0.0045, "crimp": 0.1 },
+                { "name": "warps", "cord": "warp", "direction": 1.5708, "pitch": 0.014, "grouped": 2, "spacing": 0.007, "crimp": 0.1 },
                 { "name": "rushes", "cord": "rush", "pitch": 0.00042, "crimp": 1.0 }
             ],
             "crossings": [{ "name": "mat", "first": "rushes", "second": "warps", "over": 2, "under": 2, "step": 2 }],

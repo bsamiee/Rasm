@@ -4,10 +4,6 @@
 
 #include "graphics/shading/parameter.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#define SCHEDULING_CLOCK "schedulingClock"
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct scheduling_pace {
@@ -18,15 +14,6 @@ typedef struct scheduling_pace {
 } scheduling_pace;
 
 static_assert(sizeof(scheduling_pace) == 12U && alignof(scheduling_pace) == 4U);
-
-typedef struct scheduling_clock {
-    int64_t committed MEANING("When a command was last committed to the queue, 0 for never. All three are nanoseconds of CLOCK_MONOTONIC_RAW, the steady clock of C++");
-    int64_t completed MEANING("When a command of the queue last ended. Earlier than committed while the GPU holds one");
-    int64_t next MEANING("When the next command that leaves the display its share may be committed. Exchanging a time that has passed for a later one claims that command. Until the later one passes, "
-                         "its claimant alone may change it, so a claimant that stops costs the others no more than the time it claimed");
-} scheduling_clock;
-
-static_assert(sizeof(scheduling_clock) == 24U && alignof(scheduling_clock) == 8U);
 
 // --- [PRESETS]
 

@@ -1,1 +1,1 @@
-"""Preferences, presets, attachments and text records."""
+"""Settings attached to data-blocks, their presets and history."""

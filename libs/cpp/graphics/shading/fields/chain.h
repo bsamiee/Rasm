@@ -6,15 +6,21 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16 };
+enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16, field_form_constant = 41 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) field_chain_form : uint32_t {
+    field_chain_form_any MEANING("Fields of every kind, each reading results of those before it"),
+    field_chain_form_none MEANING("Nothing varies"),
+    field_chain_form_mask MEANING("One picture whose value every control takes along a straight line, so that one read answers them all")
+} field_chain_form;
 
 typedef struct field_chain_header {
     uint32_t bytes MEANING("Length of the chain, this header included");
     uint32_t steps MEANING("Steps after this header, each reading results of those before it");
     uint32_t pictures MEANING("Picture slots its steps read, counted from 1");
-    uint32_t reserved;
+    field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
 } field_chain_header;
 
 typedef enum __attribute__((flag_enum)) field_step_flags : uint8_t {

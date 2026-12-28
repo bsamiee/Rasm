@@ -7,17 +7,16 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Scalar, Value
-from rasm.datablocks.rna.writes import written
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_socket
-from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.faults import completed, Fault, Outcome, typed
+from rasm.datablocks.rna.writes import write
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.records.faults import Fault, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 
@@ -31,47 +30,41 @@ def attach_modifier(
     group: NodeGroup | bpy.types.GeometryNodeTree,
     owner: bpy.types.Object,
     namespace: str,
-    inputs: Mapping[Identifier, Value | bpy.types.ID] = MappingProxyType({}),
+    inputs: Mapping[Identifier, Value | bpy.types.ID | EditorSettings] = MappingProxyType({}),
     /,
     *,
     name: str | None = None,
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[bpy.types.NodesModifier]:
     """Attach a Geometry Nodes modifier with values by group input key."""
 
-    def attached(tree: bpy.types.GeometryNodeTree, values: tuple[tuple[str, Value | bpy.types.ID], ...], resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
+    def attached(resources: ExitStack, tree: bpy.types.GeometryNodeTree, /) -> Outcome[bpy.types.NodesModifier]:
         def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
             resources.callback(owner.modifiers.remove, modifier)
-            return (
-                written(modifier, ("node_group",), tree)
-                .bind(lambda _: completed(runtime_socket(modifier, key).bind(lambda socket: written(socket, ("value",), value)) for key, value in values))
-                .map(lambda _: modifier)
-            )
+            return write(modifier, {"node_group": tree}).bind(lambda _: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=resources)).map(lambda _: modifier)
 
         created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
         return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
 
     def use(tree: bpy.types.NodeTree, resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
-        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(
-            lambda geometry: InterfaceKeys.of(geometry, namespace).inputs(inputs).bind(lambda values: attached(geometry, values, resources))
-        )
+        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(partial(attached, resources))
 
     match group:
         case bpy.types.GeometryNodeTree():
             with ExitStack() as resources:
                 return commit(use(group, resources), resources, scope)
         case _:
-            return install_group(group, namespace, use=use, scope=scope)
+            return group.install(namespace, use=use, scope=scope)
 
 
-def execute_tool(
-    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: Option[bpy.types.ContextTempOverride] = NOTHING
+def run_node_tool(
+    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: bpy.types.ContextTempOverride | None = None
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
     identifier = tree.node_tool_idname
     register = catch(bpy.types.WindowManager.register_node_group_operators, exception=RuntimeError)
     return (
-        InterfaceKeys
+        KeyedTree
         .of(tree, namespace)
         .inputs(inputs)
         .bind(
@@ -86,4 +79,4 @@ def execute_tool(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["attach_modifier", "execute_tool"]
+__all__ = ["attach_modifier", "run_node_tool"]

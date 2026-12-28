@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-telemetry"
+version = "0.1.0"
+
+dependencies = [
+    "msgspec",
+    "opentelemetry-sdk",       # Tracer provider whose spans the entries correlate with
+    "pytest",
+    "rasm-telemetry",
+    "rasm-testing[telemetry]", # Telemetry isolation and benchmark passes
+]

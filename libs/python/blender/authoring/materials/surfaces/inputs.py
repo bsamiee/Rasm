@@ -6,17 +6,17 @@ from typing import Annotated, overload, TYPE_CHECKING
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.lowering import folded
-from rasm.nodes.expressions.terms import clamped, elementwise, Expr, Scalar, Term
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Factor = Annotated[Scalar, bpy.types.NodeSocketFloatFactor]
-type Ior = Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)]
-type Color = Annotated[Term, bpy.types.NodeSocketColor]
+type Factor = Annotated[Input[float], bpy.types.NodeSocketFloatFactor]
+type Ior = Annotated[Input[float], msgspec.Meta(ge=1.0, le=3.0)]
+type Color = Annotated[Input, bpy.types.NodeSocketColor]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -32,19 +32,19 @@ def given[T, R](apply: Callable[[T], R], value: T | None, /) -> R | None:
 
 
 @overload
-def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Scalar) -> Scalar: ...
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input[float]) -> Input[float]: ...
 @overload
-def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Term) -> Term: ...
-def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Term) -> Term:
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Input: ...
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Input:
     """Computes an operation on literals, or on connected terms the node that remains once those deciding nothing are left out."""
-    return folded(elementwise(operation, *operands))
+    return simplified(elementwise(operation, *operands))
 
 
 @overload
-def product(first: Scalar, second: Scalar, /) -> Scalar: ...
+def product(first: Input[float], second: Input[float], /) -> Input[float]: ...
 @overload
-def product(first: Term, second: Term, /) -> Term: ...
-def product(first: Term, second: Term, /) -> Term:
+def product(first: Input, second: Input, /) -> Input: ...
+def product(first: Input, second: Input, /) -> Input:
     """Multiplies two terms."""
     return arithmetic("MULTIPLY", first, second)
 
@@ -52,12 +52,12 @@ def product(first: Term, second: Term, /) -> Term:
 @overload
 def unit_factor(value: Expr, /) -> Expr: ...
 @overload
-def unit_factor(value: Term, /) -> Expr | float: ...
-def unit_factor(value: Term, /) -> Expr | float:
+def unit_factor(value: Input, /) -> Expr | float: ...
+def unit_factor(value: Input, /) -> Expr | float:
     """Restricts a factor to its physical interval."""
-    return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamped(value)
+    return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamp(value)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Color", "Factor", "Ior", "arithmetic", "given", "product", "unit_factor"]
+__all__ = ()

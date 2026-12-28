@@ -1,7 +1,7 @@
 [
     {
         "name": "brushed",
-        "title": "Brushed Bronze Metal_13348_Poliigon",
+        "reference": "Brushed Bronze Metal_13348_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
@@ -14,7 +14,7 @@
     },
     {
         "name": "cast",
-        "title": "Cast Bronze Metal_13349_Poliigon",
+        "reference": "Cast Bronze Metal_13349_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
@@ -26,7 +26,7 @@
     },
     {
         "name": "cast-pitted",
-        "title": "Pitted Cast Bronze Metal_13350_Poliigon",
+        "reference": "Pitted Cast Bronze Metal_13350_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
@@ -38,7 +38,7 @@
     },
     {
         "name": "polished",
-        "title": "Polished Bronze Metal_13356_Poliigon",
+        "reference": "Polished Bronze Metal_13356_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },

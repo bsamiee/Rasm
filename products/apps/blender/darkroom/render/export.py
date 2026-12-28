@@ -1,8 +1,9 @@
-"""Files Darkroom writes from a finished render, and what it adds to Blender's output settings."""
+"""Deliverables and single exports of a finished render, and what Darkroom adds to Blender's output settings."""
 
 from collections.abc import Iterable
-from functools import lru_cache, partial
+from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from bl_ui.properties_freestyle import VIEWLAYER_PT_freestyle
@@ -13,44 +14,46 @@ from bl_ui.space_node import NODE_MT_node
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
-from expression import Ok, snd, Some
+from expression import snd
 
-from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.addons.addon import Addon
+from rasm.addons.image_editor.viewers import image_shown
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.text import Label, Line
+from rasm.addons.menus import Append
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.panels import Panel, Subpanel
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.elements.menus import Append, PresetMenu
-from rasm.editors.elements.panels import Child, Panel, PanelCopy
-from rasm.editors.image_editor.viewers import RENDER_SHOWN
-from rasm.editors.layout.buttons import Opens, operator_button, OperatorButton
-from rasm.editors.layout.rows import Keywords, Layout
-from rasm.editors.layout.text import Label
+from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
+from rasm.rasters.files.formats import Quality
 from rasm.records.faults import Outcome
-from rasm.render_outputs.formats.images import format_listing
-from rasm.render_outputs.framing.overscan import camera_border, FrameSize, selection_border
-from rasm.render_outputs.paths.edits import output_replace, output_version
-from rasm.render_outputs.paths.templates import ScenePaths
-from rasm.render_outputs.view_layers.collections import COLLECTIONS
-from rasm.render_outputs.view_layers.freestyle import FREESTYLE
-from rasm.render_sessions.capture.results import Finishing, rewrite
-from rasm.render_sessions.delivery.exports import Export
-from rasm.render_sessions.delivery.mattes import ids_export, matte_layering
-from rasm.render_sessions.editors.view_layers import LAYERS, OVERRIDES
-from rasm.render_sessions.execution.slots import RenderSlots
-from rasm.render_sessions.review.history import RenderHistory
+from rasm.render.capture.results import Finishing, rewrite
+from rasm.render.delivery.deliverables import Delivery
+from rasm.render.delivery.exports import Export
+from rasm.render.delivery.mattes import ids_export, matte_layering
+from rasm.render.execution.slots import RenderSlots
+from rasm.render.files.routing import RoutingRow
+from rasm.render.formats.presets import FORMATS
+from rasm.render.paths.edits import output_replace, output_version
+from rasm.render.paths.templates import ScenePaths
+from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
+from rasm.render.view_layers.controls import LayerControls
+from rasm.review.history import HISTORY
 
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
 from ..review.proof import destined
+from ..views import of_views, on_screen
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _still(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+def _still(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
     """Draws the still export with the destination the scene is proofed for."""
-    values = {} if context.scene is None else destined(identity, context.scene)
-    identity.telemetry.faulted(operator_button(layout, identity, Placement(exports.still, values), {"text": "Export Still...", "icon": "FILE_IMAGE"}))
+    values = {} if context.scene is None else destined(addon, context.scene)
+    Button(OperatorCall(exports.still, values), text="Export Still...", icon="FILE_IMAGE").draw(layout, context, addon)
 
 
 @lru_cache(maxsize=16)
@@ -58,7 +61,7 @@ def _layer_names(path: Path, _modified: int, /) -> Outcome[tuple[str, ...]]:
     return Document.layer_names(path)
 
 
-def _tiff_layers(_identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
+def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Line]:
     """Lists the Photoshop layers of the TIFF an Image Editor shows, top layer first."""
     match context.space_data:
         case bpy.types.SpaceImageEditor(image=bpy.types.Image(source="FILE") as image, image_user=user):
@@ -77,32 +80,46 @@ def _tiff_layers(_identity: Identity, context: bpy.types.Context) -> Iterable[st
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 passes: Final = RoutingRow()
-exports: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
+layers: Final = LayerControls()
+exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
-still: Final = Layout(builder=Some(lambda identity: Ok((partial(_still, identity),))), prerequisites=(exports,))
+delivery: Final = Delivery(
+    shown=on_screen,
+    latest=of_views,
+    offered=MappingProxyType({
+        "Print": {"format": "tiff", "depth": Depth.UINT16.name},
+        "Web": {"format": "jpeg", "depth": Depth.UINT8.name, "display": "sRGB", "longest_side": 2560, "use_compression": True, "compression": Quality.__name__},
+    }),
+)
 layered: Final = tuple(
-    OperatorButton(target=command, keywords={"text": text})
-    for command, text in zip((*exports.layered, exports.linear), ("Export Layers as TIFF...", "Export Cryptomattes as TIFF...", "Export DNG..."), strict=True)
+    Button(command, text=text) for command, text in zip((*exports.layered, exports.linear), ("Export Layers as TIFF...", "Export Cryptomattes as TIFF...", "Export DNG..."), strict=True)
 )
-copied: Final = OperatorButton(
-    target=Placement(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), condition=Some(RENDER_SHOWN), keywords={"text": "Save a Copy..."}, icon=Some("DUPLICATE")
+single: Final = Panel(
+    key="export",
+    items=(
+        Layout(_still, prerequisites=(exports,)),
+        *layered,
+        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=image_shown("RENDER_RESULT")),
+        Label(_tiff_layers),
+    ),
+    use_property_split=False,
+    default_closed=True,
 )
-tiff_layers: Final = Layout(builder=Some(lambda identity: Ok((Label(text=partial(_tiff_layers, identity)),))))
-rows: Final = (
+declarations: Final = (
     FrameSize(),
     ScenePaths(),
     passes,
-    Finishing(rows=(rewrite, diffuse, ids_export), files=passes.written),
+    Finishing(rows=(rewrite, diffuse, ids_export)),
     exports,
+    delivery,
     slots,
-    PresetMenu(source=format_listing),
-    Append(target=RENDER_PT_output, rows=(Opens(target=PopupTarget(format_listing.key, PopupKind.MENU)),)),
-    Append(target=IMAGE_MT_image, rows=(OperatorButton(target=exports.still, keywords={"text": "Export Still..."}), *layered)),
-    Append(target=NODE_MT_node, rows=(OperatorButton(target=output_replace), OperatorButton(target=output_version))),
-    Append(target=VIEW3D_MT_object_context_menu, rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border))),
-    Append(target=CYCLES_RENDER_PT_bake, rows=(RenderSlots.bake_presets,)),
-    Panel(section=ScenePaths.section, at=Child(parent=RENDER_PT_output)),
-    Panel(section=passes.section(), at=Child(parent=VIEWLAYER_PT_layer_passes), copies=(PanelCopy(at=Child(parent=CYCLES_RENDER_PT_passes)),)),
-    Panel(section=LAYERS, at=Child(parent=VIEWLAYER_PT_layer), children=(OVERRIDES, COLLECTIONS)),
-    Panel(section=FREESTYLE, at=Child(parent=VIEWLAYER_PT_freestyle)),
+    Append(target=RENDER_PT_output, items=(Button(FORMATS.menu()),)),
+    Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
+    Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
+    Append(target=VIEW3D_MT_object_context_menu, items=(Button(camera_border), Button(selection_border))),
+    Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
+    ScenePaths.panel.placed(Subpanel(RENDER_PT_output)),
+    passes.panel().placed(Subpanel(VIEWLAYER_PT_layer_passes), Subpanel(CYCLES_RENDER_PT_passes)),
+    layers.panel.placed(Subpanel(VIEWLAYER_PT_layer), subpanels=(layers.overrides, layers.collections)),
+    layers.freestyle.placed(Subpanel(VIEWLAYER_PT_freestyle)),
 )

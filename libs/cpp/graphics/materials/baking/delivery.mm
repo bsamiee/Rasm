@@ -5,14 +5,11 @@
 #include <cmath>
 #include <limits>
 
-#include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/relief/outlines.h"
+#include "graphics/imaging/relief/padding.h"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
-using graphics::scheduling::Range;
-using graphics::scheduling::required;
 
 namespace graphics::materials {
 
@@ -53,12 +50,21 @@ Plane::Plane(const Library& library, const material_plane& stated)
         const float scale = ranged ? 1.0F / (lane.most - lane.least) : 1.0F;
         std::span{lanes.each}[channel] = {.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
     });
+    const bool lit = stated.light != nullptr && stated.light->emitter.spectrum != lamp_spectrum_color;
+    lanes.light = lit ? shading_lamp_viewed(*stated.light) : lamp_rendering{};
+    lanes.lit = std::ranges::fold_left(std::views::enumerate(channels()), 0U, [&](std::uint32_t held, const auto& entry) {
+        const auto& [channel, lane] = entry;
+        const bool reflects =
+            lane.property != material_property_emission && lane.property != material_property_fluorescence
+            && std::ranges::any_of(library.catalog->channels, [&](const material_channel& known) { return known.property == static_cast<material_property>(lane.property) && known.color != 0U; });
+        return held | static_cast<std::uint32_t>(lit && reflects) << static_cast<std::uint32_t>(channel);
+    });
 }
 
 auto Plane::rows() const -> std::uint64_t {
-    return std::ranges::fold_left(channels(), lanes.missing != 0U ? material_property_rows(material_property_coverage) : std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static {
-        return held | material_property_rows(static_cast<material_property>(lane.property));
-    });
+    const auto beside = (lanes.missing != 0U ? material_property_rows(material_property_coverage) : 0U) | (lanes.lit != 0U ? material_property_rows(material_property_metamerism) : 0U);
+    return std::ranges::fold_left(
+        channels(), beside, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
 }
 
 auto Plane::kept() const -> std::uint32_t {
@@ -219,28 +225,31 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
 }
 
 auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
-    const auto covered = [&] {
-        constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleRed};
-        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), "the output window has no view of its chart coverage");
-    };
-    const id<MTLTexture> donors = recorder.storing.kept(covered);
-    const auto padding = recorder.domain.bounds.padding;
-    const auto size = MTLSizeMake(donors.width, donors.height, 1U);
     const auto inset = (output.window.first - padded.formed.base) / output.reduction;
-    const imaging_distance_transform transform{
-        .threshold = 0.0F, .first = 1U << 3U, .second = 0U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
+    const auto numbers_of = [](const Plane& plane) static {
+        const auto type = pixel_type(plane.texture.pixelFormat);
+        return type == MTLDataTypeUInt ? imaging_padding_numbers_unsigned : type == MTLDataTypeInt ? imaging_padding_numbers_signed : imaging_padding_numbers_real;
     };
-    const Range nearest{.buffer = recorder.storing.room<std::byte>(imaging_distance_bytes(transform, static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height)))};
-    const std::vector<Argument> searched{{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(transform)}};
-    recorder.dispatch("imaging_distance_rows", MTLSizeMake(size.height, 1U, 1U), {donors}, searched, static_cast<double>(size.width));
-    recorder.dispatch("imaging_distance_columns", MTLSizeMake(size.width, 1U, 1U), {donors}, searched, static_cast<double>(size.height));
-    std::ranges::for_each(std::views::zip(output.planes, padded.formed.planes), [&](const auto& pair) {
-        const auto& [plane, made] = pair;
-        std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);
-        textures.front() = plane.texture;
-        textures.back() = made.texture;
-        const Chart_padding settings{.first = {.x = static_cast<std::uint32_t>(inset.x), .y = static_cast<std::uint32_t>(inset.y)}, .squared_radius = padding * padding, .kept = plane.kept()};
-        recorder.dispatch(plane_kernel("chart_padding", plane.texture.pixelFormat), output.size(), std::move(textures), {{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(settings)}});
+    const auto alike = [&](std::size_t one, std::size_t other) { return one / relief_planes == other / relief_planes && numbers_of(output.planes[one]) == numbers_of(output.planes[other]); };
+    std::ranges::for_each(std::views::indices(output.planes.size()) | std::views::chunk_by(alike), [&](const auto& run) {
+        imaging_padding asked{
+            .reach = recorder.domain.bounds.padding,
+            .numbers = numbers_of(output.planes[run.front()]),
+            .first = {.x = static_cast<std::uint32_t>(inset.x), .y = static_cast<std::uint32_t>(inset.y)},
+            .width = static_cast<std::uint32_t>(padded.coverage.texture.width),
+            .height = static_cast<std::uint32_t>(padded.coverage.texture.height)
+        };
+        std::map<std::uint32_t, id<MTLResource> _Nullable> given{{imaging_padding_role_mask, padded.coverage.texture}};
+        std::map<std::uint32_t, id<MTLResource> _Nullable> wanted{};
+        std::ranges::for_each(run, [&](std::size_t index) {
+            const auto& plane = output.planes[index];
+            const auto place = static_cast<std::uint32_t>(index - run.front());
+            given.emplace(imaging_padding_role_planes + place, padded.formed.planes[index].texture);
+            wanted.emplace(imaging_padding_role_padded + place, plane.texture);
+            std::ranges::for_each(std::views::indices(std::uint32_t{material_plane_lanes}) | std::views::filter([&](std::uint32_t channel) { return (plane.kept() >> channel & 1U) != 0U; }),
+                [&](std::uint32_t channel) { std::span{asked.lanes}[material_plane_lanes * place + channel].turn = imaging_turn_kept; });
+        });
+        recorder.run(imaging_padding_plan, asked, output.size(), given, wanted);
     });
 }
 

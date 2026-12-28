@@ -1,1 +1,1 @@
-"""Blender host test lifecycle, archive integrity, and pixel assertions."""
+"""Pytest inside an isolated Blender, with fixtures for scenes, windows, renders and extensions."""

@@ -174,7 +174,7 @@
                     "mineral": { "base": "larvikite", "body": { "color": [0.032, 0.025, 0.021] }, "core": [0.0512, 0.04, 0.0336], "zoning": 0.4, "luster": { "rim": [0.42, 0.34, 0.26], "core": [0.72, 0.84, 0.86], "zoning": 0.6 }, "glance": 0.35 }
                 }
             ],
-            "growth": { "domain": 0.04, "clustering": 0.7, "swing": 1.4, "merging": 0.0001, "confluent": 1, "seed": 7 }
+            "growth": { "attitude": "along_face", "domain": 0.04, "clustering": 0.7, "swing": 1.4, "merging": 0.0001, "confluent": 1, "seed": 7 }
         },
         "kashmir_white": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
@@ -213,8 +213,7 @@
                 ],
                 "beds": { "thickness": 1.0, "extent": 1.0 },
                 "laminae": { "thickness": 0.003, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1 },
-                "inclination": 1.5,
-                "azimuth": 1.5708,
+                "attitude": { "lean": 0.0708 },
                 "seed": 6
             },
             "foliation": { "contrast": 0.7, "coherence": 0.3 },
@@ -328,8 +327,7 @@
                 ],
                 "beds": { "thickness": 1.0, "extent": 1.0 },
                 "laminae": { "thickness": 0.0035, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1 },
-                "inclination": 1.45,
-                "azimuth": 1.32,
+                "attitude": { "strike": -0.2508, "lean": 0.1208 },
                 "seed": 6
             },
             "foliation": { "contrast": 0.95, "coherence": 0.3 },
@@ -368,8 +366,7 @@
                 ],
                 "beds": { "thickness": 1.0, "extent": 1.0 },
                 "laminae": { "thickness": 0.012, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1 },
-                "inclination": 1.4,
-                "azimuth": 1.2,
+                "attitude": { "strike": -0.3708, "lean": 0.1708 },
                 "seed": 8
             },
             "foliation": { "contrast": 1.2, "coherence": 0.3 },
@@ -424,8 +421,7 @@
                 ],
                 "beds": { "thickness": 1.0, "extent": 1.0 },
                 "laminae": { "thickness": 0.008, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1 },
-                "inclination": 1.4,
-                "azimuth": 0.9,
+                "attitude": { "strike": -0.6708, "lean": 0.1708 },
                 "seed": 10
             },
             "foliation": { "contrast": 0.9, "coherence": 0.3 },

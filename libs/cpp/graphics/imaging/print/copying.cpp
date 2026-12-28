@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <tuple>
 
@@ -19,6 +18,10 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -28,8 +31,6 @@ using scheduling::within;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto longest_side = 16384.0;
-constexpr auto smallest = double{std::numeric_limits<float>::min()};
-constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,31 +45,36 @@ auto softenable(Plan& plan, Resource picture, const scheduling_resource& content
 // --- [SCANNER_AND_PHONE]
 
 auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
-    return within("columns", columns, 1.0, longest_side).and_then([&] { return within("rows", rows, 1.0, longest_side); }).and_then([&] {
-        return within("size", std::min(size.x, size.y), smallest, unbounded);
+    return every(within("columns", columns, 1.0, longest_side), within("rows", rows, 1.0, longest_side)).and_then([&] {
+        return within("size", std::min(size.x, size.y), least_normal, greatest_finite);
     });
 }
 
-auto captured(Plan& plan, const scheduling_request& request, const char* function, const Record& record, const scheduling_resource& sheet, float deviation) -> void {
+auto captured(Plan& plan, const char* function, const Record& record, const scheduling_resource& sheet, float deviation) -> void {
     const auto reflectance = plan.supplied(imaging_scan_role_reflectance, plane(scheduling_format_any, sheet.extent[0], sheet.extent[1]));
     const auto relief = plan.supplied(imaging_scan_role_relief, plane(scheduling_format_any, sheet.extent[0], sheet.extent[1]));
-    plan.run({.function = function},
-        as_role(imaging_scan_role_picture, plane(scheduling_format_any, request.width, request.height)),
-        {.resources = {softenable(plan, reflectance, sheet, deviation), relief}, .records = {record}});
+    plan.output(
+        {.function = function}, as_role(imaging_scan_role_picture, plan.picture(scheduling_format_any)), {.resources = {softenable(plan, reflectance, sheet, deviation), relief}, .records = {record}});
 }
 
 auto densest(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> float { return std::max(static_cast<float>(columns) / size.x, static_cast<float>(rows) / size.y); }
 
 auto planned(const Scanned_picture& scanned, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [scan, columns, rows] = scanned;
+    const auto& [scan, keys, columns, rows] = scanned;
+    const auto moved = listed(keys.first, keys.count);
     return pictured(columns, rows, scan.size)
-        .and_then([&] { return within("scan.texel_size", scan.texel_size, smallest, unbounded); })
-        .and_then([&] { return within("scan.gutter_reach", scan.gutter_reach, scan.gutter > 0.0F ? smallest : 0.0, unbounded); })
-        .and_then([&] { return within("scan.white", scan.white, double{scan.black} + smallest, unbounded); })
+        .and_then([&] {
+            return every(within("scan.texel_size", scan.texel_size, least_normal, greatest_finite),
+                within("scan.gutter_reach", scan.gutter_reach, scan.gutter > 0.0F ? least_normal : 0.0, greatest_finite),
+                within("scan.white", scan.white, double{scan.black} + least_normal, greatest_finite));
+        })
+        .and_then([&] { return within("keys", moved.size(), 0.0, double{scan_key_limit}); })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};
             const float widest = std::hypot(scan.texel_size, scan.focus * (scan.gutter + scan.lift));
-            captured(plan, request, "imaging_scan", Record{scan}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, scan.size));
+            auto held = scan;
+            held.key_count = static_cast<std::uint32_t>(moved.size());
+            captured(plan, "imaging_scan", Record{held, moved}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, scan.size));
             return plan;
         });
 }
@@ -76,8 +82,10 @@ auto planned(const Scanned_picture& scanned, const scheduling_request& request) 
 auto planned(const Photographed_page& photographed, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [photograph, columns, rows] = photographed;
     return pictured(columns, rows, photograph.size)
-        .and_then([&] { return within("photograph.distance", photograph.distance, smallest, unbounded); })
-        .and_then([&] { return within("photograph.reach", photograph.reach, photograph.rise > 0.0F ? smallest : 0.0, unbounded); })
+        .and_then([&] {
+            return every(within("photograph.distance", photograph.distance, least_normal, greatest_finite),
+                within("photograph.reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite));
+        })
         .transform([&] {
             constexpr float grazing = 0.1F;
             Plan plan{request, imaging_scan_role_picture};
@@ -85,7 +93,7 @@ auto planned(const Photographed_page& photographed, const scheduling_request& re
             const float farthest = photograph.distance * std::cos(photograph.tilt) / slant;
             const float pixel = 2.0F * std::tan(0.5F * photograph.view) / static_cast<float>(std::max(request.width, request.height));
             const float widest = std::hypot(farthest * pixel, photograph.focus * std::abs(farthest - photograph.distance)) / slant;
-            captured(plan, request, "imaging_page_photograph", Record{photograph}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, photograph.size));
+            captured(plan, "imaging_page_photograph", Record{photograph}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, photograph.size));
             return plan;
         });
 }
@@ -95,16 +103,16 @@ auto planned(const Photographed_page& photographed, const scheduling_request& re
 auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr double most_copies = 64.0;
     const auto& [machine, copies, columns, rows] = run;
-    return within("copies", copies, 1.0, most_copies)
-        .and_then([&] { return within("columns", columns, 1.0, longest_side); })
-        .and_then([&] { return within("rows", rows, 1.0, longest_side); })
-        .and_then([&] { return within("machine.texel_size", machine.texel_size, smallest, unbounded); })
-        .and_then([&] { return within("machine.enlargement", machine.enlargement, smallest, unbounded); })
-        .and_then([&] { return within("machine.drum_length", machine.drum_length, machine.scar_spacing > 0.0F ? smallest : 0.0, unbounded); })
+    return every(within("copies", copies, 1.0, most_copies),
+        within("columns", columns, 1.0, longest_side),
+        within("rows", rows, 1.0, longest_side),
+        within("machine.texel_size", machine.texel_size, least_normal, greatest_finite),
+        within("machine.enlargement", machine.enlargement, least_normal, greatest_finite),
+        within("machine.drum_length", machine.drum_length, machine.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_copy_role_picture};
             const auto original = plan.supplied(imaging_copy_role_original, plane(scheduling_format_any, columns, rows));
-            const auto charged = plane(scheduling_format_r16_float, request.width, request.height);
+            const auto charged = plan.picture(scheduling_format_r16_float);
             const float widest = std::max({machine.blur, machine.starvation > 0.0F ? machine.starvation_reach : 0.0F, machine.stray_reach}) / machine.texel_size;
             const auto reduction = std::max(static_cast<float>(columns) / static_cast<float>(request.width), static_cast<float>(rows) / static_cast<float>(request.height)) / machine.enlargement;
             const auto glass = softenable(plan, original, plane(scheduling_format_rgba16_float, columns, rows), reduction > 1.0F ? reduction : 0.0F);
@@ -114,7 +122,7 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
                 turn.seed.draw += copy;
                 const auto charge = plan.run({.function = "imaging_copy_exposure"}, last ? as_role(imaging_copy_role_charge, charged) : charged, {.resources = {held}, .records = {Record{turn}}});
                 return plan.run({.function = "imaging_copy_toner"},
-                    last ? as_role(imaging_copy_role_picture, plane(scheduling_format_any, request.width, request.height)) : plane(scheduling_format_rgba16_float, request.width, request.height),
+                    last ? as_role(imaging_copy_role_picture, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
                     {.resources = {softenable(plan, charge, charged, widest)}, .records = {Record{turn}}});
             });
             return plan;

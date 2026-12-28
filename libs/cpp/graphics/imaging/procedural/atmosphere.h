@@ -69,7 +69,7 @@ template <uint Most = metal_star_budget, typename Sky, typename Read, typename R
     const bool dusty = sky.dust > 0.0F;
     const bool aligned = (glowing && sky.nebula_alignment > 0.0F) || (dusty && sky.dust_alignment > 0.0F);
     const auto whole = with<&metal_scatter_parameters::density>(elements, with<&metal_varying_parameters::value>(elements.density, 1.0F));
-    const float body = aligned ? metal::saturate(scatter_density(whole, read, at)) : 1.0F;
+    const float body = aligned ? metal::saturate(read(whole, at).density) : 1.0F;
     const auto cloud = [&](const metal_noise_source_parameters source, const uint lane)
                            __attribute__((always_inline)) { return metal::saturate(noise_sample<float>(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel)); };
     const auto envelope = [&](const metal_table_texture mask, const float influence) { return metal::mix(1.0F, body, influence) * (metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, uv)); };

@@ -11,6 +11,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "metal/operation.hpp"
@@ -92,6 +93,22 @@ TEST_CASE("The last mip level of heights with holes is the mean of the heights t
         const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}};
         const auto whole = level_of(image, relief, imaging_relief_role_levels, patchy, 2U);
         CHECK(std::abs(double{whole.front()[0]} - 2.0) < 1e-3);
+    });
+}
+
+TEST_CASE("A missing height takes the coarser heights there are around it, and stays missing where there are none", "[gpu][relief]") {
+    with_image(8U, 1U, [](const Image& image) static {
+        constexpr float none = std::numeric_limits<float>::quiet_NaN();
+        const auto row = [&](MTLTextureUsage usage, const auto& heights) {
+            return checked(image.gpu.texture(MTLSizeMake(heights.size(), 1U, 1U), MTLPixelFormatR32Float, usage, std::as_bytes(std::span{heights})));
+        };
+        const auto fine = row(MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, std::array{1.0F, 2.0F, 3.0F, 4.0F, none, none, none, none});
+        const auto coarse = row(MTLTextureUsageShaderRead, std::array{1.5F, 3.5F, none, none});
+        const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        const std::array steps{step("imaging_height_fill", image.extent, {{.index = 0U, .texture = fine}, {.index = 1U, .texture = coarse}}, {{.index = 1U, .buffer = image.uniform(domain)}})};
+        const auto filled = image.read<float>(fine, steps);
+        CHECK_THAT(std::span{filled}.first(5U), Catch::Matchers::RangeEquals(std::array{1.0, 2.0, 3.0, 4.0, 3.5}, test::Tolerance{1e-6}));
+        CHECK(std::ranges::all_of(filled | std::views::drop(5), [](float height) static { return std::isnan(height); }));
     });
 }
 

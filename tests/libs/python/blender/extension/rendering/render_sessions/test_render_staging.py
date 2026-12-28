@@ -10,34 +10,34 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-from rasm.blender_host.bench.scenes import emission_plane
-from rasm.blender_host.pixels import assert_pixels_close, read_exr
 
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty
-from rasm.addons.commands.results import Done
+from rasm.addons.operators.operator import Call
+from rasm.addons.operators.results import Finished
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import CallOp, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.pixels import assert_pixels_close, read_exr
+from rasm.blender_host.scenes import emission_plane
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase
 from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.rna.writes import written
+from rasm.compositing.preparation.render import StagedRender
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import pixels
 from rasm.records.faults import Outcome, Reason
+from rasm.render.execution.preflight import Preflight
+from rasm.render.execution.render import RenderCall
+from rasm.render.paths.templates import ScenePaths
+from rasm.render.queues.plans import JobScope, Plan
+from rasm.render.queues.temporal import FollowUp, FollowUpSettings
+from rasm.render.sets.conversion import render_set_convert
+from rasm.render.sets.copies import render_set_add, render_set_restore
+from rasm.render.sets.effects import EffectSetups
+from rasm.render.sets.members import Category
+from rasm.render.sets.sets import RenderSet
+from rasm.render.sets.synchronization import render_set_lock, render_set_unsync
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, Marker
-from rasm.render_outputs.paths.templates import ScenePaths
-from rasm.render_sessions.execution.preflight import Preflight
-from rasm.render_sessions.execution.render import RenderCall
-from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
-from rasm.render_sessions.queues.plans import JobScope, Plan
-from rasm.render_sessions.setups.conversion import render_set_convert
-from rasm.render_sessions.setups.copies import render_set_add, render_set_restore
-from rasm.render_sessions.setups.effects import EffectSetups
-from rasm.render_sessions.setups.members import Category
-from rasm.render_sessions.setups.sets import RenderSet
-from rasm.render_sessions.setups.synchronization import render_set_lock, render_set_unsync
-from rasm.render_sessions.staging.render import StagedRender
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -76,7 +76,7 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     scene.display.shading.color_type = "MATERIAL"
 
     render = scene.render
-    settled(written(render, ("engine",), "BLENDER_WORKBENCH"))
+    settled(write(render, {"engine": "BLENDER_WORKBENCH"}))
     path = tmp_path / "prepared.exr"
     render.resolution_x, render.resolution_y, render.resolution_percentage = 12, 8, 100
     render.filepath, render.use_file_extension, render.use_lock_interface = str(path), False, False
@@ -106,7 +106,7 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     assert (render.engine, render.use_lock_interface, render.filepath) == ("BLENDER_WORKBENCH", False, str(path))
 
 
-@pytest.mark.usefixtures("render_output_dir")
+@pytest.mark.usefixtures("render_output_directory")
 def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
     """Exclude cross-cut neighbors when planning a stepped frame range."""
     followup = FollowUp(key="temporal_probe", form=FollowUpSettings, blended=lambda _settings, center, _previous, _following: Ok(center.color))
@@ -115,7 +115,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 
     settings = settled(followup.settings.read(active, scene))
     settings.enabled = True
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     scene.frame_start, scene.frame_end, scene.frame_step = 1, 7, 3
 
     cam_a_data, cam_b_data = bpy.data.cameras.new("CamA"), bpy.data.cameras.new("CamB")
@@ -154,10 +154,10 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     refused(followup.planned(active, Plan(moment=base_plan.moment, scopes=(JobScope(scene=scene.name, camera=FixedCamera(camera="CamA")),))), Reason.ABSENT)
 
 
-def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
+def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, scene: bpy.types.Scene) -> None:
     """Apply synchronization and membership changes across copies and layers."""
     offered = SceneEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
-    cat = Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
+    cat = Category(key="frame_cat", settings=("render.resolution_x", "render.resolution_y"), root=bpy.types.Scene)
     render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
     active = registered((offered, render_set))
     members = settled(render_set.bound(active))
@@ -166,40 +166,44 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     members.sets.struct(bpy.context.window_manager).form = "COPIES"
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
-    settled(call_op(active, render_set.commands[render_set_add].key))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_add].key), {}))
     copies = settled(members.copies(bpy.context))
     source_scene, member_scene = copies
     assert source_scene == scene
 
     scene.render.resolution_x = 1920
     sync_key = render_set.syncs[0].key
-    settled(call_op(active, sync_key))
+    settled(call_operator(active.name(bpy.types.Operator, sync_key), {}))
     assert member_scene.render.resolution_x == 1920
 
-    settled(call_op(active, render_set.commands[render_set_unsync].key))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_unsync].key), {}))
     assert member_scene.render.resolution_x == 1280
 
     with bpy.context.temp_override(scene=member_scene):
-        settled(call_op(active, render_set.commands[render_set_lock].key))
+        settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_lock].key), {}))
     assert members.membership(member_scene).locked
     scene.render.resolution_x = 2560
-    refused(call_op(active, sync_key), Reason.FAILED)
+    refused(call_operator(active.name(bpy.types.Operator, sync_key), {}), Reason.FAILED)
     assert member_scene.render.resolution_x == 1280
 
     convert_key = render_set.commands[render_set_convert].key
-    settled(call_op(active, convert_key, {"form": "LAYERS"}))
+    settled(call_operator(active.name(bpy.types.Operator, convert_key), {"form": "LAYERS"}))
     assert tuple(layer.use for layer in scene.view_layers) == (True, True)
-    settled(call_op(active, convert_key, {"form": "COPIES"}))
+    settled(call_operator(active.name(bpy.types.Operator, convert_key), {"form": "COPIES"}))
     assert len(settled(members.copies(bpy.context))) == 3
 
-    settled(call_op(active, render_set.commands[render_set_restore].key))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_restore].key), {}))
     assert settled(members.copies(bpy.context)) == (scene,)
+
+
+class Settings(bpy.types.PropertyGroup):
+    """Form without a setting."""
 
 
 def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Report exact missing references and evaluated mesh counts."""
     preflight = Preflight()
-    empty_att = Attachment(key="preflight_empty", form=Empty, owner=bpy.types.Scene)
+    empty_att = Attachment(key="preflight_empty", form=Settings, owner=bpy.types.Scene)
     active = registered((preflight, empty_att))
     empty_props = settled(empty_att.read(active, scene))
 
@@ -219,9 +223,9 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
     missing_img.source = "FILE"
     missing_img.filepath = str(tmp_path / "missing.png")
 
-    empty_call = Call(identity=active, context=bpy.context, properties=empty_props)
+    empty_call = Call(addon=active, context=bpy.context, properties=empty_props)
     audit_answer = settled(preflight.audit_file(empty_call))
-    assert isinstance(audit_answer, Done)
+    assert isinstance(audit_answer, Finished)
     assert {(fault.reason, fault.member) for fault in audit_answer.skipped} == {
         (Reason.ABSENT, "0"),
         (Reason.ABSENT, "image"),
@@ -230,5 +234,5 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
     }
 
     measure = settled(preflight.measure_view_layer(empty_call))
-    assert isinstance(measure, Done)
-    assert measure.notes[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))
+    assert isinstance(measure, Finished)
+    assert measure.reports[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))

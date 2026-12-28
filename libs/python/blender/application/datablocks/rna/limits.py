@@ -14,8 +14,14 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 PATH_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
+LIMITS: Final = ("min_value", "max_value")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def is_limit(owner: RnaOwner, prop: bpy.types.Property, /) -> bool:
+    """Whether a property bounds a sibling's value, as the limits of a node group input do its default."""
+    return isinstance(owner, bpy.types.NodeTreeInterfaceSocket) and prop.identifier in LIMITS
 
 
 def float_bounds(owner: RnaOwner, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
@@ -25,7 +31,8 @@ def float_bounds(owner: RnaOwner, prop: bpy.types.FloatProperty, /) -> tuple[flo
             full = float(numpy.finfo(numpy.float32).max)
             return (0.0 if prop.subtype == "UNSIGNED" else -full, full)
         case bpy.types.NodeTreeInterfaceSocket(), "default_value":
-            return getattr(owner, "min_value", prop.hard_min), getattr(owner, "max_value", prop.hard_max)
+            low, high = LIMITS
+            return getattr(owner, low, prop.hard_min), getattr(owner, high, prop.hard_max)
         case _:
             return prop.hard_min, prop.hard_max
 

@@ -25,6 +25,7 @@
 #include "graphics/materials/bake.h"
 #include "graphics/materials/design.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/shading/surfaces/substances.h"
 #include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
 
@@ -313,6 +314,30 @@ TEST_CASE("each channel of a plane holds its own lane in the range the plane sta
         CAPTURE(channel);
         CHECK_THAT(farthest, WithinAbs(0.0, 1.0e-4));
     });
+}
+
+TEST_CASE("wool dyed to a chip comes out in its color, and is gray to an eye used to sodium light", "[native][gpu][materials]") {
+    constexpr std::array channels{
+        material_lane{.property = material_property_base}, material_lane{.property = material_property_base, .lane = 1U}, material_lane{.property = material_property_base, .lane = 2U}
+    };
+    constexpr Viewing_lamp sodium{.emitter = lamp_sodium_low_pressure, .adaptation = 1.0F};
+    const auto program = checked(library().program(std::array{
+        test::material::Node{.stage = "specimen_ground", .text = R"({"stage": "specimen_ground", "base": "mineral", "color": [0.62, 0.57, 0.47], "metal_share": 0, "state": 0})"},
+        test::material::Node{.stage = "material_dye", .text = R"({"stage": "material_dye", "base": "chart_moderate_red_on_wool", "mottling": 0})"}
+    }));
+    const auto bake = opened(*program, square(side));
+    const auto day = blank(side);
+    const auto night = blank(side);
+    std::array planes{plane_over(day, channels), plane_over(night, channels)};
+    planes.back().light = &sodium;
+    write(*bake, {.planes = planes.data(), .plane_count = planes.size()});
+    const auto chip = color_chart_moderate_red.mean;
+    const auto seen = texels_of(day).front();
+    const auto lit = texels_of(night).front();
+    CAPTURE(seen.x, seen.y, seen.z, lit.x, lit.y, lit.z);
+    CHECK(simd_reduce_max(simd_abs(seen.xyz - simd_float3{chip.x, chip.y, chip.z})) < 0.01F);
+    CHECK(lit.y > 0.05F);
+    CHECK(simd_reduce_max(simd_abs(lit.xyz - lit.y)) < 0.05F * lit.y);
 }
 
 TEST_CASE("a plane that asks for shade holds that of its relief, though no stage wears or shelters it", "[native][gpu][materials]") {

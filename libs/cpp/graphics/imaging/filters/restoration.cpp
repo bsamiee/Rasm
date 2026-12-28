@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <vector>
 
@@ -18,15 +17,14 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto greatest = double{std::numeric_limits<float>::max()};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,15 +51,15 @@ auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const sc
 auto planned(const imaging_noise& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [reduction, measurement, levels] = settings;
     const bool measured = reduction.measured != 0U;
-    return within("reduction.luminance", double{reduction.luminance}, 0.0, greatest)
-        .and_then([&] { return within("reduction.chroma", double{reduction.chroma}, 0.0, greatest); })
-        .and_then([&] { return within("reduction.noise.shot", measured ? 1.0 : double{reduction.noise.shot}, double{std::numeric_limits<float>::min()}, greatest); })
-        .and_then([&] { return within("measurement.share", double{measurement.share}, 0.0, 1.0); })
-        .and_then([&] { return within("levels", levels, 1.0, 12.0); })
+    return every(within("reduction.luminance", double{reduction.luminance}, 0.0, greatest_finite),
+        within("reduction.chroma", double{reduction.chroma}, 0.0, greatest_finite),
+        within("reduction.noise.shot", measured ? 1.0 : double{reduction.noise.shot}, least_normal, greatest_finite),
+        within("measurement.share", double{measurement.share}, 0.0, 1.0),
+        within("levels", levels, 1.0, 12.0))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
-            const auto light = plane(scheduling_format_rgba32_float, request.width, request.height);
+            const auto any = plan.picture(scheduling_format_any);
+            const auto light = plan.picture(scheduling_format_rgba32_float);
             const auto picture = plan.required(imaging_noise_role_picture, any);
             const Record record{reduction};
             const auto profile = measured ? plan.run(over_cells("imaging_noise_measurement"),
@@ -69,7 +67,7 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
                                                 {.resources = {picture}, .records = {Record{measurement}}})
                                           : Resource::none;
             const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, light, {.resources = {picture, profile}, .records = {record}});
-            plan.run({.function = "imaging_noise_restored"}, as_role(imaging_noise_role_quiet, any), {.resources = {quieted(plan, settings, noisy, light), profile, picture}, .records = {record}});
+            plan.output({.function = "imaging_noise_restored"}, as_role(imaging_noise_role_quiet, any), {.resources = {quieted(plan, settings, noisy, light), profile, picture}, .records = {record}});
             return plan;
         });
 }
@@ -78,19 +76,19 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
 
 auto planned(const imaging_defects& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& search = settings.search;
-    return within("search.threshold", double{search.threshold}, 0.0, greatest)
-        .and_then([&] { return within("search.softness", double{search.softness}, 0.0, greatest); })
-        .and_then([&] { return within("search.reach", double{search.reach}, 0.0, greatest); })
-        .and_then([&] { return within("search.isolation", double{search.isolation}, 0.0, greatest); })
-        .and_then([&] { return within("search.dark", double{search.dark}, 0.0, 1.0); })
-        .and_then([&] { return within("search.bright", double{search.bright}, 0.0, 1.0); })
-        .and_then([&] { return within("spots", double{settings.spots}, 0.0, 16384.0); })
-        .and_then([&] { return within("growth", double{settings.growth}, 0.0, 16384.0); })
+    return every(within("search.threshold", double{search.threshold}, 0.0, greatest_finite),
+        within("search.softness", double{search.softness}, 0.0, greatest_finite),
+        within("search.reach", double{search.reach}, 0.0, greatest_finite),
+        within("search.isolation", double{search.isolation}, 0.0, greatest_finite),
+        within("search.dark", double{search.dark}, 0.0, 1.0),
+        within("search.bright", double{search.bright}, 0.0, 1.0),
+        within("spots", double{settings.spots}, 0.0, 16384.0),
+        within("growth", double{settings.growth}, 0.0, 16384.0))
         .transform([&] {
             Plan plan{request, imaging_defects_role_marks};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
-            const auto light = plane(scheduling_format_rgba32_float, request.width, request.height);
-            const auto marks = plane(scheduling_format_rgba16_float, request.width, request.height);
+            const auto any = plan.picture(scheduling_format_any);
+            const auto light = plan.picture(scheduling_format_rgba32_float);
+            const auto marks = plan.picture(scheduling_format_rgba16_float);
             const auto picture = plan.required(imaging_defects_role_picture, any);
             const auto unspotted = [&] {
                 return std::ranges::fold_left(std::vector{settings.spots, -2.0F * settings.spots, settings.spots}, picture, [&](Resource held, float radius) {

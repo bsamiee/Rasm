@@ -40,7 +40,7 @@ mapfile -t packages <"${work}/packages"
 mapfile -t folders <"${work}/folders"
 find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq -exec dirname {} \; | sed "\\|^${folder}\$|d" >"${work}/extensions"
 mapfile -t extensions <"${work}/extensions"
-filter=(jq "${extensions[@]/#/-L}" "-L${folder}")
+filter=(jq -rc "${extensions[@]/#/-L}" "-L${folder}" -f "${folder}/outputs.jq")
 find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
 {
     grep -rnHoE --include='*.h' '^(typedef (struct|enum).*)?\} \w+;$' "${packages[@]}"
@@ -52,17 +52,21 @@ facts=(--slurpfile documents "${work}/documents.json" --rawfile places "${work}/
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
 case ${output} in
-    *.schema.json)
-        "${filter[@]}" "${facts[@]}" -f "${folder}/schema.jq" "${work}/declarations.json" >"${output}"
-        exit
+    *.schema.json) kind=schema ;;
+    *.h) kind=constants ;;
+    *) kind=facts ;;
+esac
+"${filter[@]}" "${facts[@]}" --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" "${work}/declarations.json" >"${work}/${kind}"
+case ${kind} in
+    schema) cat -- "${work}/schema" >"${output}" ;;
+    constants)
+        find "${own[@]}" -type f -name '*.h' | LC_ALL=C sort | sed "s|^${include}/||; s|.*|#include \"&\"|" >"${work}/own.h"
+        cat -- <(echo '#pragma once') "${work}/own.h" "${work}/constants" >"${output}"
         ;;
-    *.h)
-        "${filter[@]}" -r "${facts[@]}" -f "${folder}/constants.jq" "${work}/declarations.json" | cat -- <(echo '#pragma once') "${work}/headers.h" - >"${output}"
-        exit
+    *)
+        jq -r --rawfile source "${folder}/measurements.c.in" '
+            .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured // empty | "\(.),"), $tail
+        ' "${work}/facts" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
+        "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/facts" - >"${output}"
         ;;
 esac
-"${filter[@]}" -c "${facts[@]}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" -f "${folder}/records.jq" "${work}/declarations.json" >"${work}/facts.json"
-jq -r --rawfile source "${folder}/measurements.c.in" '
-    .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured // empty | "\(.),"), $tail
-' "${work}/facts.json" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
-"${work}/measurements" | "${filter[@]}" -c -f "${folder}/measured.jq" "${work}/facts.json" - >"${output}"

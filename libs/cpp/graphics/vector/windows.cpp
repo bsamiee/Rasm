@@ -7,7 +7,6 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -22,13 +21,12 @@
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
-#include "planes.hpp"
-#include "tiles.hpp"
 
 namespace {
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::counts;
+using graphics::scheduling::every;
 using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -346,9 +344,9 @@ auto windowed(const Block& block, const vector_view& view, std::size_t row) -> s
         });
     };
     const auto nodes = static_cast<double>(firsts.size() - 1U);
-    return within("views.first_node", view.first_node, 0.0, nodes)
-        .and_then([&] { return within("views.node_count", static_cast<double>(view.first_node) + view.node_count, 0.0, nodes); })
-        .and_then([&] { return within("views.regions", view.regions, 0.0, vector_sample_rows * vector_sample_columns); })
+    return every(within("views.first_node", view.first_node, 0.0, nodes),
+        within("views.node_count", static_cast<double>(view.first_node) + view.node_count, 0.0, nodes),
+        within("views.regions", view.regions, 0.0, vector_sample_rows * vector_sample_columns))
         .and_then(gather)
         .transform([&] { return std::move(windows); })
         .transform_error([row](scheduling_refusal refusal) {

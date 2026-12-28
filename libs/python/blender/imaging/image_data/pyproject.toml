@@ -7,11 +7,11 @@ description       = "Pixels, files and color management of Blender images"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.image_data"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-addon = ["rasm-addons"]
+addon = ["rasm-blender-addons"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

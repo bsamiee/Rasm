@@ -88,7 +88,9 @@ typedef enum __attribute__((enum_extensibility(closed))) field_operation : uint3
     field_operation_greatest,
     field_operation_apart MEANING("How far apart they are"),
     field_operation_above MEANING("1 where the first is above the second, 0 where it is below"),
-    field_operation_united MEANING("Share that either covers, of two shares that fall independently")
+    field_operation_united MEANING("Share that either covers, of two shares that fall independently"),
+    field_operation_length MEANING("Length of the way they are the two sides of, as the speed of a motion across and down"),
+    field_operation_heading MEANING("Turn of that way, from 0 along the first round to 1, 0 where it has no length")
 } field_operation;
 
 typedef struct field_combination {
@@ -104,7 +106,7 @@ typedef struct field_combination {
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width, in the unit of the fields, over which a comparison turns and a least or a greatest rounds its corner") SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const->Field_sample;
+    auto operator()(Field_site at, Read read) const -> Field_sample;
     auto rates(float4 a, float4 b, float4 hidden) const -> struct Joined_rates;
 #endif
 } field_combination;
@@ -193,8 +195,7 @@ template <typename Read>
         const bool mirrored = past == field_repeat_mirrored;
         const auto periods = mirrored ? share * 0.5F : share;
         const Blur blur = Blur::of(periods.slope, periods.variance);
-        const auto seen =
-            past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
+        const auto seen = past == field_repeat_held ? ramp_form().averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
         return beyond_slope(seen.applied(periods));
     };
     const Dual<2> passed = past == field_repeat_continued ? share : cycled();
@@ -205,11 +206,13 @@ template <typename Read>
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto cornered = [&](const float side) {
+        constexpr float normal_mean = 8.0F / M_PI_F;
+        const float4 rounding = metal::sqrt(softness * softness + normal_mean * hidden);
         const float4 apart = side * (a - b);
-        const float4 overlap = softness > 0.0F ? metal::saturate(1.0F - metal::abs(apart) / softness) : float4(0.0F);
+        const float4 overlap = metal::select(float4(0.0F), metal::saturate(1.0F - safe_div(metal::abs(apart), rounding)), rounding > 0.0F);
         const float4 taken = metal::select(0.5F * overlap, 1.0F - 0.5F * overlap, apart < 0.0F);
-        const float4 bend = -side * metal::select(float4(0.0F), float4(safe_div(0.5F, softness)), overlap > 0.0F);
-        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * softness * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
+        const float4 bend = -side * metal::select(float4(0.0F), safe_div(float4(0.5F), rounding), overlap > 0.0F);
+        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * rounding * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
     };
     const auto compared = [&] {
         const float4 width = metal::sqrt(softness * softness + 12.0F * hidden) + FLT_MIN;
@@ -230,6 +233,22 @@ inline auto field_combination::rates(const float4 a, const float4 b, const float
         const float4 rate = safe_div(b * level, base);
         const float4 growth = metal::select(float4(0.0F), metal::log(metal::max(base, FLT_MIN)), base > 0.0F);
         return Joined_rates{level, rate, level * growth, safe_div((b - 1.0F) * rate, base), level * growth * growth, safe_div(level * (1.0F + b * growth), base)};
+    };
+    const float4 power = a * a + b * b;
+    const auto measured = [&] {
+        const float4 level = metal::sqrt(power);
+        const float4 inverse = safe_div(float4(1.0F), level);
+        const float4 across = a * inverse;
+        const float4 down = b * inverse;
+        return Joined_rates{level, across, down, down * down * inverse, across * across * inverse, -across * down * inverse};
+    };
+    const auto headed = [&] {
+        const float4 turned = metal::precise::atan2(b, a) / math_tau;
+        const float4 inverse = safe_div(float4(1.0F), power);
+        const float4 across = a * inverse;
+        const float4 down = b * inverse;
+        const float4 bend = 2.0F * across * down / math_tau;
+        return Joined_rates{metal::select(turned, turned + 1.0F, turned < 0.0F), -down / math_tau, across / math_tau, bend, -bend, (down * down - across * across) / math_tau};
     };
     switch (operation) {
     case field_operation_over:
@@ -254,6 +273,10 @@ inline auto field_combination::rates(const float4 a, const float4 b, const float
         return compared();
     case field_operation_united:
         return {a + b - a * b, 1.0F - b, 1.0F - a, float4(0.0F), float4(0.0F), float4(-1.0F)};
+    case field_operation_length:
+        return measured();
+    case field_operation_heading:
+        return headed();
     }
 }
 

@@ -7,14 +7,14 @@ description       = "Color, image formation, file formats, sampling, projections
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.rasters"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
     "colour-science>=0.4.7",
-    "expression>=7.0",
+    "expression",
     "imagecodecs",
-    "matplotlib",
-    "msgspec>=0.23.0",
+    "matplotlib",            # `import colour` warns where it is missing
+    "msgspec",
     "numpy",
     "opencolorio",
     "openexr",
@@ -28,6 +28,7 @@ dependencies = [
 
 [project.optional-dependencies]
 denoise = ["mitsuba-oidn"]
+photos  = ["pillow", "pillow-heif", "rawpy"]
 video   = ["av"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "burn.h"
 #include "damage.h"
 #include "emulsions.h"
 #include "frame.h"
@@ -64,6 +65,9 @@ typedef struct Film_photograph {
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
     int32_t first MEANING("Number the first frame of the shot has on the strip");
     const imaging_film_stop* _Nullable stop MEANING("Film that sticks in the projector, null for film that runs through. The frame stands, and creeps on where a showing gate holds it");
+    const Imaging_film_burn* _Nullable burn MEANING("What the lamp does to the film that sticks there, null for a frame that only stands still");
+    double before PARAMETER(
+        parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
     uint32_t width MEANING("Pixels of the whole frame where the picture is one part of it, 0 where it is all of it");
     uint32_t height;

@@ -2,15 +2,17 @@
 
 from datetime import date, datetime, UTC
 from enum import StrEnum
+import os
 from pathlib import Path
 from typing import final
 
-from expression import Error, Ok
+from expression import EffectError, Error, NOTHING, Ok
 from hypothesis import example, given, strategies
 import numpy
 import pytest
 
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, shown, typed
+from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason, shown, typed
+from rasm.records.fields import Positive
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -103,6 +105,14 @@ def test_shown_dispatches_each_registered_kind_without_truncating_strings(value:
     assert shown(value) == expected
 
 
+@pytest.mark.parametrize("name", [b"/looks/\xd3\xe4\xc8.json", "/looks/نور.json".encode()], ids=["windows-1256", "utf-8"])
+def test_fault_message_names_any_file_in_text_a_log_can_store(name: bytes) -> None:
+    """A name another system wrote in its own encoding reads as escapes, and a Persian one as it is."""
+    path = Path(os.fsdecode(name))
+    expected = name.decode(errors="surrogateescape").encode(errors="backslashreplace").decode()
+    assert {Fault.of(Reason.UNREADABLE, subject)[0].message for subject in (path, str(path))} == {f"{expected} is unreadable"}
+
+
 def test_shown_bounds_large_containers_while_preserving_long_element_strings() -> None:
     """Unregistered containers use `reprlib` element limits (`...`) while keeping arbitrarily long string items intact."""
     long_token = "k" * 120
@@ -160,6 +170,13 @@ def test_completed_starts_no_result_after_the_first_fault() -> None:
 
     assert completed(map(attempted, range(5))) == Error(Fault.of(Reason.FAILED, "2"))
     assert started == [0, 1, 2]
+    assert completed(map(attempted, range(2))) == Ok((0, 1))
+
+
+def test_completed_lets_a_defect_in_its_source_out() -> None:
+    """A source that unpacks an absent option raises, in place of an answer that is no outcome."""
+    with pytest.raises(EffectError):
+        completed(Ok(value) for option in (NOTHING,) for value in (*option,))
 
 
 def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> None:
@@ -170,3 +187,10 @@ def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> Non
 
     faults = refused(typed(_Dog, Path("pet.json"), _Animal()), Reason.OUTSIDE, subject="pet.json")
     assert faults == (Fault(reason=Reason.OUTSIDE, subject="pet.json", member="_Dog", cause=_Animal),)
+
+
+def test_converted_value_reads_builtins_as_the_type_and_reports_what_the_value_misses() -> None:
+    """Codecs convert (`str` to an enum, `int` to `float`), and a refused value answers msgspec's sentence as the cause."""
+    assert (settled(converted_value(Reason, "reason", "{subject} failed")), settled(converted_value(Positive, "width", 2))) == (Reason.FAILED, 2.0)
+    (fault,) = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
+    assert fault.message.startswith("width is invalid. Expected `float` >= ")

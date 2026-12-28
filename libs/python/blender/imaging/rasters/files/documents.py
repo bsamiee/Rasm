@@ -15,13 +15,14 @@ import numpy
 from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
-from rasm.rasters.errors import RasterReason
 from scipy.constants import centi, inch
 import tifffile
 
+from rasm.rasters.camera.lenses import Optics
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Coded
+from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.images import profile, written
-from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Finite
 
@@ -31,11 +32,15 @@ type DocumentLayers = tuple[PixelLayer | LayerGroup, ...]
 
 
 class PixelLayer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Pixel layer in unassociated color with alpha."""
+    """Pixels in unassociated color with alpha over the rectangle that starts at `origin`, a column and row of the document.
+
+    `color` holds a `(height, width, 3)` plane, or one `(3,)` color for the whole layer.
+    """
 
     name: str
     color: NDArray[Coded]
     alpha: NDArray[Coded]
+    origin: tuple[int, int] = (0, 0)
     mask: Option[NDArray[Coded]] = NOTHING
     mode: psdtags.PsdBlendMode = psdtags.PsdBlendMode.NORMAL
     opacity: float = 1.0
@@ -81,7 +86,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, f"unsupported composite dtype {source.dtype}"))
                 case composite:
                     records = psdtags.TiffImageSourceData.frombytes(data, name=path.name).layers.layers if data is not None else ()
-                    layers = rebuild_layer_tree(records, (composite.shape[0], composite.shape[1]), composite.dtype)
+                    layers = rebuild_layer_tree(records, composite.dtype)
                     return Ok(cls(layers=layers, composite=composite, colorspace=colorspace, density=page_density(page)))
 
         return _read_page(path, document)
@@ -92,8 +97,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Path, `UNREADABLE` fault for profile IO, or `UNWRITABLE` fault.
         """
-        height, width = self.composite.shape[:2]
-        canvas, void = psdtags.PsdRectangle(0, 0, height, width), psdtags.PsdRectangle(0, 0, 0, 0)
+        void = psdtags.PsdRectangle(0, 0, 0, 0)
         ids = (*(psdtags.PsdChannelId(index) for index in range(3)), psdtags.PsdChannelId.TRANSPARENCY_MASK)
         empty = tuple(zip(ids, (numpy.zeros((0, 0), dtype=self.composite.dtype),) * 4))
 
@@ -121,9 +125,12 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def records(node: PixelLayer | LayerGroup) -> tuple[psdtags.PsdLayer, ...]:
             match node:
                 case PixelLayer():
-                    channels = (*zip(ids, (*(node.color[..., index] for index in range(3)), node.alpha)), *((psdtags.PsdChannelId.USER_LAYER_MASK, mask) for mask in node.mask.to_list()))
-                    mask = node.mask.map(lambda _: psdtags.PsdLayerMask(rectangle=canvas)).default_with(psdtags.PsdLayerMask)
-                    return (record(node.name, blend=(node.mode, node.opacity), visible=node.visible, channels=channels, rectangle=canvas, mask=mask, info=()),)
+                    (left, top), (rows, columns) = node.origin, node.alpha.shape
+                    rectangle = psdtags.PsdRectangle(top, left, top + rows, left + columns)
+                    color = numpy.broadcast_to(node.color, (rows, columns, 3))
+                    channels = (*zip(ids, (*(color[..., index] for index in range(3)), node.alpha)), *((psdtags.PsdChannelId.USER_LAYER_MASK, mask) for mask in node.mask.to_list()))
+                    mask = node.mask.map(lambda _: psdtags.PsdLayerMask(rectangle=rectangle)).default_with(psdtags.PsdLayerMask)
+                    return (record(node.name, blend=(node.mode, node.opacity), visible=node.visible, channels=channels, rectangle=rectangle, mask=mask, info=()),)
                 case LayerGroup():
                     bounding = psdtags.PsdSectionDividerSetting(psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER)
                     section = psdtags.PsdSectionDividerSetting(psdtags.PsdSectionDividerType.OPEN_FOLDER, node.mode)
@@ -174,8 +181,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
     """Camera and exposure tags of Linear Raw DNG."""
 
-    make: str
-    model: str
+    camera: Camera
     exposure: Finite = 0.0
     optics: Option[Optics] = NOTHING
 
@@ -192,9 +198,9 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 
         def tags(matrix: NDArray[numpy.float64]) -> list[tuple[str, int, int, object, bool]]:
             rows = (
-                ("Make", tifffile.DATATYPE.ASCII, 0, self.make),
-                ("Model", tifffile.DATATYPE.ASCII, 0, self.model),
-                ("UniqueCameraModel", tifffile.DATATYPE.ASCII, 0, f"{self.make} {self.model}"),
+                ("Make", tifffile.DATATYPE.ASCII, 0, self.camera.make),
+                ("Model", tifffile.DATATYPE.ASCII, 0, self.camera.model),
+                ("UniqueCameraModel", tifffile.DATATYPE.ASCII, 0, self.camera.name),
                 ("DNGVersion", tifffile.DATATYPE.BYTE, 4, (1, 4, 0, 0)),
                 ("DNGBackwardVersion", tifffile.DATATYPE.BYTE, 4, (1, 4, 0, 0)),
                 ("ColorMatrix1", tifffile.DATATYPE.SRATIONAL, 9, signed(*matrix.reshape(-1).tolist())),
@@ -322,18 +328,23 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
         return ()
 
 
-def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
+def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
     sample, remaining = dtype.type, reversed(records)
     opaque = float(numpy.iinfo(sample).max) if issubclass(sample, numpy.unsignedinteger) else 1.0
 
     def placed(layer: psdtags.PsdLayer, name: str, opacity: float, *, visible: bool) -> PixelLayer:
         by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
-        rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
-        alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), layer.rectangle, canvas, dtype, fill=opaque)
+        within = layer.rectangle
+        rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), within, within, dtype) for index in range(3)), axis=-1)
+        alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), within, within, dtype, fill=opaque)
         mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
-        mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
-        return PixelLayer(name=name, color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
+        mask: Option[NDArray[Coded]] = (
+            Some(place_channel(mask_plane, rectangle, within, dtype, fill=opaque * (layer.mask.default_color or 0) / 255.0))
+            if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None
+            else NOTHING
+        )
+        return PixelLayer(name=name, color=rgb, alpha=alpha, origin=(within.left, within.top), mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
 
     def children(group: str | None = None) -> Iterator[PixelLayer | LayerGroup]:
         for layer in remaining:
@@ -355,19 +366,12 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
     return tuple(children())[::-1]
 
 
-def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
-    """Places a layer channel array onto a full-canvas plane using its PSD rectangle bounds."""
-    out = numpy.full(canvas, fill, dtype=dtype)
-    if plane is None or plane.size == 0:
-        return out
-    top = max(0, rectangle.top)
-    left = max(0, rectangle.left)
-    bottom = min(canvas[0], rectangle.bottom)
-    right = min(canvas[1], rectangle.right)
-    if bottom > top and right > left:
-        src_top = top - rectangle.top
-        src_left = left - rectangle.left
-        out[top:bottom, left:right] = plane[src_top : src_top + (bottom - top), src_left : src_left + (right - left)]
+def place_channel(plane: NDArray[Coded] | None, stored: psdtags.PsdRectangle, within: psdtags.PsdRectangle, dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
+    """Returns the part of a channel over another rectangle of the document, `fill` where the channel stores nothing."""
+    out = numpy.full((within.bottom - within.top, within.right - within.left), fill, dtype=dtype)
+    top, left, bottom, right = max(stored.top, within.top), max(stored.left, within.left), min(stored.bottom, within.bottom), min(stored.right, within.right)
+    if plane is not None and plane.size and bottom > top and right > left:
+        out[top - within.top : bottom - within.top, left - within.left : right - within.left] = plane[top - stored.top : bottom - stored.top, left - stored.left : right - stored.left]
     return out
 
 

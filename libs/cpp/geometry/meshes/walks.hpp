@@ -13,6 +13,7 @@
 
 #include "data/outcomes/traversal.hpp"
 #include "scene.hpp"
+#include "topology.hpp"
 
 namespace geometry::meshes {
 
@@ -69,15 +70,6 @@ inline auto leaving(const Shape& shape, std::uint32_t triangle, const Eigen::Vec
     return {.length = length, .side = until(first) <= most ? (first + 1U) % 3U : absent, .weights = reached / reached.sum()};
 }
 
-inline auto beyond(const Topology& edges, std::uint32_t triangle, std::uint32_t side) -> std::optional<std::uint32_t> {
-    const auto& edge = edges.edges[edges.sides[triangle][side]];
-    return edge.uses == 2U ? std::optional{edge.faces[0] == triangle ? edge.faces[1] : edge.faces[0]} : std::nullopt;
-}
-
-inline auto shared_side(const Topology& edges, std::uint32_t triangle, std::uint32_t edge) -> std::uint32_t {
-    return static_cast<std::uint32_t>(std::ranges::distance(edges.sides[triangle].begin(), std::ranges::find(edges.sides[triangle], edge)));
-}
-
 inline auto carried(const Shape& shape, std::uint32_t from, const Eigen::Vector3f& weights, std::uint32_t to) -> Eigen::Vector3f {
     const auto share = [&](std::size_t corner) {
         const auto point = shape.triangles[to][corner];
@@ -95,8 +87,8 @@ inline auto entered(const Shape& shape, const Topology& edges, const Entry& from
 
     constexpr std::uint32_t most_flat = 32U;
     const auto over = [&](const Entry& at) {
-        return beyond(edges, at.triangle, at.side).transform([&](std::uint32_t other) {
-            return Entry{.triangle = other, .side = shared_side(edges, other, edges.sides[at.triangle][at.side]), .weights = carried(shape, at.triangle, at.weights, other)};
+        return edges.beyond(at.triangle, at.side).transform([&](std::uint32_t corner) {
+            return Entry{.triangle = corner / 3U, .side = corner % 3U, .weights = carried(shape, at.triangle, at.weights, corner / 3U)};
         });
     };
     const auto through = [&](const Entry& at) {
@@ -113,7 +105,7 @@ inline auto entered(const Shape& shape, const Topology& edges, const Entry& from
         return std::ranges::min(onto((at.side + 1U) % 3U), onto((at.side + 2U) % 3U), {}, away);
     };
     return data::outcomes::iterate(Passage{.at = over(from), .left = most_flat}, [&](const Passage& held) -> std::optional<Passage> {
-        const bool flat = held.at && held.left > 0U && edges.areas[held.at->triangle] == 0.0F;
+        const bool flat = held.at && held.left > 0U && edges.areas[held.at->triangle] <= 0.0F;
         return flat ? std::optional{Passage{.at = over(through(*held.at)), .left = held.left - 1U}} : std::nullopt;
     }).at;
 }

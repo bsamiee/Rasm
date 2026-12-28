@@ -11,9 +11,10 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
+from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ
 from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.rasters.geometry.lenses import Optics
+from rasm.rasters.files.exif import Camera
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, written
 from rasm.testing.outcomes import settled
@@ -66,7 +67,7 @@ def test_deliver_layered_tiff(benchmark: BenchmarkFixture, ocio_config: PyOpenCo
 def test_deliver_linear_dng(benchmark: BenchmarkFixture, render_plate: NDArray[numpy.float32], tmp_path: Path) -> None:
     """Export scene-linear render color and camera calibration for a raw developer."""
     matrix = numpy.asarray(BT709_RGB_TO_XYZ, dtype=numpy.float64)
-    raw = LinearRaw(make="Blender", model="5.4.0", exposure=0.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
+    raw = LinearRaw(camera=Camera(make="Blender", model="5.4.0"), exposure=0.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
     rgb = render_plate[..., :3]
     target = tmp_path / "frame.dng"
 

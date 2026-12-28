@@ -1,60 +1,99 @@
-"""Worker launch, queue export and process control."""
+"""Queues sent to machines and other programs, and how programs are launched."""
 
 import base64
-from collections.abc import Callable
 from functools import partial
-from io import StringIO
 import logging
 from pathlib import Path
-import socket
 import subprocess
 import sys
+from threading import Event
 
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.files import QueueFile, RunFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
-from rasm.render_jobs.workers.commands import HostCommands, Program
-from rasm.render_jobs.workers.processes import spawned
-from rasm.render_jobs.workers.supervision import Machine, Run
-from rasm.render_jobs.workers.targets import JobFile, Renderon
+from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.workers.commands import HostCommands, Program, RunCommand
+from rasm.render_jobs.workers.processes import spawn
+from rasm.render_jobs.workers.supervision import Run, RunSettings
+from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Submission
 from rasm.testing.outcomes import refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
-def _captured_submission(render_worker: Callable[[str], HostCommands], target: Machine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        listener.settimeout(5.0)
-        port = listener.getsockname()[1]
-        host = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[-1].encode())\n")
-        written = settled(target.sent(queue, host))
-        connection, _ = listener.accept()
-        with connection, connection.makefile(encoding="utf-8") as payload:
-            return host, written, payload.read()
+@pytest.fixture
+def supervisor(host: HostCommands) -> HostCommands:
+    """Starts supervisors that print the record they were given and what they inherit."""
+    source = "import os, sys; print(sys.argv[-1], os.environ.get('TRACEPARENT'), os.environ.get('OCIO'), os.environ.get('NAME'))"
+    return msgspec.structs.replace(host, commands={RunCommand.SUPERVISE: ("-c", source)}, environment={"OCIO": "/show/color config.ocio"})
+
+
+def _printed(file: QueueFile, count: int) -> list[list[str]]:
+    """Reads what the supervisors of a run printed once as many as started have."""
+    path = file.folder / RunFile.SUPERVISORS
+    for _ in range(500):
+        if path.is_file() and len(lines := path.read_text(encoding="utf-8").splitlines()) >= count:
+            return [line.split(" ", 2) for line in lines]
+        Event().wait(0.01)
+    pytest.fail("A supervisor never printed")
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [MACHINES]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue], tmp_path: Path) -> None:
+    """Each gets the same run over paths with spaces, in the trace and environment of the sender, and one that is away is named with what it said."""
+    queue, folder = make_queue(jobs=(make_job(),)), tmp_path / "shared drive"
+    target = MachinePool(
+        machines=(Machine(), Machine(command=("env", "NAME=render 02", "sh", "-c")), Machine(command=("sh", "-c", "echo no route to host >&2; exit 255"))),
+        folder=str(folder),
+        settings=RunSettings(retries=1),
+    )
+    with TracerProvider(shutdown_on_exit=False).get_tracer("suite").start_as_current_span("submit") as span:
+        sent = settled(target.submit(queue, supervisor))
+
+    assert sent.away == ("sh -c 'echo no route to host >&2; exit 255': no route to host · exit status 255",)
+    assert sent.queue is not None
+    assert (sent.queue.path.parent, settled(sent.queue.read())) == (folder, (queue, Progress()))
+    assert msgspec.json.decode(msgspec.json.encode(sent), type=Submission) == sent
+    printed = _printed(sent.queue, 2)
+    assert {msgspec.json.decode(base64.b64decode(record), type=Run) for record, _, _ in printed} == {Run(queue=sent.file, settings=target.settings)}
+    assert {trace.split("-")[1] for _, trace, _ in printed} == {f"{span.get_span_context().trace_id:032x}"}
+    assert sorted(rest for _, _, rest in printed) == ["/show/color config.ocio None", "/show/color config.ocio render 02"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_a_queue_no_machine_can_start_is_refused(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue], tmp_path: Path) -> None:
+    """A machine that does not see the queue's folder says so in place of rendering elsewhere."""
+    blind = Machine(command=("sh", "-c", 'cd() { echo "$1 is not mounted"; return 2; }; eval "$0"'))
+    fault, *extra = refused(MachinePool(machines=(blind,), folder=str(tmp_path)).submit(make_queue(jobs=(make_job(),)), supervisor), Reason.FAILED, cause=subprocess.CalledProcessError)
+    assert not extra
+    assert isinstance(fault.cause, subprocess.CalledProcessError)
+    assert (fault.cause.returncode, fault.cause.output.endswith("is not mounted")) == (2, True)
+
+
 # --- [TARGETS]
 
 
-def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partial[Job], host: HostCommands) -> None:
+def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partial[Job], make_queue: partial[RenderQueue], host: HostCommands) -> None:
     """B-Renderon accepts contiguous ranges, with separate jobs for strided frames."""
-    queue = RenderQueue(
+    queue = make_queue(
         jobs=(
             make_job(file="/shots/a.blend", scene="Intro", frames=Frames(start=1, end=10, step=1)),
             make_job(file="/shots/b.blend", scene="Main", frames=Frames(start=2, end=6, step=2)),
             make_job(file="/shots/c.blend", scene="Still", frames=Frames(start=4, end=9, step=0)),
-        ),
-        blender="5.0",
-        extension="0.1",
+        )
     )
-    written = Path(settled(Renderon(blender="Blender5").sent(queue, host)))
-    rows = msgspec.json.Decoder(dict[str, str | list[str]]).decode_lines(written.read_bytes())
+    sent = settled(Renderon(blender="Blender5").submit(queue, host))
+    assert sent.queue is None
+    rows = msgspec.json.Decoder(dict[str, str | list[str]]).decode_lines(Path(sent.file).read_bytes())
     assert all(row["tag_blender"] == "Blender5" and row["modo"] == "Animation" and row["propiedades_argumentar"] == ["escena"] for row in rows)
     assert [(row["ruta_blend"], row["nombre_blend"], row["escena"], row["inicio"], row["fin"]) for row in rows] == [
         ("/shots", "a.blend", "Intro", "1", "10"),
@@ -63,51 +102,42 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partia
     ]
 
 
-def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_job: partial[Job], host: HostCommands) -> None:
-    """Renderon refuses queues with prerequisites or negative start frames and reports both faults together without writing."""
-    queue = RenderQueue(jobs=(make_job(frames=Frames(start=-5, end=-1, step=1)), make_job(frames=Frames(start=1, end=2, step=1), prerequisites=(0,))), blender="5.0", extension="0.1")
-    faults = refused(Renderon().sent(queue, host), Reason.OUTSIDE)
-    assert tuple((fault.reason, fault.member) for fault in faults) == ((Reason.OUTSIDE, "jobs without prerequisites"), (Reason.OUTSIDE, "nonnegative absolute frames"))
+def test_renderon_refuses_what_it_cannot_render_and_accumulates_the_reasons(make_job: partial[Job], make_queue: partial[RenderQueue], host: HostCommands) -> None:
+    """Renderon refuses queues with prerequisites, negative start frames or tiles, reports all together and writes nothing."""
+    queue = make_queue(jobs=(make_job(frames=Frames(start=-5, end=-1, step=1)), make_job(prerequisites=(0,)), make_job(tile=512)))
+    faults = refused(Renderon().submit(queue, host), Reason.OUTSIDE)
+    assert [fault.member for fault in faults] == ["jobs without prerequisites", "nonnegative absolute frames", "JobFile target for extension rendering"]
     assert not host.files.path(queue.stem, RunFile.RENDERON).exists()
 
 
-@pytest.mark.enable_socket
-def test_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
-    """A local submission persists its queue and sends a Run to its detached supervisor."""
-    queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
-    target = Machine(retries=2, sampled=False)
-    host, written, payload = _captured_submission(render_worker, target, queue)
-    assert written == str(host.files.path(queue.stem, RunFile.LOG))
-    path = host.files.inventory(queue.stem).path
-    assert settled(host.files.inventory(queue.stem).read()) == queue
-    assert msgspec.json.Decoder(Run).decode(base64.b64decode(payload)) == Run(queue=str(path), target=target)
-
-
-@pytest.mark.enable_socket
-def test_renderon_launches_detached_supervisor_when_executable_is_set(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
+def test_renderon_launches_detached_supervisor_when_executable_is_set(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue], tmp_path: Path) -> None:
     """A configured executable receives a Program pointing to the written Renderon queue."""
-    queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
-    host, written, payload = _captured_submission(render_worker, Renderon(executable="/opt/b-renderon"), queue)
-    assert written == str(host.files.path(queue.stem, RunFile.RENDERON))
-    assert msgspec.json.Decoder(Program).decode(base64.b64decode(payload)) == Program(key=queue.stem, argv=("/opt/b-renderon", "-sq", written))
+    source = "import sys; open('program', 'w').write(sys.argv[-1])"
+    host = msgspec.structs.replace(supervisor, commands={RunCommand.SUPERVISE: ("-c", source)})
+    queue = make_queue(jobs=(make_job(),))
+    sent = settled(Renderon(executable="/opt/b-renderon").submit(queue, host))
+    program = tmp_path / "program"
+    for _ in range(500):
+        if program.is_file() and program.stat().st_size:
+            break
+        Event().wait(0.01)
+    log = host.files.queue(queue.stem).log(host.machine)
+    assert msgspec.json.decode(base64.b64decode(program.read_bytes()), type=Program) == Program(log=str(log), argv=("/opt/b-renderon", "-sq", sent.file))
+    assert log.parent.is_dir()
 
 
-def test_job_file_writes_into_override_folder_and_relays_command_output(make_job: partial[Job], host: HostCommands, tmp_path: Path) -> None:
+def test_job_file_writes_into_override_folder_and_logs_command_output(make_job: partial[Job], make_queue: partial[RenderQueue], host: HostCommands, tmp_path: Path) -> None:
     """JobFile writes the queue JSON into its folder override, runs the submission command, and surfaces nonzero exit faults."""
-    export_dir = tmp_path / "exports"
-    export_dir.mkdir()
-    output = StringIO()
-    host = msgspec.structs.replace(host, logs=lambda _: logging.StreamHandler(output))
-    queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
-
-    submit = JobFile(folder=str(export_dir), command=sys.executable, arguments=("-c", "import sys; print(sys.argv[-1])"))
-    written = Path(settled(submit.sent(queue, host)))
-    assert written.parent == export_dir
-    assert settled(Run(queue=str(written), target=Machine()).inventory.read()) == queue
-    assert str(written) in output.getvalue()
+    queue = make_queue(jobs=(make_job(),))
+    submit = JobFile(folder=str(tmp_path / "exports"), command=sys.executable, arguments=("-c", "import sys; print(sys.argv[-1])"))
+    sent = settled(submit.submit(queue, host))
+    assert Path(sent.file).parent == tmp_path / "exports"
+    assert sent.queue is not None
+    assert settled(sent.queue.read()) == (queue, Progress())
+    assert sent.file in host.files.queue(queue.stem).log(host.machine).read_text(encoding="utf-8")
 
     reject = msgspec.structs.replace(submit, arguments=("-c", "import sys; sys.exit(7)"))
-    fault = refused(reject.sent(queue, host), Reason.FAILED, cause=subprocess.CalledProcessError)[0]
+    fault = refused(reject.submit(queue, host), Reason.FAILED, cause=subprocess.CalledProcessError)[0]
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == 7
 
@@ -121,7 +151,7 @@ def test_worker_inherits_the_active_span_and_caller_environment() -> None:
     program = (sys.executable, "-c", "import os; print(os.environ['TRACEPARENT'], os.environ['OCIO'])")
     with tracer.start_as_current_span("submit") as span:
         context = span.get_span_context()
-        child = settled(spawned(program, environment={"TRACEPARENT": "stale", "OCIO": "studio.ocio"}))
+        child = settled(spawn(program, environment={"TRACEPARENT": "stale", "OCIO": "studio.ocio"}))
     printed, _ = child.communicate(timeout=10)
     assert printed.decode().split() == [f"00-{context.trace_id:032x}-{context.span_id:016x}-{context.trace_flags:02x}", "studio.ocio"]
 
@@ -133,12 +163,13 @@ def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: Host
         raise PermissionError("read-only logs")
 
     unwritable_host = msgspec.structs.replace(host, logs=broken_log)
-    assert len(refused(unwritable_host.run("k1", (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)) == 1
+    log = tmp_path / "render.log"
+    assert len(refused(unwritable_host.run(log, (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)) == 1
 
-    assert len(refused(host.run("k2", (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1
+    assert len(refused(host.run(log, (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1
 
     noisy = "import sys\nfor i in range(30):\n    print(f'line-{i}')\nsys.exit(3)\n"
-    fault, *extra = refused(host.run("k3", (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    fault, *extra = refused(host.run(log, (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
     assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == 3

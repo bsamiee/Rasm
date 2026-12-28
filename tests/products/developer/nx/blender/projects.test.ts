@@ -64,7 +64,7 @@ describe('suite projects', () => {
             'suites/overlay/bench_overlay.py': RENDER_BENCHMARK,
             'support/session/pyproject.toml': pyproject('blender-session'),
             'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
-            'tests/apps/marker/test_panel.py': PANEL_TEST,
+            'tests/apps/marker/panels/test_panel.py': PANEL_TEST,
             'tests/apps/marker/bench_render.py': RENDER_BENCHMARK,
         });
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));

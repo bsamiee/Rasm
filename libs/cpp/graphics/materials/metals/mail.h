@@ -40,11 +40,20 @@ typedef struct material_link_join {
     float place PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of the join around the link, from its right end over its lower side");
     float stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of that place from link to link") USUAL(0.0F, 0.1F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length over which the ends lap or were upset at a weld, 0 for a link punched whole or butted") USUAL(0.0F, 0.01F);
-    float swell PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width the hammer added there over the width of the wire") USUAL(0.0F, 0.6F);
+    float swell PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width the hammer added there over the width of the wire, its edges squared as far as it spread") USUAL(0.0F, 1.3F);
+    float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of that lap: 0 running out into the wire both ways, 1 a teardrop round and blunt past its rivet");
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rise of the upper end over the lower, over the thickness, 0 for ends welded into one");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Cut left between two butted ends, 0 for none") USUAL(0.0F, 0.0003F);
     float rivet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of the rivet head, 0 for none") USUAL(0.0002F, 0.001F);
-    float head PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Height of that head over its radius, 1 for half a ball");
+    float head PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of that head over its radius") USUAL(0.4F, 1.0F);
+    float peak PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Section of that head: 0 a flat one, 0.5 half a ball, 1 a bowl turned over, 2 a peak that eases into the lap") USUAL(0.5F, 1.5F);
+#ifdef __METAL_VERSION__
+    auto broad(const float width) const -> float { return 0.5F * width * (1.0F + swell); }
+
+    auto widest(const float width) const -> float { return bias * metal::max(0.5F * length - broad(width), 0.0F); }
+
+    auto spread(const float along, const float width) const -> float;
+#endif
 } material_link_join;
 
 typedef struct material_link_plate {
@@ -91,7 +100,8 @@ typedef struct ROLE(substance, 0.1F) material_mail {
     float shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row of cells over the one before, over their width");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the rows run in");
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of a link from its place") USUAL(0.0F, 0.0004F);
-    float slack PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of its lean") USUAL(0.0F, 0.12F);
+    float slack PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of its lean, and of the direction a ring leans about") USUAL(0.0F, 0.12F);
+    float turned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of links put in the other way round, their join at the other end") USUAL(0.0F, 0.3F);
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of a link closed by hand from a true circle, over its radius") USUAL(0.0F, 0.04F);
     float drift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of whole rows from their line as the mail hangs") USUAL(0.0F, 0.003F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance over which rows drift") USUAL(0.03F, 0.5F);
@@ -105,7 +115,7 @@ typedef struct ROLE(substance, 0.1F) material_mail {
     STAGE
 } material_mail;
 
-static_assert(sizeof(material_link) == 96U && sizeof(material_mail) == 72U && alignof(material_mail) == 8U);
+static_assert(sizeof(material_link) == 104U && sizeof(material_mail) == 72U && alignof(material_mail) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -149,6 +159,17 @@ struct Link_fragment {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [JOINS]
+
+inline auto material_link_join::spread(const float along, const float width) const -> float {
+    const float largest = broad(width);
+    const float middle = widest(width);
+    const float from = along - middle;
+    const float round = metal::sqrt(metal::max(largest * largest - from * from, 0.0F)) - 0.5F * width;
+    const float eased = 1.0F - metal::smoothstep(0.0F, 0.5F * length + metal::copysign(middle, -from), metal::abs(from));
+    return from > 0.0F ? metal::mix(eased, safe_div(metal::max(round, 0.0F), largest - 0.5F * width), bias) : eased;
+}
 
 // --- [SCALES]
 
@@ -200,14 +221,13 @@ inline auto material_link::crossing(const float2 at, const Link_pose pose, const
             const float2 spoke = span > 0.0F ? float2(reach, down) / span : float2(0.0F, side);
             const float whole = around();
             const float beside = radius * metal::precise::atan2(spoke.y, spoke.x) + side * (straight - run) - pose.seat * whole;
-            const float joined = metal::abs(beside - whole * metal::rint(beside / whole));
-            const float swollen = join.length > 0.0F ? 1.0F - metal::smoothstep(0.35F, 0.6F, joined / join.length) : 0.0F;
-            const float half_width = half_wire.x * (1.0F + join.swell * swollen);
+            const float swollen = 1.0F + (join.length > 0.0F ? join.swell * join.spread(pose.hand * (beside - whole * metal::rint(beside / whole)), wire.width) : 0.0F);
+            const float half_width = half_wire.x * swollen;
 
             const float2 place(span - radius - pose.strayed(spoke), before.rise * lean.x - at.y * lean.y);
             const float share = metal::clamp(place.x / half_width, -1.0F, 1.0F);
             const float face = half_wire.y * (1.0F - wire.crown * share * share);
-            const float corner = wire.edge(float2(half_width, face));
+            const float corner = wire.edge(float2(half_width, face)) / swollen;
             const float2 core = float2(half_width, face) - corner;
             const float2 ray(spoke.y * lean.y, lean.x);
             const float pace = metal::max(metal::length(ray), grazing);
@@ -307,7 +327,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
         const Repeating_lattice lattice = repeating(spacings()[0], held.period);
         const metal::float2x2 axes = metal::transpose(lattice.stated);
         const Strand_guide rows{plane_axis(held.stock, axes[0]), plane_axis(held.stock, axes[1]), false};
-        const auto hung = [&](const uint stream) { return drift > 0.0F ? undulating(rows, reach, 1.0F, branch(seed, stream)) * drift : Dual<2>(); };
+        const auto hung = [&](const uint stream) { return drift > 0.0F ? undulating(rows, reach, 1.0F, branch(seed, stream)) * (drift / noise_deviation) : Dual<2>(); };
         const Dual<2> along = rows.along + hung(1U);
         const Dual<2> across = rows.across + hung(2U);
         const float2 site(along.value, across.value);
@@ -327,13 +347,15 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
             const uint4 words = pcg(uint4(as_type<uint2>(lattice.wrapped(own_cell)), seed, index % links.count));
             const float4 stray = metal::clamp(normal_quantile(unit_draws(words)), -farthest, farthest);
             const float4 draw = unit_draws(pcg(words));
+            const float4 further = unit_draws(branch(words.x, 1U));
+            const float ringed = slack * safe_div(own.radius, own.radius + own.length) * normal_quantile(further.y);
             const float2 middle = float2(float(own_cell.x) + shift * float(own_cell.y), float(own_cell.y)) + float2(own.place);
             return {
                 .center = float3(middle * size + tolerance * stray.xy, own.rise),
-                .heading = bearing(own.direction),
+                .heading = bearing(own.direction + ringed),
                 .lean = bearing(metal::clamp(own.lean + slack * stray.z, -M_PI_2_F, M_PI_2_F)),
                 .oval = irregularity * own.radius * stray.w * bearing(math_tau * draw.x),
-                .seat = metal::fract(own.join.place + own.join.stray * normal_quantile(draw.y)),
+                .seat = metal::fract((further.x < turned ? 0.5F - own.join.place : own.join.place) + own.join.stray * normal_quantile(draw.y)),
                 .hand = draw.z < 0.5F ? -1.0F : 1.0F,
                 .tone = draw.w,
                 .key = words.x
@@ -372,7 +394,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
             const material_link_join join = own.join;
             const float half_lap = 0.5F * join.length;
             const auto lapped = [&] {
-                const float blunt = metal::min(0.45F * own.wire.width * (1.0F + join.swell), half_lap);
+                const float blunt = metal::min(0.9F * join.broad(own.wire.width), half_lap);
                 const Dual<2> tongue = length(max(beside - (half_lap - blunt), 0.0F), offset) - blunt;
                 return shape_coverage(tongue) * smoothstep(-half_lap, -0.4F * half_lap, beside) * (join.step * own.wire.thickness);
             };
@@ -382,11 +404,8 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
                 return outline_coverage(beside + offset * slanted, join.gap) * (-deep * own.wire.thickness);
             };
             const Dual<2> ended = (half_lap * join.step > 0.0F ? lapped() : Dual<2>()) + (join.gap > 0.0F ? cut() : Dual<2>());
-            const Dual<2> from = length(beside, offset);
-            const auto headed = [&] {
-                const float ball = 0.5F * join.rivet * (1.0F + join.head * join.head) / join.head;
-                return sqrt(max(ball * ball - squared(from), 0.0F)) - (ball - join.head * join.rivet);
-            };
+            const Dual<2> from = length(beside - join.widest(own.wire.width), offset);
+            const auto headed = [&] { return powr(max(1.0F - squared(from) * (1.0F / (join.rivet * join.rivet)), 0x1p-10F), join.peak) * (join.head * join.rivet); };
             const bool wired = !own.plated();
             const Dual<2> pinned = wired && join.rivet > 0.0F ? shape_coverage(from - join.rivet) : Dual<2>();
             const Dual<2> worked = wired ? (pinned.value > 0.0F ? mix(ended, ended + headed(), pinned) : ended) : Dual<2>();

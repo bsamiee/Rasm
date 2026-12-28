@@ -52,19 +52,44 @@ public struct CameraLens: Equatable, Sendable {
 
     public init(_ projection: shading_camera_lens) { self.projection = projection }
 
-    private init(_ kind: shading_camera_projection, height: Double) {
-        projection = shading_camera_lens()
-        projection.kind = kind
-        projection.size.y = Float(height)
+    public init(_ projection: shading_camera_lens, height angle: Double) {
+        let edge = shading_camera_point(projection, packed_float3(x: 0, y: Float(sin(angle / 2)), z: Float(-cos(angle / 2))))
+        self.projection = projection
+        self.projection.size.y = 2 * edge.y
     }
 
-    public static func perspective(height angle: Double) -> Self { Self(.rectilinear, height: 2 * tan(angle / 2)) }
+    private init(_ kind: shading_camera_projection, height angle: Double, _ edit: (inout shading_camera_lens) -> Void = { _ in }) {
+        var projection = shading_camera_lens()
+        projection.kind = kind
+        edit(&projection)
+        self.init(projection, height: angle)
+    }
 
-    public static func parallel(height: Double) -> Self { Self(.orthographic, height: height) }
+    public static func perspective(height angle: Double) -> Self { Self(.rectilinear, height: angle) }
+
+    public static func parallel(height: Double) -> Self {
+        var lens = Self(.orthographic, height: 0)
+        lens.projection.size.y = Float(height)
+        return lens
+    }
+
+    public static func fisheye(height angle: Double, factor: Double = 0, sweep: Double = 0) -> Self {
+        Self(.fisheye, height: angle) { lens in (lens.factor, lens.sweep) = (Float(factor), Float(sweep)) }
+    }
+
+    public static func panorama(height angle: Double = .pi) -> Self { Self(.equirectangular, height: angle) }
+
+    public static func cylindrical(height angle: Double) -> Self { Self(.cylindrical, height: angle) }
+
+    public static func panini(height angle: Double, distance: Double = 1, straightening: Double = 0) -> Self {
+        Self(.panini, height: angle) { lens in lens.panini = SIMD2(Float(distance), Float(straightening)) }
+    }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.projection, rhs.projection) }
 
     public var isParallel: Bool { projection.kind == .orthographic }
+
+    public var isFlat: Bool { [.rectilinear, .orthographic].contains(projection.kind) && !shading_camera_bends(projection.distortion) }
 
     public var height: Double { Double(projection.size.y) }
 
@@ -74,6 +99,12 @@ public struct CameraLens: Equatable, Sendable {
     }
 
     var center: SIMD2<Double> { SIMD2<Double>(projection.center) }
+
+    func filling(aspect: Double) -> shading_camera_lens {
+        var lens = projection
+        (lens.width, lens.height, lens.size.x) = (1, 1, projection.size.y * Float(aspect))
+        return lens
+    }
 
     func scaled(by share: Double) -> Self {
         var lens = self
@@ -115,10 +146,16 @@ public struct CameraPose: Equatable, Sendable {
 
     public func visibleHeight(at point: SIMD3<Double>) -> Double { lens.height * (lens.isParallel ? 1 : simd_dot(point - eye, forward)) }
 
+    public func direction(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double>? {
+        let seen = shading_camera_direction(lens.filling(aspect: aspect), SIMD2<Float>(place))
+        return seen.z.isFinite ? across(SIMD2(Double(seen.x), Double(seen.y))) - forward * Double(seen.z) : nil
+    }
+
     public func point(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double> {
         let window: SIMD2<Double> = SIMD2(aspect, -1) * lens.height
         let image: SIMD2<Double> = lens.center + (place - 0.5) * window
-        return target + across(image) * (lens.isParallel ? 1 : distance)
+        let bent: SIMD3<Double>? = lens.isFlat ? nil : direction(at: place, aspect: aspect).map { direction in eye + direction * distance } ?? target
+        return bent ?? target + across(image) * (lens.isParallel ? 1 : distance)
     }
 
     public func origin(keeping held: SIMD3<Double>? = nil) -> SIMD3<Double> {
@@ -155,6 +192,21 @@ public struct CameraPose: Equatable, Sendable {
     // --- [FRAMING]
 
     public func fitted(to bounds: BoundingBox, aspect: Double, filling share: Double = 0.9) -> Self {
+        lens.isFlat || bounds.isEmpty ? fittedFlat(to: bounds, aspect: aspect, filling: share) : fittedRound(to: bounds, aspect: aspect, filling: share)
+    }
+
+    private func fittedRound(to bounds: BoundingBox, aspect: Double, filling share: Double) -> Self {
+        let middle = direction(at: SIMD2(0.5, 0.5), aspect: aspect) ?? forward
+        let steps: [Double] = (-8...8).map { step in Double(step) / 16 }
+        let border: [SIMD2<Double>] = steps.flatMap { step in [SIMD2(step, -0.5), SIMD2(step, 0.5), SIMD2(-0.5, step), SIMD2(0.5, step)] }
+        let edges = border.compactMap { place in direction(at: 0.5 + place * share, aspect: aspect) }
+        let cosine: Double = edges.map { edge in simd_dot(edge, middle) }.reduce(0, max)
+        let radius = simd_distance(bounds.minimum, bounds.maximum) / 2
+        let reach: Double = radius > 0 && cosine < 1 ? radius / (1 - cosine * cosine).squareRoot() : distance
+        return with { pose in (pose.target, pose.distance) = (bounds.center + (forward - middle) * reach, reach) }
+    }
+
+    private func fittedFlat(to bounds: BoundingBox, aspect: Double, filling share: Double) -> Self {
         let half: SIMD2<Double> = SIMD2(aspect, 1) * (lens.height * share / 2)
         let (low, high) = (lens.center - half, lens.center + half)
         let slope: Double = lens.isParallel ? 0 : 1
@@ -190,7 +242,7 @@ public struct CameraPose: Equatable, Sendable {
         let run = simd_length(level)
         return switch run {
         case _ where lens.isParallel: self
-        case 1e-3...:
+        case 1e-3... where [.rectilinear, .cylindrical, .panini].contains(lens.projection.kind):
             with { pose in
                 let ahead = level / run
                 pose.turn = Self.turn(right: simd_cross(ahead, axis), backward: -ahead)
@@ -269,7 +321,7 @@ public struct Camera: Equatable, Sendable {
         let coding: SIMD2<Double> = divides ? SIMD2(1, -line.shift) / start : SIMD2(1, -near) / line.shift
         let isSquare = abs(simd_dot(right.axis, top.axis)) < Self.skew && line.scale <= Self.skew * simd_length(stored) && (divides || simd_reduce_max(simd_abs(slant)) < Self.skew)
         var lens = shading_camera_lens()
-        lens.kind = divides ? .rectilinear : .orthographic
+        (lens.kind, lens.width, lens.height) = (divides ? .rectilinear : .orthographic, 1, 1)
         lens.size = SIMD2<Float>(SIMD2(2 / right.scale, 2 / top.scale))
         lens.center = divides ? SIMD2<Float>(-slant) : .zero
         switch start {
@@ -292,8 +344,7 @@ public struct Camera: Equatable, Sendable {
 
     public init?(_ pose: CameraPose, aspect: Double, from origin: SIMD3<Double> = .zero, holding boxes: [BoundingBox] = []) {
         let (right, up, forward) = (pose.right, pose.up, pose.forward)
-        var lens = pose.lens.projection
-        lens.size.x = lens.size.y * Float(aspect)
+        let lens = pose.lens.filling(aspect: aspect)
         let (eye, depth): (SIMD3<Double>, shading_camera_depth) =
             switch pose.lens.isParallel {
             case true: Self.parallelDepth(of: pose, through: lens, holding: boxes)
@@ -322,9 +373,9 @@ public struct Camera: Equatable, Sendable {
 
     private var drawable: Self? {
         let (right, up, backward, eye) = placement.view_to_world.rows
-        let rows = [right, up, backward, eye, SIMD4(lowHalf: placement.lens.center, highHalf: placement.lens.size), SIMD4(depth.scale, depth.offset, 0, 0)]
+        let rows = [right, up, backward, eye, SIMD4(depth.scale, depth.offset, 0, 0)]
         let isFinite = rows.allSatisfy { row in row.indices.allSatisfy { lane in row[lane].isFinite } }
-        return isFinite && placement.lens.size.min() > 0 && depth.scale != 0 ? self : nil
+        return isFinite && shading_camera_exists(placement.lens) && depth.scale != 0 ? self : nil
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.origin == rhs.origin && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth) }
@@ -344,20 +395,8 @@ public struct Camera: Equatable, Sendable {
     package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
 
     public var clipFromScene: simd_float4x4? {
-        let lens = placement.lens
-        let isMatrix = [.rectilinear, .orthographic].contains(lens.kind) && identical(lens.distortion, shading_camera_distortion())
-        let (right, up, backward, position) = placement.view_to_world.rows
-        let eye = SIMD3<Double>(simd_make_float3(position))
-        func row(_ axis: SIMD4<Float>) -> SIMD4<Double> {
-            let direction = SIMD3<Double>(simd_make_float3(axis))
-            return SIMD4(direction, -simd_dot(direction, eye))
-        }
-        let (ahead, one) = (-row(backward), SIMD4<Double>(0, 0, 0, 1))
-        let (weight, line) = depth.reciprocal == 0 ? (one, ahead) : (ahead, one)
-        func side(_ axis: SIMD4<Float>, center: Float, size: Float) -> SIMD4<Double> { (row(axis) - weight * Double(center)) * (2 / Double(size)) }
-        let stored = (line - weight * Double(depth.offset)) / Double(depth.scale)
-        let rows = [side(right, center: lens.center.x, size: lens.size.x), side(up, center: lens.center.y, size: lens.size.y), stored, weight]
-        return isMatrix ? simd_float4x4(rows: rows.map { row in SIMD4<Float>(row) }) : nil
+        let matrices = shading_camera_matrices_of(shading_camera_view(camera: placement, depth: depth, jitter: .zero))
+        return matrices.exact == 0 ? nil : simd_float4x4(columns: matrices.view_to_clip.rows) * simd_float4x4(columns: matrices.world_to_view.rows)
     }
 
     // --- [PLACES]
@@ -370,6 +409,14 @@ public struct Camera: Equatable, Sendable {
     }
 
     public func world(_ point: SIMD3<Float>) -> SIMD3<Double> { origin + SIMD3<Double>(point) }
+
+    public func place(of point: SIMD3<Double>) -> SIMD2<Double>? {
+        let (right, up, backward, eye) = placement.view_to_world.rows
+        let offset = point - world(simd_make_float3(eye))
+        let view = [right, up, backward].map { axis in Float(simd_dot(offset, SIMD3<Double>(simd_make_float3(axis)))) }
+        let place = shading_camera_image_point(placement.lens, packed_float3(x: view[0], y: view[1], z: view[2]))
+        return place.x.isFinite && place.y.isFinite ? SIMD2<Double>(place) : nil
+    }
 
     public func measured(from origin: SIMD3<Double>) -> Self {
         var moved = placement

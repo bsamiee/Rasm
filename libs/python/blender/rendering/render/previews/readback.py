@@ -1,0 +1,107 @@
+"""Read compositor output and value passes from a temporary OpenEXR file."""
+
+from collections.abc import Callable
+from contextlib import ExitStack
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Self
+
+import bpy
+from expression import Error, NOTHING, Ok, Option, Some
+from expression.extra.result import catch
+import msgspec
+import numpy
+from numpy.typing import NDArray
+import PyOpenColorIO
+
+from rasm.addons.addon import Addon
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.ids.references import IdName
+from rasm.nodes.expressions.values import Expr, mix, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import DATA_TYPES
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.multilayer import Multilayer
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.transactions import remove_on_exit
+from rasm.render.capture.files import exr_format, file_output
+from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
+from rasm.render.files.nodes import FileItem, FileItems
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Associated compositor output and value samples from covered pixels."""
+
+    plane: NDArray[numpy.float32]
+    colorspace: str
+    values: Option[NDArray[numpy.float32]] = NOTHING
+
+    @property
+    def uniform(self) -> Option[float]:
+        """Mean of the samples where their range is within a thousandth of their magnitude."""
+        return self.values.filter(lambda held: held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max()))).map(lambda held: float(held.mean()))
+
+    def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
+        """Applies a display view to the captured pixels."""
+        return view.image(config, self.plane, self.colorspace).map(lambda image: msgspec.structs.replace(self, plane=image.pixels, colorspace=image.colorspace))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
+    """Captures final compositor output and optional value and coverage passes in one render."""
+    image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
+    colorspace = bpy.data.colorspace.working_space
+    domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
+    fitted = set_alpha(mix(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
+
+    try:
+        with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
+            aovs = scene.view_layers[0].aovs
+
+            def added(name: str) -> Outcome[dict[str, Expr]]:
+                def named(aov: bpy.types.AOV) -> dict[str, Expr]:
+                    aov.name, aov.type = name, "VALUE"
+                    return {key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in (("value", name), ("coverage", "Alpha"))}
+
+                return remove_on_exit(release, aovs.remove, catch(aovs.add, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, scene, member=name))).map(named)
+
+            def attached(passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
+                sources = {"image": fitted, **passes}
+                sink = Expr(
+                    kind=bpy.types.CompositorNodeOutputFile,
+                    inputs=tuple(sources.items()),
+                    members=file_output(Path(directory), "", exr_format(colorspace)),
+                    content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
+                )
+                group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
+                tree = group.bind(lambda graph: msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False).install(addon.manifest.id))
+                return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(add_effect, scene, scope=release))
+
+            def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
+                return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
+
+            def readback(_: object) -> Outcome[Readback]:
+                samples = value.map(lambda _: combined(read("value", "R"), read("coverage", "R")).map(_covered)).default_with(lambda: Ok(NOTHING))
+                return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
+
+            return value.map(added).default_value(Ok({})).bind(attached).bind(lambda _: render(scene)).bind(readback)
+    except OSError as cause:
+        return Error(Fault.of(Reason.FAILED, scene, cause))
+
+
+def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> Option[NDArray[numpy.float32]]:
+    alpha = coverage[..., 0]
+    mask = alpha > 0.5
+    return Some(samples[..., 0][mask] / alpha[mask])
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Readback", "capture"]

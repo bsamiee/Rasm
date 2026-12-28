@@ -65,15 +65,6 @@ def scalar_value(value: object, /) -> Scalar:
             raise TypeError(other)
 
 
-def assign(owner: object, name: str, value: object) -> Result[None, AttributeError | TypeError | ValueError | ReferenceError]:
-    """Assigns a native member, preserving its lookup, value, and lifetime failures."""
-    try:
-        setattr(owner, name, value)
-    except (AttributeError, TypeError, ValueError, ReferenceError) as error:
-        return Error(error)
-    return Ok(None)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "Scalar", "Value", "assign", "custom_read", "is_stored"]
+__all__ = ["DTYPES", "Scalar", "Value", "custom_read", "is_stored"]

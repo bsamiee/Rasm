@@ -25,9 +25,9 @@
             "share": 0.02
         },
         "manganese": {
-            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487. An eighth of the manganese taken as Mn3+, the rest as Mn2+, which hardly absorbs",
-            "oxidized": [75660.0, 114900.0, 130476.0, 124644.0, 107112.0, 83748.0, 66216.0, 53556.0],
-            "share": 0.03
+            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487. A twenty-fifth of the manganese taken as Mn3+, as XANES found in a purple glass of late antiquity, https://eprints.gla.ac.uk/318035/, the rest as Mn2+, which hardly absorbs",
+            "oxidized": [25220.0, 38300.0, 43492.0, 41548.0, 35704.0, 27916.0, 22072.0, 17852.0],
+            "share": 0.04
         },
         "chromium": { "source": "Villain et al. 2007, https://arxiv.org/pdf/0705.3355", "oxidized": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "reduced": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "share": 0.01 },
         "nickel": {
@@ -35,6 +35,12 @@
             "oxidized": [391500.0, 432400.0, 322900.0, 236600.0, 209600.0, 179600.0, 158000.0, 154100.0],
             "reduced": [391500.0, 432400.0, 322900.0, 236600.0, 209600.0, 179600.0, 158000.0, 154100.0],
             "share": 0.01
+        },
+        "iron_in_lead": {
+            "base": "iron",
+            "source": "Half to 4 percent of iron oxide is yellow in a lead glaze and 4 to 10 percent brown, and a honey glaze of 61 percent lead held 3.2 percent, https://www.mdpi.com/2571-9408/8/1/24. The bands are fitted to those colors, as no spectrum of iron in a lead glaze was found",
+            "oxidized": [220000.0, 160000.0, 100000.0, 62000.0, 40000.0, 27000.0, 20000.0, 14000.0],
+            "share": 0.032
         }
     },
     "metal_pigment": {
@@ -51,200 +57,170 @@
     "material_fracture_filling": { "crackle_stain": { "base": "iron_stain", "alteration_scaling": 0.8 }, "smoked_crackle": { "base": "crackle_stain", "body": { "color": [0.012, 0.011, 0.01] }, "alteration": [0.2, 0.18, 0.16], "alteration_strength": 0.6, "alteration_reach": 0.0008 } },
     "material_glaze": {
         "clear": {
-            "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "hardness": 0.6, "ior": 1.52 },
-            "load": {
-                "field": { "stage": "material_patches", "share": 0.5, "size": 0.045, "hurst": 1.0, "border": 0.018 },
-                "knots": [
-                    [0.0, 0.92],
-                    [1.0, 1.08]
-                ]
-            },
+            "melt": { "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "hardness": 0.6, "ior": 1.52 }, "seed": 41 },
             "flow": [
-                [-135.0, -3.0],
+                [-200.0, -5.9],
+                [-100.0, -2.6],
                 [0.0, 0.0],
-                [90.0, 2.0]
+                [90.0, 2.0],
+                [150.0, 3.2]
             ],
             "maturity": 1573.0,
-            "seed": 41
+            "pour": { "amplitude": 1.5e-5, "wavelength": 0.045, "hurst": 1.0, "ductility": 1.0 },
+            "source": "Flow by the viscosity model of Giordano, Russell and Dingwell 2008, worked out for glaze 98LYT74 of Guan ware, https://doi.org/10.1557/mrs2001.16"
         },
         "celadon": {
             "base": "clear",
             "source": "Plum-green Longquan glazes 1.04 to 1.10 mm thick, https://www.nature.com/articles/s40494-025-01630-0",
-            "recipe": { "oxides": [{ "base": "iron", "name": "iron", "share": 0.02 }], "grains": [{ "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.004 }] },
-            "film": { "thickness": 0.00104, "leveling": 0.012, "cling": 0.2, "batch": 0.1, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07 },
-            "load": {
-                "knots": [
-                    [0.0, 0.84],
-                    [1.0, 1.16]
-                ]
+            "melt": {
+                "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.02 }], "colorants": [{ "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.004 }] },
+                "film": { "thickness": 0.00104, "leveling": 0.012, "cling": 0.2, "batch": 0.1, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07 },
+                "seed": 43
             },
             "reduction": 0.55,
             "stray": 0.1,
             "maturity": 1513.0,
-            "seed": 43
+            "pour": { "amplitude": 0.0001, "wavelength": 0.045 }
         },
         "crackle": {
             "base": "celadon",
-            "recipe": { "oxides": { "iron": { "share": 0.009 } }, "grains": { "bubbles": { "share": 0.03 } } },
-            "film": { "thickness": 0.0009, "cling": 0.3, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09 },
-            "load": {
-                "knots": [
-                    [0.0, 0.9],
-                    [1.0, 1.1]
-                ]
+            "melt": {
+                "pigments": { "dyes": { "iron": { "share": 0.009 } }, "colorants": { "bubbles": { "share": 0.03 } } },
+                "film": { "thickness": 0.0009, "cling": 0.3, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09 },
+                "seed": 51,
+                "cracks": { "base": "crazed_glaze", "pattern": { "network": { "shortest": 0.7, "coarsening": 1.0 }, "filling": "crackle_stain" }, "depth": 0.0007, "loss": 0.0006 }
             },
-            "cracks": { "base": "stained_crazing", "network": { "closing": 0.5 }, "filling": "crackle_stain" },
-            "crazing": [
-                [0.0003, 0.03],
-                [0.0009, 0.09],
-                [0.0018, 0.18]
-            ],
-            "cracks_depth": 0.0007,
             "reduction": 0.4,
-            "seed": 51
+            "pour": { "amplitude": 6e-5, "wavelength": 0.045 },
+            "source": "The thinner the glaze the closer the net, and a body that shrinks 36 to 65 parts in ten million a kelvin less than its glaze gives an even one, https://www.irsm.cas.cz/materialy/cs_content/2003/Plesingerova_CS_2003_0000.pdf. The years a stain takes are assumed",
+            "staining": [
+                [0.0, 0.0],
+                [2.0, 0.1],
+                [50.0, 0.7],
+                [300.0, 1.0]
+            ]
         },
-        "crackle_mineralized": { "base": "crackle", "cracks": { "filling": "banded_calcite" } },
+        "crackle_mineralized": { "base": "crackle", "melt": { "cracks": { "pattern": { "filling": "banded_calcite" } } } },
         "crackle_weathered": {
             "base": "crackle",
-            "cracks": { "base": "weathered_crazing", "network": { "closing": 0.5 }, "filling": { "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
-            "loss": { "fronts": "damp_plaster", "age": 0.9, "breakage": 0.18, "scatter": 0.008, "crazing": 0.035, "refuge": 0.35 }
+            "melt": {
+                "cracks": {
+                    "pattern": { "network": { "sheets": 1, "ratio": 0.45, "segment": 5.0, "step": 0.105, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "filling": { "base": "calcified_stain", "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
+                    "curl": 0.3,
+                    "loosened": 1.7
+                },
+                "loss": {
+                    "fronts": { "preference": { "pit": 0.6, "moisture": 1.5, "runoff": 0.4, "reach": 0.008, "clustering": 0.8, "cluster": 0.24 }, "sites": { "spacing": 0.17, "delay": 110.0, "speed": 0.00088, "speed_spread": 1.35, "raggedness": 0.6, "generations": 5 }, "grain": 0.055, "wander": 0.005, "seed": 55 },
+                    "age": 45.0,
+                    "breakage": 0.18,
+                    "scatter": 0.008,
+                    "crazing": 0.035,
+                    "refuge": 0.35
+                }
+            }
         },
         "smoked_crackle": {
             "base": "crackle",
-            "recipe": { "oxides": { "iron": { "share": 0.002 } }, "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.02 }] },
-            "film": { "thickness": 0.0004, "cling": 0.35 },
-            "cracks": { "filling": "smoked_crackle" },
-            "cracks_depth": 0.0,
+            "melt": { "pigments": { "dyes": { "iron": { "share": 0.002 } }, "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.02 }] }, "film": { "thickness": 0.0004, "cling": 0.35 }, "seed": 56, "cracks": { "pattern": { "filling": "smoked_crackle" }, "depth": 0.0 } },
             "temperature": 1253.0,
             "spread": 25.0,
             "reduction": 0.0,
             "maturity": 1253.0,
-            "seed": 56
+            "staining": [[0.0, 1.0]]
         },
         "copper_red": {
             "base": "clear",
-            "recipe": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.004 }] },
-            "film": { "thickness": 0.0005, "leveling": 0.012, "cling": 0.15, "batch": 0.12, "drainage": 0.004, "gathering": 0.4 },
-            "load": {
-                "knots": [
-                    [0.0, 0.8],
-                    [1.0, 1.2]
-                ]
-            },
+            "melt": { "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.004 }] }, "film": { "thickness": 0.0005, "leveling": 0.012, "cling": 0.15, "batch": 0.12, "drainage": 0.004, "gathering": 0.4 }, "seed": 57 },
             "reduction": 1.0,
             "reoxidized": 0.00035,
             "stray": 0.15,
             "maturity": 1553.0,
-            "seed": 57
+            "pour": { "amplitude": 6e-5, "wavelength": 0.045 }
         },
         "oil_spot": {
             "base": "clear",
-            "recipe": { "grains": [{ "name": "iron", "pigment": "glaze_iron", "share": 1.0 }] },
-            "film": { "thickness": 0.0011, "leveling": 0.012, "cling": 0.12, "batch": 0.1, "drainage": 0.005, "gathering": 0.3, "roughness": 0.08, "ior": 1.56 },
-            "load": {
-                "knots": [
-                    [0.0, 0.85],
-                    [1.0, 1.15]
-                ]
-            },
-            "crystals": "oil",
+            "melt": { "pigments": { "colorants": [{ "name": "iron", "pigment": "glaze_iron", "share": 1.0 }] }, "film": { "thickness": 0.0011, "leveling": 0.012, "cling": 0.12, "batch": 0.1, "drainage": 0.005, "gathering": 0.3, "roughness": 0.08, "ior": 1.56 }, "seed": 46 },
             "maturity": 1553.0,
-            "seed": 46
+            "spots": "oil",
+            "pour": { "amplitude": 0.0001, "wavelength": 0.045 }
         },
-        "running_tenmoku": { "base": "oil_spot", "runs": { "base": "drips", "hold": 0.0009 }, "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 }, "maturity": 1500.0 },
+        "running_tenmoku": { "base": "oil_spot", "melt": { "runs": { "base": "drips", "hold": 0.0009 }, "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 } }, "maturity": 1500.0 },
         "hare_fur": {
             "base": "oil_spot",
             "source": "Jian glaze about 1 mm thick with 8.35 percent iron oxide in the fur, fired at 1250 to 1300 °C, https://www.mdpi.com/2073-4352/12/3/367",
-            "recipe": { "grains": { "iron": { "pigment": { "color": [0.03, 0.009, 0.005] } } } },
-            "film": { "thickness": 0.001, "drainage": 0.006, "gathering": 0.4, "roughness": 0.1 },
-            "load": {
-                "knots": [
-                    [0.0, 0.8],
-                    [1.0, 1.2]
-                ]
-            },
-            "crystals": "hare_fur",
-            "seed": 48
+            "melt": { "pigments": { "colorants": { "iron": { "pigment": { "color": [0.03, 0.009, 0.005] } } } }, "film": { "thickness": 0.001, "drainage": 0.006, "gathering": 0.4, "roughness": 0.1 }, "seed": 48 },
+            "spots": "hare_fur",
+            "pour": { "amplitude": 0.00013, "wavelength": 0.045 }
         },
         "turquoise": {
             "base": "clear",
             "source": "Persian and Central Asian tile glazes 0.1 to 0.5 mm thick with about 12 percent soda, https://www.mdpi.com/2075-163X/13/7/977",
-            "recipe": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
-            "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },
-            "load": {
-                "field": { "stage": "material_patches", "share": 0.5, "size": 0.09, "hurst": 1.0, "border": 0.054 },
-                "knots": [
-                    [0.0, 0.75],
-                    [1.0, 1.25]
-                ]
+            "melt": {
+                "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
+                "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },
+                "seed": 45
             },
             "temperature": 1223.0,
             "spread": 15.0,
             "stray": 0.2,
             "maturity": 1223.0,
-            "seed": 45
+            "pour": { "amplitude": 5e-5, "wavelength": 0.09 }
         },
         "cobalt_blue": {
             "base": "turquoise",
-            "recipe": {
-                "oxides": [
-                    { "base": "cobalt", "name": "cobalt", "share": 0.005 },
-                    { "base": "iron", "name": "iron", "share": 0.01 }
-                ]
-            },
-            "seed": 58
+            "melt": {
+                "pigments": {
+                    "dyes": [
+                        { "base": "cobalt", "name": "cobalt", "share": 0.005 },
+                        { "base": "iron", "name": "iron", "share": 0.01 }
+                    ]
+                },
+                "seed": 58
+            }
         },
-        "aubergine": { "base": "turquoise", "recipe": { "oxides": [{ "base": "manganese", "name": "manganese", "share": 0.03 }] }, "seed": 59 },
-        "brushed_turquoise": { "base": "turquoise", "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "persistence": 0.574, "peaking": 0.3 }, "temperature": 1187.0, "seed": 60 },
+        "aubergine": { "base": "turquoise", "melt": { "pigments": { "dyes": [{ "base": "manganese", "name": "manganese", "share": 0.03 }] }, "seed": 59 } },
+        "brushed_turquoise": { "base": "turquoise", "melt": { "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "hurst": 0.8, "peaking": 0.3 }, "seed": 60 }, "temperature": 1187.0 },
         "zellige_green": {
             "base": "clear",
             "source": "Glazes of the Dar el Beida palace in Meknès, 0.15 to 0.3 mm thick, https://www.researchgate.net/publication/245334100_Zelliges_from_Dar-El_Beida_Palace_in_Meknes_Morocco_Optical_Absorption_and_Raman_Spectrometry",
-            "recipe": { "oxides": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
-            "film": { "thickness": 0.00022, "leveling": 0.008, "cling": 0.2, "batch": 0.4, "drainage": 0.0025, "gathering": 0.4, "roughness": 0.07, "ior": 1.65 },
-            "load": {
-                "knots": [
-                    [0.0, 0.55],
-                    [1.0, 1.45]
-                ]
+            "melt": {
+                "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
+                "film": { "thickness": 0.00022, "leveling": 0.008, "cling": 0.2, "batch": 0.4, "drainage": 0.0025, "gathering": 0.4, "roughness": 0.07, "ior": 1.65 },
+                "loss": { "chipping": 1.0 },
+                "seed": 54
             },
-            "loss": { "chipping": 1.0 },
             "pinholes": "pinholes",
             "temperature": 1223.0,
             "spread": 25.0,
             "stray": 0.3,
             "maturity": 1210.0,
-            "seed": 54
+            "pour": { "amplitude": 6e-5, "wavelength": 0.045 }
         },
         "tin_white": {
             "base": "clear",
             "source": "Tin glazes 0.35 to 0.4 mm thick on Italian maiolica tiles, https://www.researchgate.net/publication/222914910_The_production_technology_of_Italian_maiolica_a_reassessment",
-            "recipe": { "oxides": [{ "base": "iron", "name": "iron", "share": 0.005 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] },
-            "film": { "thickness": 0.00035, "leveling": 0.008, "cling": 0.3, "batch": 0.08, "gathering": 0.2, "roughness": 0.08, "ior": 1.6 },
-            "load": {
-                "knots": [
-                    [0.0, 0.88],
-                    [1.0, 1.12]
-                ]
-            },
+            "melt": { "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.005 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "film": { "thickness": 0.00035, "leveling": 0.008, "cling": 0.3, "batch": 0.08, "gathering": 0.2, "roughness": 0.08, "ior": 1.6 }, "seed": 61 },
             "temperature": 1223.0,
             "spread": 12.0,
             "stray": 0.1,
             "maturity": 1223.0,
-            "seed": 61
+            "pour": { "amplitude": 2.7e-5, "wavelength": 0.045 }
         },
         "crawled": {
             "base": "tin_white",
-            "recipe": { "grains": [{ "name": "zircon", "pigment": "zircon", "share": 0.05 }] },
-            "film": { "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "roughness": 0.38, "ior": 1.5 },
-            "load": {
-                "knots": [
-                    [0.0, 0.9],
-                    [1.0, 1.1]
-                ]
-            },
+            "melt": { "pigments": { "colorants": [{ "name": "zircon", "pigment": "zircon", "share": 0.05 }] }, "film": { "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "roughness": 0.38, "ior": 1.5 }, "loss": { "edge": 1.3 }, "seed": 53 },
             "crawling": { "preference": { "seam": 0.6, "reach": 0.01, "clustering": 0.5, "cluster": 0.05 }, "sites": { "spacing": 0.009, "delay": 0.68, "speed": 0.0035, "speed_spread": 1.0, "raggedness": 0.25 }, "grain": 0.008, "seed": 52 },
-            "loss": { "edge": 1.3 },
-            "seed": 53
+            "pour": { "amplitude": 6e-5, "wavelength": 0.045 }
+        },
+        "honey": {
+            "base": "clear",
+            "source": "Honey glazes of northern Spain with 61 percent lead oxide and 3.2 percent iron, https://www.mdpi.com/2571-9408/8/1/24",
+            "melt": { "pigments": { "dyes": [{ "base": "iron_in_lead", "name": "iron" }] }, "film": { "thickness": 0.00018, "leveling": 0.01, "cling": 0.2, "batch": 0.15, "drainage": 0.003, "gathering": 0.35, "hardness": 0.5, "ior": 1.75 }, "seed": 62 },
+            "pour": { "amplitude": 3.5e-5 },
+            "temperature": 1173.0,
+            "spread": 20.0,
+            "stray": 0.2,
+            "maturity": 1173.0
         }
     }
 }

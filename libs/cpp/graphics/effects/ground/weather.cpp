@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
@@ -19,13 +18,13 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
-
-constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,49 +49,50 @@ auto frame_of(const effect_ground_weather_scene& scene, const scheduling_request
 }
 
 auto drawable(const effect_ground_weather_scene& scene) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
     const auto& [wind, fall, duration, since, drying, turbidity, soil, snow] = scene.weather;
-    return within("weather.duration", duration, 0.0, unbounded)
-        .and_then([&] { return within("weather.since", since, 0.0, unbounded); })
-        .and_then([&] { return within("weather.wind.roughness", wind.roughness, least, unbounded); })
-        .and_then([&] { return within("weather.fall.frozen", fall.frozen, 0.0, 1.0); })
-        .and_then([&] { return within("weather.soil.spacing", soil.spacing, least, unbounded); })
-        .and_then([&] { return within("weather.snow.density", snow.density, 1.0, unbounded); })
-        .and_then([&] { return within("weather.snow.drift", snow.drift, least, unbounded); })
-        .and_then([&] { return within("weather.snow.feather", snow.feather, least, unbounded); })
-        .and_then([&] { return within("weather.snow.repose.y", snow.repose.y, std::nextafter(snow.repose.x, 2.0F), unbounded); })
-        .and_then([&] { return within("steps", scene.steps, 1.0, 128.0); })
-        .and_then([&] { return within("time", scene.time, -unbounded, unbounded); });
+    return every(within("weather.duration", duration, 0.0, greatest_finite),
+        within("weather.since", since, 0.0, greatest_finite),
+        within("weather.wind.roughness", wind.roughness, least_normal, greatest_finite),
+        within("weather.fall.frozen", fall.frozen, 0.0, 1.0),
+        within("weather.soil.spacing", soil.spacing, least_normal, greatest_finite),
+        within("weather.snow.density", snow.density, 1.0, greatest_finite),
+        within("weather.snow.drift", snow.drift, least_normal, greatest_finite),
+        within("weather.snow.feather", snow.feather, least_normal, greatest_finite),
+        within("weather.snow.repose.y", snow.repose.y, std::nextafter(snow.repose.x, 2.0F), greatest_finite),
+        within("steps", scene.steps, 1.0, 128.0),
+        within("time", scene.time, -greatest_finite, greatest_finite));
 }
 
 auto planned(const effect_ground_weather_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return drawable(scene).transform([&] {
         Plan plan{request, effect_ground_weather_role_picture};
-        const auto light = plane(scheduling_format_rgba16_float, request.width, request.height);
-        const auto supplied = [&](effect_ground_weather_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-        const auto picture = supplied(effect_ground_weather_role_scene);
+        const auto light = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.supplied(effect_ground_weather_role_scene);
         const bool drawn = plan.wants(effect_ground_weather_role_picture);
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
         const bool reflects = drawn && plan.holds(effect_ground_weather_role_scene) && scene.weather.fall.rate * (1.0F - scene.weather.fall.frozen) > 0.0F;
         const auto seen = reflects ? imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F}) : Resource::none;
         const std::array outputs{
-            drawn ? as_role(effect_ground_weather_role_picture, plane(scheduling_format_any, request.width, request.height)) : scheduling_resource{},
+            drawn ? as_role(effect_ground_weather_role_picture, plan.picture(scheduling_format_any)) : scheduling_resource{},
             plan.wants(effect_ground_weather_role_settled) ? as_role(effect_ground_weather_role_settled, light) : scheduling_resource{}
         };
-        plan.run({.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
+        plan.output(
+            {.function = "effect_ground_weather_drawn", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(reflects ? scene.steps : 1U)},
             outputs,
             {.resources =
                     {picture,
-                        supplied(effect_ground_weather_role_depth),
-                        supplied(effect_ground_weather_role_normals),
-                        supplied(effect_ground_weather_role_sky),
-                        supplied(effect_ground_weather_role_sunlight),
-                        supplied(effect_ground_weather_role_shelter),
-                        supplied(effect_ground_weather_role_cover),
+                        plan.supplied(effect_ground_weather_role_depth),
+                        plan.supplied(effect_ground_weather_role_normals),
+                        plan.supplied(effect_ground_weather_role_sky),
+                        plan.supplied(effect_ground_weather_role_sunlight),
+                        plan.supplied(effect_ground_weather_role_shelter),
+                        plan.supplied(effect_ground_weather_role_cover),
                         seen},
                 .records = {Record{frame_of(scene, request)}},
                 .handles = {
-                    {.record = 0U, .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(metal_environment, radiance), .texture = supplied(effect_ground_weather_role_surroundings)}
+                    {.record = 0U,
+                        .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(metal_environment, radiance),
+                        .texture = plan.supplied(effect_ground_weather_role_surroundings)}
                 }});
         return plan;
     });

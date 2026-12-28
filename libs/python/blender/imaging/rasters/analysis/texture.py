@@ -1,7 +1,6 @@
 """Statistics of a surface patch that tell two patches of one substance from a patch of another, where no pixel of one belongs to a pixel of the other."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from enum import StrEnum
 from itertools import accumulate, combinations, pairwise, product, starmap
 import math
 from typing import Final, Self
@@ -11,14 +10,14 @@ from numpy.typing import NDArray
 from scipy.ndimage import convolve1d
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.records.enums import FieldEnum
 from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-OCTAVES: Final = 6
-LEVELS: Final = (numpy.arange(9) + 0.5) / 9
-SEEN_CONTRAST: Final = 0.01
-OWN_SHARE: Final = 0.5
+_OCTAVES: Final = 6
+_SHARES: Final = (numpy.arange(9) + 0.5) / 9
+_VISIBLE_CONTRAST: Final = 0.01
 _KERNEL: Final = numpy.array((1.0, 4.0, 6.0, 4.0, 1.0)) / 16.0
 _NEAR: Final = 16
 _TINY: Final = float(numpy.finfo(numpy.float64).tiny)
@@ -28,7 +27,7 @@ _TINY: Final = float(numpy.finfo(numpy.float64).tiny)
 type Plane = NDArray[numpy.float64]
 
 
-class Measure(StrEnum):
+class Measure(FieldEnum):
     """One difference between two patches, with the value 95 of 100 map sets stay below against a second patch of their own at 1024 texels."""
 
     PALETTE = "palette", 0.032
@@ -36,7 +35,7 @@ class Measure(StrEnum):
     CONTRAST = "contrast by scale", 0.067
     EDGES = "edges and grain", 0.60
     DIRECTION = "direction", 2.3
-    ECHO = "echo", 0.082
+    REPETITION = "repetition", 0.082
     GLOSS_LEVEL = "gloss level", 0.021
     GLOSS_VARIATION = "gloss variation", 0.073
     GLOSS_FOLLOWS_COLOR = "gloss follows color", 0.070
@@ -46,55 +45,57 @@ class Measure(StrEnum):
 
     limit: float
 
-    def __new__(cls, title: str, limit: float) -> Self:
-        """Builds a measure named by its title that holds its limit."""
-        member = str.__new__(cls, title)
-        member._value_, member.limit = title, limit
-        return member
-
 
 class Channel(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Statistics of one scalar map beside the color it lies under: quantiles, then per octave its deviation, sparsity, lean and correlation with lightness."""
+    """Statistics of one scalar map beside the color it lies under: quantiles, then per octave its deviation, sparsity, skewness and correlation with lightness."""
 
-    levels: Plane
+    quantiles: Plane
     contrast: Plane
     sparsity: Plane
-    lean: Plane
-    follows: Plane
-    borrowed: float
+    skewness: Plane
+    correlation: Plane
+    explained: float
 
     @classmethod
     def of(cls, plane: Plane, lab: Plane, lightness: tuple[Plane, ...], /) -> Self:
-        """Measures a map against the Oklab color and the lightness octaves of its patch, `borrowed` the share of its variance color explains."""
+        """Measures a map against the Oklab color and the lightness octaves of its patch, `explained` the share of its variance color accounts for."""
         octaves = bands(plane)
-        deviation, sparsity, lean = numpy.transpose([_shape(band) for band in octaves])
-        follows = numpy.array(list(starmap(_correlation, zip(lightness, octaves, strict=True))))
-        return cls(levels=numpy.asarray(numpy.quantile(plane, LEVELS), dtype=numpy.float64), contrast=deviation, sparsity=sparsity, lean=lean, follows=follows, borrowed=_explained(lab, plane))
+        deviation, sparsity, skewness = numpy.transpose([_shape(band) for band in octaves])
+        return cls(
+            quantiles=numpy.asarray(numpy.quantile(plane, _SHARES), dtype=numpy.float64),
+            contrast=deviation,
+            sparsity=sparsity,
+            skewness=skewness,
+            correlation=numpy.array(list(starmap(_correlation, zip(lightness, octaves, strict=True)))),
+            explained=_explained(lab, plane),
+        )
 
     @property
-    def own(self) -> bool:
-        """Whether the map was measured and not painted from the color."""
-        return not self.borrowed > OWN_SHARE
+    def independent(self) -> bool:
+        """Whether the map was measured and not painted from the color, which then accounts for more than half of it."""
+        return not self.explained > 0.5
 
 
 class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Statistics of one patch in linear Rec.709, with its roughness and height where it has them.
 
     Per octave of a pyramid with kernel 1 4 6 4 1 it holds the deviation of Oklab `L`, `a` and `b`,
-    the sparsity, lean and persistence of lightness, the second and fourth moment of the gradient's
-    angle, and the largest autocorrelation beyond 16 texels. A value nothing measured is NaN.
+    the sparsity, skewness and persistence of lightness, the second and fourth moment of the
+    gradient's angle, and the largest autocorrelation beyond 16 texels. `tone_range` lies between the
+    2nd and 98th percentile of lightness, and `chroma_spread` is the deviation of `a` and `b` together.
+    A value nothing measured is NaN.
     """
 
-    levels: Plane
+    quantiles: Plane
     contrast: Plane
     sparsity: Plane
-    lean: Plane
+    skewness: Plane
     persistence: Plane
     direction: NDArray[numpy.complex128]
-    echo: Plane
-    fine: float
-    tone: float
-    hue: float
+    repetition: Plane
+    sharpness: float
+    tone_range: float
+    chroma_spread: float
     gloss: Channel | None = None
     relief: Channel | None = None
 
@@ -105,64 +106,46 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Measures a square patch of at least 64 texels a side, its maps of the patch's shape."""
         lab = xyz_to_oklab(numpy.asarray(color, numpy.float64)[..., :3] @ BT709_RGB_TO_XYZ.T)
         light, green, blue = (bands(lab[..., lane]) for lane in range(3))
-        deviation, sparsity, lean = numpy.transpose([_shape(band) for band in light])
+        deviation, sparsity, skewness = numpy.transpose([_shape(band) for band in light])
         spread = numpy.linalg.det(numpy.cov(lab[..., 1:].reshape(-1, 2).T))
 
         def channel(plane: NDArray[numpy.float32 | numpy.float64] | None, /) -> Channel | None:
             return None if plane is None else Channel.of(plane.astype(numpy.float64), lab, light)
 
         return cls(
-            levels=numpy.quantile(lab.reshape(-1, 3), LEVELS, axis=0).T,
+            quantiles=numpy.quantile(lab.reshape(-1, 3), _SHARES, axis=0).T,
             contrast=numpy.array([deviation, *([_shape(band)[0] for band in lane] for lane in (green, blue))]),
             sparsity=sparsity,
-            lean=lean,
+            skewness=skewness,
             persistence=numpy.array([*starmap(_persistence, pairwise(light)), math.nan]),
             direction=numpy.array([_moments(band) for band in light]),
-            echo=numpy.array([_echo(band) for band in light]),
-            fine=_sharpness(lab[..., 0]),
-            tone=float(numpy.subtract(*numpy.percentile(lab[..., 0], (98.0, 2.0)))),
-            hue=float(max(spread, 0.0) ** 0.25),
+            repetition=numpy.array([_repetition(band) for band in light]),
+            sharpness=_sharpness(lab[..., 0]),
+            tone_range=float(numpy.subtract(*numpy.percentile(lab[..., 0], (98.0, 2.0)))),
+            chroma_spread=float(max(spread, 0.0) ** 0.25),
             gloss=channel(roughness),
             relief=channel(height),
         )
 
-    def against(self, reference: Self, /) -> Mapping[Measure, float]:
+    def difference(self, reference: Self, /) -> Mapping[Measure, float]:
         """Returns each measure both patches hold, this one against a reference of the same texel size.
 
         Gloss and relief are left out where the reference's map was painted from its color, and a
         measure one side lacks is absent, never 0.
         """
         weight = numpy.sqrt(_visible(self.contrast[0]) * _visible(reference.contrast[0]))
-        gloss = (
-            {
-                Measure.GLOSS_LEVEL: float(numpy.sqrt(numpy.mean((mine.levels - theirs.levels) ** 2))),
-                Measure.GLOSS_VARIATION: float(numpy.mean(_spread(mine.contrast, theirs.contrast, 0.02))),
-                Measure.GLOSS_FOLLOWS_COLOR: _weighted(numpy.abs(mine.follows - theirs.follows), weight),
-            }
-            if (mine := self.gloss) is not None and (theirs := reference.gloss) is not None and theirs.own
-            else {}
-        )
-        relief = (
-            {
-                Measure.RELIEF_SCALE: float(numpy.mean(numpy.abs(ratio - numpy.median(ratio)))),
-                Measure.RELIEF_SHAPE: float(numpy.mean([20.0 * numpy.abs(high.sparsity - low.sparsity), 2.0 * numpy.abs(high.lean - low.lean)])),
-                Measure.RELIEF_FOLLOWS_COLOR: _weighted(numpy.abs(high.follows - low.follows), weight),
-            }
-            if (high := self.relief) is not None and (low := reference.relief) is not None and low.own and numpy.isfinite(ratio := numpy.log2(high.contrast / low.contrast)).all()
-            else {}
-        )
         found = {
-            Measure.PALETTE: float(numpy.sqrt(numpy.sum((self.levels - reference.levels) ** 2) / LEVELS.size)),
-            Measure.TONE_RANGE: float(abs(numpy.ptp(self.levels[0]) - numpy.ptp(reference.levels[0]))),
-            Measure.CONTRAST: float(numpy.mean(_spread(self.contrast, reference.contrast, SEEN_CONTRAST))),
+            Measure.PALETTE: float(numpy.sqrt(numpy.sum((self.quantiles - reference.quantiles) ** 2) / _SHARES.size)),
+            Measure.TONE_RANGE: float(abs(numpy.ptp(self.quantiles[0]) - numpy.ptp(reference.quantiles[0]))),
+            Measure.CONTRAST: float(numpy.mean(_octaves_apart(self.contrast, reference.contrast, _VISIBLE_CONTRAST))),
             Measure.EDGES: _weighted(
-                numpy.array([20.0 * numpy.abs(self.sparsity - reference.sparsity), 2.0 * numpy.abs(self.lean - reference.lean), 10.0 * numpy.abs(self.persistence - reference.persistence)]),
-                numpy.broadcast_to(weight, (3, OCTAVES)),
+                numpy.array([20.0 * numpy.abs(self.sparsity - reference.sparsity), 2.0 * numpy.abs(self.skewness - reference.skewness), 10.0 * numpy.abs(self.persistence - reference.persistence)]),
+                numpy.broadcast_to(weight, (3, _OCTAVES)),
             ),
             Measure.DIRECTION: _weighted(10.0 * numpy.abs(self.direction - reference.direction).sum(1), weight),
-            Measure.ECHO: _weighted(numpy.abs(self.echo - reference.echo)[1:4], numpy.ones(3)),
-            **gloss,
-            **relief,
+            Measure.REPETITION: _weighted(numpy.abs(self.repetition - reference.repetition)[1:4], numpy.ones(3)),
+            **_gloss(self.gloss, reference.gloss, weight),
+            **_relief(self.relief, reference.relief, weight),
         }
         return {measure: value for measure, value in found.items() if math.isfinite(value)}
 
@@ -170,11 +153,11 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def multiples(made: Sequence[Texture], reference: Sequence[Texture], /) -> Mapping[Measure, float]:
+def relative_differences(made: Sequence[Texture], reference: Sequence[Texture], /) -> Mapping[Measure, float]:
     """Returns how far patches of one surface lie from patches of a reference of the same texel size, each measure over what tells the reference's own patches apart, at least its general limit."""
 
     def each(pairs: Iterable[tuple[Texture, Texture]], /) -> Mapping[Measure, tuple[float, ...]]:
-        found = tuple(one.against(other) for one, other in pairs)
+        found = tuple(one.difference(other) for one, other in pairs)
         return {measure: tuple(held[measure] for held in found if measure in held) for measure in Measure if any(measure in held for held in found)}
 
     own = each(combinations(reference, 2))
@@ -183,7 +166,7 @@ def multiples(made: Sequence[Texture], reference: Sequence[Texture], /) -> Mappi
 
 def bands(plane: Plane, /) -> tuple[Plane, ...]:
     """Splits a plane into octaves, each what one smoothing with kernel 1 4 6 4 1 removes, the next from every second texel of what it leaves."""
-    lows = accumulate(range(OCTAVES - 1), lambda held, _: _smoothed(held)[::2, ::2], initial=plane)
+    lows = accumulate(range(_OCTAVES - 1), lambda held, _: _smoothed(held)[::2, ::2], initial=plane)
     return tuple(level - _smoothed(level) for level in lows)
 
 
@@ -196,9 +179,60 @@ def relief(height: NDArray[numpy.float32 | numpy.float64], normal: NDArray[numpy
     side = min(*height.shape[:2], *normal.shape[:2])
     level, facing = numpy.asarray(height[:side, :side], numpy.float64), 2.0 * numpy.asarray(normal[:side, :side, :2], numpy.float64) - 1.0
     down, along = numpy.gradient(level, across / side)
-    rise, lean = numpy.stack((along, -down), -1), -facing / numpy.sqrt(numpy.maximum(1.0 - (facing**2).sum(-1, keepdims=True), 0.04))
-    shared, own = float((rise * lean).sum()), float((rise**2).sum())
-    return shared / max(own, _TINY), shared / max(math.sqrt(own * float((lean**2).sum())), _TINY)
+    slopes, stated = numpy.stack((along, -down), -1), -facing / numpy.sqrt(numpy.maximum(1.0 - (facing**2).sum(-1, keepdims=True), 0.04))
+    shared, energy = float((slopes * stated).sum()), float((slopes**2).sum())
+    return shared / max(energy, _TINY), shared / max(math.sqrt(energy * float((stated**2).sum())), _TINY)
+
+
+def height_slope(height: NDArray[numpy.float32], covered: NDArray[numpy.bool_], pitch: float, /, *, periodic: tuple[bool, bool] = (False, False)) -> NDArray[numpy.float32]:
+    """Finds how far a height in meters rises for each meter to the right and down, from the covered texels beside each one.
+
+    Args:
+        height: Rows and columns of heights, the top row first.
+        covered: Texels that hold one.
+        pitch: Meters between two texels.
+        periodic: Whether the rows, and the columns, go on at the opposite side.
+
+    Returns:
+        Both slopes of each texel, 0 along a way where no neighbor is covered.
+    """
+
+    def risen(axis: int, /) -> NDArray[numpy.float32]:
+        size = height.shape[axis]
+        places = numpy.arange(size)
+
+        def beside(step: int, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.bool_]]:
+            inside = numpy.expand_dims((places + step == (places + step) % size) | periodic[axis], 1 - axis)
+            return step * (numpy.take(height, places + step, axis=axis, mode="wrap") - height), numpy.take(covered, places + step, axis=axis, mode="wrap") & inside
+
+        (ahead, reached), (behind, left) = beside(1), beside(-1)
+        return (ahead * reached + behind * left) / (pitch * numpy.maximum(1.0, reached.astype(numpy.float32) + left))
+
+    return numpy.stack((risen(1), risen(0)), axis=-1, dtype=numpy.float32)
+
+
+def _gloss(made: Channel | None, reference: Channel | None, weight: Plane, /) -> Mapping[Measure, float]:
+    match made, reference:
+        case Channel(), Channel(independent=True):
+            return {
+                Measure.GLOSS_LEVEL: float(numpy.sqrt(numpy.mean((made.quantiles - reference.quantiles) ** 2))),
+                Measure.GLOSS_VARIATION: float(numpy.mean(_octaves_apart(made.contrast, reference.contrast, 0.02))),
+                Measure.GLOSS_FOLLOWS_COLOR: _weighted(numpy.abs(made.correlation - reference.correlation), weight),
+            }
+        case _:
+            return {}
+
+
+def _relief(made: Channel | None, reference: Channel | None, weight: Plane, /) -> Mapping[Measure, float]:
+    match made, reference:
+        case Channel(), Channel(independent=True) if numpy.isfinite(ratio := numpy.log2(made.contrast / reference.contrast)).all():
+            return {
+                Measure.RELIEF_SCALE: float(numpy.mean(numpy.abs(ratio - numpy.median(ratio)))),
+                Measure.RELIEF_SHAPE: float(numpy.mean([20.0 * numpy.abs(made.sparsity - reference.sparsity), 2.0 * numpy.abs(made.skewness - reference.skewness)])),
+                Measure.RELIEF_FOLLOWS_COLOR: _weighted(numpy.abs(made.correlation - reference.correlation), weight),
+            }
+        case _:
+            return {}
 
 
 def _smoothed(plane: Plane, /) -> Plane:
@@ -233,14 +267,14 @@ def _moments(band: Plane, /) -> tuple[complex, complex]:
     return (complex(twice.sum()) / energy, complex((twice * twice / numpy.where(power > 0.0, power, 1.0)).sum()) / energy) if energy > 0.0 else (0j, 0j)
 
 
-def _echo(band: Plane, /) -> float:
+def _repetition(band: Plane, /) -> float:
     """Largest autocorrelation beyond 16 texels over that at 0, NaN for a band too small to hold a repeat."""
     side = min(band.shape)
     square = band[:side, :side]
-    echoes = numpy.fft.irfft2(numpy.abs(numpy.fft.rfft2(square)) ** 2, s=square.shape)
+    repeats = numpy.fft.irfft2(numpy.abs(numpy.fft.rfft2(square)) ** 2, s=square.shape)
     lag = numpy.minimum(numpy.arange(side), side - numpy.arange(side))
     apart = (lag > _NEAR)[:, None] | (lag > _NEAR)[None, :]
-    return float(echoes[apart].max() / max(float(echoes[0, 0]), _TINY)) if side >= 4 * _NEAR else math.nan
+    return float(repeats[apart].max() / max(float(repeats[0, 0]), _TINY)) if side >= 4 * _NEAR else math.nan
 
 
 def _sharpness(lightness: Plane, /) -> float:
@@ -267,11 +301,12 @@ def _explained(lab: Plane, plane: Plane, /) -> float:
 
 
 def _visible(deviation: Plane, /) -> Plane:
-    return deviation / (deviation + SEEN_CONTRAST)
+    return deviation / (deviation + _VISIBLE_CONTRAST)
 
 
-def _spread(made: Plane, reference: Plane, seen: float, /) -> Plane:
-    return numpy.asarray(numpy.abs(numpy.log2((made + seen) / (reference + seen))), dtype=numpy.float64)
+def _octaves_apart(made: Plane, reference: Plane, floor: float, /) -> Plane:
+    """Doublings between two contrasts, both raised by a floor no eye sees below."""
+    return numpy.asarray(numpy.abs(numpy.log2((made + floor) / (reference + floor))), dtype=numpy.float64)
 
 
 def _weighted(terms: Plane, weights: Plane, /) -> float:
@@ -282,4 +317,4 @@ def _weighted(terms: Plane, weights: Plane, /) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LEVELS", "OCTAVES", "OWN_SHARE", "Channel", "Measure", "Texture", "bands", "multiples", "relief"]
+__all__ = ["Channel", "Measure", "Texture", "bands", "height_slope", "relative_differences", "relief"]

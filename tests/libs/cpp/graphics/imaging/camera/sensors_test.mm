@@ -16,6 +16,7 @@
 
 #include "graphics/scheduling/plan.hpp"
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -52,7 +53,7 @@ auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capt
         .temperature = 293.0F,
         .rows = static_cast<std::uint32_t>(rows),
         .seed = {.seed = 7, .draw = 1U, .stream = 0U},
-        .origin = {},
+        .whole = {static_cast<std::uint32_t>(rows), static_cast<std::uint32_t>(rows)},
         .working = rec709_gamut
     };
 }
@@ -135,6 +136,27 @@ TEST_CASE("An even color comes back from every filter array as it was", "[gpu][c
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(color, test::Tolerance{1e-3}));
         });
     });
+}
+
+TEST_CASE("A part of a picture is exposed as it is in the whole one, bands and flaws included", "[gpu][camera]") {
+    @autoreleasepool {
+        constexpr std::uint32_t side = 64U;
+        constexpr std::uint32_t half = side / 2U;
+        auto capture = quiet(imaging_sensor_filter_bayer, side);
+        capture.sensor.unequal = 0.02F;
+        capture.flicker = {.depth = {0.8F, 0.8F, 0.8F}, .frequency = 120.0F};
+        capture.exposure.shutter = {.seconds = 0.001F, .readout = {0.0F, 0.02F}};
+        const auto card = [](std::uint32_t, std::uint32_t) static { return std::array{0.18F, 0.18F, 0.18F, 1.0F}; };
+        const auto exposed = [&](std::uint32_t height) {
+            const test::metal::Operation_stage stage{side, height};
+            return stage.picture(imaging_sensor_plan, capture, imaging_sensor_role_raw, {{.role = imaging_sensor_role_scene, .object = stage.plane(card)}});
+        };
+        const auto whole = exposed(side);
+        capture.origin = {0U, half};
+        const auto part = exposed(half);
+        CHECK_THAT(
+            part, Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half), [](const auto& left, const auto& right) static { return std::abs(left[0] - right[0]) < 1.0e-6F; }));
+    }
 }
 
 TEST_CASE("A raw picture a maker supplies is developed without an exposure", "[camera]") {

@@ -44,7 +44,7 @@ auto Library::found_losses() const -> std::map<std::string, Material_loss, std::
 
 // --- [PROGRAMS]
 
-auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel> {
+auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
     const bool losing = std::ranges::any_of(nodes, loses);
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
@@ -52,7 +52,15 @@ auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vec
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
     made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage), node); }));
     made.insert(made.end(), std::ranges::any_of(nodes, varied) ? 1U : 0U, stage_kernel("material_fields", false, losing));
-    return made;
+    const auto entire = made | std::views::transform([](scheduling::Kernel held) static {
+        std::ranges::find(held.constants, absent_constant, &scheduling::Constant::index)->value = 0U;
+        return held;
+    }) | std::ranges::to<std::vector>();
+    const auto awaited =
+        std::views::zip(made, entire) | std::views::filter([&](const auto& pair) { return !library.queue->built(std::get<1>(pair)); }) | std::views::keys | std::ranges::to<std::vector>();
+    library.queue->begin(entire);
+    library.queue->begin(made);
+    return library.queue->prepare(awaited);
 }
 
 auto absent_parts(const Library& library, const Node& node) -> std::uint32_t {
@@ -102,6 +110,21 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
     const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
     return unread == node.made.pictures.end() ? std::expected<void, Failure>{}
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
+}
+
+auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
+    return scheduling::buffer(device, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        const auto contents = scheduling::viewed(static_cast<std::byte*>(made.contents), made.length);
+        record.lay(contents, made.gpuAddress);
+        std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
+            auto slot = got<field_picture_slot>(record.at(held.at));
+            const auto texture = borrowed(slot.texture);
+            slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
+            slot.path = nullptr;
+            put(contents.subspan(record.laid_at(held.at)), slot);
+        });
+        return made;
+    });
 }
 
 auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool {

@@ -5,6 +5,7 @@
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/leaks.h"
+#include "graphics/shading/climate.h"
 #include "graphics/shading/fields/nucleation.h"
 #include "graphics/shading/primitives.h"
 
@@ -13,14 +14,6 @@
 enum { material_corrosion_products = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_climate {
-    float temperature PARAMETER(parameter_unit_kelvin, 253.0F, 313.0F, "Mean of the year");
-    float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative humidity, mean of the year") USUAL(0.34F, 0.93F);
-    float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide that settles") USUAL(0.7F, 150.4F);
-    float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt chloride that settles") USUAL(0.4F, 760.5F);
-    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of rain in a year, 0 under a roof") USUAL(0.0F, 2.5F);
-} material_climate;
 
 typedef struct material_pollutant_response {
     float loss PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Metal lost in the first year at 1 mg/(m² d) in dry air at the reference temperature (ISO 9223)");
@@ -53,7 +46,7 @@ typedef struct material_corrosion_product {
     float wetness PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place that dries to one that stays wet") USUAL(-2.0F, 4.0F);
     uint32_t reserved;
 #ifdef __METAL_VERSION__
-    auto weight(const material_climate climate, const float years, const float wet) const -> float;
+    auto weight(const shading_climate climate, const float years, const float wet) const -> float;
     auto expansion(const float metal_density) const -> float;
 #endif
 } material_corrosion_product;
@@ -102,7 +95,7 @@ typedef struct material_corrosion_system {
 
 typedef struct ROLE(wear, 0.3F) material_corrosion {
     material_corrosion_system system MEANING("Metal, its products and the forms its corrosion takes");
-    material_climate climate MEANING("Air the metal stands in");
+    shading_climate climate MEANING("Air the metal stands in, its rain before what the object keeps off");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in the open, 0 for bright metal");
     float rubbing PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Product hands, feet and touching parts took off the places they reach") USUAL(0.0F, 0.0002F);
     float hollow PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth below the crests that rubbing misses, 0 where it reaches worn places alone") USUAL(0.0F, 0.001F);
@@ -116,12 +109,12 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 #endif
 } material_corrosion;
 
-static_assert(sizeof(material_climate) == 20U && sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
+static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
 static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 16U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
 static_assert(sizeof(material_corrosion_system)
               == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
                      + sizeof(material_scaling) + sizeof(material_streaking) + 12U);
-static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(material_climate) + 12U);
+static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 12U);
 
 #ifdef __METAL_VERSION__
 
@@ -132,7 +125,7 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 #include "graphics/shading/numerics/special_functions.h"
 
 struct Local_air {
-    material_climate climate;
+    shading_climate climate;
     float wet MEANING("1 where water never leaves");
     float first_year MEANING("Meters of metal lost in the first year");
     float washing MEANING("Meters of metal rain dissolves in a year");
@@ -171,7 +164,7 @@ struct Precipitate {
 
 static inline auto taken_up(const float settling, const float half) -> float { return half > 0.0F ? settling / (settling + half) : 1.0F; }
 
-static inline auto first_year_loss(const material_corrodibility metal, const material_climate climate) -> float {
+static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
     constexpr float micrometer = 1.0e-6F;
     const auto lost = [&](const material_pollutant_response answer, const float settling) {
         const float over = climate.temperature - answer.reference;
@@ -195,14 +188,14 @@ inline auto material_corrosion::air(const Surface_state held) const -> Local_air
     const float closed = system.crevice > 0.0F ? metal::exp(-gap / system.crevice) : 0.0F;
     const float pooled = system.crevice > 0.0F ? -expm1(-held.surroundings.water.value / system.crevice) : 0.0F;
     const float wet = metal::saturate(metal::max3(held.moisture.value, closed, pooled));
-    const material_climate place = with<&material_climate::humidity>(climate, metal::mix(climate.humidity, 1.0F, wet));
+    const shading_climate place = with<&shading_climate::humidity>(climate, metal::mix(climate.humidity, 1.0F, wet));
     const float arriving = held.surroundings.rain * metal::saturate(held.surroundings.visibility.value * held.local_visibility);
     return {place, wet, first_year_loss(system.metal, place), climate.rain * arriving * system.metal.dissolving / system.metal.density};
 }
 
 // --- [BALANCE]
 
-inline auto material_corrosion_product::weight(const material_climate climate, const float years, const float wet) const -> float {
+inline auto material_corrosion_product::weight(const shading_climate climate, const float years, const float wet) const -> float {
     const float elapsed = metal::max(years, 0.0F);
     const float formed = forming > 0.0F ? -expm1(-elapsed / forming) : 1.0F;
     const float turned = safe_div(elapsed, lasting);

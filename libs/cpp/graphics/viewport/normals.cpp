@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <expected>
-#include <limits>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -13,21 +12,20 @@ namespace graphics::viewport {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
+using scheduling::unlimited;
 using scheduling::within;
-
-constexpr auto endless = std::numeric_limits<double>::infinity();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const viewport_normal_fit& fit, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("reach", double{fit.reach}, 0.0, endless).and_then([&] { return within("samples", fit.samples, 1.0, viewport_normal_most_samples); }).transform([&] {
+    return every(within("reach", double{fit.reach}, 0.0, unlimited), within("samples", fit.samples, 1.0, viewport_normal_most_samples)).transform([&] {
         Plan plan{request, viewport_normal_role_picture};
         const auto [positions, normals, identities, depths] = surfaces(plan, request);
-        plan.run({.function = "viewport_normals_fitted", .weight = 1.0F + static_cast<float>(fit.samples)},
-            as_role(viewport_normal_role_picture, plane(scheduling_format_any, request.width, request.height)),
+        plan.output({.function = "viewport_normals_fitted", .weight = 1.0F + static_cast<float>(fit.samples)},
+            as_role(viewport_normal_role_picture, plan.picture(scheduling_format_any)),
             {.resources = {positions, normals, depths, identities}, .records = {Record{fit}}});
         return plan;
     });

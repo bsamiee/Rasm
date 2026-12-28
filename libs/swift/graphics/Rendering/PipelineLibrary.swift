@@ -215,6 +215,8 @@ public actor PipelineLibrary {
         }
     }
 
+    nonisolated func holds(_ function: String) -> Bool { functionNames.contains(function) }
+
     // --- [COMPUTE]
 
     public func pipeline(for request: ComputeRequest) async throws(RenderingError) -> any MTLComputePipelineState {

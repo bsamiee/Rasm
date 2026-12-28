@@ -1,11 +1,8 @@
 include "declarations";
-include "interface";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
-
-def exported: [];
 
 def joined: .notes.role[0].symbol == "material_role_field";
 
@@ -16,7 +13,7 @@ def stated($book; $name): .notes as $notes | if $notes.role == null then {} else
     neighbors: ($notes.neighbors != null),
     lanes: $notes.gives[0].value,
     omitted: ($book.calls[$name] // [] | if length > 32 then error("\($name) names \(length) parts to leave out, 32 fit") else map(. as $part | $book.fields[$name][$part] as $member
-        | if $member == null or $member.kind != "part" or $member.count != null then error("\($name) leaves out \($part), no single part of it") else {path: $part, offset: ("offsetof(\($name), \($part))" | number), size: ("sizeof(\($member.part))" | number)} end) end)
+        | if $member == null or $member.kind != "part" or $member.count != null then error("\($name) leaves out \($part), no single part of it") else {path: $part, offset: ("offsetof(\($name), \($part))" | measure), size: ("sizeof(\($member.part))" | measure)} end) end)
 } end end;
 
 def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))"};

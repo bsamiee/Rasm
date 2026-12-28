@@ -5,7 +5,6 @@
 #include "comparison.h"
 #include "design.h"
 #include "library.h"
-#include "materials.h"
 #include "sampler.h"
 #include "scene.h"
 #include "search.h"
@@ -24,7 +23,6 @@ extern "C" {
     MATERIAL_LIBRARY_OPERATIONS(OPERATION) \
     MATERIAL_DESIGN_OPERATIONS(OPERATION) \
     MATERIAL_SEARCH_OPERATIONS(OPERATION) \
-    MATERIAL_PROGRAM_OPERATIONS(OPERATION) \
     MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
     MATERIAL_COMPARISON_OPERATIONS(OPERATION) \

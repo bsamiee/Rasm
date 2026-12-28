@@ -1,24 +1,27 @@
-"""Designs that form a thing, in the document the material library reads, with the pictures they name."""
+"""Designs that form a thing, in the documents the material and print libraries read."""
 
-from collections.abc import Iterator, Mapping
-from itertools import chain
+from collections.abc import Mapping
 from pathlib import Path
 import re
 
 from expression import Error, Ok
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.maps import titled
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Document(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A design as the material library states one: stages that form the thing, stages that wear it, the fields they share and where its numbers come from."""
+    """A design as the material library states one: stages that form the thing, stages that wear it, the fields and chains they share, its variants and where its numbers come from."""
 
     formed: tuple[Mapping[str, object], ...] = ()
     weathered: tuple[Mapping[str, object], ...] = ()
     fields: Mapping[str, Mapping[str, object]] = {}
+    chains: Mapping[str, object] = {}
+    variants: Mapping[str, object] = {}
     source: str = ""
 
     @property
@@ -27,42 +30,38 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
         return self.formed + self.weathered
 
     @property
-    def pictures(self) -> tuple[str, ...]:
-        """Names of the pictures it reads: one a press prints, or one that drives a control."""
+    def printed(self) -> bool:
+        """Whether a press forms it, from plates, ink and paper."""
+        return any(stage.get("stage") == "print_process" for stage in self.stages)
 
-        def named(node: object, /) -> Iterator[str]:
-            match node:
-                case {"stage": "picture", "file": str(name)} | {"kind": "image", "image": str(name)}:
-                    yield name
-                case Mapping():
-                    yield from chain.from_iterable(map(named, node.values()))
-                case list() | tuple():
-                    yield from chain.from_iterable(map(named, node))
-                case _:
-                    return
-
-        return tuple(dict.fromkeys(named((*self.stages, self.fields))))
+    @property
+    def medium(self) -> Medium:
+        """What it is graded as where nobody states it."""
+        return Medium.PRINT if self.printed else Medium.MATERIAL
 
     @classmethod
     def chain(cls, word: str, /) -> "Document | None":
-        """Reads presets written one after another, `stage/preset+stage/preset`."""
-        presets = tuple(re.fullmatch(r"(\w+)(?:/([\w-]+))?", part.strip()) for part in word.split("+"))
-        formed = tuple({"stage": preset[1], **({"base": preset[2]} if preset[2] else {})} for preset in presets if preset is not None)
-        return cls(formed=formed) if len(formed) == len(presets) else None
+        """Reads materials written one after another, `satin_copper+material_scratches/ticks`: a finished one by its name, or a stage with a preset. Every stage opens with `material_`, and no finished material does."""
+        parts = tuple(re.fullmatch(r"(\w+)(?:/([\w-]+))?", part.strip()) for part in word.split("+"))
+        formed = tuple({"stage": part[1], "base": part[2]} if part[2] else {"stage" if part[1].startswith("material_") else "chain": part[1]} for part in parts if part is not None)
+        return cls(formed=formed) if len(formed) == len(parts) else None
 
 
 class Design(msgspec.Struct, frozen=True, kw_only=True):
-    """A design with the file behind every picture its document names, which keeps the folders of one machine out of the document."""
+    """A design with the folders its pictures are named from, its own and those of a reference library, which stay out of the document."""
 
     document: Document
-    files: Mapping[str, Path] = {}
+    folder: Path = Path()
+    library: tuple[Path, ...] = ()
 
-    @classmethod
-    def of(cls, document: Document, folders: tuple[Path, ...], /) -> "Outcome[Design]":
-        """Finds each named picture in the first folder that holds it."""
-
-        def found(name: str, /) -> Outcome[tuple[str, Path]]:
-            file = next((file for folder in folders if (file := folder / name).is_file()), None)
-            return Ok((name, file.resolve())) if file is not None else Error(Fault.of(Reason.ABSENT, folders, member=name))
-
-        return accumulated(map(found, document.pictures)).map(lambda files: cls(document=document, files=dict(files)))
+    def picture(self, name: str, /) -> Outcome[Path]:
+        """Finds a picture by its path from the folder of the design, or by the title of its folder in the library, `title/picture.tif`."""
+        path = Path(name)
+        own = self.folder / path.expanduser()
+        match own.is_file(), path.parent.parts:
+            case True, _:
+                return Ok(own)
+            case False, ():
+                return Error(Fault.of(Reason.ABSENT, self.folder, member=name))
+            case _:
+                return titled(self.library, str(path.parent)).map(lambda folder: folder / path.name)

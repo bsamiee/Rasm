@@ -17,7 +17,7 @@ from rasm.rasters.analysis.texture import relief
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.images import opened, read_file
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.textures.materials.channels import map_kind, MapKind
+from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
@@ -61,12 +61,11 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @classmethod
     def read(cls, paths: Iterable[Path], /, *, size: tuple[float, float] | None = None, names: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[Self]:
-        """Sorts files by the role their names tell, `names` adding words to it. A lone file that tells none is a photograph of the color."""
-        roles = {path: map_kind(path, aliases=names).default_value(None) for path in paths}
-        named = {kind: path for path, kind in reversed(roles.items()) if kind is not None}
-        files = dict(sorted(named.items())) if named or len(roles) != 1 else dict.fromkeys((MapKind.BASE_COLOR,), next(iter(roles)))
+        """Sorts files by the role their names tell, `names` adding words to it. A single file that tells none is the color, alone or beside names that go on from its own."""
+        kinds = MapKind.of_files(paths, names=names)
+        files = dict(sorted({kind: path for path, kind in reversed(kinds.items()) if kind is not None}.items()))
         taken = frozenset(files.values())
-        unmatched = tuple(path for path in roles if path not in taken)
+        unmatched = tuple(path for path in kinds if path not in taken)
 
         def measured(kind: MapKind, path: Path, /) -> Outcome[tuple[MapKind, tuple[int, int]]]:
             return opened(path, lambda image: Ok((kind, (image.spec().width, image.spec().height))))
@@ -88,24 +87,28 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Meters between the texels of the least detailed file, the wider of the two directions."""
         return None if self.size is None else max(meters / texels for meters, texels in zip(self.size, self.native, strict=True))
 
-    def window(self, area: Area | None = None, kind: MapKind | None = None, /) -> Window:
-        """Texels of the least detailed file nearest to an area, or the same rectangle of another file."""
-        if area is None or self.size is None:
-            across, down = ((0, texels) for texels in self.native)
-        else:
-            across, down = (_snapped(*span, texels, meters) for span, texels, meters in zip(((area.left, area.width), (area.top, area.height)), self.native, self.size, strict=True))
+    def window(self, area: Area | Window | None = None, kind: MapKind | None = None, /) -> Window:
+        """Texels of the least detailed file nearest to an area, or the same rectangle of another file. A window counts those texels itself and needs no size."""
+        match area, self.size:
+            case Window(left, top, width, height), _:
+                across, down = (_snapped(*span, texels, texels) for span, texels in zip(((left, width), (top, height)), self.native, strict=True))
+            case Area(left, top, width, height), (float() | int(), float() | int()) as size:
+                across, down = (_snapped(*span, texels, meters) for span, texels, meters in zip(((left, width), (top, height)), self.native, size, strict=True))
+            case _:
+                across, down = ((0, texels) for texels in self.native)
         if kind is not None:
             across, down = (tuple(round(edge * texels / native) for edge in span) for span, native, texels in zip((across, down), self.native, self.extents[kind], strict=True))
         return Window(across[0], down[0], max(1, across[1]), max(1, down[1]))
 
-    def covered(self, area: Area | None = None, /) -> tuple[float, float] | None:
+    def covered(self, area: Area | Window | None = None, /) -> tuple[float, float] | None:
         """Meters across and down of the texels an area takes."""
         window = self.window(area)
         return None if self.size is None else (window.width * self.size[0] / self.native[0], window.height * self.size[1] / self.native[1])
 
-    def cut(self, areas: Mapping[Path, Area], /, *, texels: int | None = None) -> Outcome[tuple[Self, ...]]:
+    def cut(self, areas: Mapping[Path, Area | Window], /, *, texels: int | None = None) -> Outcome[tuple[Self, ...]]:
         """Cuts one area out of every file into each folder, at native density or at most `texels` on the longer side, never enlarged.
 
+        An area in meters takes the nearest texels, and a window names those of the least detailed file.
         Files are read once each and keep their name, pixel type and metadata.
 
         Returns:
@@ -115,7 +118,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def pieces(kind: MapKind, path: Path, /) -> Outcome[tuple[tuple[Path, tuple[int, int]], ...]]:
             image = OpenImageIO.ImageBuf(str(path))
 
-            def piece(folder: Path, area: Area, /) -> Outcome[tuple[Path, tuple[int, int]]]:
+            def piece(folder: Path, area: Area | Window, /) -> Outcome[tuple[Path, tuple[int, int]]]:
                 part = _resized(_cropped(image, self.window(area, kind)), texels)
                 target = folder / f"{path.stem}.tif"
                 folder.mkdir(parents=True, exist_ok=True)
@@ -139,7 +142,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [PLANES]
 
-    def planes(self, area: Area | None = None, /, *, texels: int | None = None) -> Outcome[Mapping[MapKind, Plane]]:
+    def planes(self, area: Area | Window | None = None, /, *, texels: int | None = None) -> Outcome[Mapping[MapKind, Plane]]:
         """Reads an area of every map on one raster, that of the least detailed file or at most `texels` on the longer side.
 
         Colors are linear Rec.709. Packed files come apart into the maps they hold, a gloss map becomes
@@ -167,21 +170,24 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return completed(starmap(read, self.files.items())).map(separate)
 
-    def relief(self, area: Area | None = None, /, *, texels: int = 2048) -> Outcome[HeightRange]:
+    def relief(self, area: Area | Window | None = None, /, *, texels: int = 2048) -> Outcome[HeightRange]:
         """Measures what the height map stands for on an area, from the slopes of the normal map over the same meters."""
         span = self.covered(area)
         return self.planes(area, texels=texels).map(lambda maps: _measured(maps, span))
 
-    def maps(self, area: Area | None = None, /, *, depth: float | None = None, agreement: float = 0.5, white_luminance: float = 203.0, listing: Listing | None = None) -> Outcome[MaterialMaps]:
+    def maps(
+        self, area: Area | Window | None = None, /, *, depth: float | None = None, agreement: float = 0.5, white_luminance: float = 203.0, listing: Listing | None = None
+    ) -> Outcome[MaterialMaps]:
         """States the set as surface properties, which every bake, tile and texture set reads.
 
         - `depth`: Meters the full range of the height map stands for. Left out, the normal map decides, and heights that agree with it less than `agreement` stay out
         - `white_luminance`: Luminance in cd/m² of a white emission texel
 
         Returns:
-            Properties at the density of the least detailed file, with no UV layer as the set stands on its own.
+            Properties at the density of the least detailed file, with no UV layer as the set stands on its own. An area of it repeats along no edge it was cut at.
         """
-        span = self.covered(area)
+        span, part = self.covered(area), self.window(area)
+        repeats = (part.height == self.native[1], part.width == self.native[0])
 
         def stated(maps: Mapping[MapKind, Plane], held: Listing, /) -> MaterialMaps:
             heights = _measured(maps, span)
@@ -211,7 +217,8 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 *((("height", meters * (relieved[..., :1] - heights.level)),) if relieved is not None and meters > 0.0 else ()),
                 (COVERAGE, numpy.ones((*shape, 1), numpy.float32)),
             )
-            return MaterialMaps.of(held, ((name, plane.astype(numpy.float32)) for name, plane in planes), pitch=None if span is None else max(span[0] / shape[1], span[1] / shape[0]))
+            pitch = None if span is None else max(span[0] / shape[1], span[1] / shape[0])
+            return MaterialMaps.of(held, ((name, plane.astype(numpy.float32)) for name, plane in planes), pitch=pitch, repeats=repeats)
 
         return (packaged_listing() if listing is None else Ok(listing)).bind(lambda held: self.planes(area).map(lambda maps: stated(maps, held)))
 

@@ -3,36 +3,40 @@
 [project]
 name              = "rasm-mahak"
 version           = "0.1.0"
-description       = "Grades materials, films, prints and effects: draws their views on Linux processors, measures them against references, has blind judges grade them and keeps the grades"
+description       = "Compares made things with real ones: pictures side by side at one scale, light and exposure, judged without their names, each grade kept"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.mahak"]
 import-namespaces = ["rasm"]
 requires-python   = "==3.13.*"
 
 dependencies = [
-    # --- [CORE]
-
-    "anyio",                   # Sandboxes and judges working side by side, each a child process
-    "expression",              # Results and options of every module
-    "msgspec",                 # Kit, answer and grade records with their JSON codecs and the judges' answer schema
-    "numpy",                   # Planes, crops and pairs
-    "openimageio",             # Native codes of each picture read and written without resampling
+    "anyio",                      # Sandboxes and judges working side by side, each a child process
+    "cyclopts>=5.5.1",            # App and options of the `mahak` script
+    "expression",                 # Results and options of every module
+    "httpx2",                     # Questions to the models that judge
+    "msgspec",                    # Kit, answer and grade records with their JSON codecs and the judges' answer schema
+    "numpy",                      # Planes, crops and pairs
+    "opencolorio",                # Corrections and curve a captured clip is stored with
+    "openimageio",                # Native codes of each picture read and written without resampling
+    "rasm-bindings[metal]",       # GPU queue of a Mac that both libraries of a capture share
     "rasm-blender-datablocks",
-    "rasm-blender-materials",  # Shaders of baked and downloaded maps, inside Blender alone
-    "rasm-blender-nodes",      # Node trees those shaders lie in
-    "rasm-rasters[video]",     # Texture statistics, color transfer, display codes of stills and clips
-    "rasm-records",            # Fault results
-    "rasm-textures",           # Listing of the material library and the maps a bake holds
-    "scipy",                   # Exact bounds of a share and quantiles of a small sample
-
-    # --- [COMMANDS]
-
-    "cyclopts>=5.5.1",         # App and options of the `mahak` script
-    "platformdirs>=4.14.5",    # Per-user cache folder kits are kept in by content
+    "rasm-blender-lights",        # Lamps, sky and flag of each light, inside Blender alone
+    "rasm-blender-materials",     # Shaders of baked and downloaded maps, inside Blender alone
+    "rasm-blender-nodes",         # Node trees those shaders lie in
+    "rasm-cli",                   # Settings, folders, results as lines and exit statuses
+    "rasm-lighting-design",       # Rigs those are placed by
+    "rasm-rasters[photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
+    "rasm-records",               # Fault results
+    "rasm-render-jobs",           # Files sent to a worker and its results read back
+    "rasm-solvers",               # Smoke and fire of a captured event
+    "rasm-textures",              # Listing of the material library and the maps a bake holds
+    "rasm-visual-effects",        # Haze, rain, transitions and film of a captured clip
+    "scipy",                      # Exact bounds of a share and quantiles of a small sample
+    "tenacity",                   # Another try where a service that judges is busy
 ]
 
 [project.scripts]
-mahak = "rasm.mahak.cli:app"
+mahak = "rasm.mahak.cli:app.meta"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -42,6 +46,14 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../.config/python/rasm-mahak"]
-exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!subjects/families/*.json", "!py.typed"]
+exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!print.cpp", "!print.sh", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/mahak" }
+
+# --- [UV] -------------------------------------------------------------------------------
+
+[tool.uv.sources]
+rasm-bindings       = { workspace = "../../.." }
+rasm-cli            = { workspace = "../../.." } # uv reads the sources of this folder from here up, which passes the Blender root by
+rasm-solvers        = { workspace = "../../.." }
+rasm-visual-effects = { workspace = "../../.." }

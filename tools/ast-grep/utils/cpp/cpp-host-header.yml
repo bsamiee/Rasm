@@ -1,0 +1,6 @@
+id: cpp-host-header
+language: cpp
+rule:
+    all:
+        - inside: { stopBy: end, kind: translation_unit, has: { kind: preproc_call, regex: '^#\s*pragma\s+once\b' } }
+        - not: { matches: cpp-shader-code }

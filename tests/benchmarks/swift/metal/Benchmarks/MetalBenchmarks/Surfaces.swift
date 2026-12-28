@@ -41,7 +41,9 @@ internal struct Resolution: Sendable {
         return sources
     }
 
-    internal func vectorScene(_ paths: [VectorPath]) -> VectorScene { VectorScene(paths: paths, width: UInt32(width), height: UInt32(height)) }
+    internal func vectorScene(_ nodes: [VectorNode]) throws(RenderingError) -> VectorScene {
+        VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height))))
+    }
 }
 
 internal enum Subject: Sendable {
@@ -82,9 +84,7 @@ internal struct SharedSurfaces: Sendable {
     internal var width: Int { output.width }
     internal var height: Int { output.height }
 
-    internal func depth() throws(RenderingError) -> FinishingEffect.Depth {
-        try FinishingEffect.Depth(texture: depthFloatTexture(device: device, width: width, height: height, frame: 0), discontinuity: 0.02)
-    }
+    internal func depth() throws(RenderingError) -> any MTLTexture { try depthFloatTexture(device: device, width: width, height: height, frame: 0) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -362,11 +362,11 @@ internal func defaultVisualizationRamp() throws(RenderingError) -> Visualization
     try VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)])
 }
 
-// --- [VECTOR_PATHS]
+// --- [VECTOR_NODES]
 
 internal let vectorPathArea: Float = (0..<9).map { index in Float.pi * pow(24 + Float(index) * 18, 2) }.reduce(0) { total, area in total + area } / 9
 
-internal func vectorPaths(_ count: Int, resolution: Resolution, phase: Float = 0) -> [VectorPath] {
+internal func vectorNodes(_ count: Int, resolution: Resolution, phase: Float = 0) -> [VectorNode] {
     (0..<count).map { index in
         let turn = Float(index) * 0.618_034 + phase
         let center = SIMD2<Float>(Float(resolution.width) * turn.truncatingRemainder(dividingBy: 1), Float(resolution.height) * (turn * 1.7).truncatingRemainder(dividingBy: 1))
@@ -380,8 +380,7 @@ internal func vectorPaths(_ count: Int, resolution: Resolution, phase: Float = 0
             let (start, end) = (corners[quadrant], corners[(quadrant + 1) % corners.count])
             return .cubic(start, start + 0.552_284_8 * (end - center), end + 0.552_284_8 * (start - center), end)
         }
-        return VectorPath(
-            subpaths: .connecting(segments), fillColor: SIMD4(turn.truncatingRemainder(dividingBy: 1), 0.45, 1 - turn.truncatingRemainder(dividingBy: 1), 0.85),
-            fillRule: index.isMultiple(of: 3) ? .even_odd : .non_zero)
+        let share = turn.truncatingRemainder(dividingBy: 1)
+        return .fill(VectorPath(segments), with: VectorPaint(SIMD4(share, 0.45, 1 - share, 0.85)), rule: index.isMultiple(of: 3) ? .evenodd : .nonzero)
     }
 }

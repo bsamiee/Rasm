@@ -384,14 +384,15 @@ struct Sampled_section {
         constexpr float2 node(0.4305681558F, 0.1699905218F);
         constexpr float2 weight(0.1739274226F, 0.3260725774F);
         const float2 whole = x + float2(from, to);
-        const float2 inside = metal::clamp(whole, shape.ends().x, shape.ends().y);
+        const float2 ends = shape.ends();
+        const float2 inside = metal::clamp(whole, ends.x, ends.y);
         const float width = inside.y - inside.x;
         const float middle = 0.5F * (inside.x + inside.y);
         const Section_moments left = at(inside.x);
         const Section_moments right = at(inside.y);
         const auto tap = [&](const uint pair, const float side) { return at(middle + side * node[pair] * width) * (weight[pair] * width); };
         const Section_moments held = tap(0U, -1.0F) + tap(0U, 1.0F) + tap(1U, -1.0F) + tap(1U, 1.0F);
-        const float2 level = metal::abs(inside - whole);
+        const float2 level = metal::max(float2(metal::min(whole.y, ends.x) - whole.x, whole.y - metal::max(whole.x, ends.y)), 0.0F);
         const Section_moments step = left.stepped(right);
         return {held.height + level.x * left.height + level.y * right.height, held.square + level.x * left.square + level.y * right.square, held.power, step.slope, step.leaning, step.bend};
     }
@@ -463,20 +464,6 @@ struct Repeated {
         const Section_moments mean = section.over(start, 0.0F, period) * (1.0F / period);
         return {mean.height, 0.0F, 0.0F, metal::fdim(mean.square, mean.height * mean.height), mean.power};
     }
-};
-
-struct Ramp_shape {
-    auto feature() const -> float { return 1.0F; }
-
-    auto integral(const float x) const -> float4 {
-        const float t = metal::saturate(x);
-        const float past = metal::max(x - 1.0F, 0.0F);
-        return float4(0.5F * t * t + past, t * t * t / 3.0F + past, t, float(x > 0.0F && x < 1.0F));
-    }
-
-    auto steepness(const float x) const -> float { return metal::saturate(x); }
-
-    auto bend(const float) const -> float { return 0.0F; }
 };
 
 struct Step_shape {
@@ -783,6 +770,8 @@ static inline auto valued(const Field<Body> field, const At at) {
 }
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
+
+static inline auto ramp_form() -> Profile<Wave_shape> { return {{1.0F, 0x1p60F, 1.0F}}; }
 
 template <typename Section>
 static inline auto repeated(const Section section, const float period = 1.0F, const float start = 0.0F) -> Repeated<Section> {

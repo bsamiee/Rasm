@@ -20,9 +20,8 @@
 #include "formings.hpp"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "placement.hpp"
+#include "steps.hpp"
 #include "surveys.hpp"
-#include "windows.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -57,12 +56,6 @@ struct Stage_points {
 struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
-
-    Stages(const Stages& first, const Surveys& measured, std::shared_ptr<const Program> stated, std::size_t unchanged)
-        : recorder{first.recorder}, environment{first.environment}, surveys{measured}, placement{first.placement}, side{first.side}, kept_{first.kept_}, kept_place_{first.kept_place_} {
-        open(std::move(stated));
-        keep_before(unchanged);
-    }
 
     Recorder& recorder;
     const Environment& environment;
@@ -99,6 +92,8 @@ struct Stages {
 
     auto finish_keeping() -> void;
 
+    auto follow(const Stages& first, std::size_t unchanged) -> void;
+
     auto settle() -> void { fresh_.clear(); }
 
     auto revert() -> void;
@@ -110,7 +105,6 @@ private:
     auto forming(const Forming_step& step) const -> Dispatch;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
-    auto most_readings() const -> std::size_t;
 
     std::vector<Stage_inputs> inputs_{};
     std::vector<Forming_plan> plans_{};

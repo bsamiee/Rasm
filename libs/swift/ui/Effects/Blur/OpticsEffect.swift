@@ -88,9 +88,9 @@ public enum OpticsEffect: Sendable {
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let guided = ImageGuidedFilter(radius: max(1, Int((radius / frame.context.pixelLength).rounded())), tolerance: Float(max(0.02, sigma)), downsample: max(1, downsample))
+            let guided = imaging_guided_filter(radius: max(1, Int((radius / frame.context.pixelLength).rounded())), tolerance: Float(max(0.02, sigma)), reduction: max(1, downsample))
             try EffectLibrary.filter(Self.self, source: source, image: textures.picture, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try guided.passes(from: input, guide: textures.picture, into: output)
+                input, output, _ throws(RenderingError) in [.plan(guided.plan(of: input, guide: textures.picture, into: output))]
             }
         }
     }

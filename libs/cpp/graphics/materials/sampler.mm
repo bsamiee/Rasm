@@ -1,7 +1,6 @@
-#include "sampler.h"
+#include "sampler.hpp"
 
 #import <Metal/MTLBuffer.h>
-#import <Metal/MTLTexture.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -23,12 +22,10 @@
 #include <utility>
 #include <vector>
 
-#include "baking/bake.hpp"
 #include "baking/memory.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "library.hpp"
 #include "sampling/pages.hpp"
 #include "sampling/relief.hpp"
 
@@ -58,6 +55,7 @@ using graphics::materials::Progress;
 using graphics::materials::Recorder;
 using graphics::materials::Relief_pages;
 using graphics::materials::Relief_survey;
+using graphics::materials::Sampled_surface;
 using graphics::materials::Stage_points;
 using graphics::materials::Stages;
 using graphics::materials::Surveys;
@@ -222,34 +220,29 @@ auto maps_of(const Environment& environment) -> std::vector<id<MTLTexture>> {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct material_sampler {
-    material_sampler(std::shared_ptr<const Program> stated, Host_object owner, const material_domain& over, const material_environment& around, double bytes, scheduling_pace paced)
-        : domain_{.bounds = over, .owner = owner},
-          environment_{around},
-          recorder_{.domain = domain_, .queue = stated->library->queue, .storing = {.device = stated->library->device()}},
-          relief_{recorder_, over},
+    material_sampler(const Sampled_surface& surface, double bytes, scheduling_pace paced)
+        : domain_{.bounds = surface.domain, .owner = surface.owner},
+          environment_{surface.environment},
+          recorder_{.domain = domain_, .queue = surface.program->library->queue, .storing = {.device = surface.program->library->device()}},
+          relief_{recorder_, surface.domain},
           queue_{recorder_, paced, {.settle = [this] { stages_.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
           pace_{paced},
           budget_{bytes},
           supplied_{maps_of(environment_)} {
-        open(std::move(stated));
+        open(surface.program);
         relief_.plan(surveys_, {}, false);
         describe();
     }
 
     material_sampler(material_sampler&&) = delete;
 
-    static auto create(const material_program& program,
-        std::optional<const material_instance&> instance,
-        const material_domain& domain,
-        std::optional<const material_environment&> environment,
-        std::uint64_t memory,
-        scheduling_pace pace) -> std::expected<std::unique_ptr<material_sampler>, Failure>;
-
-    auto edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> environment) -> std::expected<void, Failure>;
+    auto edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure>;
 
     auto write(const material_points& points, std::span<const material_plane> planes, Request wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
 
-    auto owner() const -> Host_object { return domain_.owner; }
+    auto outcome() const -> std::expected<void, Failure> { return recorder_.storing.outcome; }
+
+    auto domain() const -> const Domain& { return domain_; }
 
     auto library() const -> const graphics::materials::Library& { return *stages_.program->library; }
 
@@ -348,63 +341,40 @@ auto material_sampler::open(std::shared_ptr<const Program> stated) -> void {
     surveys_.measured = true;
 }
 
-auto material_sampler::create(const material_program& program,
-    std::optional<const material_instance&> instance,
-    const material_domain& domain,
-    std::optional<const material_environment&> environment,
-    std::uint64_t memory,
-    scheduling_pace pace) -> std::expected<std::unique_ptr<material_sampler>, Failure> {
-    const auto around = environment ? *environment : material_environment{};
-    const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_sampler>, Failure> {
-        auto over = domain;
-        over.overlap = over.feather = 0.0F;
-        over.padding = 0U;
-        auto sampler = std::make_unique<material_sampler>(std::move(stated), owner_of(instance), over, around, static_cast<double>(memory > 0U ? memory : usual_memory), pace);
-        const auto outcome = sampler->recorder_.storing.outcome;
-        return outcome.transform([&] { return std::move(sampler); });
+auto material_sampler::edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure> {
+    const auto prior = stages_.program;
+    const auto unchanged = prior->library == stated->library ? unchanged_stages(*prior, *stated) : 0U;
+    const bool same = std::exchange(domain_.owner, owner) == owner;
+    const auto before = std::pair{environment_.given.relief, environment_.given.normals};
+    release();
+    stop();
+    recorder_.queue = stated->library->queue;
+    std::ranges::for_each(around, [this](Environment& next) {
+        environment_ = std::move(next);
+        supplied_ = maps_of(environment_);
+    });
+    const bool restarts = before != std::pair{environment_.given.relief, environment_.given.normals};
+    const auto earlier = surveys_.held;
+    open(std::move(stated));
+    const auto wears = [&](std::size_t node) {
+        const auto definition = library().catalog->record(stages_.program->surfaces.nodes[node].stage);
+        return !definition || definition->role == material_role_wear;
     };
-    return validate_sampling(*program.state, domain, around).and_then([&] { return instanced(program.state, instance); }).and_then(made);
-}
-
-auto material_sampler::edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> environment) -> std::expected<void, Failure> {
-    const auto taken = [&](std::shared_ptr<const Program> stated) -> std::expected<void, Failure> {
-        const auto prior = stages_.program;
-        const auto unchanged = prior->library == stated->library ? unchanged_stages(*prior, *stated) : 0U;
-        const auto owner = owner_of(instance);
-        const bool same = std::exchange(domain_.owner, owner) == owner;
-        const auto before = std::pair{environment_.given.relief, environment_.given.normals};
-        release();
-        stop();
-        recorder_.queue = stated->library->queue;
-        std::ranges::for_each(environment, [this](const material_environment& around) {
-            environment_ = Environment{around};
-            supplied_ = maps_of(environment_);
-        });
-        const bool restarts = before != std::pair{environment_.given.relief, environment_.given.normals};
-        const auto earlier = surveys_.held;
-        open(std::move(stated));
-        const auto wears = [&](std::size_t node) {
-            const auto definition = library().catalog->record(stages_.program->surfaces.nodes[node].stage);
-            return !definition || definition->role == material_role_wear;
-        };
-        const auto sheltered = [&](std::size_t source) { return surveys_.measured_before(source) || std::ranges::any_of(stages_.formings()[source].nodes(), wears); };
-        const auto stays = [&](const Relief_survey& survey) -> std::optional<std::size_t> {
-            const auto known = std::ranges::find_if(earlier, [&](const Relief_survey& held) { return held.answers(survey); });
-            const bool holds = known != earlier.end() && survey.source <= unchanged && !restarts && (!environment || !sheltered(survey.source));
-            return holds ? std::optional{static_cast<std::size_t>(known - earlier.begin())} : std::nullopt;
-        };
-        const auto kept = surveys_.held | std::views::transform(stays) | std::ranges::to<std::vector>();
-        relief_.plan(surveys_, kept, !environment);
-        const bool holds = !environment && kept == itself(earlier.size());
-        broad_limit_ = holds ? broad_limit_ : 0U;
-        std::erase_if(broad_, [=](const auto&) { return !holds; });
-        started_ = restarts ? nil : started_;
-        stages_.keep_before(environment || !same ? 0U : unchanged);
-        describe();
-        return recorder_.storing.outcome;
+    const auto sheltered = [&](std::size_t source) { return surveys_.measured_before(source) || std::ranges::any_of(stages_.formings()[source].nodes(), wears); };
+    const auto stays = [&](const Relief_survey& survey) -> std::optional<std::size_t> {
+        const auto known = std::ranges::find_if(earlier, [&](const Relief_survey& held) { return held.answers(survey); });
+        const bool holds = known != earlier.end() && survey.source <= unchanged && !restarts && (!around || !sheltered(survey.source));
+        return holds ? std::optional{static_cast<std::size_t>(known - earlier.begin())} : std::nullopt;
     };
-    const auto around = environment ? *environment : material_environment{};
-    return validate_sampling(*program.state, domain_.bounds, around).and_then([&] { return instanced(program.state, instance); }).and_then(taken);
+    const auto kept = surveys_.held | std::views::transform(stays) | std::ranges::to<std::vector>();
+    relief_.plan(surveys_, kept, !around);
+    const bool holds = !around && kept == itself(earlier.size());
+    broad_limit_ = holds ? broad_limit_ : 0U;
+    std::erase_if(broad_, [=](const auto&) { return !holds; });
+    started_ = restarts ? nil : started_;
+    stages_.keep_before(around || !same ? 0U : unchanged);
+    describe();
+    return outcome();
 }
 
 // --- [STAGES]
@@ -414,7 +384,7 @@ auto material_sampler::describe() -> void {
     const auto& catalog = *library().catalog;
     const auto prepared = [](std::size_t node, float pitch) static {
         return material_sampled_stage{
-            .node = static_cast<std::uint32_t>(node), .sampling = pitch < INFINITY ? material_sampling_prepared : material_sampling_omitted, .pitch = pitch < INFINITY ? pitch : 0.0F
+            .node = static_cast<std::uint32_t>(node), .preparation = pitch < INFINITY ? material_preparation_prepared : material_preparation_omitted, .pitch = pitch < INFINITY ? pitch : 0.0F
         };
     };
     const auto guided = [&](std::size_t node) {
@@ -911,6 +881,24 @@ auto material_sampler::closing_task(std::size_t groups, std::size_t points) -> F
     return {.run = [=, this] { *mean = filled(joined_).transform(reduced).value_or(nil); }, .settled = settled};
 }
 
+// --- [SURFACES]
+
+auto graphics::materials::open_sampler(const Sampled_surface& surface, std::uint64_t memory, scheduling_pace pace)
+    -> std::expected<std::unique_ptr<material_sampler, std::constant_wrapper<material_sampler_destroy>>, Failure> {
+    auto plain = surface;
+    plain.domain.overlap = plain.domain.feather = 0.0F;
+    plain.domain.padding = 0U;
+    std::unique_ptr<material_sampler, std::constant_wrapper<material_sampler_destroy>> sampler{new material_sampler{plain, static_cast<double>(memory > 0U ? memory : usual_memory), pace}};
+    const auto outcome = sampler->outcome();
+    return outcome.transform([&] { return std::move(sampler); });
+}
+
+auto graphics::materials::edit_sampler(material_sampler& sampler, const Sampled_surface& surface) -> std::expected<void, Failure> { return sampler.edit(surface.program, surface.owner, std::nullopt); }
+
+auto graphics::materials::form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, Failure> {
+    return sampler.write(points, {}, {.points = points_of(points, sampler.domain().owner), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});
+}
+
 // --- [INTERFACE]
 
 auto material_sampler_create(material_program* program,
@@ -922,9 +910,14 @@ auto material_sampler_create(material_program* program,
     material_sampler* _Nullable* _Nonnull sampler,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
-        return material_sampler::create(*program, data::outcomes::borrowed(instance), *domain, data::outcomes::borrowed(environment), memory, pace).transform([&](auto made) {
-            *sampler = made.release();
-        });
+        const auto around = environment != nullptr ? *environment : material_environment{};
+        const auto numbers = data::outcomes::borrowed(instance);
+        return validate_sampling(*program->state, *domain, around)
+            .and_then([&] { return instanced(program->state, numbers); })
+            .and_then([&](std::shared_ptr<const Program> stated) {
+                return graphics::materials::open_sampler({.program = std::move(stated), .owner = owner_of(numbers), .domain = *domain, .environment = Environment{around}}, memory, pace);
+            })
+            .transform([&](auto made) { *sampler = made.release(); });
     }));
 }
 
@@ -933,7 +926,15 @@ auto material_sampler_edit(material_sampler* sampler,
     const material_instance* _Nullable instance,
     const material_environment* _Nullable environment,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return sampler->edit(*program, data::outcomes::borrowed(instance), data::outcomes::borrowed(environment)); }));
+    return answered(data::outcomes::borrowed(error), contain([&] {
+        const auto around = data::outcomes::borrowed(environment);
+        const auto numbers = data::outcomes::borrowed(instance);
+        return validate_sampling(*program->state, sampler->domain().bounds, around.value_or(material_environment{}))
+            .and_then([&] { return instanced(program->state, numbers); })
+            .and_then([&](std::shared_ptr<const Program> stated) {
+                return sampler->edit(std::move(stated), owner_of(numbers), around.transform([](const material_environment& next) static { return Environment{next}; }));
+            });
+    }));
 }
 
 auto material_sampler_write(material_sampler* sampler,
@@ -951,7 +952,7 @@ auto material_sampler_write(material_sampler* sampler,
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto stated = viewed(planes, plane_count);
         const Request wanted{
-            .points = points_of(*points, sampler->owner()),
+            .points = points_of(*points, sampler->domain().owner),
             .output = Output::over(sampler->library(), {.planes = planes, .plane_count = plane_count, .rows = rows, .row_mask = row_mask}),
             .measures = measure != nullptr,
             .averages = mean != nullptr,

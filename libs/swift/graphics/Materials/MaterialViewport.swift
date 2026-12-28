@@ -100,7 +100,7 @@ public final class MaterialViewport: Sendable {
         func render(_ scene: MaterialScene, _ method: material_method, samples: UInt32, into texture: any MTLTexture, pace: scheduling_pace) async throws(RenderingError) {
             let shots = try framing.shots(of: scene, width: width, height: height).map { stated in
                 var shot = stated
-                (shot.method, shot.samples) = (method, samples)
+                (shot.sampling.method, shot.sampling.samples) = (method, samples)
                 return shot
             }
             try await scene.render(shots, by: studio, into: MaterialScene.Picture(radiance: texture), pace: pace)

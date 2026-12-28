@@ -95,8 +95,8 @@ static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
     });
     const float open = tube.breaks > 0U ? shape_coverage(-gap, at.pixel) : 1.0F;
     const float gas = open * tube_path(distance, tube.width, band, tube.falloff);
-    const float core = open * tube_path(distance, tube.width * tube.core_width, band, 0.0F);
-    const float rim = tube_path(distance, tube.width, band, 0.0F) - tube_path(distance, tube.width, band, 1.0F);
+    const float core = open * outline_coverage(distance, tube.width * tube.core_width, band);
+    const float rim = outline_coverage(distance, tube.width, band) - tube_path(distance, tube.width, band, 1.0F);
     const auto returned = [&] {
         return tube_glow(metal::abs(region_contour(with<&Site::position>(at, at.position - float2(tube.wall_offset)), tube.region).distance - tube.place), float2(tube.wall_reach));
     };

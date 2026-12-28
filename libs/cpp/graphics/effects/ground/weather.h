@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-typedef enum effect_ground_weather_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_role : uint32_t {
     effect_ground_weather_role_picture MEANING("The scene after the weather"),
     effect_ground_weather_role_scene MEANING("Light of the dry scene, premultiplied, which the caller gives"),
     effect_ground_weather_role_depth MEANING("Depth of the scene, coded as the view states. Without it the ground is level, at the height the scene states"),

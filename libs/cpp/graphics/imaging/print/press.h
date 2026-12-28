@@ -23,12 +23,6 @@ typedef struct Ink_wash {
     float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of that line");
 } Ink_wash;
 
-typedef struct Ink_splatter {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance between the largest drops, 0 for none");
-    float size PARAMETER(parameter_unit_meter, 1.0e-5F, 0.1F, "Width of the largest drops");
-    uint32_t halvings PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Times the size halves and the number of drops doubles");
-} Ink_splatter;
-
 typedef struct Feed_roller {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wet film of earlier plates the roller lifts at each later pass and lays down one turn on, 0 for none");
     float place PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Middle of its track across the sheet");
@@ -62,11 +56,11 @@ typedef struct Print_press {
     Film_variation streaks MEANING("Lines from rollers, squeegees or the grain of a block");
     Film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
     Ink_wash wash MEANING("Pools of thin ink in place of an even film");
-    Ink_splatter splatter MEANING("Drops thrown beside the picture");
+    Scattered_marks splatter MEANING("Drops thrown beside the picture");
 } Print_press;
 
-static_assert(sizeof(Ink_wash) == 24U && sizeof(Ink_splatter) == 12U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 176U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
+static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
+static_assert(sizeof(Print_press) == 224U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
 
 #ifdef __METAL_VERSION__
 

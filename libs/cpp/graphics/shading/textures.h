@@ -544,10 +544,5 @@ static inline auto varied(const metal_varying_parameters number, const float2 uv
     return fixed ? number.value : varied(number.value, number.least, coverage_read(number.coverage, uv));
 }
 
-static inline auto varied_across(const float2 extent) {
-    const float side = metal::max(metal::min(extent.x, extent.y), 0.0F);
-    return [scale = side / metal::max(extent, FLT_MIN)](const metal_varying_parameters number, const float2 point) __attribute__((always_inline)) { return varied(number, point * scale + 0.5F); };
-}
-
 static inline auto varying_maximum(const metal_varying_parameters number) -> float { return metal::max(number.value, number.value * number.least); }
 #endif

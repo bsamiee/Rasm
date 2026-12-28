@@ -138,8 +138,8 @@ public struct ImageParticles: Sendable {
         let textures = [depth, density, size, brightness].compactMap(\.self)
         try RenderingError.require(([lattice.texture, colors.texture, shutter.texture, quadrature.texture] + textures).allSatisfy { $0.device === target.device }, .sameDevice)
         try RenderingError.require(textures.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
-        try ImageGPU.requireDisjoint(textures, from: target)
-        let bound = ImageGPU.attach(parameters, [(\.scene, depth), (\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, brightness)])
+        try RenderingError.requireDisjoint(textures, from: target)
+        let bound = Pass.attach(parameters, [(\.scene, depth), (\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, brightness)])
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let field = try ImageGPU.surface(target, width: candidateCount, height: Int(particle_field_planes) * bands)
         let placed = ImageGPU.kernel(
@@ -147,6 +147,6 @@ public struct ImageParticles: Sendable {
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
         let motes = try ImageGPU.surface(field, height: bands)
         let draw = ImageGPU.kernel("particle_layer", into: target, reading: [motes, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)
-        return try [placed] + ImageSorting.rows(of: field, by: field, into: motes, channel: -1) + [draw]
+        return [placed] + ImageSorting.rows(of: field, by: field, into: motes, channel: -1) + [draw]
     }
 }

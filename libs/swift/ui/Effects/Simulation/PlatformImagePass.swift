@@ -32,9 +32,10 @@ public enum PlatformImagePass: Sendable {
         try motion.requireFormat(in: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         try reactive.requireFormat(in: [.r8Unorm, .r16Float, .r32Float])
         try RenderingError.require(currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
-        let frame = Frame_motion(
-            current: try camera.view(width: motion.width, height: motion.height, jitter: currentJitterPixels), previous: try previous.measured(from: camera.origin).view(of: motion).camera, objects: 0)
-        try EffectLibrary.encode(try frame.passes(from: depth, identifiers: objectIDs, objects: objects, into: motion, reactive: reactive), into: &graph)
+        try objectIDs.requireFormat(in: [.r8Uint, .r16Uint, .r32Uint])
+        let view = try Frame_motion(camera, after: previous, covering: motion, jitter: currentJitterPixels)
+        try graph.encode(
+            Frame_history.live.plan(seeing: view, reading: [.depth: depth, .identifiers: objectIDs], moved: objects, writing: [.motion: motion, .reactive: reactive]))
     }
 
     public static func temporalUpscale(

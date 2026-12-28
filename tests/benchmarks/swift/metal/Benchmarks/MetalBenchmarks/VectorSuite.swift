@@ -91,25 +91,29 @@ internal func registerVector() {
 private func registerScenes() {
     let resolution = Resolution.fullHD
     [8, 64, 1_024].forEach { count in
-        let name = "VectorScene.init"
-        Benchmark(name, configuration: Measurement.current.configuration(tags: ["paths": "\(count)"])) { (_: Benchmark, paths: [VectorPath]) in
-            blackHole(resolution.vectorScene(paths))
+        let name = "VectorDrawing.init"
+        Benchmark(name, configuration: Measurement.current.configuration(tags: ["nodes": "\(count)"])) { (_: Benchmark, nodes: [VectorNode]) in
+            blackHole(Result { () throws(RenderingError) in try VectorDrawing(nodes) })
         } setup: {
-            vectorPaths(count, resolution: resolution)
-        }?.afterMeasuring([VectorPath].self) { paths in
-            let scene = resolution.vectorScene(paths)
-            let placed = Claim("paths placed", Float(scene.pathIndices.count), in: Float(count)...Float(count))
-            try hold([placed, Claim("curves stored", Float(scene.curves.count), in: 4...(.greatestFiniteMagnitude))], for: name, at: 0)
+            vectorNodes(count, resolution: resolution)
+        }?.afterMeasuring([VectorNode].self) { nodes in
+            let drawing = try VectorDrawing(nodes)
+            let (same, moved) = (try VectorDrawing(nodes, after: drawing).changed, try VectorDrawing(vectorNodes(count, resolution: resolution, phase: 0.25), after: drawing).changed)
+            let claims = [
+                Claim("nodes drawn", Float(drawing.nodeCount), in: Float(count)...Float(count)), Claim("width that differs in the same drawing", same.z - same.x, in: 0...0),
+                Claim("width that differs once it moved", min(moved.z - moved.x, .greatestFiniteMagnitude), in: 1...(.greatestFiniteMagnitude))
+            ]
+            try hold(claims, for: name, at: 0)
         }
     }
 
     [64, 1_024].forEach { count in
         [("held", false), ("changed", true)].forEach { regime, changes in
-            registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "scene": regime]) { resolution async throws(RenderingError) in
-                let paths = [Float(0), 0.25].map { phase in vectorPaths(count, resolution: resolution, phase: phase) }
-                let held = resolution.vectorScene(paths[0])
+            registerMetalWorkload("Pass.vector", tags: ["nodes": "\(count)", "scene": regime]) { resolution async throws(RenderingError) in
+                let nodes = [Float(0), 0.25].map { phase in vectorNodes(count, resolution: resolution, phase: phase) }
+                let held = try resolution.vectorScene(nodes[0])
                 let output = try resolution.output()
-                return Workload(passes: { step in [.vector(changes ? resolution.vectorScene(paths[cycling: step]) : held, into: output)] }) { _, read in
+                return Workload(passes: { step throws(RenderingError) in [.vector(changes ? try resolution.vectorScene(nodes[cycling: step]) : held, into: output)] }) { _, read in
                     let picture = try await read(output)
                     let overlap = Float(count) * vectorPathArea / Float(resolution.width * resolution.height)
                     return [Claim("mean coverage", picture.mean().w, in: (0.4 * (1 - exp(-overlap)))...1), Claim("light", picture.light, in: 0.02...1)]

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <limits>
 
 namespace bench {
@@ -35,11 +38,10 @@ struct Counters {
     double resident_peak_bytes{uncounted};
 
     template <typename Step>
-    constexpr auto merged(this Counters self, const Counters& other, Step step) noexcept -> Counters {
-        auto& [... held] = self;
-        const auto& [... read] = other;
-        ((held = step(held, read)), ...);
-        return self;
+    constexpr auto merged(const Counters& other, Step step) const noexcept -> Counters {
+        auto held = std::bit_cast<std::array<double, sizeof(Counters) / sizeof(double)>>(*this);
+        std::ranges::transform(held, std::bit_cast<decltype(held)>(other), held.begin(), step);
+        return std::bit_cast<Counters>(held);
     }
 };
 

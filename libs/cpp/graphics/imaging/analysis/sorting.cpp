@@ -20,7 +20,6 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -69,7 +68,7 @@ auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imagi
 auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within("channel", sort.channel, -4.0, 4.0).transform([&] {
         Plan plan{request, imaging_row_sort_role_sorted};
-        const auto content = plane(scheduling_format_any, request.width, request.height);
+        const auto content = plan.picture(scheduling_format_any);
         const auto table = plan.supplied(imaging_row_sort_role_table, content);
         const auto keys = plan.supplied(imaging_row_sort_role_keys, content);
         sorted_rows(plan, table, keys == Resource::none ? table : keys, sort, as_role(imaging_row_sort_role_sorted, content));

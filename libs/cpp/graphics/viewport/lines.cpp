@@ -27,10 +27,12 @@ namespace graphics::viewport {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,25 +60,26 @@ constexpr auto entries_of(const viewport_lines& lines) -> std::uint64_t { return
 
 auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
-    constexpr auto endless = std::numeric_limits<double>::infinity();
     const auto& lines = drawing.lines;
-    return within("lines.bodies", lines.bodies, 1.0, most)
-        .and_then([&] { return within("lines.edges", lines.edges, 1.0, most); })
-        .and_then([&] { return within("lines.vertices", lines.vertices, 1.0, most); })
-        .and_then([&] { return within("lines.pens", lines.pens, 1.0, viewport_most_pens); })
-        .and_then([&] { return within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0); })
+    return every(within("lines.bodies", lines.bodies, 1.0, most),
+        within("lines.edges", lines.edges, 1.0, most),
+        within("lines.vertices", lines.vertices, 1.0, most),
+        within("lines.pens", lines.pens, 1.0, viewport_most_pens),
+        within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0))
         .and_then([&] { return within("lines.triangles", static_cast<double>(entries_of(lines)), 0.0, most); })
         .and_then([&] { return within("lines.segments", lines.segments, 1.0, 1U << 30U); })
-        .and_then([&] { return within("lines.samples", lines.samples, 1.0, most); })
-        .and_then([&] { return within("lines.joints", lines.joints, 1.0, most); })
-        .and_then([&] { return within("lines.ribbons", lines.ribbons, 1.0, most); })
-        .and_then([&] { return within("lines.crease", double{lines.crease}, 0.0, 3.1415927410125732); })
-        .and_then([&] { return within("lines.spacing", double{lines.spacing}, 0.125, endless); })
-        .and_then([&] { return within("lines.margin", double{lines.margin}, 0.0, endless); })
-        .and_then([&] { return within("lines.bias", double{lines.bias}, 0.0, 1.0); })
-        .and_then([&] { return within("lines.steadied", lines.steadied, 0.0, 16.0); })
-        .and_then([&] { return within("lines.stations", lines.stations, 0.0, viewport_most_samples); })
-        .and_then([&] { return within("section.count", drawing.section.count, 0.0, viewport_section_most_planes); });
+        .and_then([&] {
+            return every(within("lines.samples", lines.samples, 1.0, most),
+                within("lines.joints", lines.joints, 1.0, most),
+                within("lines.ribbons", lines.ribbons, 1.0, most),
+                within("lines.crease", double{lines.crease}, 0.0, 3.1415927410125732),
+                within("lines.spacing", double{lines.spacing}, 0.125, unlimited),
+                within("lines.margin", double{lines.margin}, 0.0, unlimited),
+                within("lines.bias", double{lines.bias}, 0.0, 1.0),
+                within("lines.steadied", lines.steadied, 0.0, 16.0),
+                within("lines.stations", lines.stations, 0.0, viewport_most_samples),
+                within("section.count", drawing.section.count, 0.0, viewport_section_most_planes));
+        });
 }
 
 auto over(Plan& plan, const char* function, std::uint32_t capacity, Resource count) -> scheduling_pass {
@@ -153,7 +156,7 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 
         // --- [SAMPLES]
 
-        const auto surface = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, scheduling::plane(format, request.width, request.height)); };
+        const auto surface = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, plan.picture(format)); };
         const auto lengths = plan.run(
             over(plan, "viewport_line_sample_counts", lines.segments, segments), scheduling::counts(lines.segments), counting(lines.segments, segments, {model.segments}, {section, settings}));
         const auto sampled = roomed(plan, lengths, lines.segments, segments, lines.samples);
@@ -196,10 +199,10 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             states[1],
             counting(lines.segments, model.chain_count, {states[2], states[0], sampled.starts, model.chains, joined.used}));
         const auto parted = roomed(plan, states[1], lines.samples, sampled.used, lines.ribbons, 2U);
-        plan.run(over(plan, "viewport_line_ribbons", lines.samples, sampled.used),
+        plan.output(over(plan, "viewport_line_ribbons", lines.samples, sampled.used),
             as_role(viewport_drawing_role_ribbons, rows<vector_ribbon>(lines.ribbons)),
             counting(lines.samples, sampled.used, {states[0], parted.starts, samples, model.segments, sampled.starts, joined.starts, model.chains, segments, parted.used}, {section, settings, pens}));
-        plan.run({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
+        plan.output({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
             as_role(viewport_drawing_role_counts, rows<viewport_line_counts>(1U)),
             {.resources = {model.entries.starts, sampled.starts, joined.starts, parted.starts, model.chain_count, segments, sampled.used, parted.used},
                 .records = {Record{static_cast<std::uint32_t>(entries_of(lines))}}});

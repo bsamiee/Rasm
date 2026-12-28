@@ -49,14 +49,7 @@ typedef struct Print_ink {
     Ink_measurement_flags measured MEANING("Quantities taken from a measurement");
 } Print_ink;
 
-// --- [LAMPS]
-
-typedef struct Viewing_lamp {
-    lamp_emitter emitter MEANING("Lamp the sheet hangs under, with its ultraviolet where measured. Daylight of 6504 K where left out");
-    float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's own color that eyes take for white") USUAL(0.6F, 1.0F);
-} Viewing_lamp;
-
-static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U && sizeof(Viewing_lamp) == 84U);
+static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U);
 static_assert(sizeof(Print_ink) == 356U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U && __builtin_offsetof(Print_ink, fluorescence) == 164U);
 
 // --- [TABLES]

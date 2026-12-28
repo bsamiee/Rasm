@@ -16,7 +16,6 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum MediaFunction: String, EffectFunction {
-    case phosphor
     case glitch
     case dither
     case mosaic
@@ -27,7 +26,7 @@ internal enum MediaFunction: String, EffectFunction {
     var usage: Shader.UsageType {
         switch self {
         case .dither: .colorEffect
-        case .phosphor, .glitch, .mosaic, .glyphs: .layerEffect
+        case .glitch, .mosaic, .glyphs: .layerEffect
         }
     }
 }
@@ -40,52 +39,6 @@ public enum MediaEffect: Sendable {
     }
 
     // --- [SIGNALS]
-
-    @MemberwiseInit(.public) public struct CRTRaster: RenderedEffect {
-        public var tube: Display_tube = .pvm20m4u
-        public var view: Display_view? = nil
-        public var fieldRate: Float = 60_000 / 1001
-
-        public var drivers: EffectDriver { fieldRate > 0 ? .clock : [] }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.tube, rhs.tube) && identical(lhs.seen, rhs.seen) && lhs.fieldRate == rhs.fieldRate }
-
-        private var seen: Display_view { view ?? ImageDisplay.tube(tube).view }
-
-        private func seen(at time: Double) -> Display_view { fieldRate > 0 ? seen.advanced(by: time, rate: fieldRate) : seen }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            var fitted = tube
-            fitted.screen.face.size.x = fitted.screen.face.size.y * Float(frame.bounds.size.width / max(frame.bounds.size.height, .leastNormalMagnitude))
-            return EffectDraw(MediaFunction.phosphor, UInt32.zero, payload: Data(elements: [shader_tube_display(view: seen(at: frame.context.time), tube: fitted)]), reach: frame.bounds.size)
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let display = ImageDisplay.tube(tube).fitted(to: source)
-            let view = seen(at: frame.context.time)
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try display.passes(from: input, into: output, view: view)
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct VHSStatic: ComputeEffect, Equatable {
-        public var path: Video_path = .vhs
-
-        public var drivers: EffectDriver { .clock }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.path, rhs.path) }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            var shown = path
-            shown.seconds = frame.context.time
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                [shown] input, output, _ throws(RenderingError) in try shown.passes(from: input, into: output)
-            }
-        }
-    }
 
     @MemberwiseInit(.public) public struct BlockGlitch: RenderedEffect {
         @MemberwiseInit(.public) public struct Tearing: Equatable, Sendable {
@@ -235,12 +188,12 @@ public enum MediaEffect: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Halftone: ComputeEffect {
-        public var print: ImagePrint
+        public var screens: ImagePrint.Screens
         public var corner: SIMD2<Float>? = nil
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let step = ColorDrawing.Step(UInt32.zero) { _ in .halftone(print, corner: corner) }
+            let step = ColorDrawing.Step(UInt32.zero) { _ in .halftone(screens, corner: corner) }
             try ColorDrawing("halftone", in: .linear, steps: [step]).encode(source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
         }
     }
@@ -256,9 +209,9 @@ public enum MediaEffect: Sendable {
 
         public var authoredColors: Set<Color> { [grout] }
 
-        private func record(shortSide: Float, pixel: Float) -> EffectsLayout.shader_mosaic {
+        private func record(shortSide: Float, pixel: Float) -> effect_mosaic {
             let share = shortSide / 1080
-            return EffectsLayout.shader_mosaic(
+            return effect_mosaic(
                 block: max(pixel, Float(blockSize) * share), finish: Mosaic_finish(grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: light.direction * 0.65))
         }
 
@@ -294,7 +247,7 @@ public enum MediaEffect: Sendable {
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_glyph_mosaic(
+            let record = effect_glyph_mosaic(
                 pitch: pitch(shortSide: frame.bounds.size.shortSide, pixel: Float(frame.context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: frame.context), images: [atlas], reach: frame.bounds.size.cellReach(record.pitch, follow: record.follow))
@@ -388,8 +341,6 @@ extension EffectContext {
     }
 }
 
-extension SurfaceEffect where Self == MediaEffect.CRTRaster { public static var crtRaster: Self { Self() } }
-extension SurfaceEffect where Self == MediaEffect.VHSStatic { public static var vhsStatic: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.BlockGlitch { public static var blockGlitch: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.Dither { public static var dither: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.Mosaic { public static var mosaic: Self { Self() } }

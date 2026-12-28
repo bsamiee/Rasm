@@ -51,7 +51,7 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
             const Layer_loss own = with<&material_detachment::age>(loss, years).lost(bare, {.broken = laying.broken});
             return with<&Layer_loss::share>(own.joined(edge), max(own.share, edge.share));
         };
-        return years > 0.0F ? failing() : edge;
+        return metal::max(years, loss.share) > 0.0F ? failing() : edge;
     };
     const auto coated = [&](const uint index, const Painted below) -> Painted {
         const material_coating coat = coats.first[index];
@@ -59,7 +59,12 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
             const Layer_loss torn = torn_at(laid.count - 1U - index);
             const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
             const Film_laying here = with<&Film_laying::broken, &Film_laying::worn>(flowed, laying.broken, max(laying.worn - covering(index), 0.0F));
-            const Coating_sample laid_coat = coat.applied(below.sealed, here, [&](const Surface_state, const Dual<2> thickness) { return coat.pigments.mixture(coat.film.ior, thickness); }, torn);
+            const Coating_sample laid_coat = coat.applied(
+                below.sealed,
+                here,
+                [&](const Surface_state, const Dual<2> thickness) { return coat.pigments.mixture(coat.film.ior, thickness); },
+                [](const Surface_state painted, const Dual<2>) { return painted; },
+                torn);
             const Dual<2> peeled = 1.0F - (1.0F - below.peeled) * (1.0F - laid_coat.opened);
             const Dual<2> failed = max(below.failed, torn.share);
             const Dual<2> opened = 1.0F - (1.0F - peeled) * (1.0F - failed);

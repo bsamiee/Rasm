@@ -1,5 +1,6 @@
 #pragma once
 
+#include "exchange.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -44,9 +45,11 @@ typedef struct metal_surface_properties {
     simd_float2 fluorescence_band;
     simd_float2 fuzz_lean;
     simd_float4 metamerism;
+    float haze_within;
+    float reserved[3];
 } metal_surface_properties;
 
-static_assert(sizeof(metal_surface_properties) == 336U && alignof(metal_surface_properties) == 16U);
+static_assert(sizeof(metal_surface_properties) == 352U && alignof(metal_surface_properties) == 16U);
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
 static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U
@@ -85,6 +88,12 @@ static inline packed_float3 surface_color(const packed_float4 base, const packed
     const float body = (1.0F - conductor.w) * base.w;
     const float metal = conductor.w * conductor_weight;
     const packed_float3 color = {body * base.x + metal * conductor.x, body * base.y + metal * conductor.y, body * base.z + metal * conductor.z};
+    return color;
+}
+
+static inline packed_float3 surface_flash(const packed_float4 specular, const float ior, const packed_float4 haze, const float haze_within) {
+    const float strength = surface_index_reflect(ior) * specular.w * haze.w * haze_within;
+    const packed_float3 color = {strength * specular.x * haze.x, strength * specular.y * haze.y, strength * specular.z * haze.z};
     return color;
 }
 
@@ -166,7 +175,7 @@ struct Highlight {
 
         const auto seen = carrying([](const thread metal_surface_properties&) { return 1.0F; });
         const auto insulating = carrying(dielectric);
-        const auto based = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a; });
+        const auto based = carrying([&](const thread metal_surface_properties& at) { return (opaque(at) + 0x1p-10F) * at.base.a; });
         const auto fuzzed = carrying([](const thread metal_surface_properties& at) { return at.fuzz.a; });
         const auto emitted = carrying([](const thread metal_surface_properties& at) { return at.emission.a; });
         const auto interface = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.specular.a; });
@@ -289,6 +298,7 @@ struct Highlight {
             .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
             .metamerism = colored.mean(first.metamerism, second.metamerism),
+            .haze_within = Mixture::of(share, float2(first.opacity, second.opacity) * bright * haze).mean(first.haze_within, second.haze_within),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

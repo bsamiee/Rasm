@@ -1,7 +1,7 @@
 """Composable requirements over live Blender RNA and application state."""
 
 from abc import abstractmethod
-from typing import override, TYPE_CHECKING
+from typing import Final, override, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -226,6 +226,10 @@ def satisfied(condition: Option[Condition], context: bpy.types.Context, item: Op
     return condition.map(lambda required: required.holds(context, item)).default_value(value=True)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+ACTIVE_OBJECT: Final = Present(descriptor=Descriptor.of(bpy.types.ViewLayer, "objects.active", bpy.types.PointerProperty))
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AddonEnabled", "AllOf", "AnyOf", "Condition", "Count", "Equals", "JobRunning", "Not", "Present", "satisfied"]
+__all__ = ["ACTIVE_OBJECT", "AddonEnabled", "AllOf", "AnyOf", "Condition", "Count", "Equals", "JobRunning", "Not", "Present", "satisfied"]

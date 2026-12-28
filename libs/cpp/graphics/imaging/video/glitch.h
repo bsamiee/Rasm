@@ -8,12 +8,12 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
+#include "codecs.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
-#include "jpeg.h"
 #else
 #include <stddef.h>
 
@@ -49,8 +49,8 @@ typedef struct Glitch {
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
     packed_float2 shift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a block moves its picture across and down") USUAL(0.0F, 0.2F);
     packed_float2 freeze MEANING("Share of its picture a block replaces across and down by the line through its center, 1 along both leaving one color");
-    packed_float2 speeds MEANING(
-        "Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall");
+    packed_float2 speeds
+        MEANING("Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall");
     packed_float2 heading MEANING("Unit vector lines run along and slide in, 1 across and 0 down for the lines of a screen");
     packed_float2 split PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Offset between the color channels, right and down") USUAL(-0.05F, 0.05F);
     packed_float3 lean MEANING("Share of the split red, green and blue take, against its direction when negative");
@@ -121,16 +121,16 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_role : u
     imaging_glitch_role_gain,
     imaging_glitch_role_attractor,
     imaging_glitch_role_torn MEANING("The damaged picture"),
-    imaging_glitch_role_moves MEANING(
-        "Way from each pixel to the one it takes, in pixels right and down with 1 in the third lane. It tears a matte, a depth or the picture of motion the same way before a second pass")
+    imaging_glitch_role_moves
+    MEANING("Way from each pixel to the one it takes, in pixels right and down with 1 in the third lane. It tears a matte, a depth or the picture of motion the same way before a second pass")
 } imaging_glitch_role;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t
-    imaging_glitch_plan(const Glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t imaging_glitch_plan(
+    const Glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
@@ -189,7 +189,8 @@ template <typename Read, typename Drag>
         const float2 middle = (metal::floor(at / cell.size) + 0.5F) * cell.size;
         const float4 chance = draws(cell.size, 1);
         const Damage whole{float4(0.0F), 0.0F};
-        return levels > 0U && chance.x < scatter_density(blocks, read, middle) ? broken(whole, draws(cell.size, 2), at - middle, scatter_values(blocks, read, middle).y, 1.0F) : whole;
+        const Scatter_numbers there = read(blocks, middle);
+        return levels > 0U && chance.x < there.density ? broken(whole, draws(cell.size, 2), at - middle, there.gain, 1.0F) : whole;
     };
     const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
     const bool breaks = bends || wraps != 0.0F || carried != 0.0F || metal::any(float4(shift, freeze) != 0.0F);
@@ -260,7 +261,7 @@ template <typename Tap>
     const float4 color = fold(Steps<glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
         constexpr float3 range(1.0F, 0.5F, 0.5F);
-        const float2 weights = float3(light.rgb).rb;
+        const float2 weights = light.shares().rb;
         const float4 straight = unpremultiply(color);
         const float3 signal = jpeg::split(straight.rgb, weights);
         const float3 magnitude = metal::abs(signal);

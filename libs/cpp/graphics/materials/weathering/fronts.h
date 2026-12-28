@@ -20,13 +20,14 @@ typedef struct material_preference {
     packed_float3 facing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Direction a face must look to grow fast, out of the wall in the third axis, its length the logarithm of the rate gained")
         USUAL(-3.0F, 3.0F);
     float edge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of raised edges, as the logarithm of the rate, negative where growth avoids them");
-    float seam PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of the border of a unit");
+    float seam PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of the border of a unit and of the cracks through it");
     float pit PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of hollows and of inside corners, where water, soil and cold air stay");
     float shade PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places that see no sky, negative for growth that needs light");
     float moisture PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of soaked, flooded and splashed places");
     float runoff PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places water runs over and open rain falls on, negative for what rain washes off");
     float soil PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places under loose or settled matter, as dust, sediment or what an earlier cover left") USUAL(-1.0F, 3.0F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from which an edge, a border or a hollow is felt, and depth of water or loose matter that counts as full") USUAL(0.0005F, 0.05F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from which an edge, a border, a crack or a hollow is felt, and depth of water or loose matter that counts as full")
+        USUAL(0.0005F, 0.05F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the rate between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between rich places") USUAL(0.02F, 2.0F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Rate a place has to beat before anything grows there, over that of an ordinary one, as mold needs a damp wall. 0 grows everywhere")
@@ -170,15 +171,16 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
         return (toward.z - dot(tilt, toward.xy)) / sqrt(1.0F + length_squared(tilt));
     };
     const float2 bend = metal::saturate(float2(shape.convexity.x, -shape.convexity.y) * preference.reach);
-    const float near = preference.seam * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), preference.reach, -INFINITY));
+    const Dual<2> border = min(max(held.edge, -held.pieces.wall().distance.field()), 0.0F);
+    const float near = preference.seam * metal::exp(safe_div(border.value, preference.reach, -INFINITY));
     const Dual<2> runoff = length(around.runoff[0].field(), around.runoff[1].field());
     const Dual<2> shade = 1.0F - around.visibility.field() * held.local_visibility;
     const float cornered = metal::exp(-safe_div(held.corner_distance, preference.reach, INFINITY));
     const Dual<2> exposure = metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(preference.edge, preference.pit)) + preference.shade * shade
-                             + preference.runoff * (shading::removed_share(runoff * closeness) + metal::min(around.rain, 2.0F) - 1.0F);
-    const Dual<2> soaked = max(max(shading::removed_share(around.water * closeness), held.moisture.field()), metal::min(around.splash, 1.0F));
-    const Dual<2> fed = max(shading::removed_share(around.loose * closeness), held.deposit);
-    const Dual<2> pull = min(held.edge, 0.0F).mapped(near, near * closeness, near * closeness * closeness) + soaked * preference.moisture + fed * preference.soil + exposure
+                             + preference.runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(runoff * -closeness));
+    const Dual<2> soaked = max(max(-expm1(around.water * -closeness), held.moisture.field()), metal::min(around.splash, 1.0F));
+    const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
+    const Dual<2> pull = border.mapped(near, near * closeness, near * closeness * closeness) + soaked * preference.moisture + fed * preference.soil + exposure
                          + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest));
     const Dual<2> rate = preference.least > 0.0F ? max(thriving - preference.least, thriving * FLT_EPSILON) : thriving;
