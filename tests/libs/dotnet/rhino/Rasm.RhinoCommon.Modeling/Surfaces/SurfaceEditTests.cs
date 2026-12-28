@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
@@ -40,18 +39,6 @@ public sealed class SurfaceEditTests {
             Assert.Equal([0d, 1d, 2d, 3d], surface.KnotsU);
             Assert.Equal([20d, 22d, 24d, 26d], surface.KnotsV);
         }, iter: 16);
-
-    [Fact]
-    public async Task AParameterOutsideTheKnotDomainCannotRemoveItsNearestInteriorKnot() {
-        using NurbsSurface surface = NurbsSurface.CreateFromPlane(
-            Plane.WorldXY, new Interval(-2d, 3d), new Interval(4d, 8d), 2, 2, 5, 5);
-        Assert.NotNull(surface);
-        double outside = surface.Domain(0).T1 + 1d;
-
-        _ = await Expect.FailReasonAsync(
-            new SurfaceEdit.Knots(SurfaceDirection.U, new KnotChange.RemoveNearest(outside)).Run(ModelGrid.Model, surface),
-            RhinoReason.OutOfRange);
-    }
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

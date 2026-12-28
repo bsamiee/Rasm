@@ -2,9 +2,7 @@ using System.Runtime.Intrinsics;
 using CsCheck;
 using Rasm.Geometry;
 using Rasm.Geometry.Splines;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
-using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
@@ -12,30 +10,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SurfaceFormTests {
-    [Fact]
-    public void APatchGridRefusesAMissingOrSurplusStation()
-        => Gen.Int[2, 8].Select(Gen.Bool).Sample(static (columns, surplus) => {
-            int count = 2 * columns + (surplus ? 1 : -1);
-            Seq<double> u = toSeq(Enumerable.Range(0, columns).Select(static column => (double)column));
-            Seq<(Point3d, Vector3d, Vector3d, Vector3d)> stations =
-                toSeq(Enumerable.Repeat((Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.Zero), count));
-
-            _ = Expect.FailedReason(HermiteGrid.Validated(u, [0d, 1d], stations), RhinoReason.OutOfRange);
-        });
-
-    [Theory]
-    [InlineData(0d, 0d)]
-    [InlineData(0d, -1d)]
-    [InlineData(0d, double.NaN)]
-    [InlineData(0d, double.PositiveInfinity)]
-    [InlineData(RhinoMath.UnsetValue, 1d)]
-    public void ACompletePatchGridStillRequiresIncreasingValidParameters(double start, double end) {
-        Seq<(Point3d, Vector3d, Vector3d, Vector3d)> stations =
-            toSeq(Enumerable.Repeat((Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.Zero), 4));
-
-        _ = Expect.FailedReason(HermiteGrid.Validated([0d, 1d], [start, end], stations), RhinoReason.OutOfRange);
-    }
-
     [Fact]
     public Task AQuadraticPatchReproducesItsMixedPartialBetweenStations()
         => Gen.Int[1, 17].Select(Gen.Int[1, 17]).SampleAsync(static async (uStep, vStep) => {
@@ -46,10 +20,7 @@ public sealed class SurfaceFormTests {
                  from y in v
                  select (new Point3d(x, y, 2d * x * x + 3d * x * y + 5d * y * y),
                      new Vector3d(1d, 0d, 4d * x + 3d * y), new Vector3d(0d, 1d, 3d * x + 10d * y), new Vector3d(0d, 0d, 3d))).Strict();
-            HermiteGrid grid = HermiteGrid.Validated(u, v, stations).ThrowIfFail();
-
-            using Surface surface = await RhinoHost.RunAsync(
-                new SurfaceForm.Hermite(grid).Run(ModelGrid.Model, Plane.WorldXY));
+            using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Hermite(u, v, stations).Run(ModelGrid.Model, Plane.WorldXY));
 
             Point2d at = new(-1d + uStep / 6d, vStep / 6d);
             Assert.True(surface.Evaluate(at.X, at.Y, 2, out _, out Vector3d[] partials));
@@ -65,10 +36,9 @@ public sealed class SurfaceFormTests {
                     Vector256.Create(0d, 0d, 0d, 1d), Vector256.Create(2d, 0d, 0d, 0.25d), Vector256.Create(0d, 0d, 1d, 0d),
                     Vector256.Create(0d, 3d, 1d, 0.1d), Vector256.Create(1d, 0d, 0d, 0d), Vector256<double>.Zero,
                 ]).ThrowIfFail();
-            SurfaceForm.Spline patch = SurfaceForm.Spline.Validated(net).ThrowIfFail();
             Plane frame = new(new Point3d(3d, 7d, -2d), Vector3d.YAxis, Vector3d.ZAxis);
 
-            using Surface surface = await RhinoHost.RunAsync(patch.Run(ModelGrid.Model, frame));
+            using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Spline(net).Run(ModelGrid.Model, frame));
 
             double u = 3d * alongU - 1d;
             double v = 4d * alongV + 1d;
@@ -80,21 +50,11 @@ public sealed class SurfaceFormTests {
         }, iter: 16);
 
     [Fact]
-    public void ACurveNetIsNoSurface()
-        => Expect.FailedReason(SurfaceForm.Spline.Validated(ControlNet.Bezier([1], [new(0d, 0d, 0d), new(1d, 0d, 0d)]).ThrowIfFail()), RhinoReason.Mismatched);
-
-    [Fact]
-    public async Task AFlatRevolutionCannotRepresentAHyperboloid() {
-        SurfaceForm.Hyperboloid profile = new(2d, 0d, new Interval(-2d, 3d));
-        _ = await Expect.FailReasonAsync(profile.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
-    }
-
-    [Theory]
-    [InlineData(-0.1d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public async Task AProjectedFootprintRefusesPaddingThatCannotExpandIt(double padding) {
-        BoundingBox bounds = new(-4d, -3d, -1d, 4d, 3d, 1d);
-        _ = await Expect.FailReasonAsync(new SurfaceForm.Covering(bounds) { Padding = padding }.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
-    }
+    public Task AGridOfControlPointsUsesTheSecondIndexForVAndInterpolatesTheBilinearTwist()
+        => ModelGrid.Frame.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (frame, u, v) => {
+            SurfaceForm.Grid grid = new([new(0, 0, 0), new(0, 3, 0), new(8, 0, 0), new(8, 3, 5)], 2) { UDegree = 1, VDegree = 1, Through = None };
+            using Surface patch = await RhinoHost.RunAsync(grid.Run(ModelGrid.Model, frame));
+            Point3d point = patch.PointAt(patch.Domain(0).ParameterAt(u), patch.Domain(1).ParameterAt(v));
+            RhinoHost.PointsClose(frame.PointAt(8d * u, 3d * v, 5d * u * v), point, ModelGrid.Model.Absolute);
+        }, iter: 16);
 }

@@ -13,48 +13,24 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[ComplexValueObject]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class HermiteGrid {
-    public Seq<double> U { get; }
-
-    public Seq<double> V { get; }
-
-    public Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> Stations { get; }
-
-    [MethodShape]
-    public static Fin<HermiteGrid> Validated(Seq<double> u, Seq<double> v, Seq<(Point3d, Vector3d, Vector3d, Vector3d)> stations)
-        => TryCreate(u, v, stations, out HermiteGrid? grid, out Fault<RhinoReason>? fault) ? grid : fault;
-
-    static partial void ValidateFactoryArguments(
-        ref Fault<RhinoReason>? validationError, ref Seq<double> u, ref Seq<double> v, ref Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations)
-        => validationError = (Rising(u), Rising(v), stations.Count == (long)u.Count * v.Count) switch {
-            (true, true, true) => null,
-            _ => Fault.Of(RhinoReason.OutOfRange, (U: u.Count, V: v.Count, Stations: stations.Count)),
-        };
-
-    private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
-}
-
-public readonly union Coverage(BoundingBox, Seq<Point3d>);
-
 public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
-    public sealed record Covering(Coverage Extent) : SurfaceForm {
+    public sealed record Covering(params Seq<Point3d> Extent) : SurfaceForm {
         [Range(0d, double.MaxValue)] public double Padding { get; init; }
     }
 
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
-    public sealed record Spline : SurfaceForm {
-        public ControlNet Net { get; }
+    public sealed record Grid(Seq<Point3d> Points, int UCount) : SurfaceForm {
+        [Range(1, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
 
-        private Spline(ControlNet net) => Net = net;
+        [Range(1, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
 
-        [MethodShape]
-        public static Fin<Spline> Validated(ControlNet net) => Fault.Unless(net.Axes.Count is 2, RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count)).Map(_ => new Spline(net));
+        public Option<(bool UClosed, bool VClosed)> Through { get; init; } = (false, false);
     }
 
-    public sealed record Hermite(HermiteGrid Grid) : SurfaceForm;
+    public sealed record Spline(ControlNet Net) : SurfaceForm;
+
+    public sealed record Hermite(Seq<double> U, Seq<double> V, Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> Stations) : SurfaceForm;
 
     public sealed record Ruled(Func<double, Point3d> Directrix, Func<double, Vector3d> Ruling, Interval U, Interval V) : SurfaceForm;
 
@@ -63,11 +39,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
     public IO<Surface> Run(Conditions conditions, Plane frame)
         => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
             Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
-            Covering { Extent: null } => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(Coverage))),
-            Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
-                BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
-                Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
-            }),
+            Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => PlaneSurface.CreatePseudoInfinitePlane(frame, extent, padding)),
             Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
             Hyperboloid { Axial: var axial } when axial is 0d || !RhinoMath.IsValidDouble(axial) => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, axial)),
             Hyperboloid { Span: { IsValid: false } or { IsSingleton: true } } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Span)),
@@ -76,8 +48,19 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                     { IsValid: true } ruling => Calls.Of<Surface>(() => RevSurface.Create(ruling, new Line(frame.Origin, frame.ZAxis, 1d))),
                     var ruling => IO.fail<Surface>(Fault.Of(RhinoReason.Invalid, ruling)),
                 },
+            Grid { Points: var points, UCount: var uCount, UDegree: var uDegree, VDegree: var vDegree } grid =>
+                from complete in IO.lift(Fault.Unless(uCount > 0 && points.Count % uCount is 0, RhinoReason.OutOfRange, (Points: points.Count, UCount: uCount)))
+                let vCount = points.Count / uCount
+                from fits in IO.lift(Degrees(uDegree, vDegree, uCount, vCount))
+                from surface in Placed(frame, Calls.Of(() => grid.Through.Match(
+                    Some: closed => NurbsSurface.CreateThroughPoints(points, uCount, vCount, uDegree, vDegree, closed.UClosed, closed.VClosed),
+                    None: () => NurbsSurface.CreateFromPoints(points, uCount, vCount, uDegree, vDegree))))
+                select surface,
+            Spline { Net: { Axes.Count: not 2 } net } => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count))),
             Spline { Net: var net } => Placed(frame, Calls.Of(() => Lowered(net))),
-            Hermite { Grid: var grid } => Placed(frame,
+            Hermite { U: var u, V: var v, Stations: var stations } when !Rising(u) || !Rising(v) || stations.Count != (long)u.Count * v.Count =>
+                IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, (U: u.Count, V: v.Count, Stations: stations.Count))),
+            Hermite grid => Placed(frame,
                 (from hermite in use(() => new HermiteSurface(grid.U.Count, grid.V.Count))
                  from spannedU in IO.lift(() => grid.U.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter)))
                  from spannedV in IO.lift(() => grid.V.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter)))
@@ -110,6 +93,11 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
         });
+
+    internal static Fin<Unit> Degrees(int u, int v, int uPoints, int vPoints, int limit = int.MaxValue)
+        => Fault.Unless(KnotChange.Fits(u, uPoints, limit) && KnotChange.Fits(v, vPoints, limit), RhinoReason.OutOfRange, (u, v, uPoints, vPoints));
+
+    private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 
     private static NurbsSurface Lowered(ControlNet net) {
         (KnotVector u, KnotVector v) = (net.Axes[0], net.Axes[1]);
