@@ -85,7 +85,7 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, Rasm.Skia.Media.I
     internal static IO<Photo> Open(FilePath file)
         => MaterialBake.InBackground(from pixels in ImageFile.Open(file.To(), static image => image.Pixels(new())
                                          .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
-                                     from picture in IO.lift(Rasm.RhinoCommon.Display.Drawing.BitmapImages.Of(pixels))
+                                     from picture in IO.lift(MaterialSampling.Shown(pixels))
                                      select new Photo(file, pixels, new Rasm.Skia.Media.ImageSource.Still(picture)));
 
     private static Fin<PixelStream> Small(PixelStream whole) {

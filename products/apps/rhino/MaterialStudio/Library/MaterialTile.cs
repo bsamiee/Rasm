@@ -159,6 +159,6 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from shown in MaterialBake.InBackground(Lit(resolved, new DesignPicture(state.Bench.Gallery.Width, extent) {
                Subject = edited.Map<object>(key => (state.Document.RuntimeSerialNumber, key, extent)),
-           }).Bind(static picture => IO.lift(() => BitmapImages.Of(picture))))
+           }).Bind(static picture => IO.lift(() => MaterialSampling.Shown(picture))))
            select shown;
 }
