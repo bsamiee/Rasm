@@ -11,9 +11,10 @@ Plug-ins declare what they offer as definition records, and libraries call the h
 - Shell generator writes the `PlugIn` and loader types Rhino discovers, so no code subclasses `PlugIn`, `Command`, or `Component`
 - Command bodies receive the document and run mode and return one `IO<Unit>`, which the library runs, reports, and turns into a `Result`
 - Command names state what a person does, in the form Rhino names its own, and `Presentation` holds caption, help, and icon
-- Properties of a state are stated once and serve prompt options, scripted values, panels, and widgets
-- Panels derive from the library's panel type and are `public` with a constructor taking the `RhinoDoc`, as Rhino constructs one per document
-- `[Guid]` of a panel never changes, as Rhino keeps its place and visibility under it
+- Properties of a state are stated once and serve prompt options, macros, panels, options pages, menus, and widgets
+- Captions are translated once, in `messages/<language>.json`, for prompts, panels, menus, and toolbars
+- Panels are `PanelDefinition` records, and the library makes the class Rhino constructs for each document
+- `[Guid]` of a panel's state type never changes, as Rhino keeps its place under it and the library its layout
 - Libraries hold behavior any plug-in could use, and products hold presentation, defaults, and choice of implementations
 
 ```csharp
