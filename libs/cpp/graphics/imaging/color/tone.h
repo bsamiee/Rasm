@@ -277,7 +277,8 @@ struct Sigmoid_curve {
     template <typename Light>
     auto restored(const Light shown) const -> Light {
         const Light below = metal::max((peak - shown) / peak, 0.5F * FLT_EPSILON);
-        return metal::max(metal::exp((level - inverse_softplus(-log1p(-below) / skew)) / exponent) - offset, 0.0F);
+        const Light share = metal::select(metal::log(shown / peak), log1p(-below), below < 0.5F);
+        return metal::max(metal::exp((level - inverse_softplus(-share / skew)) / exponent) - offset, 0.0F);
     }
 };
 
