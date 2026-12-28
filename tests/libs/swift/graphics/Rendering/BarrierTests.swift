@@ -7,11 +7,9 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private final class Memory: NSObject, MTLAllocation {
-    let allocatedSize = 1
-
-    var read: PassResourceUsage { PassResourceUsage(resource: self, access: .read(stages: .dispatch)) }
-    var write: PassResourceUsage { PassResourceUsage(resource: self, access: .write(stages: .dispatch)) }
+extension Memory {
+    fileprivate var read: PassResourceUsage { PassResourceUsage(resource: self, access: .read(stages: .dispatch)) }
+    fileprivate var write: PassResourceUsage { PassResourceUsage(resource: self, access: .write(stages: .dispatch)) }
 }
 
 private final class RecordingEncoder: NSObject {

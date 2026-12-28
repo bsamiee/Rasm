@@ -52,7 +52,7 @@ struct Gauge {
             const float4 lit = Color_ramp{at.colors + 2, held.colors}(place / metal::max(held.progress, 1.0F)) * metal::max(active.area(pixel), sweep.x > 0.0F ? glow : 0.0F);
             const float4 ticks = held.ticks > 0U ? float4(at.colors[1]) * ticked(local, turn).area(pixel) : float4(0.0F);
             const float4 track = float4(at.colors[0]) * (held.track_opacity * Mark{metal::abs(metal::length(local) - held.radius) - 0.5F * held.width, held.width, safe_normalize(local)}.area(pixel));
-            return half4(blend_normal_premul(blend_normal_premul(blend_normal_premul(float4(at.color), ticks), track), lit));
+            return half4(source_over(source_over(source_over(float4(at.color), ticks), track), lit));
         };
         return held.width > 0.0F ? drawn() : at.color;
     }

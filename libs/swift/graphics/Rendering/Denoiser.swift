@@ -10,7 +10,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Denoiser: Sendable {
+@safe public final class Denoiser: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var libraryURL: URL? = nil
         public var defaultQuality: metal_denoise_quality = .balanced
@@ -61,7 +61,11 @@ public struct Denoiser: Sendable {
 
     public let device: any MTLDevice
     public let configuration: Configuration
-    private let handle: DenoiserHandle
+    private let runtime: DenoiserRuntime
+    private let queue: any MTLCommandQueue
+    private let handle: metal_denoiser
+    private let worker = DispatchQueue(label: String(reflecting: Denoiser.self), qos: .userInitiated)
+    private let schedule: FrameSchedule
 
     public init(device: any MTLDevice, configuration: Configuration = .init()) throws(RenderingError) {
         let runtime = try DenoiserRuntime.load(explicitURL: configuration.libraryURL)
@@ -70,14 +74,18 @@ public struct Denoiser: Sendable {
             case let queue?: queue
             case nil: throw .unavailable(.commandQueue)
             }
+        unsafe handle = try runtime.make { denoiser, error in unsafe runtime.interface.create(interfaceDigestForDenoising, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), denoiser, error) }
         self.device = device
         self.configuration = configuration
-        self.handle = try DenoiserHandle(runtime: runtime, queue: queue, limit: configuration.jobLimit)
+        self.runtime = runtime
+        self.queue = queue
+        schedule = FrameSchedule(depth: 1, limit: configuration.jobLimit, access: .process)
     }
 
+    deinit { unsafe runtime.retire(handle) }
+
     @concurrent public func denoise(_ job: Job) async throws(RenderingError) {
-        try RenderingError.checkCancellation()
-        try await handle.run(job, quality: job.quality ?? configuration.defaultQuality, memoryBudgetMiB: configuration.memoryBudgetMiB)
+        try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(job) }
         try RenderingError.checkCancellation()
     }
 
@@ -135,6 +143,28 @@ public struct Denoiser: Sendable {
         }
         _ = try await renderer.run([download])
     }
+
+    private func execute(_ job: Job) throws(RenderingError) {
+        let (kind, flags, inputScale, albedo, normal): (metal_denoise_kind, metal_denoise_flags, Float, Plane?, Plane?) =
+            switch job.target {
+            case .beauty(let albedo, let normal, let clean, let encoding, let scale): (.beauty, encoding.flags.union(clean ? .clean_aux : []), scale ?? 0, albedo, normal)
+            case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : [], scale ?? 0, nil, nil)
+            case .albedo: (.albedo, [], 0, nil, nil)
+            case .normal: (.normal, [], 0, nil, nil)
+            }
+        try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.buffer.device === device } ?? true }, .sameDevice)
+        let (width, height): (UInt32, UInt32) =
+            switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
+            case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
+            default: throw .unmet(.parameters)
+            }
+        defer { withExtendedLifetime((self, job)) {} }
+        let request = unsafe metal_denoise_request(
+            image: job.image.native, output: job.output?.native ?? .init(), albedo: albedo?.native ?? .init(), normal: normal?.native ?? .init(), width: width, height: height, input_scale: inputScale,
+            kind: kind, quality: job.quality ?? configuration.defaultQuality, flags: flags, memory_budget_mib: configuration.memoryBudgetMiB ?? .max, reserved: 0)
+        try withUnsafePointer(to: request) { pointer throws(RenderingError) in try unsafe runtime.perform { error in unsafe runtime.interface.execute(handle, pointer, error) } }
+        try unsafe runtime.perform { error in unsafe runtime.interface.sync(handle, error) }
+    }
 }
 
 @safe public final class IlluminationFilter: Sendable {
@@ -191,10 +221,9 @@ public struct Denoiser: Sendable {
 
 extension metal_pixel_format {
     fileprivate init?(texture format: MTLPixelFormat) {
-        switch format {
-        case .rgba32Float: self = .float4
-        case .rgba16Float: self = .half4
-        default: return nil
+        switch [Self.float4, .half4].first(where: { $0.metalPixelFormat == format }) {
+        case let stated?: self = stated
+        case nil: return nil
         }
     }
 
@@ -206,50 +235,6 @@ extension metal_pixel_format {
     }
 
     public var bytesPerPixel: Int { pixel_layout(format: metalPixelFormat, options: []).block.bytes }
-}
-
-@safe private final class DenoiserHandle: Sendable {
-    private let runtime: DenoiserRuntime
-    private let queue: any MTLCommandQueue
-    private let worker = DispatchQueue(label: String(reflecting: DenoiserHandle.self), qos: .userInitiated)
-    private let handle: metal_denoiser
-    private let schedule: FrameSchedule
-
-    init(runtime: DenoiserRuntime, queue: any MTLCommandQueue, limit: Duration) throws(RenderingError) {
-        unsafe handle = try runtime.make { denoiser, error in unsafe runtime.interface.create(interfaceDigestForDenoising, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), denoiser, error) }
-        self.runtime = runtime
-        self.queue = queue
-        schedule = FrameSchedule(depth: 1, limit: limit, access: .process)
-    }
-
-    deinit { unsafe runtime.retire(handle) }
-
-    func run(_ job: Denoiser.Job, quality: metal_denoise_quality, memoryBudgetMiB: UInt32?) async throws(RenderingError) {
-        try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB) }
-    }
-
-    private func execute(_ job: Denoiser.Job, quality: metal_denoise_quality, memoryBudgetMiB: UInt32?) throws(RenderingError) {
-        let (kind, flags, inputScale, albedo, normal): (metal_denoise_kind, metal_denoise_flags, Float, Denoiser.Plane?, Denoiser.Plane?) =
-            switch job.target {
-            case .beauty(let albedo, let normal, let clean, let encoding, let scale): (.beauty, encoding.flags.union(clean ? .clean_aux : []), scale ?? 0, albedo, normal)
-            case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : [], scale ?? 0, nil, nil)
-            case .albedo: (.albedo, [], 0, nil, nil)
-            case .normal: (.normal, [], 0, nil, nil)
-            }
-        let device = queue.device
-        try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.buffer.device === device } ?? true }, .sameDevice)
-        let (width, height): (UInt32, UInt32) =
-            switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
-            case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
-            default: throw .unmet(.parameters)
-            }
-        defer { withExtendedLifetime((self, job)) {} }
-        let request = unsafe metal_denoise_request(
-            image: job.image.native, output: job.output?.native ?? .init(), albedo: albedo?.native ?? .init(), normal: normal?.native ?? .init(), width: width, height: height, input_scale: inputScale,
-            kind: kind, quality: quality, flags: flags, memory_budget_mib: memoryBudgetMiB ?? .max, reserved: 0)
-        try withUnsafePointer(to: request) { pointer throws(RenderingError) in try unsafe runtime.perform { error in unsafe runtime.interface.execute(handle, pointer, error) } }
-        try unsafe runtime.perform { error in unsafe runtime.interface.sync(handle, error) }
-    }
 }
 
 @safe private final class DenoiserRuntime: Sendable {

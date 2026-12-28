@@ -144,7 +144,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     const float4 ink(metal::mix(paint.rgb * emitted, border.secondary_color.rgb, rail) * gain, overlay_opacity(border.primary_color.a, opaque));
     const float glow = overlay_glow(uniforms.frame, outline.distance, border.glow_radius) * opacity;
     return overlay_surface(uniforms.frame,
-        {blend_normal_premul(premultiply(ink), glass.matter),
+        {source_over(premultiply(ink), glass.matter),
             metal::saturate(stroke * opacity + rail),
             overlay_shadow(uniforms.frame, outline.distance) * opacity,
             premultiply(float4(border.glow_color.rgb * gain, border.glow_color.a), glow),

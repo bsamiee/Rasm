@@ -23,8 +23,6 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
             })
     }
 
-    var keys: [Key] { entries.withLock { $0.keys } }
-
     func value(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         switch entry(for: key, repeatingFailure: true, compile) {
         case .completed(let outcome): try outcome.get()

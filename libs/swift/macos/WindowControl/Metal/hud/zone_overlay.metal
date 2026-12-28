@@ -80,7 +80,7 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     const float hairline = outline_coverage(distance + 0.5F * border_width, border_width, band) * (frame.thickness > 0.0F ? illumination.edge(slope) : 1.0F);
     const float ring = halo > 0.0F ? outline_coverage(distance - 0.5F * halo, zone.look[3].w, band) * zone.activity * uniforms.halo_strength : 0.0F;
     return overlay_surface(frame,
-        {blend_normal_premul(premultiply(float4(paint.rgb * gain, overlay_opacity(paint.a, zone.opaque))), glass.matter),
+        {source_over(premultiply(float4(paint.rgb * gain, overlay_opacity(paint.a, zone.opaque))), glass.matter),
             shape_coverage(distance, band),
             overlay_shadow(frame, zone.shadow),
             premultiply(float4(uniforms.glow_color.rgb * gain, uniforms.glow_color.a), overlay_glow(frame, distance, glow_radius) * zone.activity),

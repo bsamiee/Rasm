@@ -112,7 +112,7 @@ struct Backlit_tile {
         const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(slope, record.facing));
         const half4 tile = at.colors[1] * half(shape_coverage(d, at.pixel));
         const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
-        return blend_normal_premul(lit, at.color);
+        return source_over(lit, at.color);
     }
 };
 

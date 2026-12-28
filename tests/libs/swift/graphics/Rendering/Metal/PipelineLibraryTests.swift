@@ -1,0 +1,83 @@
+internal import AsyncAlgorithms
+internal import Concurrency
+internal import CustomDump
+internal import Foundation
+@unsafe @preconcurrency internal import Metal
+internal import TestSupport
+internal import Testing
+
+@testable internal import Rendering
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct GrownInk: BitwiseCopyable {
+    let red: Float
+    let green: Float
+    let seed: UInt32
+}
+
+private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
+    let made = ["vector_tile_bins", "vector_dense_areas"]
+    try await made.async.forEach { name in
+        let renderer = try Renderer(device: device, pipelineArchive: folder)
+        _ = try await renderer.pipelineLibrary().pipeline(for: ComputeRequest(name))
+        try await renderer.flushPipelineArchive()
+    }
+    let library = try PipelineLibrary.loadEffectsLibrary(device: device)
+    let archives = try PipelineArchives(of: .rendering, in: folder, device: device).load { url in try? device.makeArchive(url: url) }
+    let held = (made + ["vector_distance"]).map { name in
+        let function = MTL4LibraryFunctionDescriptor()
+        (function.library, function.name) = (library, name)
+        let descriptor = MTL4ComputePipelineDescriptor()
+        descriptor.computeFunctionDescriptor = function
+        descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
+        return archives.contains { archive in (try? archive.makeComputePipelineState(descriptor: descriptor)) != nil }
+    }
+    expectNoDifference(held, [true, true, false])
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.gpu, .serialized) struct PipelineLibraryTests {
+    @Test func aRecordGrownByOneFieldIsRefusedBeforeItsShaderReadsIt() async throws {
+        let device = try GPU.current.device
+        let source = """
+            #include <metal_stdlib>
+            struct Ink { float red; float green; };
+            kernel void inked(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Ink& ink [[buffer(0)]], uint2 at [[thread_position_in_grid]]) {
+                output.write(float4(ink.red, ink.green, 0, 1), at);
+            }
+            """
+        let pipeline = try await PipelineLibrary.compiled(from: source, on: device).pipeline(for: ComputeRequest("inked"))
+        let bindings = try #require(pipeline.reflection?.bindings)
+        #expect(bindings.elementsEqual(pipeline.reflection?.bindings ?? []) { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
+        #expect(throws: RenderingError.unmet(.recordSize(binding: "ink", host: 12, shader: 8))) {
+            try ReflectedArguments(bindings.filter { $0.type == .buffer }, arguments: [.buffer(0): .value(GrownInk(red: 1, green: 0, seed: 0))], stages: .dispatch, device: device)
+        }
+    }
+
+    @Test func aFunctionTheLibraryLacksIsNamed() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.pipeline(for: ComputeRequest("missing")) }
+    }
+
+    // --- [ARCHIVES]
+
+    @Test func eachRunAddsThePipelinesItMadeToTheArchivesOfTheRunsBefore() async {
+        await #expect(processExitsWith: .success) {
+            try await GPU.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
+        }
+    }
+
+    @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func anArchiveThatCannotBeReadGoesAndItsPipelinesAreCompiled(
+        _ content: [UInt8]
+    ) async throws {
+        let folder = try TemporaryFolder.current.url
+        let device = try GPU.current.device
+        let stale = try PipelineArchives(of: .rendering, in: folder, device: device).next()
+        try Data(content).write(to: stale)
+        let library = try Renderer(device: device, pipelineArchive: folder).pipelineLibrary()
+        _ = try await library.pipeline(for: ComputeRequest("vector_tile_bins"))
+        #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
+    }
+}
