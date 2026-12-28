@@ -111,7 +111,8 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
     """Texels of an unwrapped object.
 
     - `positions`: Point of each texel in meters, its coverage in a fourth lane or every texel covered without one
-    - `charts`: Chart of each texel counted from 1
+    - `charts`: Number of the chart each texel lies in or past the border of, as `MeshAtlas.sites` gives it. Its top bit is set where the picture lies mirrored over the
+      surface, seen from outside, and tells which side is out
     - `slots`: Material slot of each texel, for a raster of one `slot` alone
     - `pitch`: Meters of one texel, measured where unstated
     - `uv_map`: UV layer the texels follow
