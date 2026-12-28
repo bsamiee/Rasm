@@ -89,6 +89,21 @@ def top_first(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.NodeLink, ...]:
     return tuple(sorted(tree.links, key=lambda link: link.multi_input_sort_id, reverse=True))
 
 
+def rerouted(tree: bpy.types.NodeTree, /) -> Callable[[bpy.types.NodeLink], tuple[bpy.types.NodeSocket, tuple[bpy.types.NodeReroute, ...]]]:
+    """Follows links back through reroutes to the socket they start at, with the reroutes passed, nearest the link first, over the tree as it stands."""
+    feeding = {link.to_node: link for link in tree.links if isinstance(link.to_node, bpy.types.NodeReroute)}
+
+    def traced(link: bpy.types.NodeLink, passed: tuple[bpy.types.NodeReroute, ...] = (), /) -> tuple[bpy.types.NodeSocket, tuple[bpy.types.NodeReroute, ...]]:
+        source, outlet, _, _ = endpoints(link)
+        match source, feeding.get(source):
+            case bpy.types.NodeReroute(), bpy.types.NodeLink() as before if source not in passed:
+                return traced(before, (*passed, source))
+            case _:
+                return outlet, passed
+
+    return traced
+
+
 # --- [RECONCILIATION]
 
 
@@ -130,8 +145,11 @@ def reconcile_links(
     restore: bool = False,
     handle_dynamic_sockets: bool = False,
 ) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
-    """Match by endpoint occurrence and reorder only the links owned by this edit."""
-    matched = matched_items((((link.from_socket, link.to_socket), link) for link in candidates), ((source, target) for source, target, _ in wanted))
+    """Matches links by the sockets they join, a link through reroutes by the socket the first starts at, and reorders only those this edit owns."""
+    traced = rerouted(tree)
+    direct = tuple(((link.from_socket, link.to_socket), link) for link in candidates)
+    ends = direct if restore else tuple(((traced(link)[0], link.to_socket), link) for link in candidates)
+    matched = matched_items(ends, ((source, target) for source, target, _ in wanted))
     rows = tuple(
         (SocketAddress.of(source), SocketAddress.of(target), muted, link)
         for (source, target, muted), link in zip(wanted, matched, strict=True)

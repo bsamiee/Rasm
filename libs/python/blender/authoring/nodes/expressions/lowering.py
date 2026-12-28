@@ -141,7 +141,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
     def claimed(key: Identifier, expr: Expr) -> Outcome[tuple[Identifier, Node]]:
         literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
-        return native(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
+        return native(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content, derived=expr.key.is_none())))
 
     links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
     zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())
