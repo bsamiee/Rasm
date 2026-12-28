@@ -127,6 +127,21 @@ public sealed class DocumentTests(Fixtures fixtures) {
             select spaced));
     }
 
+    // --- [FILES]
+
+    [Fact]
+    public async Task AnArchMovedInRhinoWithoutArchesIsReadWhereItStandsNow() {
+        Arch moved = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from id in ArchObjects.Definition.Add(doc, Springings.Semicircle)
+            from away in use(() => ArchDocument.Live(doc, id).Geometry.Duplicate())
+            from shifted in Calls.Accepted(() => away.Transform(Transform.Translation(3d, 0d, 0d)))
+            from opened in IO.lift(ArchObjects.Definition.Shell(away))
+            from state in IO.lift(ArchObjects.Definition.State(opened))
+            select state));
+
+        RhinoHost.PointsClose(new(-2d, 0d, 0d), moved.Span.Start, ModelGrid.Model.Absolute);
+    }
+
     // --- [EDITS]
 
     [Fact]

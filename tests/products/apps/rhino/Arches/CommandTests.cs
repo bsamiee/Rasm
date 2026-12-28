@@ -295,6 +295,43 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     [Fact]
+    public async Task StonesGoWithAWallMovedAloneAndSoDoesWhatIsPlacedOnThem() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        DictionaryCodec<Seq<Placed<int>>> paint = DictionaryCodec.Placed<int>("Paint", version: 1);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from cut in Opened(doc, Stones)
+            let stones = Parts(doc, cut.Arch).Order().ToArray()
+            from painted in paint.Save(doc, new ObjectTarget.Ids(toSeq(stones)), Seq(new Placed<int>(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis, 1)))
+            from walled in Calls.Accepted(() => doc.Objects.Select(cut.Wall))
+            from moved in Calls.Script(doc, "! _Move w0,0,0 w3,0,0")
+            from carried in IO.lift(() => {
+                Assert.Equal(stones, Parts(doc, cut.Arch).Order());
+                RhinoHost.PointsClose(new(-2d, 0d, 0d), State(doc, cut.Arch).ThrowIfFail().Span.Start, doc.ModelAbsoluteTolerance);
+                Assert.All(stones, stone => RhinoHost.PointsClose(new(3d, 0d, 0d),
+                    Assert.Single(paint.Read(ArchDocument.Live(doc, stone)).ThrowIfFail().IfNone([])).Origin, doc.ModelAbsoluteTolerance));
+            })
+            select carried));
+    }
+
+    [Fact]
+    public async Task AWallCopiedWithOneOfItsTwoArchesKeepsTheHoleOfTheOther() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Point3d first, Point3d second) = (new(0d, 41d, -1d), new(16d, 41d, -1d));
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from cut in Opened(doc, Springings.Semicircle, right: 30d)
+            from beside in IO.lift(Springings.Semicircle.Moved(Transform.Translation(16d, 0d, 0d)))
+            from other in ArchObjects.Definition.Add(doc, beside)
+            from shared in WallOpening.Open(doc, cut.Wall, [other])
+            let standing = Present(doc)
+            from copied in Commits.Commit(doc, "Copy", ObjectEdits.Transform(doc,
+                new ObjectTarget.Ids([cut.Wall, cut.Arch]), Transform.Translation(0d, 40d, 0d), deleteOriginal: false))
+            let wall = Present(doc).Filter(id => !standing.Exists(id.Equals) && ArchDocument.Live(doc, id).ObjectType is ObjectType.Brep).Strict()
+            from again in WallOpening.Update(doc, wall, again: true)
+            from kept in IO.lift(() => Assert.Equal((false, false), (Filled(doc, Assert.Single(wall), first), Filled(doc, wall[0], second))))
+            select kept));
+    }
+
+    [Fact]
     public async Task ACrownPulledDownFillsTheWallAboveItInTheSameUndoStep() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Point3d crown = new(0d, 4d, -1d);
