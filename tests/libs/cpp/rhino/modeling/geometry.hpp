@@ -34,6 +34,19 @@ inline auto taking_geometry(std::vector<std::unique_ptr<ON_Geometry>>& output [[
             }};
 }
 
+template <typename Row, std::constructible_from<const Row&, std::unique_ptr<ON_Geometry>> Piece>
+auto taking_pieces(std::vector<Piece>& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
+    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
+                const auto extent = static_cast<std::ptrdiff_t>(count);
+                auto& taken = *static_cast<std::vector<Piece>*>(context);
+                const bool first = taken.empty();
+                taken.append_range(std::views::zip_transform([](const Row& row, ON_Geometry*& slot) static { return Piece{row, std::unique_ptr<ON_Geometry>{std::exchange(slot, nullptr)}}; },
+                    std::views::counted(static_cast<const Row*>(rows), extent),
+                    std::views::counted(geometry, extent)));
+                return first ? rhino_status_done : rhino_status_failed;
+            }};
+}
+
 inline auto box_corners(const ON_BoundingBox& box) -> std::array<ON_3dPoint, 8> {
     return {box.Corner(0, 0, 0), box.Corner(1, 0, 0), box.Corner(1, 1, 0), box.Corner(0, 1, 0), box.Corner(0, 0, 1), box.Corner(1, 0, 1), box.Corner(1, 1, 1), box.Corner(0, 1, 1)};
 }
