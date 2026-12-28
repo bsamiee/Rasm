@@ -363,6 +363,5 @@ __all__ = [
     "socket_at",
     "socket_index",
     "successors",
-    "top_first",
     "upstream",
 ]

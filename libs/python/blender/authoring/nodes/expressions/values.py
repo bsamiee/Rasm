@@ -252,11 +252,9 @@ def mix(
 
 def clamp(value: Input, low: Input[float] = 0.0, high: Input[float] = 1.0, /) -> Expr:
     """Holds every component between two limits, the unit interval unless others are given."""
-    match socket_type_of(value), low, high:
-        case shape, 0.0, 1.0 if shape in SCALAR_SOCKETS:
-            return math("ADD", value, 0.0, clamp=True)
-        case _:
-            return elementwise("MINIMUM", elementwise("MAXIMUM", value, low), high)
+    if (low, high) == (0.0, 1.0) and socket_type_of(value) in SCALAR_SOCKETS:
+        return math("ADD", value, 0.0, clamp=True)
+    return elementwise("MINIMUM", elementwise("MAXIMUM", value, low), high)
 
 
 def positive(value: Input, /) -> Expr:

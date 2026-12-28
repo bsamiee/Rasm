@@ -58,7 +58,6 @@ class Wires(msgspec.Struct, frozen=True, kw_only=True):
     """Links between the owned nodes of a tree by key and socket identifier: those the last edit declared, those that run through nodes a person placed between, and those a person took away."""
 
     keys: Mapping[bpy.types.Node, Identifier]
-    recorded: tuple[Wire, ...] | None
     rows: tuple[Wire, ...]
     severed: frozenset[Wire]
 
@@ -87,7 +86,7 @@ class Wires(msgspec.Struct, frozen=True, kw_only=True):
             for source, outlet, _, _ in map(endpoints, upstream(link))
         )
         gone = (row for row in said if row not in joined and row[2:] not in single)
-        return cls(keys=keys, recorded=recorded, rows=(*said, *live), severed=frozenset(row for row in gone if row[0] not in adopted and row[2] not in adopted))
+        return cls(keys=keys, rows=(*said, *live), severed=frozenset(row for row in gone if row[0] not in adopted and row[2] not in adopted))
 
 
 class Reconciliation:
@@ -492,7 +491,8 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 case _:
                     return None
 
-        recorded = ours if wires.recorded is None else matched_items(((wire(outlet, inlet, wires.keys), link) for link, (outlet, inlet, _) in ours.items()), wires.recorded)
+        before = self.keys.declared.links
+        recorded = ours if before is None else matched_items(((wire(outlet, inlet, wires.keys), link) for link, (outlet, inlet, _) in ours.items()), before)
         claim = frozenset((*(link for link in recorded if link is not None), *(link for link, (outlet, _, _) in ours.items() if link.to_node in adopted or outlet.node in adopted)))
         carried = frozenset(reroute for link, (_, _, passed) in ours.items() if link in claim for reroute in passed)
 
