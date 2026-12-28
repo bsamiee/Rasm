@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -24,9 +25,16 @@ public sealed partial class PanelState {
 }
 
 public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool Hidden) {
+    private readonly Option<Spot> _spot;
     internal Option<SpotReading> Reading { get; init; }
-    public Option<Spot> Spot { get => Reading.Fold(field, static (_, reading) => reading.Read()); init; }
+    public Option<Spot> Spot { get => Reading.Fold(_spot, static (_, reading) => reading.Read()); init => _spot = value; }
     public Option<(Key Key, SKRect Frame)> Hover { get; init; }
+
+    public bool Equals([NotNullWhen(true)] SessionView? other)
+        => other is not null && (Stage, Panel, Tool, Hidden, _spot, Hover, Reading.IsSome)
+            == (other.Stage, other.Panel, other.Tool, other.Hidden, other._spot, other.Hover, other.Reading.IsSome);
+
+    public override int GetHashCode() => HashCode.Combine(Stage, Panel, Tool, Hidden, _spot, Hover, Reading.IsSome);
 }
 
 internal sealed class SpotReading(Option<Spot> latest) {
@@ -41,9 +49,6 @@ internal sealed class SpotReading(Option<Spot> latest) {
 
     internal void Follow(Option<Spot> spot) => _latest = spot;
 
-    public override bool Equals(object? obj) => obj is SpotReading;
-
-    public override int GetHashCode() => typeof(SpotReading).GetHashCode();
 }
 
 public sealed record SessionLayout(Key Tool) {
