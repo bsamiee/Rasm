@@ -39,7 +39,7 @@ public sealed record FilmGrain(
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
+        (PixelExtent extent, Point origin) = (context.Canvas, context.Origin);
         HashSeed seed = context.Seeded(Seed, unchecked((uint)Gauge.Shown(Clock.At(context).Held)));
         return from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame => NormalScores(
                    Picture.Of(frame.As(new PixelContent.Values())), frame.Extent, extent.Width * (ScanWidth / Gauge.PictureWidth)))).As()

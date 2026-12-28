@@ -207,12 +207,12 @@ public closed record CoverageSource {
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
-            Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions => new EffectReach(0),
+            Ramp or Shape or Soil or Image or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
             Dust { Frames: false } dust => context.Reads.Bind(reads => reads(dust.Search(context)).ToOption()),
             Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
             Scattered { Elements.Alone: true } => new EffectReach(0),
-            Dust or Scattered or Image or Peaks => None,
+            Dust or Scattered or Peaks => None,
         };
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
@@ -242,9 +242,8 @@ public closed record CoverageSource {
                 from white in RampTable.From([Vector4.One])
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
-            Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
-                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Resampling.Linear)),
-                context.Working.Luminance, 0f, 1f))),
+            Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame =>
+                Leveled(context.Drawn(Field.Of(Some(Fitted(frame, context.Canvas)), Sampling.Linear)), context.Working.Luminance, 0f, 1f))),
             Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
                 Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
                     ImagingReason.Range, stops)
@@ -289,6 +288,13 @@ public closed record CoverageSource {
         };
 
     // --- [PLANES]
+
+    [Description("A picture from a file, made smaller first where it is larger than the one it lies over")]
+    private static Picture Fitted(PixelFrame frame, PixelExtent canvas) {
+        Picture given = Picture.Of(frame.As(new PixelContent.Values()));
+        PixelExtent size = PixelExtent.Validated(int.Min(frame.Extent.Width, canvas.Width), int.Min(frame.Extent.Height, canvas.Height)).ThrowIfFail();
+        return size == frame.Extent ? given : new Picture.Filtered(given, new ImageFilter.Scale(size, Resampling.Linear));
+    }
 
     private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
         => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));

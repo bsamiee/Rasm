@@ -27,7 +27,7 @@ public sealed record FlareSource(LampPlace Place) {
         PlacedLamp Standing(Either<Vector2, Vector4> place) => new(Lamp.IfNone(unstated), place, Foremost);
 
         return Place is LampPlace.Seen { Share: var share }
-            ? Some(Standing(context.Canvas.Point(share) - context.Window.Map(static held => new Vector2(held.Origin.X, held.Origin.Y)).IfNone(Vector2.Zero)))
+            ? Some(Standing(context.Canvas.Point(share) - new Vector2(context.Origin.X, context.Origin.Y)))
             : Place.In(context).Bind(standing => standing.Traverse(place =>
                 from camera in context.View
                 from depth in Occluders.Traverse(role => context.Required(role)).As()

@@ -60,7 +60,7 @@ public sealed record MapDisplacement(
         };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = new(context.Working, new Transfer.Linear());
+        ColorEncoding light = ColorEncoding.Linear(context.Working);
         Matrix3x2 gain = Matrix3x2.CreateScale(-Amount) * Matrix3x2.CreateRotation(-(float)Rotation.Radians);
         return Reading.Switch(
                 gradient: Lit, luma: Lit, offsets: Lit,

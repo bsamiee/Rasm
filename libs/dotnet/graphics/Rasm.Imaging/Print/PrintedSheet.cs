@@ -79,7 +79,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     internal static PrintedSheet Of(Picture input, EffectContext context, float texel, PrintProof print) {
         Vector2 size = context.Extent.Point(Vector2.One) * texel;
-        Vector2 origin = context.Window.Map(static held => new Vector2(held.Origin.X, held.Origin.Y)).IfNone(Vector2.Zero);
+        Vector2 origin = new(context.Origin.X, context.Origin.Y);
         return new(input.Converted(context.Encoding, ColorEncoding.LinearSrgb), context.Extent, size, print) {
             Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
         };

@@ -84,7 +84,7 @@ public sealed record Glass : IEffect<Glass> {
                 (Across != WrapMode.Periodic || context.Extent.Width == context.Canvas.Width) && (Down != WrapMode.Periodic || context.Extent.Height == context.Canvas.Height),
                 ImagingReason.Unsupported, (Across, Down, context.Extent, context.Canvas))
             .Map(_ => Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light),
-                new ImageFilter.Glazed(this, context.Canvas, context.Window.Map(static held => held.Origin).IfNone(Point.Empty), context.Working)).Converted(light, context.Encoding)));
+                new ImageFilter.Glazed(this, context.Canvas, context.Origin, context.Working)).Converted(light, context.Encoding)));
     }
 }
 

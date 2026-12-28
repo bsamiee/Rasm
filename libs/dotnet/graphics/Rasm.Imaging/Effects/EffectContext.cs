@@ -28,7 +28,6 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
-
     public Transfer Signal { get; init; } = new Transfer.Linear();
     [Description("Size of the whole picture and the place in it where the drawn window starts")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -64,6 +63,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<Picture> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public HashMap<PlaneRole, Picture> Guides { get; init; }
+    [Description("The picture before the first effect, which a key can read in place of the graded one. It goes along where an effect moves the picture")]
     public Option<(Picture Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
@@ -171,7 +171,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => (Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path)), Fault.Unless(clip.Rate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity), ImagingReason.Range, clip.Rate))
             .Apply((held, _) => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) }).As();
 
-    private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, new ColorEncoding(Working, new Transfer.Linear())));
+    private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));
 
     [Description("Number of the frame drawn")]
     public int Number => Time.Map(Numbered).IfNone(0);
@@ -225,6 +225,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         return this with {
             Guides = Guides.Map((role, plane) => plane.Through(plain, role)),
             Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)),
+            SourceColor = SourceColor.Map(source => (source.Pass.Through(plain), source.Encoding)),
             Regions = Regions.Filter(held => Window.IsNone && held.Extent == Extent).Map(held => held.Moved(plain)),
         };
     }
@@ -401,7 +402,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 
     public Fin<Picture> Associated(ImmutableArray<Vector4> lights)
-        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))
+        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Working)))
             .Map(Picture (row) => new Picture.Point(Picture.Of(row), Signal.Encode));
 }
 
