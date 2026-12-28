@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO.Hashing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CoreFoundation;
@@ -87,7 +89,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         => Cached(_kernels, program, key => Compiled(key, (_, archive, function) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
-            return archive.Built(
+            return archive.Built(key.Library,
                 found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _), key.Entry),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
         }), compiles);
@@ -107,7 +109,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 (color.SourceRgbBlendFactor, color.DestinationRgbBlendFactor) = (key.Blend.IfNone(MTLBlendFactor.One), MTLBlendFactor.OneMinusSourceAlpha);
                 color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
             });
-            return archive.Built(
+            return archive.Built(key.Fragment.Library,
                 found => found.CreateRenderPipelineState(descriptor, out _),
                 compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
         }));
@@ -233,11 +235,12 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     }
 }
 
-internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataSetSerializer binaries, DirectoryInfo folder, Seq<IMTL4Archive> stored) : IDisposable {
+internal sealed class PipelineArchive(IMTLDevice device, IMTL4Compiler compiler, IMTL4PipelineDataSetSerializer binaries, DirectoryInfo folder, Seq<IMTL4Archive> stored) : IDisposable {
     private static readonly TimeSpan s_quiet = TimeSpan.FromSeconds(4);
     private static readonly DispatchQueue s_saving = DispatchQueue.GetGlobalQueue(DispatchQualityOfService.Utility);
     private static readonly Lock s_compiling = new();
 
+    private HashMap<Assembly, Option<IMTL4Archive>> _shipped;
     private int _compiled;
     private int _saved;
 
@@ -251,11 +254,18 @@ internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataS
         IMTL4PipelineDataSetSerializer binaries = device.CreatePipelineDataSetSerializer(captured);
         using MTL4CompilerDescriptor descriptor = new() { PipelineDataSetSerializer = binaries };
         return PipelineCache.Refused(device.CreateCompiler(descriptor, out NSError? error), error, device.Name)
-            .Map(compiler => new PipelineArchive(compiler, binaries, folder, (folder.Exists ? toSeq(folder.GetFiles()) : []).Choose(file => {
-                using NSUrl location = NSUrl.FromFilename(file.FullName);
-                return Optional(device.CreateArchive(location, out _));
-            }).Strict()));
+            .Map(compiler => new PipelineArchive(device, compiler, binaries, folder, (folder.Exists ? toSeq(folder.GetFiles()) : []).Choose(file => Read(device, file.FullName)).Strict()));
     }
+
+    private static Option<IMTL4Archive> Read(IMTLDevice device, string path)
+        => Try.lift(() => {
+            using FileStream file = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[8];
+            file.ReadExactly(header);
+            using NSUrl location = NSUrl.FromFilename(path);
+            return BinaryPrimitives.ReadUInt32BigEndian(header) == 0xCBFEBABE && file.Length >= header.Length + 20L * BinaryPrimitives.ReadUInt32BigEndian(header[4..])
+                ? Optional(device.CreateArchive(location, out _)) : None;
+        }).Run().IfFail(None);
 
     internal static DirectoryInfo Folder() {
         Type owner = typeof(PipelineArchive);
@@ -266,12 +276,22 @@ internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataS
 
     // --- [COMPILING]
 
-    internal Fin<T> Built<T>(Func<IMTL4Archive, T?> found, Func<IMTL4Compiler, (T? Made, NSError? Error)> made, object subject) where T : class {
-        lock (s_compiling)
-            return stored.Choose(archive => Optional(found(archive))).Head.Match(Some: Fin.Succ, None: () => {
+    internal Fin<T> Built<T>(Assembly library, Func<IMTL4Archive, T?> found, Func<IMTL4Compiler, (T? Made, NSError? Error)> made, object subject) where T : class {
+        lock (s_compiling) {
+            Option<IMTL4Archive> shipped = _shipped.Find(library).IfNone(() => {
+                string directory = Path.GetDirectoryName(library.Location) ?? AppContext.BaseDirectory;
+                string name = toSeq(library.GetCustomAttributes<AssemblyMetadataAttribute>()).Find(static row => row.Key is "pipeline archive")
+                    .Bind(static row => Optional(row.Value)).IfNone(() => $"{library.GetName().Name}.mtl4archive");
+                Option<IMTL4Archive> held = Seq(Path.Join(directory, name), Path.Join(directory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", name))
+                    .Find(File.Exists).Bind(path => Read(device, path));
+                _shipped = _shipped.Add(library, held);
+                return held;
+            });
+            return (shipped.ToSeq() + stored).Choose(archive => Optional(found(archive))).Head.Match(Some: Fin.Succ, None: () => {
                 (T? compiled, NSError? error) = made(compiler);
                 return PipelineCache.Refused(compiled, error, subject).Map(Recorded);
             });
+        }
     }
 
     private T Recorded<T>(T made) {
@@ -293,6 +313,7 @@ internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataS
 
     public void Dispose() {
         _ = Saved(_compiled);
+        _shipped.Values.AsIterable().Iter(static held => held.Iter(static archive => archive.Dispose()));
         stored.Iter(static archive => archive.Dispose());
         compiler.Dispose();
         binaries.Dispose();

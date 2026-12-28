@@ -5,6 +5,7 @@
 
     <ItemGroup Label="Metal Library" Condition="'$(InterfaceLibrary)' != '' and '$(SupportedPlatforms)' == 'macOS' and '$(EmbedMetalLibrary)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">
         <EmbeddedResource Include="$(NativeOutputRoot)$(NativePreset)/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" />
+        <AssemblyMetadata Include="pipeline archive" Value="$(InterfaceLibrary).mtl4archive" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
