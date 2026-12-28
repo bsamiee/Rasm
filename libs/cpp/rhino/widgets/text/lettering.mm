@@ -230,7 +230,8 @@ auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, cons
             const auto relative = [&anchor](const Placed_glyph& glyph) { return Placed_glyph{.at = ON_2dPoint{glyph.at - anchor.at}, .angle = glyph.angle}; };
             const Raster_key key{.ink = ink, .accent = accent, .angle = anchor.angle, .region = region, .glyphs = anchor.glyphs | std::views::transform(relative) | std::ranges::to<std::vector>()};
             Raster& raster = current(run.raster, key, std::bind_front(rasterized, std::span<const Line>{run.lines}));
-            std::ranges::for_each(borrowed(raster.pixels ? &raster : nullptr), [&](Raster& drawn) {
+            const auto inked = borrowed(raster.pixels ? &raster : nullptr);
+            std::ranges::for_each(inked, [&](Raster& drawn) {
                 engine.DrawBitmap(drawn.pixels->data(),
                     region.Width(),
                     region.Height(),

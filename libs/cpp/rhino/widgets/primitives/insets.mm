@@ -646,7 +646,8 @@ auto Capture::model(const Reader& reader, const rhino_inset& inset, const Candid
 namespace {
 
 auto capture_in(Primitive_cache& cache) -> std::shared_ptr<Capture> {
-    cache.capture = cache.capture ? std::move(cache.capture) : std::shared_ptr<Capture>{new Capture{}, values::Release_on_main_thread<Capture>{}};
+    const auto vacant = borrowed(cache.capture ? nullptr : &cache.capture);
+    std::ranges::for_each(vacant, [](std::shared_ptr<Capture>& slot) static { slot = std::shared_ptr<Capture>{new Capture{}, values::Release_on_main_thread<Capture>{}}; });
     return cache.capture;
 }
 

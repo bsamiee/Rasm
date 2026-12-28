@@ -135,9 +135,10 @@ auto focused_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nona
 
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const std::uint32_t asked = operation.second - 1U;
-    return static_cast<double>(asked == rhino_style_state_hover     ? hovered_in(reader, operation.component)
-                               : asked == rhino_style_state_focused ? focused_in(reader, operation.component)
-                                                                    : asked == std::to_underlying(placement_of(reader, operation).state));
+    const bool hover = asked == rhino_style_state_hover;
+    const bool focus = asked == rhino_style_state_focused;
+    const bool stands = !hover && !focus && asked == std::to_underlying(placement_of(reader, operation).state);
+    return static_cast<double>(stands || (hover && hovered_in(reader, operation.component)) || (focus && focused_in(reader, operation.component)));
 }
 
 auto state_weight(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {

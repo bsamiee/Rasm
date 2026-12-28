@@ -310,7 +310,7 @@ auto ranked(const Reader& reader, const View& view, const ON_3dPoint& at, Candid
     candidate.stands = candidate.claim == Claim::handle || (candidate.claim == Claim::readout && is_active(reader)) || (candidate.claim == Claim::inset && candidate.options.size() == 1U);
     candidate.part = reader.part();
     candidate.depth = -(view.projection.camera * at).z;
-    candidate.root = candidate.root.IsValid() ? candidate.root : rooted(view, at);
+    candidate.root = valid(candidate.root).value_or(rooted(view, at));
     const auto& kept = reader.evaluation().chosen;
     const auto found = candidate.options.empty() ? kept.end() : kept.find(candidate_key_of(candidate));
     candidate.chosen = found == kept.end() ? std::nullopt : std::optional{found->second};
