@@ -22,7 +22,7 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
     public float From { get; }
     public float To { get; }
 
-    internal static Seq<Lens<AxisRange, float>> Ends { get; } = [
+    public static Seq<Lens<AxisRange, float>> Ends { get; } = [
         Lens<AxisRange, float>.New(static range => range.From, static from => range => Validated(from, range.To).IfFail(range)),
         Lens<AxisRange, float>.New(static range => range.To, static to => range => Validated(range.From, to).IfFail(range)),
     ];
@@ -183,7 +183,7 @@ public closed partial record Axis : IInterpolated<Axis> {
 
         public float Edge(float value, int steps) => float.Clamp(MathF.Round(value + 0.5f, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span), 0f, Labels.Count) - 0.5f;
 
-        internal Option<AxisRange> BandAt(float value) {
+        public Option<AxisRange> BandAt(float value) {
             int index = Indexed(float.Round(value, MidpointRounding.ToEven));
             float half = float.CopySign(0.5f, Domain.Span);
             return AxisRange.Validated(index - half, index + half).ToOption();
@@ -299,9 +299,9 @@ public closed partial record Axis : IInterpolated<Axis> {
         => Notation.Bind(static quantity => quantity is Notation.Number number ? Some(number.Decimals) : None)
             .IfNone(() => Interval(Resolution).Map(static held => held.Places).IfNone(0));
 
-    internal float Bandwidth => Bands.Map(static band => (float)band.Padding.Complement).IfNone(1f);
+    public float Bandwidth => Bands.Map(static band => (float)band.Padding.Complement).IfNone(1f);
 
-    internal Option<Band> Bands => Underlying is Band band ? Some(band) : None;
+    public Option<Band> Bands => Underlying is Band band ? Some(band) : None;
 
     private Axis Underlying => this is Aligned aligned ? aligned.Basis.Underlying : this;
 
@@ -425,7 +425,7 @@ public closed partial record Axis : IInterpolated<Axis> {
 
     internal float Constrained(float value) => Underlying is Periodic periodic ? periodic.Value(Euclid.Modulus(periodic.Fraction(value), 1f)) : float.Clamp(value, Domain.Low, Domain.High);
 
-    internal bool Contains(AxisRange band, float value)
+    public bool Contains(AxisRange band, float value)
         => band.Contains(Underlying is Periodic ? (float)(band.Low + Euclid.Modulus((double)value - band.Low, Math.Abs(Domain.Span))) : value);
 
     internal (float Low, float High)[] Spans(float from, float to) {

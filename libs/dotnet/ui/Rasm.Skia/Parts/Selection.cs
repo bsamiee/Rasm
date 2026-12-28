@@ -171,7 +171,7 @@ public closed partial record Part {
         public HashSet<Key> Pinned { get; init; }
         public Func<Key, Key> Entry { get; init; } = static key => key;
         internal bool Reveal { get; init; } = true;
-        internal bool Toggles { get; init; }
+        public bool Toggles { get; init; }
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
