@@ -207,12 +207,19 @@ auto start_of(const hatch_family& family, simd_double2 from, double largest) -> 
     };
 }
 
+auto height_of(const viewport_marking& marking) -> double {
+    const auto& camera = marking.marks.camera.camera;
+    const auto eye = camera.view_to_world.rows[3];
+    const auto away = camera.lens.kind == shading_camera_projection_orthographic ? 1.0 : std::hypot(double{eye.x}, double{eye.y}, double{eye.z});
+    return marking.visible > 0 ? marking.visible : double{camera.lens.size.y} * away;
+}
+
 auto steps_of(const viewport_marking& marking) -> double {
     constexpr auto most = 100.0;
     constexpr auto views = 256.0;
     const auto& marks = marking.marks;
     const auto rate = std::log2(double{marks.growth});
-    const auto wide = marks.paper == viewport_paper_screen ? 0.0 : views * marking.visible;
+    const auto wide = marks.paper == viewport_paper_screen ? 0.0 : views * height_of(marking);
     const auto bounded = std::ranges::fold_left(listed(marking.rows, marks.count), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const viewport_mark& mark) {
         const auto period = double{marks.unit} * std::max(double{mark.family.spacing}, repeat_of(mark.family));
         return period < wide ? std::min(held, std::floor(std::log2(wide / period) / rate)) : held;
