@@ -23,7 +23,7 @@ class Cartouches(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
     Give a font file or a Fontconfig pattern and the writing in reading order. The margin, height,
     preferred length and gap are shares of the shorter side of the picture. The ruling and the
     height of the lettering are shares of the height of the frame. Colors are three channel values
-    in the space of the picture, including ink amounts for a set of plates.
+    in the space of the associated RGBA picture, including ink amounts for a set of plates.
     """
 
     font: Name
@@ -41,15 +41,17 @@ class Cartouches(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
 
     def inscribed(self, picture: NDArray[numpy.float16], /) -> Outcome[NDArray[numpy.float16]]:
         """Returns the picture with the band, or the font or inscription that could not be drawn."""
+        unit = min(picture.shape[:2])
+        margin, height, gap = (round(unit * value) for value in (self.margin, self.height, self.gap))
+        ends = margin + height + gap
+        if not self.text or height < 1 or unit - 2 * ends <= height:
+            return Ok(picture)
         try:
             file = Path(self.font)
             source = file if file.is_file() else Path(subprocess.check_output(("fc-match", "--format=%{file}", "--", self.font), text=True))
             face = Face(source.read_bytes())
             page = picture.copy()
-            unit = min(page.shape[:2])
-            margin, height, gap = (round(unit * value) for value in (self.margin, self.height, self.gap))
-            ends = margin + height + gap
-            border, ground, ink = (numpy.asarray(color, dtype=numpy.float32) for color in (self.border, self.ground, self.ink))
+            border, ground, ink = (numpy.asarray((*color, 1.0), dtype=numpy.float32) for color in (self.border, self.ground, self.ink))
 
             @cache
             def marked(line: str, width: int, /) -> NDArray[numpy.float32]:
@@ -78,7 +80,7 @@ class Cartouches(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
 
             inscriptions = cycle(self.text)
             for turn in range(4):
-                strip = numpy.rot90(page, turn)[margin : margin + height, ends:-ends, :3]
+                strip = numpy.rot90(page, turn)[margin : margin + height, ends:-ends]
                 span = strip.shape[1] + gap
                 count = max(1, min(span // (2 * height + gap), round(span / (unit * self.length + gap))))
                 for number in range(count):
@@ -95,7 +97,7 @@ class Cartouches(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
                     box = cell[a : a + rows, b : b + columns]
                     box[:] = box + (ink - box) * letters[..., None]
             return Ok(page)
-        except (OSError, subprocess.CalledProcessError, StopIteration, ValueError, RuntimeError, ZeroDivisionError) as error:
+        except (OSError, subprocess.CalledProcessError, ValueError, RuntimeError, ZeroDivisionError) as error:
             return Error(Fault.of(Reason.FAILED, self.font, error))
 
 
