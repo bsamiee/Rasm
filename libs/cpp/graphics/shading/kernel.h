@@ -6,6 +6,8 @@
 #include <stdint.h>
 #endif
 
+#include "data/parameters/parameter.h"
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_grid_origin_slot = 30, shading_grid_longest_side = 16384 };
@@ -13,8 +15,8 @@ enum { shading_grid_origin_slot = 30, shading_grid_longest_side = 16384 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shading_kernel_origin {
-    uint32_t x;
-    uint32_t y;
+    uint32_t x MEANING("Columns from the left edge of the grid");
+    uint32_t y MEANING("Rows from the top edge of the grid");
 } shading_kernel_origin;
 
 static_assert(sizeof(shading_kernel_origin) == 8U && alignof(shading_kernel_origin) == 4U);

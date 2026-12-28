@@ -77,11 +77,11 @@ typedef struct SUBJECT(age) imaging_film_burn_support {
 } imaging_film_burn_support;
 
 typedef struct imaging_film_burn {
-    imaging_film_burn_lamp lamp;
-    imaging_film_burn_dyes dyes;
-    imaging_film_burn_blisters blisters;
-    imaging_film_burn_emulsion emulsion;
-    imaging_film_burn_support support;
+    imaging_film_burn_lamp lamp MEANING("Heat from the projector and its spread across the film");
+    imaging_film_burn_dyes dyes MEANING("Loss of color and darkening as the dyes heat up");
+    imaging_film_burn_blisters blisters MEANING("Growth and rupture of bubbles in the emulsion");
+    imaging_film_burn_emulsion emulsion MEANING("Melting, charring and separation from the base");
+    imaging_film_burn_support support MEANING("Buckling and tearing of the film base around the hole");
 } imaging_film_burn;
 
 typedef struct imaging_film_burn_pass {
