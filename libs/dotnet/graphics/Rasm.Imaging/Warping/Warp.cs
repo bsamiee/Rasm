@@ -150,7 +150,7 @@ public sealed record Warp {
             : None;
 
     [Description("The same move in two readings: the maps past a number of them, whose picture the ones before read")]
-    internal (Warp First, Warp Then) Parted(int maps)
+    public (Warp First, Warp Then) Parted(int maps)
         => (new(this, Moments.Map(held => held.Skip(maps))), new(this with { Earlier = [], Fringe = None, Seam = 0f }, Moments.Map(held => held.Take(maps))));
 
     private bool Joins => Share.Whole && Softened.IsNone && Dispersion is 0f && Sides is WarpSides.Both && Sampler.Sampling is not Sampling.Nearest;

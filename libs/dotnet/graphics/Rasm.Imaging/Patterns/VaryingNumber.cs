@@ -18,7 +18,7 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
     internal bool Whole => Value is 1f && !IsVarying;
 
     [Description("The same number where the picture it varies with shows a part of a larger one, in which it is read")]
-    internal VaryingNumber Within(PixelExtent whole, Rectangle part) {
+    public VaryingNumber Within(PixelExtent whole, Rectangle part) {
         return this with { Area = new UnitRect(Shares(part.Location), Shares(part.Location + part.Size)) };
 
         UnitPoint Shares(Point at) => UnitPoint.Clamped(new Vector2(at.X, at.Y) / whole.Point(Vector2.One));
