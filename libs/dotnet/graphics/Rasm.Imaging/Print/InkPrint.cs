@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 
 namespace Rasm.Imaging.Print;
 
@@ -51,7 +50,7 @@ public sealed record InkPrint(
     // --- [SETTINGS]
 
     [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
-    [Range(0.0001d, 100d), Usual(0.05d, 1.2d)] public Option<Length> Width { get; init; }
+    [Range(0.0001d, 100d), Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
 
     [Description("Gives the sheet the shape of the picture, off to keep its own size")]
     public bool Fitted { get; init; } = true;
@@ -109,7 +108,7 @@ public sealed record InkPrint(
         float texel = (float)(width / context.Canvas.Width);
         Vector2 whole = context.Canvas.Point(Vector2.One) * texel;
         PrintProof followed = Form.IsSome ? Print.AlongForm() : Print;
-        PrintProof print = Fitted ? followed with { Sheet = followed.Sheet.Sized(Length.FromMeters(whole.X), Length.FromMeters(whole.Y)) } : followed;
+        PrintProof print = Fitted ? followed with { Sheet = followed.Sheet.Sized(UnitsNet.Length.FromMeters(whole.X), UnitsNet.Length.FromMeters(whole.Y)) } : followed;
         uint impression = unchecked((uint)Impression + Clock.At(context).Period);
         return from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity, ImagingReason.Range, width)
                from pattern in ScreenPicture.Traverse(context.Image).As()
