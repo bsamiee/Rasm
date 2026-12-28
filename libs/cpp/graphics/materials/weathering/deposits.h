@@ -136,7 +136,7 @@ struct Deposit {
         const auto cleared = [&] { return ground.soaked_under(Pigment::from(float3(matter.tone(*this).color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
         const float3 tint = depth.value * matter.porosity > 0.0F ? cleared() : metal::mix(ground.soaked_tint, float3(1.0F), hiding(matter));
         return held.with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked_tint>(
-            held.deposit + (1.0F - held.deposit) * hidden.value, open, held.flakes.thinned(1.0F - hidden.value), metal::mix(ground.soaked_tint, tint, area.value));
+            held.deposit + (1.0F - held.deposit) * hidden.value, open, held.flakes.thinned(1.0F - hidden.value), ground.tinted_beside(held.surface, tint, area.value));
     }
 
     [[gnu::always_inline]] auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const Surface_state ground) const -> Surface_state {

@@ -407,7 +407,7 @@ MEANING("One property stated without a second surface, an identity by its name")
         first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
         area(first.cells, second.cells),
         Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
-        area(first.soaked_tint, second.soaked_tint),
+        first.tinted_beside(second.surface, second.soaked_tint, share.value),
         first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
         spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
         area(first.local_visibility, second.local_visibility),

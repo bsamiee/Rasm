@@ -408,13 +408,21 @@ struct Surface_state {
         return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
     }
 
+    MEANING("Tint of a place that shows this face and another, each weighed by the light its dry body sends back") [[gnu::always_inline]] auto tinted_beside(
+        const metal_surface_properties other, const float3 tint, const float share) const -> float3 {
+        const auto matte = [](const auto& at) { return at.base.rgb * ((1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity); };
+        const float3 own = matte(surface) * (1.0F - share);
+        const float3 beside = matte(other) * share;
+        return safe_div(own * soaked_tint + beside * tint, own + beside, float3(1.0F));
+    }
+
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
         return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, metal::mix(soaked_tint, float3(1.0F), share.value));
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, tinted_beside(other, float3(1.0F), share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }

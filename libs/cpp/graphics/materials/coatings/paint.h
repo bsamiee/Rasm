@@ -483,6 +483,7 @@ template <typename Body>
     const Dual<2> hollow = film.porosity * (1.0F - hand.closed);
     const Dual<2> left = mix(ground.pores, hollow, area);
     const auto cleared = [&] { return ground.soaked_under(layer.pigment + layer.upper, film.ior, hollow.value, left.value); };
+    const auto face = shade_film(finish, layer, ground, depth.value, clear.value, chalked, hand.tone);
     const Surface_state coated = ground.with<&Surface_state::surface,
         &Surface_state::height,
         &Surface_state::coat,
@@ -493,10 +494,10 @@ template <typename Body>
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::flakes,
-        &Surface_state::constituent>(phase_mixed(ground.surface, shade_film(finish, layer, ground, depth.value, clear.value, chalked, hand.tone), area.value),
+        &Surface_state::constituent>(phase_mixed(ground.surface, face, area.value),
         mix(ground.height, bed + depth, opaque) + lifted * area,
         bed + (depth + lifted) * area,
-        metal::mix(ground.soaked_tint, hollow.value > 0.0F ? cleared() : float3(1.0F), area.value),
+        ground.tinted_beside(face, hollow.value > 0.0F ? cleared() : float3(1.0F), area.value),
         left,
         mix(ground.pore_depth, depth, area),
         film.hardness > 0.0F ? mix(ground.hardness, film.hardness, area) : ground.hardness,
