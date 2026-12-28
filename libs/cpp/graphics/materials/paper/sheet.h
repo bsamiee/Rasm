@@ -36,7 +36,6 @@ typedef struct material_mold {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of that sheet");
     float deckle PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance over which pulp that crept under the deckle thins out, 0 for a cut edge") USUAL(0.002F, 0.015F);
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     static auto relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2>;
 
     auto bounded() const -> bool { return size.x > 0.0F && size.y > 0.0F; }
@@ -75,6 +74,7 @@ typedef struct ROLE(substance, 0.1F) material_paper {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

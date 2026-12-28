@@ -41,7 +41,6 @@ typedef struct ROLE(finish, 0.3F) material_pool {
     float set_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal that has set") USUAL(0.1F, 0.5F);
     uint32_t seed SEED("Draw of the waves, the front and the wrinkles");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto running(const Dual<2> x, const Dual<2> y) const -> Dual<2>;
     auto crested(const struct Surface_location at, const Dual<2> across, const float height, const float pitch, const uint stream) const -> Dual<2>;
 #endif
@@ -51,6 +50,7 @@ typedef struct ROLE(finish, 0.3F) material_pool {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

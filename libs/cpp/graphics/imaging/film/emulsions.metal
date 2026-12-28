@@ -494,20 +494,19 @@ template <uint Count, typename Value, typename Make>
     constant Film_frame& frame [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
-    constexpr uint rays = 128U;
     const uint2 at = grid_position();
     const float2 support = Film_table{table}.support(frame.stage);
-    threadgroup packed_float3 paths[rays];
+    threadgroup packed_float3 paths[film_halation_rays];
     fill_threadgroup_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
-        const Sample_point point = fibonacci_point(ray, rays);
+        const Sample_point point = fibonacci_point(ray, uint(film_halation_rays));
         const float squared = point.scalar();
-        const float radius = 2.0F * support.x * metal::sqrt(squared / (1.0F - squared)) / frame.pixel;
+        const float radius = film_halation_radius(support.x, squared) / frame.pixel;
         return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
     });
     const uint coarsest = light.get_num_mip_levels() - 1U;
     const float2 extent = float2(texture_extent(light, coarsest));
     const float2 place = shading::sample_position(at);
-    const metal::float2x4 sum = fold(Steps<rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
+    const metal::float2x4 sum = fold(Steps<film_halation_rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
         const float3 path = paths[ray];
         return held + metal::float2x4(path.z * light.sample(level_clamp, (place + path.xy) / extent, metal::level(float(coarsest))), float4(path.z));
     });

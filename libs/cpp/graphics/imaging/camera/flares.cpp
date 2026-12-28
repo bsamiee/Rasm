@@ -100,11 +100,14 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto reflections = scene.glass != nullptr ? reflections_of(plan, *scene.glass) : Resource::none;
         const auto elements = scene.flare.elements > 0U ? Record{elements_of(scene)} : Record{imaging_flare_element{}};
         const auto colors = scene.color_count > 0U ? Record{listed(scene.colors, scene.color_count)} : Record{packed_float4{}};
-        std::ranges::fold_left(std::views::indices(count), supplied(imaging_flare_role_before), [&](Resource before, std::uint32_t lamp) {
+        const auto light = light_of(request);
+        const auto lit = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             return plan.run({.function = "imaging_flare_draw", .weight = work_of(scene)},
-                lamp + 1U == count ? as_role(imaging_flare_role_light, light_of(request)) : light_of(request),
+                output,
                 {.resources = {measured, reflections, before}, .records = {Record{scene.flare}, lamps, Record{lamp}, elements, colors}});
-        });
+        };
+        const auto before = std::ranges::fold_left(std::views::indices(count - 1U), supplied(imaging_flare_role_before), [&](Resource held, std::uint32_t lamp) { return lit(held, lamp, light); });
+        lit(before, count - 1U, as_role(imaging_flare_role_light, light));
         return plan;
     });
 }

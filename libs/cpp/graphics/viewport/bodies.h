@@ -45,7 +45,7 @@ typedef struct viewport_body {
     uint32_t cut_material MEANING("Material a cut through this body shows");
     uint32_t precedence MEANING("Decides which of two overlapping bodies a cut shows. The greater wins, then the later");
     viewport_fill fill MEANING("What a cut through this body fills");
-    uint32_t reserved;
+    uint32_t count MEANING("Triangles of the body. A draw that asks for more shows nothing beyond them. 0 for as many as the draw asks for");
 } viewport_body;
 
 static_assert(sizeof(viewport_body) == 120U && alignof(viewport_body) == 8U);
@@ -72,6 +72,8 @@ struct Placement {
 
     auto outward(const float3 normal) const -> float3 { return (mirrored ? -1.0F : 1.0F) * (facing * normal); }
 };
+
+static inline auto draws(const device viewport_body& body, const uint triangle) -> bool { return body.count == 0U || triangle < body.count; }
 
 static inline auto corner_normal(const device viewport_body& body, const uint corner) -> float3 {
     const float3 stored = body.normals != nullptr ? float3(body.normals[corner]) : float3(0.0F);

@@ -6,6 +6,17 @@
 #include "graphics/shading/primitives.h"
 #include "growth.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/sample.h"
+#include "graphics/shading/fields/site.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_vine_forks = 8 };
@@ -55,15 +66,6 @@ typedef struct ROLE(wear, 2.0F) material_vines {
 static_assert(sizeof(material_vine_paths) == 56U && sizeof(material_vine_reading) == 60U);
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
 
 struct Vine_stem {
     Dual<2> climbed MEANING("Meters from the line it started at");
@@ -143,7 +145,7 @@ struct Vine_stems {
 
 template <typename Read>
 inline auto material_vine_reading::operator()(const Field_site, const Read read) const -> Field_sample {
-    const Vine_stem stem = paths.nearest(read.surface()).first;
+    const Vine_stem stem = paths.nearest(read.surface(surface)).first;
     const Dual<2> beside = stem.present() ? max(abs(stem.across) - 0.5F * stem.width, 0.0F) : Dual<2>(paths.spacing);
     return {stem.years, beside, Dual<2>(metal::precise::atan2(-1.0F, stem.lean)), stem.climbed};
 }

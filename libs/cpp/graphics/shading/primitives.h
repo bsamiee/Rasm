@@ -287,5 +287,3 @@ static inline auto cone_sample(const metal::float3x3 frame, const float cosine, 
 
 }
 #endif
-
-#include "kernel.h" // IWYU pragma: export

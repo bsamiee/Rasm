@@ -28,8 +28,8 @@ auto carried(const imaging_distance_transform& transform, const scheduling_reque
         .and_then([&] { return within("height", request.height, 1.0, longest); })
         .and_then([&] { return within("first", transform.first, 1.0, channels); })
         .and_then([&] { return within("second", transform.second, measures ? 1.0 : 0.0, channels); })
-        .and_then([&] { return within("texel_size.x", transform.texel_size.x, smallest, widest); })
-        .and_then([&] { return within("texel_size.y", transform.texel_size.y, smallest, widest); });
+        .and_then([&] { return within("texel_size.x", double{transform.texel_size.x}, smallest, widest); })
+        .and_then([&] { return within("texel_size.y", double{transform.texel_size.y}, smallest, widest); });
 }
 
 auto planned(const imaging_distance_transform& transform, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

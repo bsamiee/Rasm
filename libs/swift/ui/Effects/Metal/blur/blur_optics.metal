@@ -12,52 +12,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <typename Layer>
-struct Layer_picture {
-    Layer_site<Layer> at;
-
-    auto position() const -> float2 { return at.site.position; }
-
-    auto bounds() const -> float4 { return at.site.bounds; }
-
-    auto pixel() const -> float { return at.site.pixel; }
-
-    auto original() const -> float4 { return at.site.linear(at.center()); }
-
-    auto taps(const shader_blur_edge edge) const { return blur_taps(at.clamped_linear(), Blur_domain{bounds(), float2(pixel()), edge}); }
-
-    auto measured(const shader_varying radius) const -> float {
-        return varied(radius, at, [&] { return at.center(); });
-    }
-
-    template <typename Color>
-    auto resolved(const bool active, const Color color) const -> float4 {
-        return active ? at.site.shown(color()) : at.center();
-    }
-};
-
-template <typename Layer>
-Layer_picture(Layer_site<Layer>) -> Layer_picture<Layer>;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto linear_taps(const Layer_site<Layer> at, const shader_blur_edge edge) {
-    return Layer_picture{at}.taps(edge);
-}
-
-template <typename Record>
-struct Layer_blur {
-    Record record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        return blurred(record, Layer_picture{at});
-    }
-};
-
-// --- [FILTERS]
-
 struct Kuwahara {
     shader_kuwahara record;
 
@@ -97,35 +51,7 @@ struct Sharpen {
     }
 };
 
-// --- [OPTICS]
-
-struct Starburst {
-    shader_diffraction record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const auto sample = linear_taps(at, shader_blur_edge_transparent);
-        const device float4* const profile = at.site.template items<float4>();
-        const float4 center = sample(at.site.position, 1.0F)[0];
-        const auto exposed = [&](const float4 light) { return bright_light(light.rgb, record.threshold * light.a, 0.0F); };
-        const float3 direct = exposed(center);
-        const auto starred = [&] {
-            const float3 halo = fold(Steps<shader_diffraction_most_rays>(record.rays), float3(0.0F), [&](const uint ray, const float3 total) {
-                const float2 axis = profile[record.taps + ray].xy;
-                return fold(Steps<shader_blur_most_taps>(record.taps), total, [&](const uint tap, const float3 sum) {
-                    const float4 energy = profile[tap];
-                    return metal::fma(exposed(sample(at.site.position + energy.w * axis, 1.0F)[0]) - direct, energy.rgb, sum);
-                });
-            });
-            return at.site.shown(float4(center.a > 0.0F ? center.rgb + halo : float3(0.0F), center.a));
-        };
-        return record.taps > 0U && record.rays > 0U ? starred() : at.center();
-    }
-};
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("bokeh_blur", Layer_blur<shader_bokeh_blur>);
 INSTANTIATE_NAMED_VIEW("kuwahara", Kuwahara);
 INSTANTIATE_NAMED_VIEW("sharpen", Sharpen);
-INSTANTIATE_NAMED_VIEW("diffraction", Starburst);

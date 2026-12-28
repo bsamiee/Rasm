@@ -58,7 +58,7 @@ struct Separation {
     metal::texture2d<float, metal::access::read> inks;
     Band_spectrum paper;
     float3 white;
-    float scattering;
+    float spread;
     float compensation;
 
     auto film(const uint index, const float tone) const -> float2 {
@@ -91,7 +91,7 @@ struct Separation {
         constexpr float step = 0x1p-7F;
         const device Print_plate& plate = job.plates[index];
         const Ink_layer ink = solved_ink(inks, index);
-        const float contrast = dot_contrast(plate.screen, scattering);
+        const float contrast = dot_contrast(plate.screen, spread);
         const float2 laid = film(index, tone);
         const float2 span(metal::max(tone - step, 0.0F), metal::min(tone + step, 1.0F));
         const float2 rate = (film(index, span.y) - film(index, span.x)) / (span.y - span.x);
@@ -184,7 +184,7 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     const device Print_plate* const plates = print_plates(process);
     const Plate_steps job{plates, count};
     const Band_spectrum paper = sheet_bands(process.stock);
-    const Separation press{job, inks, paper, paper.color(), process.stock.scattering, settings.gain_compensation};
+    const Separation press{job, inks, paper, paper.color(), process.stock.spread, settings.gain_compensation};
     const float limit = metal::max(settings.ink_limit, 0.0F);
 
     metal::array<uint, plate_limit_count> leads;

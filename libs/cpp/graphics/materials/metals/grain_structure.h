@@ -19,7 +19,6 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
     float dull_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that flank") USUAL(0.3F, 0.6F);
     packed_float3 dull_tint COLOR("Share of its light the metal keeps there, linear Rec.709");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto bared(const struct Surface_state held, const float open) const -> struct Surface_state;
 #endif
     STAGE
@@ -28,6 +27,7 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"

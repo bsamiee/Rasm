@@ -51,13 +51,15 @@ TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a 
     with_image(width, height, [&](const Image& image) {
         Level start{.width = width, .height = height, .texels = std::vector<std::array<float, 4>>(width * height)};
         start.texels[height / 2U * width + lamp] = {1.0F, 1.0F, 1.0F, 1.0F};
-        std::ranges::fold_left(std::views::indices(4), start, [&](const Level& finer, int) {
-            const auto level = halved(image, finer);
+        const auto levels = std::ranges::fold_left(std::views::indices(4), std::vector{start}, [&](std::vector<Level> held, int) {
+            held.push_back(halved(image, held.back()));
+            return held;
+        });
+        std::ranges::for_each(levels | std::views::drop(1), [&](const Level& level) {
             const auto texel = static_cast<double>(width) / static_cast<double>(level.width);
             const auto whole = light(level, [](double) static { return 1.0; });
             CHECK_THAT(whole * texel * static_cast<double>(height) / static_cast<double>(level.height), Catch::Matchers::WithinRel(1.0, 0.005));
             CHECK_THAT(light(level, std::identity{}) / whole, Catch::Matchers::WithinAbs((static_cast<double>(lamp) + 0.5) / texel, lamp < 144UZ ? 1.0 : 0.15));
-            return level;
         });
     });
 }

@@ -82,6 +82,7 @@ struct Drawn {
     viewport_line_counts counts;
     std::vector<viewport_segment> segments;
     std::vector<vector_joint> joints;
+    std::vector<float> distances;
     std::vector<vector_ribbon_path> paths;
     std::vector<vector_ribbon> ribbons;
 
@@ -290,10 +291,11 @@ auto drawn(const Study& study) -> Drawn {
     std::array<graphics_resource, viewport_drawing_role_counts + 1U> resources{};
     resources[viewport_drawing_role_bodies].object = each_body(body);
     resources[viewport_drawing_role_topologies].object = each_body(topology);
-    resources[viewport_drawing_role_depth].object = study.depth ? depth() : nil;
-    resources[viewport_drawing_role_identities].object = study.identity ? identities() : nil;
+    resources[viewport_surface_role_depths].object = study.depth ? depth() : nil;
+    resources[viewport_surface_role_identities].object = study.identity ? identities() : nil;
     resources[viewport_drawing_role_segments].object = room_for(viewport_segment{}, room);
     resources[viewport_drawing_role_joints].object = room_for(vector_joint{}, room);
+    resources[viewport_drawing_role_distances].object = room_for(0.0F, room);
     resources[viewport_drawing_role_paths].object = room_for(vector_ribbon_path{}, room);
     resources[viewport_drawing_role_ribbons].object = room_for(vector_ribbon{}, room);
     resources[viewport_drawing_role_counts].object = room_for(viewport_line_counts{}, 1U);
@@ -302,16 +304,18 @@ auto drawn(const Study& study) -> Drawn {
         .planner = reinterpret_cast<scheduling_planner>(viewport_drawing_plan),
         .record = &drawing,
         .request =
-            {
-                .width = side,
+            {.width = side,
                 .height = side,
                 .held = bit(viewport_drawing_role_bodies)
                         | bit(viewport_drawing_role_topologies)
-                        | (study.depth ? bit(viewport_drawing_role_depth) : 0U)
-                        | (study.identity ? bit(viewport_drawing_role_identities) : 0U),
-                .wanted =
-                    bit(viewport_drawing_role_segments) | bit(viewport_drawing_role_joints) | bit(viewport_drawing_role_paths) | bit(viewport_drawing_role_ribbons) | bit(viewport_drawing_role_counts)
-            },
+                        | (study.depth ? bit(viewport_surface_role_depths) : 0U)
+                        | (study.identity ? bit(viewport_surface_role_identities) : 0U),
+                .wanted = bit(viewport_drawing_role_segments)
+                          | bit(viewport_drawing_role_joints)
+                          | bit(viewport_drawing_role_distances)
+                          | bit(viewport_drawing_role_paths)
+                          | bit(viewport_drawing_role_ribbons)
+                          | bit(viewport_drawing_role_counts)},
         .resources = resources.data(),
         .resource_count = resources.size(),
         .reached = reached.data(),
@@ -328,6 +332,7 @@ auto drawn(const Study& study) -> Drawn {
         .counts = counts,
         .segments = read(viewport_drawing_role_segments, viewport_segment{}, counts.segments),
         .joints = read(viewport_drawing_role_joints, vector_joint{}, counts.joints),
+        .distances = read(viewport_drawing_role_distances, 0.0F, counts.joints),
         .paths = read(viewport_drawing_role_paths, vector_ribbon_path{}, counts.paths),
         .ribbons = read(viewport_drawing_role_ribbons, vector_ribbon{}, counts.drawn)
     };
@@ -383,6 +388,7 @@ TEST_CASE("A box draws its outline as one closed line and its other folds one by
         CAPTURE(segment.place, segment.pen, path.joint_count);
         CHECK_THAT(segment.turn, Catch::Matchers::WithinAbs(std::numbers::pi / 2, 1e-4));
         CHECK(path.closed == (segment.pen == 0U ? 1U : 0U));
+        CHECK(std::ranges::all_of(std::views::indices(path.joint_count), [&](std::uint32_t at) { return result.distances[path.first_joint + at] == 2 * static_cast<float>(at); }));
         CHECK(path.joint_count == (segment.pen == 0U ? 4U : 2U));
     });
 }
@@ -484,6 +490,23 @@ TEST_CASE("Where two cut solids touch, one of them draws the line, and one mater
     CHECK_THAT(result.length(1U, 7U), Catch::Matchers::WithinAbs(alike ? 2 : 0, 4 * pixel));
     CHECK_THAT(result.length(2U, 3U), Catch::Matchers::WithinAbs(6, 4 * pixel));
     CHECK(result.length(2U, 7U) == 0.0F);
+}
+
+TEST_CASE("A cut draws both sides of a plate thinner than a pixel, whether or not a pixel shows it", "[gpu][viewport]") {
+    constexpr float pixel = 2.0F * 3.0F / side;
+    constexpr float thickness = 0.8F;
+    const auto place = GENERATE(0.0F, 0.5F);
+    auto plate = box();
+    std::ranges::transform(
+        plate.positions, plate.positions.begin(), [place](const packed_float3& at) { return packed_float3{.x = pixel * (place + (0.5F * thickness * at.x)), .y = at.y, .z = at.z}; });
+    const auto shown = [place](std::uint32_t x, std::uint32_t y) {
+        const auto center = [](std::uint32_t at) static { return static_cast<float>(at) + 0.5F - (side / 2.0F); };
+        const bool inside = std::abs(center(x) - place) < thickness / 2 && pixel * std::abs(center(y)) < 1;
+        return inside ? viewport_identity{.object = 1, .material = 0, .cut = 1} : viewport_identity{};
+    };
+    const auto result = drawn({.model = plate, .origins = {{}}, .pens = {pen(viewport_line_flags_cut, 3U)}, .levels = {cut}, .planes = {toward_eye}, .identity = shown});
+    CAPTURE(place);
+    CHECK_THAT(result.length(1U, 3U), Catch::Matchers::WithinAbs(4, 4 * pixel));
 }
 
 }

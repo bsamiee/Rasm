@@ -10,8 +10,7 @@ internal import Synchronization
 
 final class PictureCache: Sendable {
     struct Source: Hashable, Sendable {
-        let url: URL
-        let isColor: Bool
+        let picture: FieldPicture
         var isMipmapped = false
     }
 
@@ -41,7 +40,14 @@ final class PictureCache: Sendable {
     }
 
     func picture(_ source: Source) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        let key = Key(source: source, modified: Self.modified(source.url))
+        switch source.picture.fileURL {
+        case nil: try await decoded(source)
+        case let url?: try await kept(source, at: url)
+        }
+    }
+
+    private func kept(_ source: Source, at url: URL) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+        let key = Key(source: source, modified: Self.modified(url))
         return switch pictures.withLock({ held in held[key]?.binding }) {
         case let binding?: binding
         case nil:
@@ -56,20 +62,27 @@ final class PictureCache: Sendable {
 
     private func decoded(_ source: Source) async throws(RenderingError) -> MaterialProgram.ImageBinding {
         try RenderingError.checkCancellation()
-        let options: [CIImageOption: Any] = source.isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
-        let image =
-            switch CIImage(contentsOf: source.url, options: options) {
-            case let image?: image
-            case nil: throw RenderingError.unreadableImage(source.url)
+        let isColor = source.picture.holds == .color
+        let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
+        let image: CIImage
+        switch source.picture.source {
+        case .file(let url):
+            switch CIImage(contentsOf: url, options: options) {
+            case let read?: image = read
+            case nil: throw .unreadableImage(url)
             }
+        case .image(let drawn): image = CIImage(cgImage: drawn, options: options)
+        case .texture(let texture): return MaterialProgram.ImageBinding(texture)
+        case .content, .made: throw .unmet(.requiredInput)
+        }
         let bounds = try image.extent.finitePixelExtent()
-        let format: MTLPixelFormat = source.isColor && image.contentHeadroom == 1 ? .rgba16Float : .rgba32Float
+        let format: MTLPixelFormat = isColor && image.contentHeadroom == 1 ? .rgba16Float : .rgba32Float
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: source.isMipmapped)
         descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
         descriptor.storageMode = .private
         let texture = try queue.device.texture(descriptor)
         try await context.render(image, to: texture, bounds: bounds.integral, on: queue) { destination in
-            destination.colorSpace = source.isColor ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil
+            destination.colorSpace = isColor ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil
             destination.alphaMode = .unpremultiplied
             destination.isFlipped = true
         }
@@ -112,6 +125,6 @@ final class PictureCache: Sendable {
 
 extension MaterialLibrary {
     @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = false) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        try await pictures.picture(PictureCache.Source(url: url, isColor: isColor, isMipmapped: isMipmapped))
+        try await pictures.picture(PictureCache.Source(picture: .file(url, holds: isColor ? .color : .data), isMipmapped: isMipmapped))
     }
 }

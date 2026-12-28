@@ -21,7 +21,6 @@ typedef struct material_ice_growth {
         "Angle between the way the ice grew and the way into its stock, 0 for a sheet seen from above and 1.5708 for its sawn edge. A placement that turns the stock leaves it alone");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it grew along that face, 1.5708 down the picture");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto axis() const -> float3;
     auto frame() const -> metal::float3x3;
     auto grown(const Surface_state held) const -> Dual<2>;
@@ -69,6 +68,7 @@ typedef struct ROLE(wear, 0.3F) material_ice_candling {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

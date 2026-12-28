@@ -276,7 +276,7 @@ private func registerSurfaces() {
             let ground = try defaultViewportPlane()
             let session = ComputeEffectSession(device: surfaces.device)
             let (depthPyramids, colorPyramid) = try await prepareOnGPU(on: surfaces.device, label: "VisibilityPyramids") { graph throws(RenderingError) in
-                let pyramids = try positions.enumerated().map { frame, position throws(RenderingError) in try camera.depthPyramid(of: position, session: session.instance(frame), in: &graph) }
+                let pyramids = try positions.enumerated().map { frame, position throws(RenderingError) in try camera.depthPyramid(of: ViewportSurfaces(worldPosition: position), session: session.instance(frame), in: &graph) }
                 return try (pyramids, PlatformImagePass.imagePyramid(source: surfaces.natural[0], levels: reflectionLevels, session: session, into: &graph))
             }
             return Workload(from: surfaces.natural, into: surfaces.output, answer: pass.answer) { source, step, graph throws(RenderingError) in

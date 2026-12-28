@@ -48,14 +48,14 @@ template <typename Table, typename Look>
 static inline auto print_face(const device Print_process& process, const Table inks, const Look look) -> Print_face {
     const device Print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
-    const float scattering = process.stock.scattering;
+    const float spread = process.stock.spread;
     const auto inked = [&](const uint index, const Print_place place, const Print_face held) {
         const device Print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
         const auto covered = [&] {
             const Ink_layer ink = solved_ink(inks, index);
-            const float contrast = unresolved_contrast(plate.screen, scattering, texel);
+            const float contrast = unresolved_contrast(plate.screen, spread, texel);
             const float own = near.x * plate.ink.metal.cover;
             const float4 facing = inks.read(uint2(ink_table_facing, index));
             const float4 edge = inks.read(uint2(ink_table_edge, index));

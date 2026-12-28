@@ -375,31 +375,16 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
     constexpr imaging_distance_transform claimed_sides{
         .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
     };
-    const Outlines_parameters outline_settings{
-        .pixels = uniform_varying(2.0F),
-        .alignment = 0.0F,
-        .first = 1U,
-        .has_taper = 0U,
-        .near = 1.0F,
-        .has_world_width = 0U,
-        .meters = 0.05F,
-        .camera = default_camera(extent),
-        .wobble = 0.0F,
-        .breaks = 0.0F,
-        .spacing = 0.0F,
-        .seed = 0
+    const imaging_outlines outline_settings{
+        .pixels = uniform_varying(2.0F), .alignment = 0.0F, .near = 1.0F, .meters = 0.0F, .camera = default_camera(extent), .wobble = 0.0F, .breaks = 0.0F, .spacing = 0.0F, .seed = 0, .reserved = 0U
     };
     return lift(
-        [&](id<MTLBuffer> identity_settings,
-            id<MTLBuffer> crease_settings,
-            id<MTLBuffer> silhouette_settings,
+        [&](id<MTLBuffer> mark_settings,
             id<MTLBuffer> storage,
-            id<MTLBuffer> claimed,
             id<MTLBuffer> sides,
             id<MTLBuffer> paint,
             id<MTLTexture> light,
-            id<MTLTexture> even_marks,
-            id<MTLTexture> odd_marks,
+            id<MTLTexture> marks,
             id<MTLTexture> claim,
             id<MTLTexture> sites,
             id<MTLTexture> output,
@@ -411,27 +396,21 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLTexture> second_ids) {
             const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
                 return std::vector<Step>{
-                    kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
-                    kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
-                    kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
-                    kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
+                    kernel({.entry = "imaging_outline_marks"}, extent, marks, {depth, nil, ids, nil, nil, normals, depth}, {mark_settings}),
+                    kernel({.entry = "imaging_outline_claim"}, extent, claim, {marks}),
                     kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
                     kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
                     kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
-                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})
+                    kernel({.entry = "imaging_outlines"}, extent, output, {sites, claim, light}, {paint})
                 };
             };
             return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
         },
-        harness.upload(std::views::single(Outlines_identity_parameters{.first = 1U})),
-        harness.upload(std::views::single(Outlines_crease_parameters{.first = 0U, .cosine = 0.85F})),
-        harness.upload(std::views::single(Outlines_silhouette_parameters{.first = 0U, .step_squared = 0.02F, .orthographic = 0U})),
+        harness.upload(std::views::single(imaging_outline_marks{.crease = 0.85F, .step = 0.15F, .orthographic = 0U})),
         harness.buffer(imaging_distance_bytes(claimed_sides, extent.width, extent.height)),
-        harness.upload(std::views::single(Outline_claim{.first = 1U})),
         harness.upload(std::views::single(claimed_sides)),
         harness.upload(std::views::single(outline_settings)),
         texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),

@@ -74,16 +74,12 @@ typedef struct ROLE(finish, 0.2F) material_face {
 
 typedef struct ROLE(finish, 0.2F) material_zoning {
     material_layering layers MEANING("Layers the body grew or was poured in");
-    material_variation grading MEANING("Change of the second substance from bed to bed");
+    material_dispersion content MEANING("How the second substance gathers in layers, clouds, veils and strained places");
     material_constituent second MEANING("Substance dispersed in the body, or the body once it holds air");
     float share PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Mean load of that substance, 1 filling two thirds of the body");
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
     float onset PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it came");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness where growth from both faces met, 0 for growth from the near face alone");
-    float clouding PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the load between places");
-    float cloud PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of a cloud across the layers");
-    float stretch PARAMETER(parameter_unit_one, -0.95F, 100.0F, "Further length of a cloud along the layers over its thickness, below 0 for columns through them");
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wisps at 0, soft clouds at 1");
     uint32_t seed MEANING("Draw of the clouds");
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
@@ -245,15 +241,12 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     const float side = metal::max(-held.edge.value, 0.0F);
     const float reach = metal::min(thickness, safe_div(1.0F, metal::dot(first.extinction(), float3(1.0F / 3.0F)), thickness));
     const float3 pole = held.stock.normal();
-    const bool graded = grading.contrast > 0.0F && (layers.beds.thickness > 0.0F || layers.laminae.thickness > 0.0F);
+    const float broad = metal::max(1.0F, safe_div(finest * metal::min(reach, content.clouds.size), held.stock.footprint()));
     const auto load = [&](const float depth) {
-        const Surface_location at{held.stock.point + depth * pole, held.stock.dx, held.stock.dy};
+        const Surface_location at{held.stock.point + depth * pole, held.stock.dx * broad, held.stock.dy * broad};
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
-        const Strata_point flat = restored(layers, at);
-        const float concentration = graded ? layers.graded_layer(flat, grading).grade[0].value : 1.0F;
-        const float blur = metal::max(at.footprint(), finest * metal::min(reach, cloud));
-        return smootherstep(skin, skin + onset, front) * concentration * uneven(flat.position() / float3(1.0F + stretch, 1.0F, 1.0F + stretch), cloud, hurst, clouding, blur, branch(seed, 1U));
+        return smootherstep(skin, skin + onset, front) * content.content(layers, restored(layers, at), held.strain.field(), seed).value;
     };
     const float mean = fold(Steps<slices>(), 0.0F, [&](const uint index, const float sum) { return sum + load(reach * (float(index) + 0.5F) / float(slices)); }) / float(slices);
     return mixed<Mixing::intimate>(first, second, -expm1(-share * mean));

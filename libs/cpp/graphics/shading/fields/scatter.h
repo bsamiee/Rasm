@@ -5,12 +5,17 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "placement.h"
 #ifdef __METAL_VERSION__
 #include "coverage.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "noise.h"
+#include "repeats.h"
+#include "sample.h"
+#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -101,11 +106,30 @@ typedef struct metal_scatter_coverage_parameters {
     uint32_t reserved;
 } metal_scatter_coverage_parameters;
 
+typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading : uint32_t {
+    field_scatter_reading_covered MEANING("Share of the pixel elements cover, each as far as its gain, then the gain, draw and age of the one on top"),
+    field_scatter_reading_within MEANING("Place inside the element on top along its own axes, in shares of its radius from its middle, then its draw and its radius, all 0 where none stands")
+} field_scatter_reading;
+
+typedef struct field_scatter {
+    metal_scatter_parameters elements MEANING("Elements over the plane of its place, in the lengths of its basis. Its time is added to that of the field");
+    field_placement place SUBJECT(pattern);
+    uint32_t clock FIELD("Field whose seconds the elements live by, counted from 1, 0 for the time of the picture");
+    packed_float2 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the elements travel a second") LANES("across", "up") SUBJECT(motion);
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which the rim of an element fades") SUBJECT(form);
+    field_scatter_reading reading;
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_scatter;
+
 static_assert(sizeof(metal_attitude_parameters) == 36U && alignof(metal_attitude_parameters) == 4U);
 static_assert(sizeof(metal_scatter_parameters) == 304U && alignof(metal_scatter_parameters) == 8U);
 static_assert(sizeof(metal_cluster_parameters) == 32U && alignof(metal_cluster_parameters) == 4U);
 static_assert(sizeof(metal_population_parameters) == 640U && alignof(metal_population_parameters) == 8U);
 static_assert(sizeof(metal_scatter_coverage_parameters) == 312U && alignof(metal_scatter_coverage_parameters) == 8U);
+static_assert(sizeof(field_scatter) == 352U && alignof(field_scatter) == 8U && __builtin_offsetof(field_scatter, clock) == 332U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -302,6 +326,7 @@ struct Scatter_population {
     float jitter;
     uint field;
     Scatter_cohort cohort;
+    int2 period MEANING("Cells of the finest level after which its places repeat, 0 for never") = int2(0);
 
     static auto timed(const float time, const float lifetime) -> Scatter_cohort {
 #pragma METAL fp math_mode(safe)
@@ -342,6 +367,31 @@ struct Scatter_frame {
         const float2 uv = metal::saturate(within * float3(site, 1.0F));
         return bilinear(stream, uv * float2(texture_extent(stream))).xy;
     }
+};
+
+struct Scatter_numbers {
+    float held;
+    float2 drawn;
+    float attractor;
+
+    auto density() const -> float { return held; }
+
+    auto values() const -> float2 { return drawn; }
+};
+
+struct Scatter_plain {
+    auto operator()(const metal_varying_parameters number, const float2) const -> float { return number.value; }
+};
+
+template <typename Read>
+struct Scatter_there {
+    const thread metal_scatter_parameters& scatter;
+    const thread Read& read;
+    float2 site;
+
+    [[gnu::always_inline]] auto density() const -> float { return scatter_density(scatter, read, site); }
+
+    [[gnu::always_inline]] auto values() const -> float2 { return scatter_values(scatter, read, site); }
 };
 
 struct Scatter_everywhere {
@@ -494,6 +544,11 @@ template <typename Read>
 }
 
 template <typename Read>
+[[gnu::always_inline]] static inline auto scatter_there(const thread metal_scatter_parameters& scatter, const thread Read& read, const float2 site) -> Scatter_there<Read> {
+    return {scatter, read, site};
+}
+
+template <typename Read>
 [[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Read read, const float2 site) -> metal::float2x2 {
     return metal::float2x2(scatter_pull(scatter, read, site), scatter_stream(scatter, read, site));
 }
@@ -507,7 +562,8 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
 [[gnu::always_inline]] static inline auto scatter_element(
     const Scatter_population drawn, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Keep keep = {}, const Place place = {}) -> Scattered {
     const metal_scatter_parameters scatter = drawn.scatter;
-    const int3 key = int3(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), lattice.layer);
+    const int2 whole = int2(metal::rint(float2(drawn.period) * (scatter.spacing / lattice.cell)));
+    const int3 key = int3(wrapped_cell<true>(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), whole), lattice.layer);
     const bool living = scatter.lifetime > 0.0F;
     const float phase = living ? drawn.cohort.phase + unit_draws(int4(key, -1), drawn.field).x : 0.0F;
     const float cycle = metal::floor(phase);
@@ -527,15 +583,14 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
     };
     const float open = offset.z < drawn.density ? place.share(raw) : 0.0F;
     const float2 site = open <= 0.0F ? raw : lattice.margin == 0.0F ? place(raw) : moved();
-    const float excess = open > 0.0F && keep(site) ? scatter_density(scatter, read, site) * open - offset.z : 0.0F;
-    const auto standing = [&]() __attribute__((always_inline)) -> Scattered {
+    const auto standing = [&](const float excess, const auto there) __attribute__((always_inline)) -> Scattered {
         const float2 tails = scatter_tails(scatter, lattice.depth);
         const float tail = metal::mix(tails.x, tails.y, draws.w);
         const uint4 second = pcg(words);
         const float4 draw = unit_draws(second);
         const float4 ranks(scatter.ranks);
         const float4 own = metal::any(metal::abs(ranks.xy) < 1.0F) || metal::any(float2(scatter.variation) != 0.0F) ? unit_draws(pcg(second)) : float4(0.5F);
-        const float2 values = metal::max(scatter_values(scatter, read, site), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(scatter.variation));
+        const float2 values = metal::max(there.values(), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(scatter.variation));
         const float4 places = correlated(tail, float4(own.xy, 1.0F - draw.xy), ranks);
         const float2 scaled = values * float2(scatter_drawn(drawn.size, places.x) * lattice.scale, scatter_drawn(drawn.gain, places.y));
         const float size = metal::max(scaled.x, finest);
@@ -545,7 +600,12 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
         const float held = scatter.fade > 0.0F ? metal::saturate(excess / scatter.fade) : 1.0F;
         return Scattered{float4(1.0F - places.zw, draw.zw), site, size, scaled.y * kept * kept, -0.5F * metal::log2(tail), held * envelope * lattice.share, age, words.x};
     };
-    return excess > 0.0F ? standing() : Scattered{};
+    const auto entered = [&]() __attribute__((always_inline)) {
+        const auto there = scatter_there(scatter, read, site);
+        const float excess = there.density() * open - offset.z;
+        return excess > 0.0F ? standing(excess, there) : Scattered{};
+    };
+    return open > 0.0F && keep(site) ? entered() : Scattered{};
 }
 
 template <typename Read>
@@ -926,4 +986,61 @@ template <typename Read>
         return held + (1.0F - held) * metal::saturate(scatter_disc(element, offset, softness, pixel) * element.gain * element.share);
     });
 }
+
+// --- [FIELDS]
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_scatter::operator()(const Field_site at, const Read read) const -> Field_sample {
+    struct Topmost {
+        Scattered element;
+        Dual<2> bare;
+    };
+
+    const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
+    const float widest = elements.spacing * metal::exp2(float(metal::max(scatter_levels(elements), 1U) - 1U));
+    const float2 laps = float2(laid.period.xy) / widest;
+    const float2 cells = lanes_of<2, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
+    const float2 stretch = metal::select(float2(1.0F), cells / metal::max(laps, FLT_MIN), cells > 0.0F);
+    const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);
+    const float2 here = laid.point.xy * stretch;
+    const float pixel = metal::max(metal::length(steps[0]), metal::length(steps[1]));
+    const metal_scatter_parameters moved =
+        with<&metal_scatter_parameters::time, &metal_scatter_parameters::travel>(elements, elements.time + laid.time, packed_float2(float2(elements.travel) + laid.time * float2(drift) * stretch));
+    const Scatter_population drawn = with<&Scatter_population::period>(Scatter_population(moved), int2(cells * (widest / elements.spacing)));
+    const auto reach = [=](const float size, const float, const Scatter_lattice) { return size + M_SQRT1_2_F * pixel; };
+    const auto rimmed = [&](const Scattered element, const float2 offset) {
+        const auto apart = length(Dual<2>(offset.x, float2(steps[0].x, steps[1].x)), Dual<2>(offset.y, float2(steps[0].y, steps[1].y)));
+        const float width = softness * element.size;
+        const float covered = scatter_disc(element, offset, softness, pixel);
+        const Dual<2> rim = (1.0F - smoothstep(element.size - width - 0.5F * pixel, element.size + 0.5F * pixel, apart)) * metal::saturate(safe_div(element.size, pixel, 1.0F));
+        return with<&Dual<2>::value, &Dual<2>::variance>(rim, covered, covered * (1.0F - covered) * metal::saturate(1.0F - safe_div(width, pixel)));
+    };
+    const Topmost found =
+        scatter_fold(drawn, here, reach, 0.0F, Scatter_plain{}, Topmost{Scattered{}, Dual<2>(1.0F)}, [&](const Topmost held, const Scattered element, const float2 offset, const Scatter_lattice) {
+            const Dual<2> rim = rimmed(element, offset);
+            const Dual<2> open = held.bare * (1.0F - rim * metal::saturate(element.gain * element.share));
+            return rim.value > 0.0F ? Topmost{element, open} : held;
+        });
+    const auto covered = [&] {
+        const Dual<2> whole = beyond_slope(1.0F - found.bare);
+        return Field_sample(whole, Dual<2>(found.element.gain * found.element.share), Dual<2>(found.element.draw.z), Dual<2>(found.element.age));
+    };
+    const auto within = [&] {
+        const Facing facing(scatter_attitude(moved, found.element, float2(0.0F)), 0.0F);
+        const float share = safe_div(1.0F, found.element.size);
+        const float2 middle = share * facing.local(here - found.element.site);
+        const metal::float2x2 axes(share * facing.local(steps[0]), share * facing.local(steps[1]));
+        return Field_sample(Dual<2>(middle.x, float2(axes[0].x, axes[1].x)), Dual<2>(middle.y, float2(axes[0].y, axes[1].y)), Dual<2>(found.element.draw.z), Dual<2>(found.element.size));
+    };
+    const auto answered = [&]() -> Field_sample {
+        switch (reading) {
+        case field_scatter_reading_covered:
+            return covered();
+        case field_scatter_reading_within:
+            return within();
+        }
+    };
+    return elements.spacing > 0.0F ? answered() : Field_sample();
+}
+
 #endif

@@ -6,22 +6,18 @@
 #include "graphics/shading/random/drift.h"
 #include "graphics/shading/random/hash.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { warp_most_octaves = 8 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Warp_shake {
-    packed_float2 amplitude MEANING("Farthest the picture moves right and down, in short sides");
-    float rotation PARAMETER(parameter_unit_radian, 0.0F, 6.2831853F, "Farthest it turns about its middle") USUAL(0.0F, 0.1F);
-    float zoom PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Doublings of size it gains or loses at most") USUAL(0.0F, 0.2F);
+    packed_float2 amplitude MEANING("Deviation of the place of the picture right and down, in short sides. It rarely strays past three of them");
+    float rotation PARAMETER(parameter_unit_radian, 0.0F, 6.2831853F, "Deviation of its turn about its middle") USUAL(0.0F, 0.03F);
+    float zoom PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Deviation of its size, in doublings") USUAL(0.0F, 0.07F);
     float sway PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Slow changes of direction a second") USUAL(0.1F, 2.0F);
     float tremor PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Fast changes of direction a second") USUAL(3.0F, 15.0F);
     float tremble PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the motion at the fast rate");
     float coupling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the turn that follows the slow motion to the side, as a body leaning");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
-    uint32_t octaves PARAMETER(parameter_unit_one, 1, warp_most_octaves, "Layers of motion, each twice as fast as the one before");
+    uint32_t octaves PARAMETER(parameter_unit_one, 1, drift_most_layers, "Layers of motion, each twice as fast as the one before");
     uint32_t seed;
 } Warp_shake;
 
@@ -31,7 +27,7 @@ typedef struct Warp_corners {
 
 typedef struct Warp_pinned {
     metal_packed_float4x4 matrix MEANING("Takes a point among the first corners to its place among the second, for row vectors");
-    uint32_t fits MEANING("1 where both outlines are convex and go around the same way, 0 where no such view exists");
+    uint32_t fits MEANING("1 where both outlines are convex, and 0 where no such view exists. Outlines that go round opposite ways show the picture from behind");
 } Warp_pinned;
 
 static_assert(sizeof(Warp_shake) == 44U && alignof(Warp_shake) == 4U);
@@ -45,45 +41,42 @@ static_assert(sizeof(Warp_corners) == 32U && sizeof(Warp_pinned) == 68U && align
 
 // --- [SHAKE]
 
-static inline packed_float2 warp_layered(const uint32_t field, const uint32_t octaves, const float roughness, const float place) {
-    const float knot = __builtin_floorf(place);
-    const float past = place - knot;
-    const float share = past * past * (3.0F - 2.0F * past);
-    const float level = (1.0F - share) * drift_draw(field, (uint32_t)knot) + share * drift_draw(field, (uint32_t)knot + 1U);
-    const packed_float2 none = {0.0F, 0.0F};
-    const packed_float2 finer = octaves > 1U ? warp_layered(mixed_word(field ^ octaves), octaves - 1U, roughness, 2.0F * place) : none;
-    const packed_float2 sum = {__builtin_fmaxf(-1.0F, __builtin_fminf(level / 3.0F, 1.0F)) + roughness * finer.x, 1.0F + roughness * finer.y};
-    return sum;
+static inline float warp_blended(const float first, const float second, const float share) {
+    return ((1.0F - share) * first + share * second) / __builtin_sqrtf((1.0F - share) * (1.0F - share) + share * share);
 }
 
-static inline float warp_drift(const uint32_t field, const Warp_shake shake, const float rate, const float seconds) {
-    const packed_float2 sum = warp_layered(field, shake.octaves < warp_most_octaves ? shake.octaves : warp_most_octaves, shake.roughness, rate * seconds + 16384.0F);
-    return sum.x / sum.y;
+static inline float warp_shaken(const Warp_shake shake, const uint32_t lane, const float rate, const double seconds) {
+    return drift_layered(mixed_word(mixed_word(shake.seed) ^ lane), drift_place(seconds, rate), shake.octaves, shake.roughness);
 }
 
-static inline float warp_shaken(const Warp_shake shake, const uint32_t lane, const float seconds) {
-    const uint32_t field = mixed_word(mixed_word(shake.seed) ^ lane);
-    const float slow = warp_drift(field, shake, shake.sway, seconds);
-    const float fast = warp_drift(mixed_word(field), shake, shake.tremor, seconds);
-    return slow + shake.tremble * (fast - slow);
+static inline float warp_trembled(const Warp_shake shake, const uint32_t lane, const double seconds) {
+    return warp_blended(warp_shaken(shake, lane, shake.sway, seconds), warp_shaken(shake, lane + 4U, shake.tremor, seconds), shake.tremble);
 }
 
-static inline metal_packed_float4x4 warp_shake_at(const Warp_shake shake, const float seconds, const packed_float2 extent) {
-    const float side = __builtin_fminf(extent.x, extent.y);
-    const float leaning = warp_drift(mixed_word(mixed_word(shake.seed)), shake, shake.sway, seconds);
-    const float free = warp_shaken(shake, 2U, seconds);
-    const float angle = shake.rotation * (free + shake.coupling * (leaning - free));
-    const float scale = __builtin_exp2f(-shake.zoom * warp_shaken(shake, 3U, seconds));
-    const float cosine = scale * __builtin_cosf(angle);
-    const float sine = scale * __builtin_sinf(angle);
-    const packed_float2 middle = {0.5F * extent.x, 0.5F * extent.y};
-    const packed_float2 moved = {middle.x + side * shake.amplitude.x * warp_shaken(shake, 0U, seconds), middle.y + side * shake.amplitude.y * warp_shaken(shake, 1U, seconds)};
-    const metal_packed_float4x4 pose = {
-        .rows = {
-            {cosine, sine, 0.0F, 0.0F}, {-sine, cosine, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {middle.x - cosine * moved.x + sine * moved.y, middle.y - sine * moved.x - cosine * moved.y, 0.0F, 1.0F}
-        }
+MEANING("Way the picture moves at a time, right and down in short sides, then the cosine and sine of its turn over its size")
+static inline packed_float4 warp_shake_pose(const Warp_shake shake, const double seconds) {
+    const float angle = shake.rotation * warp_blended(warp_trembled(shake, 2U, seconds), warp_shaken(shake, 0U, shake.sway, seconds), shake.coupling);
+    const float scale = __builtin_exp2f(-shake.zoom * warp_trembled(shake, 3U, seconds));
+    const packed_float4 pose = {
+        shake.amplitude.x * warp_trembled(shake, 0U, seconds), shake.amplitude.y * warp_trembled(shake, 1U, seconds), scale * __builtin_cosf(angle), scale * __builtin_sinf(angle)
     };
     return pose;
+}
+
+static inline metal_packed_float4x4 warp_shake_at(const Warp_shake shake, const double seconds, const packed_float2 extent) {
+    const packed_float4 pose = warp_shake_pose(shake, seconds);
+    const float side = __builtin_fminf(extent.x, extent.y);
+    const packed_float2 middle = {0.5F * extent.x, 0.5F * extent.y};
+    const packed_float2 moved = {middle.x + side * pose.x, middle.y + side * pose.y};
+    const metal_packed_float4x4 matrix = {
+        .rows = {
+            {pose.z, pose.w, 0.0F, 0.0F},
+            {-pose.w, pose.z, 0.0F, 0.0F},
+            {0.0F, 0.0F, 1.0F, 0.0F},
+            {middle.x - pose.z * moved.x + pose.w * moved.y, middle.y - pose.w * moved.x - pose.z * moved.y, 0.0F, 1.0F}
+        }
+    };
+    return matrix;
 }
 
 // --- [CORNERS]
@@ -167,7 +160,7 @@ static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corner
                         {(float)(scale * y.x), (float)(scale * y.y), 0.0F, (float)(scale * y.w)},
                         {0.0F, 0.0F, 1.0F, 0.0F},
                         {(float)(scale * w.x), (float)(scale * w.y), 0.0F, (float)(scale * w.w)}}},
-        .fits = first.turn * second.turn > 0.0 ? 1U : 0U
+        .fits = first.turn * second.turn != 0.0 ? 1U : 0U
     };
     return pinned;
 }

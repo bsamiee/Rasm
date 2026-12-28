@@ -14,6 +14,17 @@
             "shape": "bubble",
             "patch": 0.08,
             "segregation": 0.7
+        },
+        "rolled_chips": {
+            "source": "UFGS 09 66 13: 200 lb of chips to a bag of cement make 0.53 of the body, and the ground face has to show 0.70, so 1.32 times as many lie there. Depth of the rolling assumed at the coarsest chip. Lay fitted to NBS BMS98, where 70 to 72% of long chips lie within 45 degrees of the face on sawn sections of rolled slabs",
+            "grading": "chips_1_2",
+            "shape": "marble_chip",
+            "volume": 0.53,
+            "film": 0.0002,
+            "alignment": 0.4,
+            "rolled": { "content": 1.32, "alignment": 0.4, "reach": 0.0095 },
+            "patch": 0.2,
+            "segregation": 0.1
         }
     },
     "material_grading": {
@@ -51,10 +62,10 @@
     },
     "material_terrazzo_mix": {
         "standard_marble_mix": {
-            "source": "NTMA numbers 1 and 2. UFGS 09 66 13 asks for 70% stone on the face. Lay of the chips estimated from NBS BMS98, where 70 to 72% of long chips lie within 45 degrees of the face on sawn sections and chance gives half",
+            "source": "NTMA numbers 1 and 2. Kinds and shares of the marbles estimated",
             "matrix": "white_terrazzo_paste",
             "chips": {
-                "packing": { "grading": "chips_1_2", "shape": "marble_chip", "volume": 0.7, "film": 0.0002, "alignment": 0.35, "patch": 0.2, "segregation": 0.1, "seed": 3 },
+                "packing": { "base": "rolled_chips", "seed": 3 },
                 "parts": [
                     { "name": "botticino", "kind": "botticino", "share": 0.6 },
                     { "name": "bardiglio", "kind": "bardiglio", "share": 0.25 },
@@ -63,14 +74,14 @@
             }
         },
         "verona_mix": {
-            "source": "Stone and gradation as the standard mix. Colors of the marbles and doses of pigment estimated, the pigments within a tenth of the cement by weight",
+            "source": "Numbers 1 and 2 with their fines. Colors of the marbles and doses of pigment estimated, the pigments within a tenth of the cement by weight",
             "matrix": "grey_terrazzo_paste",
             "pigments": [
                 { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.016 },
                 { "name": "burnt_umber", "pigment": "pigment_burnt_umber", "share": 0.01 }
             ],
             "chips": {
-                "packing": { "grading": "terrazzo_standard", "shape": "marble_chip", "volume": 0.7, "film": 0.00015, "alignment": 0.35, "patch": 0.12, "segregation": 0.15, "seed": 3 },
+                "packing": { "base": "rolled_chips", "grading": "terrazzo_standard", "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3 },
                 "parts": [
                     { "name": "verona", "kind": "verona", "share": 0.5, "fining": -0.05 },
                     { "name": "botticino", "kind": "botticino", "share": 0.25, "fining": 0.1 },
@@ -89,7 +100,7 @@
                 { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 }
             ],
             "chips": {
-                "packing": { "grading": "terrazzo_venetian", "shape": "marble_chip", "volume": 0.72, "film": 0.0003, "alignment": 0.35, "patch": 0.2, "segregation": 0.1, "seed": 7 },
+                "packing": { "base": "rolled_chips", "grading": "terrazzo_venetian", "film": 0.0003, "rolled": { "reach": 0.0286 }, "seed": 7 },
                 "parts": [
                     { "name": "botticino", "kind": "botticino", "share": 0.62 },
                     { "name": "breccia", "kind": "breccia", "share": 0.18 },
@@ -111,11 +122,11 @@
             }
         },
         "alpine_green_mix": {
-            "source": "Chrome oxide green in white cement. Colors and doses estimated",
+            "source": "NTMA numbers 1 and 2, with chrome oxide green in white cement. Colors and doses estimated",
             "matrix": "white_terrazzo_paste",
             "pigments": [{ "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.026 }],
             "chips": {
-                "packing": { "grading": "chips_1_2", "shape": "marble_chip", "volume": 0.7, "film": 0.0002, "alignment": 0.35, "patch": 0.2, "segregation": 0.1, "seed": 41 },
+                "packing": { "base": "rolled_chips", "seed": 41 },
                 "parts": [
                     { "name": "alpi", "kind": "alpi", "share": 0.7 },
                     { "name": "botticino", "kind": "botticino", "share": 0.3, "fining": 0.2 }
@@ -142,11 +153,11 @@
             }
         },
         "rustic_mix": {
-            "source": "NTMA, Terrazzo Specifications and Design Guide: crushed stone of 9.5 to 12.7 mm, 200 lb to a bag of cement, so 0.53 of the body. Colors and paste estimated",
+            "source": "NTMA, Terrazzo Specifications and Design Guide: crushed stone of 9.5 to 12.7 mm, 200 lb to a bag of cement, so 0.53 of the body. Rolled, with no more stone at the face stated. Colors and paste estimated",
             "matrix": { "base": "white_terrazzo_paste", "body": { "base": "white_terrazzo_cement", "roughness": 0.85 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "porosity": 0.1 },
             "pigments": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 }],
             "chips": {
-                "packing": { "grading": "chip_3", "shape": "marble_chip", "volume": 0.53, "film": 0.0003, "alignment": 0.35, "patch": 0.3, "segregation": 0.15, "seed": 17 },
+                "packing": { "base": "rolled_chips", "grading": "chip_3", "film": 0.0003, "rolled": { "content": 1.0, "reach": 0.0127 }, "patch": 0.3, "segregation": 0.15, "seed": 17 },
                 "parts": [
                     { "name": "quartz", "kind": "quartz", "share": 0.45 },
                     { "name": "siena", "kind": "siena", "share": 0.3 },

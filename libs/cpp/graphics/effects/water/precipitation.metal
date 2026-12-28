@@ -339,7 +339,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
                     constexpr float filled = 0.45F;
                     constexpr float facet = 0.02F;
                     const float detail = streak.half_length < radius ? metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
-                    const metal::float3x3 plane = basis(safe_normalize(drop));
+                    const metal::float3x3 plane = shading::basis(safe_normalize(drop));
                     const auto formed = [&] { return flake.cover(-float2(metal::dot(toward, plane[0]), metal::dot(toward, plane[1])) / radius, streak.blur / radius); };
                     const float solid = metal::mix(filled, detail > 0.0F ? formed() : 0.0F, detail);
                     const float3 normal = flake.normal(second);

@@ -166,17 +166,6 @@ static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve {
 
 static inline auto reversed(const Quadratic_arc arc) -> Quadratic_arc { return {arc.end, arc.control, arc.start}; }
 
-static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_arc {
-#pragma METAL fp math_mode(safe)
-    constexpr float longest = 4.0F;
-    const float2 chord = to.point - from.point;
-    const float turn = wedge(from.heading, to.heading);
-    const float leaving = wedge(chord, to.heading) / turn;
-    const float arriving = wedge(from.heading, chord) / turn;
-    const bool meets = leaving > 0.0F && arriving > 0.0F && leaving + arriving < longest * metal::length(chord);
-    return {from.point, meets ? from.point + leaving * from.heading : 0.5F * (from.point + to.point), to.point};
-}
-
 static inline auto arc_gap(const Quadratic_arc arc, const float t, const float2 point) -> float {
     const float2 miss = point - arc.at(t);
     const float2 along = safe_normalize(arc.velocity(t));

@@ -107,7 +107,7 @@ struct Held_layers {
         const Layer layer = held.at(place);
         const float next = place + 1U < viewport_most_layers ? held.at(place + 1U).depth() : 0.0F;
         const float thickness = layer.reach > 0.0F ? metal::max(next - layer.depth(), 0.0F) : 0.0F;
-        const auto stained = [&] { return through.rgb * metal::exp(metal::log(metal::clamp(float3(layer.color.rgb), 0x1p-16F, 1.0F)) * (thickness / layers.stain)); };
+        const auto stained = [&] { return through.rgb * metal::exp(metal::log(metal::clamp(float3(layer.color.rgb), 0x1p-16F, 1.0F)) * metal::min(thickness / layers.stain, FLT_MAX)); };
         return layer.found() ? source_over(float4(thickness > 0.0F ? stained() : through.rgb, through.a), premultiply(float4(layer.color))) : through;
     });
 }

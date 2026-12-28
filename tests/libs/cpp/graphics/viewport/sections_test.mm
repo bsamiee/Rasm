@@ -163,7 +163,7 @@ auto drawn(const Image& image, const Subject& subject, float mirror) -> std::vec
             .cut_material = cut_materials + object,
             .precedence = subject.bodies[at].precedence,
             .fill = subject.bodies[at].fill,
-            .reserved = 0
+            .count = 0
         };
     }) | std::ranges::to<std::vector>();
     const auto target = [&](MTLPixelFormat format) { return checked(image.gpu.texture(image.extent, format, MTLTextureUsageRenderTarget)); };

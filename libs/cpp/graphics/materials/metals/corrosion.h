@@ -53,7 +53,6 @@ typedef struct material_corrosion_product {
     float wetness PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place that dries to one that stays wet") USUAL(-2.0F, 4.0F);
     uint32_t reserved;
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto weight(const material_climate climate, const float years, const float wet) const -> float;
     auto expansion(const float metal_density) const -> float;
 #endif
@@ -126,6 +125,7 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

@@ -146,12 +146,12 @@ auto Member::cut(std::int64_t first) -> void {
     spent_ = std::min(spent_, first - 1);
 }
 
-auto Member::weight(std::span<const std::int64_t> present) const -> std::size_t {
-    return std::ranges::fold_left(states_, 0UZ, [&](std::size_t sum, const auto& entry) { return sum + (std::ranges::contains(present, entry.first) ? 0U : entry.second.bytes); });
+auto Member::weight(const Present& present) const -> std::size_t {
+    return std::ranges::fold_left(states_, 0UZ, [&](std::size_t sum, const auto& entry) { return sum + (present.free(entry.first) ? 0U : entry.second.bytes); });
 }
 
-auto Member::thin(std::int64_t spacing, std::span<const std::int64_t> present) -> void {
-    std::erase_if(states_, [&](const auto& entry) { return (spacing == 0 || entry.first % spacing != 0) && !std::ranges::contains(present, entry.first); });
+auto Member::thin(std::int64_t spacing, const Present& present) -> void {
+    std::erase_if(states_, [&](const auto& entry) { return (spacing == 0 || entry.first % spacing != 0) && !present.needs(entry.first); });
 }
 
 auto Member::retire() -> void {
@@ -263,13 +263,13 @@ auto World::horizon() const -> std::int64_t {
     return lost.transform(earliest).value_or(0);
 }
 
-auto World::settle(std::array<std::int64_t, 2> present) -> void {
+auto World::settle(const Present& present) -> void {
     constexpr std::uint64_t rest = 4;
     constexpr auto never = std::numeric_limits<std::int64_t>::max();
     const auto total = [&](auto measure) { return std::ranges::fold_left(members_ | std::views::transform(measure), 0UZ, std::plus{}); };
     const auto scenes = [&] { return total(&Member::named); };
     const auto states = [&] { return total([&](const std::shared_ptr<Member>& member) { return member->weight(present); }); };
-    const auto age = [&](const std::shared_ptr<Member>& member) { return member->oldest(std::ranges::min(present)).value_or(never); };
+    const auto age = [&](const std::shared_ptr<Member>& member) { return member->oldest(present.earliest()).value_or(never); };
     const auto heavy = [&] {
         const auto found = std::ranges::min_element(members_, {}, age);
         return scenes() > clock_->history / 2U && age(*found) < never ? std::optional{*found} : std::nullopt;
@@ -294,7 +294,7 @@ auto World::publish() -> void {
     const auto reached = std::make_shared<const Frame>(Frame{.clock = clock_, .number = standing_, .states = stands | std::views::transform([&](const std::shared_ptr<Member>& member) {
                                                                  return std::pair{member->order(), member->state(standing_)};
                                                              }) | std::ranges::to<std::map>()});
-    settle({standing_ - 1, standing_});
+    settle({.standing = standing_, .first = standing_ - 1, .last = standing_});
     const auto earliest = static_cast<double>(horizon()) * clock_->frame;
     const std::scoped_lock held{access_};
     earliest_ = earliest;
@@ -350,7 +350,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
     const auto passed = [&](std::int64_t frame) {
         const auto done = frame < target ? static_cast<double>(frame - first) / static_cast<double>(target - first) : 1.0;
         std::ranges::for_each(borrowed(share), [&](double& told) { std::atomic_ref<double>{told}.store(done, std::memory_order_relaxed); });
-        std::ranges::for_each(frame < target ? std::optional{std::array{standing_, frame}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
+        std::ranges::for_each(frame < target ? std::optional{Present{.standing = standing_, .first = frame, .last = target}} : std::nullopt, [&](const Present& present) { settle(present); });
     };
     passed(first);
     return finished(runs, opened).and_then([&] {
@@ -382,7 +382,6 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
             }};
         };
         const auto solve = [&] {
-            std::ranges::for_each(target > standing_ ? std::optional{std::array{standing_, standing_}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
             return library_.queue().submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
                 standing_ = target;
                 publish();

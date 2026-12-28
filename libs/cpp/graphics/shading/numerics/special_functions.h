@@ -277,18 +277,4 @@ static inline auto rational(const constant Rational<Above, Below>& fit, const fl
     return metal::saturate(polynomial(fit.above, at) / (polynomial(fit.below, at) + FLT_MIN));
 }
 
-namespace shading {
-
-template <typename T, typename... Transmission>
-static inline auto survival_integral(const T depth, const Transmission... transmission) -> T {
-    return exprel(-depth, transmission...);
-}
-
-template <typename T, typename... Transmission>
-static inline auto removed_share(const T depth, const Transmission... transmission) -> T {
-    return -expm1(-depth, transmission...);
-}
-
-}
-
 #endif

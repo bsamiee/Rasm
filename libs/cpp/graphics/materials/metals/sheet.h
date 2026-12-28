@@ -37,7 +37,6 @@ typedef struct ROLE(finish, 1.0F) material_profile {
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the coil sheets are cut from") USUAL(0.0F, 10.0F);
     uint32_t seed MEANING("Draw of the sheets");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
@@ -114,6 +113,7 @@ typedef struct ROLE(finish, 0.1F) material_weld {
 
 #include "finishes.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/repeats.h"
 
 enum class Sheet_formation : uint { profile, stamp, fastener, weld };

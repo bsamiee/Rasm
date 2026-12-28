@@ -175,7 +175,7 @@
         "title": "Polished Veined Marble Slab, Gold And Beige_13542_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "onice" },
+            { "stage": "material_banded_stone", "base": "onyx_gold_veined" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },

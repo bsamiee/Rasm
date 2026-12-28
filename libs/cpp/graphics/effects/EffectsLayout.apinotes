@@ -12,7 +12,6 @@ Tags:
     - { Name: shader_foil_relief, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
-    - { Name: shader_blur_edge, EnumKind: CFClosedEnum }
     - { Name: effect_plane_source, EnumKind: CFClosedEnum }
     - { Name: shader_working_space, EnumKind: CFClosedEnum }
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }

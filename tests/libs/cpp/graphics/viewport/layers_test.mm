@@ -104,7 +104,7 @@ auto drawn(const Image& image, const Subject& subject) -> std::vector<std::array
             .cut_material = at,
             .precedence = 0,
             .fill = viewport_fill_none,
-            .reserved = 0
+            .count = 0
         };
     };
     const auto color = [](const Sheet& sheet) static { return std::array{sheet.color[0], sheet.color[1], sheet.color[2], sheet.opacity}; };

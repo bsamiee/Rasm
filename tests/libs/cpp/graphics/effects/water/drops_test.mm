@@ -49,7 +49,7 @@ auto still_pane(packed_float3 facing) -> effect_drops_scene {
         .elapsed = 0.0166667F,
         .stroke_count = 0,
         .strokes = nullptr,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 

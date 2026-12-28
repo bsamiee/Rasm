@@ -11,6 +11,7 @@
 #include "paper.h"
 #include "plates.h"
 #include "processes.h"
+#include "tearing.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,15 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_impressions MEANING("Share of each pixel under each ink, then the mean film in full films"),
     print_role_relief MEANING("Height of the print over the bare sheet, meters"),
     print_role_chart MEANING("Color of every combination of solids. The bits of a pixel's number say which plates print"),
+    print_role_beneath MEANING("Reflectance of the sheet this one lies on, as print_role_reflectance holds it. None for a pile of the same stock"),
+    print_role_beneath_relief MEANING("Relief of the sheet this one lies on, as print_role_surface holds it"),
+    print_role_bare_sheet MEANING("Height of the bare sheet, meters, its slope across and down, and its coverage"),
+    print_role_place MEANING("Step from a pixel to its place on the sheet laid flat, meters, share of the print lost there, then the share of the sheet's weight left, below 0 where its back is up"),
+    print_role_stain MEANING("Browning, tar, char and water in the sheet"),
+    print_role_reflectance MEANING("Light the printed sheet turns back with what lies beneath it, its coverage in alpha"),
+    print_role_surface MEANING("Height of the printed sheet, meters, its slope across and down, and its coverage"),
+    print_role_specular MEANING("Light its face mirrors straight on, then its roughness"),
+    print_role_transmission MEANING("Light it passes from behind, then the share of metal in its face"),
     print_role_sheet MEANING("Printed sheet in the light it hangs in, premultiplied")
 } print_role;
 
@@ -55,12 +65,23 @@ typedef struct Print_proof {
     const Print_head* _Nullable head MEANING("Print head that sets fixed marks in place of the screens, null for plates");
     const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
     Viewing_lamp lamp;
-    Paper_sheet sheet;
+    Paper_sheet sheet MEANING("The plan takes its counts from the rows below");
+    const Sheet_crease* _Nullable folds MEANING("Creases in the order of folding");
+    size_t fold_count;
+    const Paper_curl* _Nullable curls;
+    size_t curl_count;
+    const Paper_rip* _Nullable rips;
+    size_t rip_count;
+    const packed_float2* _Nullable points MEANING("Points of the drawn rips, meters from the sheet's center");
+    size_t point_count;
+    const Paper_fastener* _Nullable fasteners;
+    size_t fastener_count;
 } Print_proof;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions or relief where the caller asks for them, and goes on from any the caller holds") size_t
+[[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
+                         "holds. The bare sheet with its places and stains needs no plates") size_t
     imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end

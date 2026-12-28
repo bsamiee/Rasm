@@ -1,9 +1,10 @@
-project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, light, drawings or a clean moving view on a Metal 4 queue you own, from C, C# or Python")
+project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, light, drawings, charts or a clean moving view on a Metal 4 queue you own, from C, C# or Python")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
 set(packages
+    rasm-charts
     rasm-effects
     rasm-imaging
     rasm-reconstruction
@@ -21,6 +22,7 @@ target_interface(${PROJECT_NAME})
 target_components(${PROJECT_NAME} ${packages})
 target_exports(
     ${PROJECT_NAME}
+    chart_
     effect_
     field_
     graphics_

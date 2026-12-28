@@ -13,7 +13,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { film_wavelengths = 109 };
+enum { film_wavelengths = 109, film_halation_rays = 128 };
+
+PRESET float film_lens_halo_width = 2.3F;
 
 enum { film_table_rows = 5, film_lattice_points = 32, film_table_width = film_lattice_points * film_lattice_points, film_table_height = film_table_rows + 3 * film_lattice_points };
 
@@ -158,6 +160,14 @@ MEANING("Deviation in um of the cloud one crystal leaves") static inline float f
     return __builtin_sqrtf(mass / (6.2831853F * cloud_density));
 }
 
+MEANING("Radius in um at which the base returns light that spreads evenly over a hemisphere, for the share of that light inside it")
+
+static inline float film_halation_radius(const float thickness, const float share) { return 2.0F * thickness * __builtin_sqrtf(share / (1.0F - share)); }
+
+MEANING("Distance at which a spread of that deviation ends, wider with the halo of a lens") static inline float film_spread_end(const float deviation, const float halo_width) {
+    return 3.0F * halo_width * deviation;
+}
+
 // --- [REACH]
 
 #ifndef __METAL_VERSION__
@@ -203,17 +213,15 @@ struct Film_spread_profile {
     auto stride() const -> float { return metal::max(metal::ceil(reach() / float(spread_taps)), 1.0F); }
 
     auto reach() const -> float {
-        constexpr float extent = 3.0F;
-        return metal::ceil(extent * (halo_fraction > 0.0F ? halo_width_scale : 1.0F) * metal::max(metal::max3(deviation.x, deviation.y, deviation.z), deviation.w));
+        return metal::ceil(film_spread_end(metal::max(metal::max3(deviation.x, deviation.y, deviation.z), deviation.w), halo_fraction > 0.0F ? film_lens_halo_width : 1.0F));
     }
 
     auto operator()(const uint tap) const -> float4 {
         const float apart = stride() * float(tap + 1U);
         const auto bell = [&](const float4 width) { return metal::exp(-0.5F * apart * apart / (width * width + texel_variance)); };
-        return metal::select(float4(0.0F), metal::mix(bell(deviation), bell(halo_width_scale * deviation), halo_fraction), deviation > 0.0F);
+        return metal::select(float4(0.0F), metal::mix(bell(deviation), bell(film_lens_halo_width * deviation), halo_fraction), deviation > 0.0F);
     }
 
-    static constexpr constant float halo_width_scale = 2.3F;
     static constexpr constant float texel_variance = 1.0F / 12.0F;
 };
 

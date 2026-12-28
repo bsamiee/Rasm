@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
 #include "domain.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
@@ -84,10 +83,10 @@ constexpr auto reads_scale(imaging_turn turn) -> bool {
 auto accepted(const imaging_padding& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = relief_side - 1U;
     const auto whole = laid_out(asked, request);
-    const auto scaled = [](const auto& entry) static {
+    const auto scaled = [](const std::expected<void, scheduling_refusal>& held, const auto& entry) static {
         const auto& [index, lane] = entry;
         const double scale = reads_scale(lane.turn) ? std::abs(double{lane.scale}) : 1.0;
-        return within("lanes.scale", scale, std::numeric_limits<float>::min(), std::numeric_limits<float>::max(), static_cast<std::uint32_t>(index) + 1U);
+        return !held ? held : within("lanes.scale", scale, double{std::numeric_limits<float>::min()}, double{std::numeric_limits<float>::max()}, static_cast<std::uint32_t>(index) + 1U);
     };
     return within("width", whole.extent[0], std::max(request.width, 1U), longest)
         .and_then([&] { return within("height", whole.extent[1], std::max(request.height, 1U), longest); })
@@ -95,7 +94,7 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
         .and_then([&] { return within("first.y", asked.first.y, 0.0, whole.extent[1] - request.height); })
         .and_then([&] { return within("channel", asked.channel, 0.0, 3.0); })
         .and_then([&] { return within("reach", asked.reach, 0.0, relief_side); })
-        .and_then([&] { return data::outcomes::each(std::views::enumerate(asked.lanes), scaled); });
+        .and_then([&] { return std::ranges::fold_left(std::views::enumerate(asked.lanes), std::expected<void, scheduling_refusal>{}, scaled); });
 }
 
 // --- [PASSES]
@@ -183,7 +182,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-size_t imaging_padding_plan(
-    const imaging_padding* const padding, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+    -> std::size_t {
     return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, storage, size, refusal);
 }

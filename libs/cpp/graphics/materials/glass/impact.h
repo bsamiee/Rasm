@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/impact.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -45,6 +46,8 @@ typedef struct ROLE(wear, 0.3F) material_impact {
     float glint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a crack turns back");
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Standard deviation of a crack's lean through the glass, which shows its face as a ribbon beside the line") USUAL(0.0F, 0.5F);
     float hackle PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the steps on a broken face") USUAL(0.0005F, 0.005F);
+    float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length of a step along the crack over its width") USUAL(2.0F, 12.0F);
+    material_strands hairs MEANING("Short cracks that start away from a blow and run outward, thinning over the reach of its cracks, none at a density of 0");
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the largest crumbs where the glass is crushed, 0 for powder alone") USUAL(0.0002F, 0.003F);
     float tilt PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the slope of a shard beside the blow") USUAL(0.0F, 0.03F);
     uint32_t seed MEANING("Draw of the cracks");
@@ -64,8 +67,10 @@ typedef struct ROLE(wear, 0.3F) material_impact {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/embedded.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -114,7 +119,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const float rate = metal::tan(metal::min(metal::abs(angle), flattest));
     const auto seen = [&] {
         const float below = inside / rate;
-        const float stepped = uneven(float3(along, below, float(name & 0xFFFU) * hackle), hackle, brownian, 1.0F, pane.pixel, branch(seed, 1U));
+        const float stepped = uneven(float3(along / (1.0F + stretch), below, float(name & 0xFFFU) * hackle), hackle, brownian, 1.0F, pane.pixel, branch(seed, 1U));
         const float ended = metal::saturate(safe_div(rate * pane.ply - inside, pane.pixel, 1.0F) + 0.5F);
         return over.behind(float3(1.0F), metal::saturate(glint * stepped) * ended, top + below);
     };
@@ -171,8 +176,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const Dual<2> wall = die.border() * size;
         const float4 draw = unit_draws(name, key, 6U);
         const float2 slope = tilt * normal_quantile(draw.xy);
-        const Broken_glass held = lined(
-            pane.line(opening, wall, 0.5F * size), [&](const Embedded_body over) { return broken_face(pane, over, wall.value, lean * normal_quantile(draw.z), at.point.x + at.point.y, top, name); });
+        const Broken_glass held = lined(pane.line(opening, wall, 0.5F * size),
+            [&](const Embedded_body over) { return broken_face(pane, over, wall.value, lean * normal_quantile(draw.z), wedge(planar_normal(at, wall), at.point.xy), top, name); });
         const Dual<2> rise(-size * metal::dot(die.first.from, slope), at.differential(float3(slope, 0.0F)));
         const float2 middle = at.point.xy + size * die.first.from;
         const float fading = metal::exp(-metal::distance(middle, float2(blow.star.center)) / blow.cracks.reach);
@@ -215,9 +220,15 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const auto joined = [](const Dual<2> over, const Dual<2> next, const Boolean_level sieve) { return max(over, next * sieve.seen); };
         return boolean_fold<2>(Boolean_model{.share = 1.0F, .size = crumb, .least = 0.25F, .levels = 2U}, at, branch(key, 8U), Dual<2>(), domed, joined);
     };
+    const float thinned = metal::exp(-star.radius.value / blow.cracks.reach);
+    const auto splayed = [&] {
+        const auto own = with<&material_strands::seed>(hairs, branch(hairs.seed, key));
+        return glint * thinned * own.contact(round_guide(at, float2(blow.star.center))).coverage();
+    };
+    const Dual<2> marked = either(before.lines, hairs.active() && thinned > 0x1p-7F ? splayed() : 0.0F);
     return with<&Broken_glass::within, &Broken_glass::lines, &Broken_glass::gone, &Broken_glass::crumbs, &Broken_glass::rim, &Broken_glass::spalled>(before,
         spalled.value > 0.0F ? hollowed() : loose,
-        either(before.lines, dusted ? metal::saturate(powder * uneven(at.point, crumb, brownian, 1.0F, pane.pixel, branch(key, 9U))) : 0.0F),
+        either(marked, dusted ? metal::saturate(powder * uneven(at.point, crumb, brownian, 1.0F, pane.pixel, branch(key, 9U))) : 0.0F),
         max(before.gone, shelled(blow.crater)),
         dusted && crumb > 0.0F ? max(before.crumbs, heaped()) : before.crumbs,
         blow.hole > 0.0F ? min(before.rim, rim) : before.rim,

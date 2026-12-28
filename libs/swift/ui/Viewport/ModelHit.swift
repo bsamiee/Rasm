@@ -1,0 +1,157 @@
+internal import IdentifiedCollections
+internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+internal import Synchronization
+internal import ViewportLayout
+public import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct ModelHit: Equatable, Sendable {
+    public enum Face: Equatable, Sendable {
+        case surface(slot: Int)
+        case cut(plane: Int)
+    }
+
+    public let object: ModelObject.ID
+    public let part: UInt32
+    public let face: Face
+    public let material: ModelMaterial.ID?
+    public let position: SIMD3<Double>
+    public let normal: SIMD3<Double>
+}
+
+struct PickedSamples {
+    struct Sample {
+        let depth: Double
+        let position: SIMD3<Float>
+        let normal: SIMD3<Double>
+        let identity: viewport_identity
+    }
+
+    static let density = 5
+
+    let side: Int
+    private let names: [UInt32?]
+    private let depths: [Double]
+    private let positions: [SIMD4<Float>]
+    private let normals: [SIMD4<Float16>]
+    private let identities: [SIMD2<UInt32>]
+
+    init(of planes: SurfacePlanes, from pose: CameraPose, through camera: Camera) {
+        let (positions, identities) = (Self.texels(of: planes.positions, SIMD4<Float>.zero), Self.texels(of: planes.identities, SIMD2<UInt32>.zero))
+        side = planes.positions.width
+        names = zip(positions, identities).map { position, identity in position.w > 0 ? identity.x : nil }
+        depths = positions.map { position in position.w > 0 ? simd_dot(camera.world(simd_make_float3(position)) - pose.eye, pose.forward) : .infinity }
+        normals = Self.texels(of: planes.normals, .zero)
+        (self.positions, self.identities) = (positions, identities)
+    }
+
+    private static func texels<Value: BitwiseCopyable>(of texture: any MTLTexture, _ empty: Value) -> [Value] {
+        var texels = [Value](repeating: empty, count: texture.width * texture.height)
+        texels.withUnsafeMutableBytes { bytes in
+            unsafe bytes.baseAddress.map { start in
+                unsafe texture.getBytes(
+                    start, bytesPerRow: MemoryLayout<Value>.stride * texture.width, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+            }
+        }
+        return texels
+    }
+
+    var nearest: Sample? {
+        let center = names.count / 2
+        let middle = SIMD2(side / 2, side / 2)
+        func offset(_ index: Int) -> SIMD2<Int> { SIMD2(index % side, index / side) &- middle }
+        let reach = side / 2 - Self.density
+        let nearby = names.indices.filter { index in
+            let step = offset(index)
+            return names[index] != nil && names[index] != names[center] && depths[index] < depths[center] && abs(step.x) <= reach && abs(step.y) <= reach
+        }
+        let thin = Set(nearby.compactMap { index in names[index] }).filter { name in !fillsPixel(name) }
+        let picked = nearby.filter { index in names[index].map(thin.contains) == true }.min { former, latter in
+            let (one, other) = (offset(former), offset(latter))
+            return (one &* one).wrappedSum() < (other &* other).wrappedSum()
+        }
+        let index = picked ?? center
+        return names[index].map { _ in
+            let normal = normals[index]
+            return Sample(
+                depth: depths[index], position: simd_make_float3(positions[index]), normal: SIMD3(Double(normal.x), Double(normal.y), Double(normal.z)),
+                identity: viewport_identity_unpacked(identities[index]))
+        }
+    }
+
+    private func fillsPixel(_ name: UInt32) -> Bool {
+        let starts = 0...(side - Self.density)
+        return starts.contains { row in
+            starts.contains { column in (0..<(Self.density * Self.density)).allSatisfy { cell in names[(row + cell / Self.density) * side + column + cell % Self.density] == name } }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ModelScene {
+    private static let rings = Mutex<[UInt64: FrameRing]>([:])
+
+    private static func ring(on device: any MTLDevice) throws(RenderingError) -> FrameRing {
+        try rings.withLock { rings throws(RenderingError) in
+            switch rings[device.registryID] {
+            case let ring? where !ring.needsReplacement: return ring
+            case nil, .some:
+                let ring = try FrameRing(device: device, depth: .double, label: "Viewport.Picking")
+                rings[device.registryID] = ring
+                return ring
+            }
+        }
+    }
+
+    @concurrent public func hits(
+        at place: SIMD2<Double>, from pose: CameraPose, width: Int, height: Int, through style: ModelStyle = ModelStyle(), reach: Int = 2
+    ) async throws(RenderingError) -> [ModelHit] {
+        let size = SIMD2(Double(width), Double(height))
+        let pixels = 2 * max(0, reach) + 3
+        let side = pixels * PickedSamples.density
+        let share = Double(pixels) / size
+        let corner = place - share / 2
+        let region = VisibleRegion(pose, aspect: size.x / size.y, window: (corner, corner + share), cut: style.section)
+        let found = objects.elements.filter { object in
+            let bounds = object.bounds
+            return !object.isHidden && (region.shows(bounds) || object.fill != .empty && region.cuts(bounds))
+        }
+        let seen = ModelScene(IdentifiedArray(uniqueElements: found), materials: materials)
+        switch seen.device {
+        case let device? where (0..<1).contains(place.x) && (0..<1).contains(place.y):
+            let clear = SurfaceLayers.Subject(
+                objects: Set(found.lazy.map(\.id).filter { id in style.layers.contains { layer in !layer.keepsSurfaces && layer.subject.holds(id) } }), keepsSurfaces: false)
+            let bodies = try ModelBodies(seen, from: pose.origin(), naming: .slots, on: device)
+            let draws = ModelDraws(bodies, shared: ModelShares(of: bodies, among: [clear]), in: region)
+            let buffer = try device.buffer(copying: bodies.rows.span, label: "Viewport.PickedBodies")
+            switch try Camera(pose, width: width, height: height, from: bodies, showing: draws).cropped(to: corner, size: share) {
+            case nil: throw .unmet(.parameters)
+            case let camera?:
+                let planes = try [0, 1].map { _ throws(RenderingError) in try SurfacePlanes(width: side, height: side, storage: .shared, on: device) }
+                let submission = try await Self.ring(on: device).submit(label: "Viewport.Picking") { graph throws(RenderingError) in
+                    let drawing = try ModelDrawing(draws, of: bodies, in: buffer, from: camera, cut: style.section, width: side, height: side, graph: &graph)
+                    try graph.encode([drawing.surfaces(into: planes[0], on: device), drawing.layer(0, into: planes[1], on: device)], label: "Viewport.Picking")
+                }
+                _ = try await submission.completion()
+                let picked = planes.map { planes in PickedSamples(of: planes, from: pose, through: camera).nearest }
+                let isClearNearer = picked[1]?.depth ?? .infinity < picked[0]?.depth ?? .infinity
+                return [picked[0], isClearNearer ? picked[1] : nil].compactMap(\.self).compactMap { sample in
+                    bodies.object(holding: sample.identity.object).map { object, part in Self.hit(object, part: part, sample.identity, at: camera.world(sample.position), facing: sample.normal) }
+                }
+            }
+        case nil, .some: return []
+        }
+    }
+
+    private static func hit(_ object: ModelObject, part: UInt32, _ identity: viewport_identity, at position: SIMD3<Double>, facing normal: SIMD3<Double>) -> ModelHit {
+        let slot = Int(identity.material)
+        return switch identity.cut {
+        case 0: ModelHit(object: object.id, part: part, face: .surface(slot: slot), material: object.material(at: slot), position: position, normal: normal)
+        case let cut: ModelHit(object: object.id, part: part, face: .cut(plane: Int(cut) - 1), material: object.cutMaterial ?? object.material(at: slot), position: position, normal: normal)
+        }
+    }
+}

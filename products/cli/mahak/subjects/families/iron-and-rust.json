@@ -63,8 +63,34 @@
                 },
                 "loss": { "dose": 2.0, "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "rolling": 0.00025 }
             },
-            { "stage": "material_stripping", "with": "blue_enamel", "depth": 0.00027, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.16, "octaves": 4, "seed": 78, "least": 0.08, "most": 0.36 } }, "polish": 0.16 },
-            { "stage": "material_stripping", "with": "old_steel", "depth": 0.00042, "share": { "least": 0.0, "most": 1.0, "field": { "kind": "noise", "scale": 0.041, "octaves": 4, "seed": 79, "least": 0.23, "most": 0.43 } }, "polish": 0.13 },
+            {
+                "stage": "material_stripping",
+                "with": "blue_enamel",
+                "depth": 0.00027,
+                "share": {
+                    "field": { "stage": "field_noise", "domain": { "wavelength": 0.16, "seed": { "seed": 78 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
+                    "knots": [
+                        [0.08, 0],
+                        [0.36, 1]
+                    ],
+                    "blend": "linear"
+                },
+                "polish": 0.16
+            },
+            {
+                "stage": "material_stripping",
+                "with": "old_steel",
+                "depth": 0.00042,
+                "share": {
+                    "field": { "stage": "field_noise", "domain": { "wavelength": 0.041, "seed": { "seed": 79 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
+                    "knots": [
+                        [0.23, 0],
+                        [0.43, 1]
+                    ],
+                    "blend": "linear"
+                },
+                "polish": 0.13
+            },
             { "stage": "material_weathering", "base": "wall_rain" },
             { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
@@ -75,6 +101,8 @@
         "width": 2.5,
         "missing": "Flakes that stand off and hide what is under them: a height has one value a place, so a curl ends at its own edge",
         "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             {
                 "stage": "material_painted_metal",
                 "base": "weathered_steel",
@@ -96,6 +124,8 @@
         "title": "Peeling Rusted Painted Metal, Aged Cyan_8728_Poliigon",
         "width": 2.5,
         "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             {
                 "stage": "material_painted_metal",
                 "base": "weathered_steel",
@@ -120,7 +150,11 @@
         "name": "painted-steel-rusted",
         "title": "Rusted Paint 5_Textures",
         "width": 2.7,
-        "formed": [{ "stage": "material_profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } }],
+        "formed": [
+            { "stage": "material_profile", "base": "lapped_plates", "sheet_width": 1.65, "sheet_length": 2.55, "pitch": 1.65, "gauge": 0.0018, "side_lap": 0.03, "end_lap": 0.045, "fasteners": { "base": "pan_screws", "place": 0.01, "radius": 0.011, "spacing": 0.45, "wander": 0.001 } },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" }
+        ],
         "weathered": [
             { "stage": "material_weathering", "base": "wall_rain", "run": 0.0 },
             {

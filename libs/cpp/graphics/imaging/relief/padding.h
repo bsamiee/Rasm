@@ -19,12 +19,13 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum imaging_padding_role : uint32_t {
-    imaging_padding_role_mask MEANING("Picture whose channel marks the texels a chart covers"),
-    imaging_padding_role_planes MEANING("First of 8 planes laid out as the mask, the others in the roles after it"),
+    imaging_padding_role_mask MEANING("Picture whose channel marks the texels a chart covers") = 0U,
+    imaging_padding_role_planes MEANING("First of 8 planes laid out as the mask, the others in the roles after it") = 1U,
     imaging_padding_role_continuations MEANING("Rows of imaging_continuation, one for each texel past a chart whose surface goes on in another") = imaging_padding_role_planes + relief_planes,
     imaging_padding_role_far_mask MEANING("Mask of the tile the surface goes on in, laid out as the first one. Without it the surface goes on in the same planes. "
-                                          "Where it goes on in several tiles, each further one takes a run over the planes the last one padded, with a reach of 0"),
-    imaging_padding_role_far_planes MEANING("First of the 8 planes of that tile"),
+                                          "Where it goes on in several tiles, each further one takes a run over the planes the last one padded, with a reach of 0") = imaging_padding_role_continuations
+        + 1U,
+    imaging_padding_role_far_planes MEANING("First of the 8 planes of that tile") = imaging_padding_role_far_mask + 1U,
     imaging_padding_role_padded MEANING("First of the 8 padded planes, in the order of their sources") = imaging_padding_role_far_planes + relief_planes,
     imaging_padding_role_count = imaging_padding_role_padded + relief_planes
 } imaging_padding_role;

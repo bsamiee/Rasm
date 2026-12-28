@@ -110,11 +110,6 @@ template <uint Count, typename Value>
                __attribute__((always_inline)) { return metal::array<decltype(value(0U)), Count>{{value(At)...}}; }(metal::make_integer_sequence<uint, Count>{});
 }
 
-template <typename Value, uint... At>
-[[gnu::always_inline]] static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) {
-    return collected<sizeof...(At)>(value);
-}
-
 template <auto First, auto... Rest, typename Code, typename Then>
 [[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {
     if constexpr (sizeof...(Rest) == 0) {

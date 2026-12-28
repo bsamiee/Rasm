@@ -344,4 +344,17 @@ struct Cubic_lengths {
     }
 };
 
+// --- [APPROXIMATION]
+
+static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_arc {
+#pragma METAL fp math_mode(safe)
+    constexpr float longest = 4.0F;
+    const float2 chord = to.point - from.point;
+    const float turn = wedge(from.heading, to.heading);
+    const float leaving = wedge(chord, to.heading) / turn;
+    const float arriving = wedge(from.heading, chord) / turn;
+    const bool meets = leaving > 0.0F && arriving > 0.0F && leaving + arriving < longest * metal::length(chord);
+    return {from.point, meets ? from.point + leaving * from.heading : 0.5F * (from.point + to.point), to.point};
+}
+
 #endif

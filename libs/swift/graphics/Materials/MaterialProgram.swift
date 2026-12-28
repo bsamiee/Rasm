@@ -105,9 +105,7 @@ public import ShadingLayout
 
     // --- [PROGRAMS]
 
-    public convenience init(_ material: Material, in library: MaterialLibrary) throws(RenderingError) {
-        try self.init(MaterialDesign(material, in: library)) { _ in nil }
-    }
+    @concurrent public convenience init(_ material: Material, in library: MaterialLibrary) async throws(RenderingError) { try await self.init(MaterialDesign(material, in: library)) }
 
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()

@@ -17,7 +17,6 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
         parameter_unit_one, 0.0F, 1.0F, "Hardness of the matter their depth is stated for, Mohs over 10, softer matter scored deeper and harder less, 0 for strokes alike in everything")
         USUAL(0.0F, 0.7F);
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto cut(const Surface_state held) const -> struct Strand_contact;
 #endif
     WEAR
@@ -35,6 +34,7 @@ typedef struct ROLE(join, 0.2F) material_stripping {
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"

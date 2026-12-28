@@ -61,7 +61,7 @@
             "contrast": 1.0,
             "groove": 0.0004
         },
-        "healed": { "base": "quenched", "cracks": "calcite_veins", "depth": 0.006, "air": 0.06, "groove": 0.00004 }
+        "healed": { "base": "quenched", "cracks": "calcite_veins", "depth": 0.006, "air": 0.06, "groove": 4e-5 }
     },
     "material_layering": {
         "agate": {
@@ -87,13 +87,9 @@
     "material_zoning": {
         "agate": {
             "layers": { "beds": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.2, "doublings": 5 }, "inclination": 1.5708, "curvature": 9.0 },
-            "grading": { "contrast": 1.8, "coherence": 0.4 },
+            "content": { "grading": { "contrast": 1.8, "coherence": 0.4 }, "clouds": { "size": 0.004, "stretch": 6.0, "contrast": 0.8, "persistence": 0.66 } },
             "second": { "absorption": [60.0, 190.0, 420.0], "scattering": [500.0, 540.0, 600.0], "ior": 1.54 },
-            "share": 0.6,
-            "clouding": 0.8,
-            "cloud": 0.004,
-            "stretch": 5.0,
-            "hurst": 0.6
+            "share": 0.6
         },
         "flowstone": { "base": "agate", "layers": { "base": "flowstone", "beds": { "thickness": 0.012 }, "laminae": { "thickness": 0.0012 }, "foreset": 0.22, "tangency": 0.6, "wander": 0.4 }, "second": { "ior": 1.6 }, "skin": 0.0005, "onset": 0.002, "closing": 0.55 }
     },
@@ -118,13 +114,9 @@
                     "inclination": 1.2,
                     "azimuth": 0.7
                 },
-                "grading": { "contrast": 1.1, "coherence": 0.4 },
+                "content": { "grading": { "contrast": 1.1, "coherence": 0.4 }, "clouds": { "size": 0.011, "stretch": 2.5, "contrast": 1.5, "persistence": 0.707 } },
                 "second": { "absorption": [330.0, 62.0, 300.0], "scattering": [380.0, 430.0, 480.0], "ior": 1.62 },
-                "share": 1.2,
-                "clouding": 1.5,
-                "cloud": 0.011,
-                "stretch": 1.5,
-                "hurst": 0.5
+                "share": 1.2
             },
             "inclusions": [
                 { "color": [0.62, 0.66, 0.58], "matter": 1.0, "content": 0.0076, "diameter": 0.0009, "spread": 1.2, "elongation": 1.0, "direction": 0.7, "disorder": 0.8, "deepest": 0.08, "clustering": 1.6, "cluster": 0.02, "raggedness": 0.35 },
@@ -143,13 +135,9 @@
                     "inclination": 1.4,
                     "azimuth": 0.4
                 },
-                "grading": { "contrast": 2.0, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 2.0, "coherence": 0.3 }, "clouds": { "size": 0.008, "stretch": 5.0, "contrast": 1.8, "persistence": 0.785 } },
                 "second": { "absorption": [30.0, 72.0, 170.0], "scattering": [520.0, 560.0, 620.0], "ior": 1.523 },
-                "share": 0.5,
-                "clouding": 1.8,
-                "cloud": 0.008,
-                "stretch": 4.0,
-                "hurst": 0.35
+                "share": 0.5
             },
             "clefts": [
                 {
