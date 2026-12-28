@@ -512,15 +512,15 @@
                 { "stage": "material_metal_finish", "base": "engraving" }
             ]
         },
-        "galvanized_steel": {
-            "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet"],
+        "dipped_zinc": {
+            "synonyms": ["zinc coat without spangle", "bright dip"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "regular_spangle" }
+                { "stage": "material_metal_finish", "base": "hot_dipped" }
             ]
         },
+        "galvanized_steel": { "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }] },
         "galvanized_post": {
             "synonyms": ["galvanized lamp post", "zinc runs and drips", "white rust", "wet storage stain"],
             "source": "ISO 1461: a mean coat of 70 um on steel 3 to 6 mm thick. Runs, drops and the places water stood are estimates",
@@ -546,33 +546,9 @@
                 { "stage": "material_adjustment", "property": "moisture", "operation": "over", "share": 1.0, "name": "dry" }
             ]
         },
-        "large_spangle_steel": {
-            "synonyms": ["flowered galvanized steel", "leaded galvanizing"],
-            "width": 0.3,
-            "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "large_spangle" }
-            ]
-        },
-        "feathered_spangle_steel": {
-            "synonyms": ["fern-leaf galvanizing"],
-            "width": 0.3,
-            "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "feathered_spangle" }
-            ]
-        },
-        "minimized_spangle_steel": {
-            "synonyms": ["zero spangle", "flat spangle"],
-            "width": 0.1,
-            "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "minimized_spangle" }
-            ]
-        },
+        "large_spangle_steel": { "synonyms": ["flowered galvanized steel", "leaded galvanizing"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "large_spangle" }] },
+        "feathered_spangle_steel": { "synonyms": ["fern-leaf galvanizing"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "feathered_spangle" }] },
+        "minimized_spangle_steel": { "synonyms": ["zero spangle", "flat spangle"], "width": 0.1, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }] },
         "etched_brass": {
             "synonyms": ["ferric-etched brass", "macro-etched brass"],
             "width": 0.03,
@@ -779,28 +755,11 @@
                 { "stage": "material_pool", "base": "setting_zinc" }
             ]
         },
-        "corrugated_roof": {
-            "synonyms": ["corrugated iron", "tin roof", "wriggly tin"],
-            "width": 2.0,
-            "stages": [
-                { "stage": "material_profile", "base": "corrugated" },
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "regular_spangle" },
-                { "stage": "material_marks", "base": "hail" }
-            ]
-        },
+        "corrugated_roof": { "synonyms": ["corrugated iron", "tin roof", "wriggly tin"], "width": 2.0, "stages": [{ "stage": "material_profile", "base": "corrugated" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }, { "stage": "material_marks", "base": "hail" }] },
         "trapezoidal_roof": {
             "synonyms": ["box profile roof", "ribbed roof sheet"],
             "width": 2.0,
-            "stages": [
-                { "stage": "material_profile", "base": "trapezoidal" },
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "minimized_spangle" },
-                { "stage": "material_marks", "base": "hail" },
-                { "stage": "material_marks", "base": "footfall" }
-            ]
+            "stages": [{ "stage": "material_profile", "base": "trapezoidal" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }, { "stage": "material_marks", "base": "hail" }, { "stage": "material_marks", "base": "footfall" }]
         },
         "seamed_zinc_roof": {
             "synonyms": ["standing seam zinc"],
