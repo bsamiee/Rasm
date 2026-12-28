@@ -137,7 +137,7 @@ private struct SurfaceHostState: Sendable {
 
     private var canSubmit: Bool { isShown && hasDrawableSize && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
 
-    private var needsPreparation: Bool { content.program.form == .passes || !pipelines.isEmpty }
+    private var needsPreparation: Bool { content.program.work.makesPasses || !pipelines.isEmpty }
 
     private var desiredPreparationKey: PreparationKey? {
         switch (needsPreparation, frameRing?.device, metalLayer?.pixelFormat) {
@@ -398,7 +398,7 @@ private struct SurfaceHostState: Sendable {
             let toneMapping = configuration.toneMapping.metadata
             let mapsTones = toneMapping != nil
             let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && !mapsTones) ?? configuration.pixels
-            let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
+            let upscales = configuration.upscaling == .spatial && content.program.work.makesPasses && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
             let access = upscales ? .shaderReadWrite : configuration.drawableAccess
             hostState.pixels = effectivePixels
             hostState.upscales = upscales

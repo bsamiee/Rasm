@@ -349,16 +349,15 @@ private struct ProceduralSurface: View {
     var body: some View {
         let liveClock = clock.isRunning && cadence == .display
         let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.content, interaction: context.interaction, origin: origin, staticTime: liveClock ? nil : context.time)
-        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
-            .session { graph, drawable, _, time, surfaceState, live, budget, session throws(RenderingError) in
-                let renderedTime = liveClock ? clock.time(at: live.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? live.time)
-                let rendered = context.with { shown in
-                    (shown.time, shown.destination, shown.frameTiming, shown.pixelLength, shown.headroom) = (renderedTime, live.destination, live.frameTiming, live.pixelLength, live.headroom)
-                }
-                try encode(
-                    EffectTextures(destination: drawable.texture, session: session),
-                    EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
-            })
+        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .encoder { graph, drawing throws(RenderingError) in
+            let live = drawing.frame.context
+            let rendered = context.with { shown in
+                (shown.destination, shown.frameTiming, shown.pixelLength, shown.headroom) = (live.destination, live.frameTiming, live.pixelLength, live.headroom)
+                shown.time = drawing.state.staticTime ?? live.frameTiming.map { timing in clock.time(at: timing.presentationTimestamp) } ?? live.time
+            }
+            let bounds = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
+            try encode(drawing.textures, EffectFrame(bounds: bounds, context: rendered, budget: drawing.frame.budget), &graph)
+        }
         MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines).onStatusChange { [failures] status in
             switch status {
             case .faulted(let error), .unavailable(let error): failures?.found([.refused(error)])

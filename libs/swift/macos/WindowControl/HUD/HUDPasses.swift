@@ -390,9 +390,10 @@ struct HUDMetalCanvas: View {
 
     var body: some View {
         _ = HUDPipelineRegistry.shared.revision
-        return MetalSurface(configuration: configuration, cadence: cadence) { graph, drawable, drawableSize, _, context, budget throws(RenderingError) in
-            let viewport = HUDOverlayViewport(size: drawableSize.applying(CGAffineTransform(scaleX: context.pixelLength, y: context.pixelLength)), pixelScale: Float(1 / context.pixelLength))
-            try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture) {
+        return MetalSurface(configuration: configuration, cadence: cadence) { graph, drawing throws(RenderingError) in
+            let (frame, drawable) = (drawing.frame, drawing.drawable)
+            let viewport = HUDOverlayViewport(size: frame.bounds.size, pixelScale: Float(1 / frame.context.pixelLength))
+            try graph.hudPass(passes(viewport, frame.context, frame.budget), viewport: viewport, target: drawable.texture) {
                 switch onPresentation {
                 case let notify?:
                     drawable.addPresentedHandler { presented in
