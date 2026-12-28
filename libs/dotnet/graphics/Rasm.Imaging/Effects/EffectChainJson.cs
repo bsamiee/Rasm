@@ -26,6 +26,7 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
     public Varying<float> Mix { get; init; } = 1f;
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
+    public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
@@ -35,6 +36,7 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
             Mix = effect.Mix,
             Exposure = effect.Kind.Exposure.Map(_ => effect.Exposure),
             Blend = effect.Blend,
+            Logarithmic = effect.Logarithmic,
             Where = effect.Where,
             Motions = effect.Motions,
         };
@@ -47,6 +49,7 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
                Mix = Mix,
                Exposure = Exposure.IfNone(effect.Exposure),
                Blend = Blend,
+               Logarithmic = Logarithmic,
                Motions = Motions,
                Where = Where,
            }).Supported

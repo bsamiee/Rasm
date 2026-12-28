@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -78,6 +79,35 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(
 }
 
 public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
+
+public sealed record Deflicker : IEffect<Deflicker> {
+    public static Deflicker Default { get; } = new();
+
+    public Fraction Amount { get; init; } = Fraction.MaxValue;
+    [Description("Largest exposure change allowed in either direction, in stops")]
+    [Range(0d, double.PositiveInfinity)] public float Limit { get; init; } = 1f;
+    [Description("Time over which the live exposure settles as the shot gets lighter")]
+    [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Rise { get; init; } = NodaTime.Duration.FromMilliseconds(200);
+    [Description("Time over which the live exposure settles as the shot gets darker")]
+    [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Fall { get; init; } = NodaTime.Duration.FromMilliseconds(200);
+
+    public bool Idle => Amount == Fraction.MinValue || Limit is 0f;
+    public EffectNeeds Needs => new() { Time = true, Shot = true };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.Shot.Filter(shot => !shot.Unstated && context.Time.IsSome).Match(
+            Some: shot => Restored(input, context, shot), None: static () => Fin.Succ(Option<EffectResult>.None));
+
+    private Fin<Option<EffectResult>> Restored(Picture input, EffectContext context, Shot shot) {
+        Measurement.Luminance reading = new(FrameStatistic.LogMean) { Working = context.Working };
+        Picture levels = reading.Of(input);
+        SteadyReading steady = new(NodaTime.Duration.FromSeconds(1d / shot.Rate), Rise, Fall);
+        return from target in context.Live ? Fin.Succ<Picture>((reading with { Steady = steady }).Of(input))
+                   : context.Beside.Map(frames => frames.Index().Fold(levels.Opaque, (held, frame) => BlendingMode.Normal.Composite(
+                       held, (reading with { Working = frame.Item.Context.Working }).Of(frame.Item.Light).Opaque, 1f / (frame.Index + 2), [])))
+               select Some<EffectResult>(new Picture.Filtered(input, new FlickerRemoval(levels, target, (float)Amount, Limit)));
+    }
+}
 
 public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
 

@@ -266,6 +266,7 @@ file sealed record EffectSubstitution(EffectPair Pair) : Difference<EffectChain>
                 Mix = held.Mix,
                 Exposure = held.Exposure,
                 Blend = held.Blend,
+                Logarithmic = held.Logarithmic,
                 Where = held.Where,
                 Motions = held.Motions,
             })),

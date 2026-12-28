@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -38,6 +39,8 @@ public sealed class EffectCatalog {
     public JsonTypeInfo<EffectChain> Info => _info.Value;
 
     public static EffectCatalog Standard { get; } = Validated(
+        Registered("retiming", EffectStage.SceneLight, EffectFamily.Video, ["speed", "slow motion", "optical flow", "interpolation", "reverse"], static (Retiming state) => state.Speed),
+        Registered("deflicker", EffectStage.SceneLight, EffectFamily.Video, ["flicker removal", "exposure", "timelapse"], static (Deflicker state) => state.Amount),
         Registered<Denoise>("denoise", EffectStage.SceneLight, EffectFamily.Detail, ["clean", "smooth", "fireflies", "oidn"]) with { Mixes = false },
         Registered("starfield", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["stars", "night sky", "nebula", "cosmos"], static (Starfield state) => state.StarExposure) with { Exposure = 0f, Where = Coverage.Sky },
@@ -143,6 +146,8 @@ public sealed class EffectCatalog {
         Registered("affine-transform", EffectStage.SceneLight, EffectFamily.Warping,
             ["scale", "rotate", "pan", "skew", "crop", "handheld", "jitter", "tremor"], static (AffineTransform state) => state.Zoom),
         Registered<CornerPin>("corner-pin", EffectStage.SceneLight, EffectFamily.Warping, ["perspective", "keystone", "quad", "tilt", "mural", "anamorphosis"]),
+        Registered("color-moves", EffectStage.SceneLight, EffectFamily.Grading, ["replace color", "anchors", "oklab", "palette"], static (ColorMoves state) => state.Share),
+        Registered("gamut-mapping", EffectStage.SceneLight, EffectFamily.Grading, ["fit primaries", "constant hue", "chroma compression"], static (GamutMapping state) => state.Onset),
         Registered<ChannelMixer>("channel-mixer", EffectStage.SceneLight, EffectFamily.Grading, ["rgb mixer", "monochrome", "black and white"]),
         Registered("color-wheels", EffectStage.SceneLight, EffectFamily.Grading,
             ["lift gamma gain", "shadows", "grade"], static (ColorWheels state) => state.Global.Master),
@@ -210,6 +215,8 @@ public sealed class EffectCatalog {
             Main = Lens(static focus => focus.Radius),
             Controls = [Lens(static focus => focus.Radius), Shaken(static shake => shake.Length), Shaken(static shake => shake.Direction), Effect.Setting(static (Deblurring state) => state.Overshoot)],
         },
+        Registered("screen-key", EffectStage.SceneLight, EffectFamily.Detail, ["chroma key", "green screen", "blue screen", "spill"], static (ScreenKey state) => state.Balance),
+        Registered("brightness-key", EffectStage.SceneLight, EffectFamily.Detail, ["luma key", "threshold", "edge matte"], static (BrightnessKey state) => state.Threshold),
         Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "replace sky", "decontaminate", "spill", "edge color", "backdrop", "relight subject"]) with { Exposure = 0f },
         Registered("defringe", EffectStage.SceneLight, EffectFamily.Detail, ["purple fringe", "chromatic aberration"], static (Defringe state) => state.Amount) with { Fine = true },
         Registered("ink-adjustment", EffectStage.SceneLight, EffectFamily.Grading, ["cmyk", "ink", "hue families", "whites", "blacks"], static (InkAdjustment state) => state.Amount),
@@ -247,10 +254,12 @@ public sealed class EffectCatalog {
         Registered<InkPrint>("ink-print", EffectStage.Display, EffectFamily.Print,
             ["newsprint", "offset", "risograph", "letterpress", "linocut", "engraving", "photocopy", "scan", "torn", "crumpled", "poster"]),
         Registered("glyph-cells", EffectStage.Display, EffectFamily.Print, ["ascii", "text art", "typewriter", "matrix"], static (GlyphPage state) => state.Size),
+        Registered("luma-chroma", EffectStage.Display, EffectFamily.Video, ["luminance", "saturation", "color difference", "planes", "ypbpr"], static (LumaChroma state) => state.Chroma),
         Registered("pixel-sort", EffectStage.Display, EffectFamily.Video, ["smear", "streak", "glitch sort", "melt"], static (PixelSort state) => state.High),
         Registered("painterly", EffectStage.Display, EffectFamily.Detail, ["kuwahara", "flat patches", "brush", "paint"], static (Kuwahara state) => state.Radius),
         Registered<PaintedSheet>("painted-sheet", EffectStage.Display, EffectFamily.Print, ["watercolor", "oil paint", "wash", "brush strokes", "impasto", "canvas"]),
         Registered("stipple", EffectStage.Display, EffectFamily.Print, ["pointillism", "ink dots", "pen"], static (Stipple state) => state.Dots) with { Fine = true },
+        Registered("ink-lines", EffectStage.Display, EffectFamily.Detail, ["coherent lines", "inking", "sketch", "line art"], static (InkLines state) => state.Width),
         Registered<EdgeDetect>("edge-detect", EffectStage.Display, EffectFamily.Detail, ["sketch", "sobel", "ink", "line art"]) with { Exposure = 0f },
         Registered("geometry-outline", EffectStage.Display, EffectFamily.Detail,
             ["wireframe", "toon", "cel", "contour", "pen"], static (GeometryOutline state) => state.Outer.Width.Value) with { Exposure = 0f },

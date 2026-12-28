@@ -75,6 +75,7 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
     public string Name => Caption.IfNone(Key);
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
+    public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
     public Varying<float> Mix { get; init; } = 1f;
     public Seq<Motion> Motions { get; init; }
@@ -101,22 +102,34 @@ public closed record EffectResult {
     public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Point(input, grade)));
 
     internal Fin<Picture> Joined(Picture input, Effect effect, EffectContext context)
-        => effect.Where.Masks(input, context, effect.Mix).Bind(masks => this switch {
+        => effect.Where.Masks(input, context, effect.Mix).Bind(masks => Joined(input, effect, context, masks));
+
+    private Fin<Picture> Joined(Picture input, Effect effect, EffectContext context, Seq<Mask> masks) {
+        bool logarithmic = effect.Logarithmic && effect.Blend != BlendingMode.Normal;
+        BlendingSpace space = logarithmic ? new BlendingSpace.Logarithmic(context.Working) { White = context.ReferenceWhite } : context.Blending;
+        return this switch {
             Replacement { Pass: Picture.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
-            Replacement { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
-            Layer { Pass: var pass, Backdrop: var backdrop, AddsLight: var lit } => effect.Blend.Layered(
-                backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
-                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
+            Replacement { Pass: var pass } => Mixed(input, pass.Exposed(effect.Exposure)),
+            Layer { Pass: var pass, Backdrop: var backdrop, AddsLight: var lit } => Shown(effect.Blend.Layered(
+                Light(backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input)),
+                Light(pass.Exposed(effect.Exposure)), effect.Mixed, masks, space, lit)),
             Movement { Warp: var warp, Finish: var finish } =>
                 from placed in effect.Blend == BlendingMode.Normal || finish.IsSome ? Placed(warp, masks, effect, context) : warp
                 let warped = input.Through(placed with { Taps = context.Live ? warp.Taps : int.Max(warp.Taps, 256) })
                 from combined in finish.Match(
-                    Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
-                    None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
+                    Some: step => step(warped).Map(finished => Mixed(warped, finished.Exposed(effect.Exposure))),
+                    None: () => effect.Blend == BlendingMode.Normal ? warped : Mixed(input, warped))
                 select combined,
-        });
+        };
+
+        Picture Light(Picture picture) => logarithmic ? context.Decoded(picture) : picture;
+
+        Picture Shown(Picture picture) => logarithmic ? context.Encoded(picture) : picture;
+
+        Picture Mixed(Picture under, Picture over) => effect.Blend.Mixed(Light(under), Light(over), effect.Mixed, masks, space).Map(Shown).IfNone(under);
+    }
 
     [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
     internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
@@ -215,6 +228,7 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
         => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
+            Logarithmic = look.Logarithmic,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,
             Mix = look.Mix,
             Motions = look.Motions,
@@ -249,6 +263,7 @@ public abstract record Effect(Guid Id) {
     [Unit(RatioUnit.DecimalFraction)] public Varying<float> Mix { get; init; } = 1f;
     [Description("Stops of light a drawn layer gains before it joins the picture")][Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
+    public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
@@ -260,6 +275,7 @@ public abstract record Effect(Guid Id) {
             On = held.On,
             Mix = held.Mix.Follows.IsNone ? Mix.Map(_ => held.Mix.Value) : held.Mix,
             Blend = held.Blend == BlendingMode.Normal ? Blend : held.Blend,
+            Logarithmic = held.Logarithmic || Logarithmic,
             Where = held.Where.Layers.IsEmpty ? Where : held.Where,
         };
 
@@ -276,6 +292,7 @@ public abstract record Effect(Guid Id) {
         Property.Of(static (Effect state) => state.Mix.Least),
         Property.Of(static (Effect state) => state.Exposure),
         Property.Of(static (Effect state) => state.Blend),
+        Property.Of(static (Effect state) => state.Logarithmic),
         Property.Of(static (Effect state) => state.Where),
         Property.Of(static (Effect state) => state.Motions),
     ];
@@ -288,7 +305,7 @@ public abstract record Effect(Guid Id) {
     public abstract EffectKind Kind { get; }
 
     [Description("Names what the effect draws at all times, whatever share of it is mixed in and where")]
-    internal UInt128 Named => EffectChainJson.Digest(this with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole });
+    internal UInt128 Named => EffectChainJson.Digest(this with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Logarithmic = false, Where = Coverage.Whole });
 
     public abstract EffectNeeds Needs { get; }
 

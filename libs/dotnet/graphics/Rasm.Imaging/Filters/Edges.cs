@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -146,6 +147,33 @@ public sealed record CannyEdges(float Low = 0.05f, float High = 0.1f, Option<flo
     public const float GreatestSigma = 16f;
 }
 
+public sealed record BrightnessKey : IEffect<BrightnessKey> {
+    public static BrightnessKey Default { get; } = new();
+    public static BrightnessKey Edges { get; } = new() { Span = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d))), Threshold = Fraction.Clamped(0.1f) };
+
+    public Fraction Threshold { get; init; } = Fraction.Half;
+    public Fraction Softness { get; init; } = Fraction.Clamped(0.05f);
+    [Description("Measures the change across this distance instead of the brightness itself")]
+    public Option<ShortSideLength> Span { get; init; }
+    public bool Inverted { get; init; }
+    public bool ShowMatte { get; init; }
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => Edge(context).Match(Some: edge => context.Reads.Bind(reads => reads(edge).ToOption()), None: static () => Some(new EffectReach(0)));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Picture matte = Edge(context).Match<Picture>(
+            Some: edge => new Picture.Filtered(input.Straight, edge),
+            None: () => new Picture.Positional(input.Straight, Matte(context)));
+        return Some<EffectResult>(ShowMatte ? matte.Opaque : BlendingMode.Normal.Composite(input, matte, 1f, [], AlphaComposition.DestIn));
+    }
+
+    private Option<EdgeMatte> Edge(EffectContext context) => Span.Map(width => new EdgeMatte(Matte(context), (float)width.Pixels(context.Canvas)));
+
+    private ThresholdMatte Matte(EffectContext context)
+        => new(Inverted ? Vector4.Zero : Vector4.One, Inverted ? Vector4.One : Vector4.Zero, (float)Threshold, (float)Softness, context.Working);
+}
+
 public sealed record EdgeMatte(ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
 
 public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
@@ -207,6 +235,30 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     private Picture Detected(Picture input, EffectContext context) => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas), Tracing(context));
 
     private CannyEdges Tracing(EffectContext context) => new(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual);
+}
+
+public sealed record InkLines : IEffect<InkLines> {
+    public static InkLines Default { get; } = new();
+    public static InkLines Brush { get; } = new() { Width = ShortSideLength.Create(PixelExtent.Reference.Share(4d)), Fill = 0.15f };
+
+    public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
+    public ShortSideLength Smoothing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
+    public float Threshold { get; init; } = 0.025f;
+    public Fraction Softness { get; init; } = Fraction.Clamped(0.02f);
+    public float Coherence { get; init; } = 1.5f;
+    public float Fill { get; init; }
+    public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d);
+    public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d);
+
+    public bool Idle => (float)Width is 0f;
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Lines(context)).ToOption());
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Some<EffectResult>(context.Encoded(new Picture.Filtered(context.Decoded(input), Lines(context))));
+
+    private CoherentLines Lines(EffectContext context)
+        => new((float)Width.Pixels(context.Canvas), Threshold, (float)Softness, Coherence, new Associating().Invoke(context.Working.Linear(Ink)),
+            new Associating().Invoke(context.Working.Linear(Paper)), context.Working, Smoothing.Pixels(context.Canvas)) { Fill = Fill };
 }
 
 public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
