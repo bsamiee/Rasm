@@ -137,8 +137,8 @@ static inline auto imbibed_scattering(const float index, const float filled, con
         repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
-[[gnu::always_inline]] static inline auto wetted(
-    const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const float3 tint = 1.0F) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const float3 tint = 1.0F)
+    -> metal_surface_properties {
     constexpr float lining = 0.23F;
     constexpr float lined = 0.68F;
     constexpr float closing = 11.0F;
