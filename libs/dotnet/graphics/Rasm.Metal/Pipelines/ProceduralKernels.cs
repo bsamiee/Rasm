@@ -53,13 +53,7 @@ internal static class ProceduralKernels {
             ProceduralField.InstrumentReach reach => new Work.Kernel(new KernelRecord(ShaderFunction.StarInstrumentReach), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
-            ProceduralField.PopulationLayer population =>
-                from visits in Populations.Visits(population)
-                let colors = ColorKernels.Table([.. population.Colors.Samples, Vector4.Zero], population.Encoding.Transfer)
-                from work in population.Outline.Match(
-                    Some: outline => Interpreted(outline, Matrix3x2.Identity, program => KernelRecord.Of(bind => Populations.Layer(population, plane => bind(plane), program)), [colors]),
-                    None: () => Dispatch(bind => Populations.Layer(population, plane => bind(plane), default), [colors]))
-                select work,
+            ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.Peaks peaks => new Work.Kernel(
@@ -84,9 +78,6 @@ internal static class ProceduralKernels {
                 }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
             ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
-            ProceduralField.ScatterCoverage scattered => new Work.Kernel(KernelRecord.Of(bind => new metal_scatter_coverage_parameters {
-                scatter = Scattering(scattered.Elements, plane => bind(plane)), softness = scattered.Softness,
-            })),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
             ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
@@ -124,14 +115,6 @@ internal static class ProceduralKernels {
                     sheet = (float)shape.Sheet, soot = shape.Soot, cooling = (float)shape.Cooling, slices = (uint)shape.Slices,
                 },
                 []),
-            ProceduralField.Embers { Style: var style } embers => Dispatch(
-                bind => new Embers {
-                    glow = bind(ColorKernels.Table(embers.Glow.Samples.AsSpan(), embers.Encoding.Transfer)), sparks = Scattering(embers.Sparks, plane => bind(plane)), frame = embers.Frame, within = embers.Shares,
-                    width = embers.Plume.Map(static shape => (float)shape.Width).IfNone(0f), height = embers.Plume.Map(static shape => (float)shape.Height).IfNone(1f),
-                    lean = embers.Lean, streak = style.Streak, halo = (float)style.Halo, halo_reach = style.HaloReach, reflected = (float)style.Reflected,
-                },
-                []),
-            ProceduralField.Particles particles => Particles.Encode(particles, generated.Extent),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {
                     frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial,
@@ -154,15 +137,8 @@ internal static class ProceduralKernels {
             }, [ColorKernels.Table(layer.Encoding, grid.LineColor, grid.CellColor, grid.AlternateColor)]),
             ProceduralField.ShapeLayer shape => Dispatch(shape.Style.Parameters(shape.Frame, shape.Seed, shape.Band),
                 [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Style.Outline.Cons(shape.Style.Fill.ToSeq()))]),
-            ProceduralField.ShapeCopies copies => Interpreted(copies.Field, Matrix3x2.Identity,
-                    program => KernelRecord.Of(bind => new Shape_copies {
-                        program = program, elements = Scattering(copies.Elements, plane => bind(plane)),
-                        radius = copies.Radius, turn = copies.Turn, size_spread = copies.SizeSpread, thinness = copies.Thinness,
-                        style = copies.Style.Parameters(Matrix3x2.Identity, copies.Seed, copies.Band),
-                    }), [ColorKernels.Table(copies.Encoding, copies.Style.Outline.Cons(copies.Style.Fill.ToSeq()))]),
             ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
-            ProceduralField.DamagedSignal signal => new Work.Kernel(
-                KernelRecord.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called(ShaderFunction.ImagingGlitch), [signal.Codes, .. signal.Motion.Map(static motion => motion.Vectors).ToSeq()]),
+            ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
             PlayedVideo video => Videos.Played(video, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);

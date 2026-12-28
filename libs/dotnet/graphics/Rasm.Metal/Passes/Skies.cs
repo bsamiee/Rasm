@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
@@ -176,30 +174,22 @@ internal static class Starfields {
 
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
         => from visits in Populations.Visits(field, extent)
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent), Inks(field))
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent),
+               DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
            select (Work)new Work.Kernel(drawn, []);
 
     [Description("Way from the middle of the picture to that of the field, in short sides and down")]
     internal static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
-
-    private static ReadOnlyMemory<byte> Inks(ProceduralField.Starfield field) {
-        Half[] inks = new Half[4 * (field.StarColors.Samples.Length + field.NebulaColors.Samples.Length)];
-        TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), inks);
-        return MemoryMarshal.AsBytes<Half>(inks).ToArray();
-    }
 
     // --- [RECORD]
 
     private static effect_star_field Record(ProceduralField.Starfield field, PixelExtent extent, Func<Picture, metal_table_texture> bind) {
         Starfield sky = field.Settings;
         float shutter = (float)sky.Shutter.TotalSeconds;
-        metal_population_parameters population = (field.Stars with {
-            Elements = Even(field.Stars.Elements),
-            Clusters = field.Stars.Clusters.Map(static held => held with { Places = Even(held.Places) }),
-        }).Parameters(bind);
-        Vector2 center = Vector2.Transform(Center(sky, extent), Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians));
+        metal_population_parameters population = Populations.Downward(
+            field.Stars.Parameters(bind), Vector2.Transform(Center(sky, extent), Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
         return new() {
-            stars = Placed(population.elements), clusters = Placed(population.clusters), cluster = population.cluster,
+            stars = population.elements, clusters = population.clusters, cluster = population.cluster,
             spread = new effect_star_spread {
                 instrument = field.Instrument.Map(bind).IfNone(default(metal_table_texture)), instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f),
                 halo = sky.Halo, halo_radius = sky.HaloRadius, halo_falloff = sky.HaloFalloff, spikes = sky.Spikes, spike_length = sky.SpikeLength, spike_width = sky.SpikeWidth,
@@ -210,13 +200,6 @@ internal static class Starfields {
             colors = (uint)field.StarColors.Samples.Length, gas_colors = (uint)field.NebulaColors.Samples.Length, gas = Gas(sky), dust = sky.Dust, reddening = sky.Extinction, dimming = 1f,
             turn = -(float)sky.Placement.Rotation.Radians,
         };
-
-        metal_scatter_parameters Placed(metal_scatter_parameters places) => places with { travel = places.travel * s_down + center, fall = places.fall * s_down };
-
-        static PointScatter Even(PointScatter places)
-            => places with { Density = Most(places.Density), Size = Most(places.Size), Gain = Most(places.Gain), Attractor = Most(places.Attractor) };
-
-        static VaryingNumber Most(VaryingNumber number) => new(number.Magnitude);
     }
 
     private static float Gas(Starfield sky) => sky.NebulaDensity > 0f ? sky.NebulaExposure.Map(float.Exp2).IfNone(0f) : 0f;
@@ -227,7 +210,8 @@ internal static class Starfields {
         Starfield sky = field.Settings;
         PointScatter stars = field.Stars.Elements;
         FieldGraph<Picture> places = field.Stars.Clusters.Fold(
-            Varied(new FieldGraph<Picture> { Time = (float)stars.Time }, stars, nameof(effect_star_field.stars)), static (held, clusters) => Varied(held, clusters.Places, nameof(effect_star_field.clusters)));
+            Populations.Followed(new FieldGraph<Picture> { Time = (float)stars.Time }, stars, (int)Marshal.OffsetOf<effect_star_field>(nameof(effect_star_field.stars))),
+            static (held, clusters) => Populations.Followed(held, clusters.Places, (int)Marshal.OffsetOf<effect_star_field>(nameof(effect_star_field.clusters))));
         FieldGraph<Picture> glowing = Gas(sky) is 0f ? places : Clouded(places, sky.Nebula, 3u, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask,
             Gas(sky), nameof(effect_star_field.gas), Some(nameof(effect_star_field.gas_color)));
         return sky.Dust is 0f ? glowing
@@ -263,16 +247,9 @@ internal static class Starfields {
         }
     }
 
-    private static FieldGraph<Picture> Varied(FieldGraph<Picture> graph, PointScatter places, string scatter)
-        => Seq(places.Density, places.Size, places.Gain, places.Attractor).Map(static (number, row) => (Number: number, Row: row)).Filter(static held => held.Number.IsVarying).Fold(graph, (held, row) =>
-            row.Number.Coverage.Map(picture => held with {
-                Fields = held.Fields.Add(FieldNode<Picture>.Of(picture, row.Number.Value, row.Number.Least)),
-                Followers = held.Followers.Add(Follower((uint)held.Fields.Count + 1u, scatter, row.Row * Unsafe.SizeOf<metal_varying_parameters>() + (int)Marshal.OffsetOf<metal_varying_parameters>(nameof(metal_varying_parameters.value)))),
-            }).IfNone(held));
-
-    private static FieldFollower Follower(uint field, string member, int within = 0, field_lane lane = field_lane.x, params Seq<field_knot> knots)
+    private static FieldFollower Follower(uint field, string member, field_lane lane = field_lane.x, params Seq<field_knot> knots)
         => new(new field_control {
-            field = field, lane = lane, lanes = 1u, scalar = parameter_scalar.float32, offset = (uint)((int)Marshal.OffsetOf<effect_star_field>(member) + within),
+            field = field, lane = lane, lanes = 1u, scalar = parameter_scalar.float32, offset = (uint)Marshal.OffsetOf<effect_star_field>(member),
             response = new() { blend = field_blend.linear },
         }, knots);
 }
