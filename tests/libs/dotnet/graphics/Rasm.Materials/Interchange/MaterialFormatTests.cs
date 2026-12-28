@@ -50,8 +50,6 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     private static float Turn(int at) => float.Tau * at / s_size.Width;
 
-    private static float Raised(int x, int y) => Relief * float.Sin(Turn(x)) * float.Sin(Turn(y));
-
     private static Vector2 Slope(int x, int y) => Relief * float.Tau * new Vector2(float.Cos(Turn(x)) * float.Sin(Turn(y)), float.Sin(Turn(x)) * float.Cos(Turn(y)));
 
     // --- [EXR]
@@ -105,7 +103,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     public async Task AFolderTellsWhenTheWidthOfItsReliefWasAssumed() {
         string folder = await FolderAsync(
             ("Brick_Normal", static (x, y) => new((Vector3.Normalize(new(-Slope(x, y), 1f)) + Vector3.One) / 2f, 1f)),
-            ("Brick_Height", static (x, y) => new((Raised(x, y) / Relief + 1f) / 2f)));
+            ("Brick_Height", static (x, y) => new((float.Sin(Turn(x)) * float.Sin(Turn(y)) + 1f) / 2f)));
         MaterialImport assumed = await OpenedAsync(new TextureSet(), folder);
         MaterialImport stated = await OpenedAsync(new TextureSet { Width = UnitsNet.Length.FromMeters(2d) }, folder);
 

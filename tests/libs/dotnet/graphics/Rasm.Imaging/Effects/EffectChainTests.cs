@@ -441,7 +441,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             NodaTime.Duration interval = NodaTime.Duration.FromMilliseconds(sample.Item1);
             NodaTime.Duration time = NodaTime.Duration.FromMilliseconds(sample.Item2);
 
-            (NodaTime.Duration held, uint period) = Hold.Create(interval).At(time);
+            Assert.True(Hold.TryCreate(interval, out Hold? hold, out _));
+            (NodaTime.Duration held, uint period) = hold.At(time);
 
             Assert.True(held <= time && time < held + interval);
             Assert.Equal((Int128.Zero, period), (held.ToInt128Nanoseconds() % interval.ToInt128Nanoseconds(), uint.CreateTruncating(held.ToInt128Nanoseconds() / interval.ToInt128Nanoseconds())));

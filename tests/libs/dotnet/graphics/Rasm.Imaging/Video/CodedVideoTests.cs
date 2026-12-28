@@ -22,7 +22,8 @@ public sealed class CodedVideoTests {
     public void AnAspectRatioHalfwayBetweenTwoCodedWidthsRoundsToTheEvenWidth(int lines, int width) {
         EffectContext context = EffectSamples.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
 
-        EffectGraph graph = EffectSamples.Chain(new CodedVideo { Saves = 1, Coded = ScanLines.Create(lines) }).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run();
+        Assert.True(ScanLines.TryCreate(lines, out ScanLines? coded, out _));
+        EffectGraph graph = EffectSamples.Chain(new CodedVideo { Saves = 1, Coded = Some(coded) }).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run();
 
         Assert.Equal(Some(PixelExtent.Validated(width, lines).ThrowIfFail()), Assert.Single(Saves(graph.Root)).Size);
     }
@@ -31,6 +32,6 @@ public sealed class CodedVideoTests {
         => picture switch {
             Picture.Quantized { Scheme: QuantizationScheme.Jpeg { Saves: var saves } } => saves,
             Picture.InputPass pass => Saves(pass.Input),
-            _ => [],
+            Picture.Frame or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel => [],
         };
 }
