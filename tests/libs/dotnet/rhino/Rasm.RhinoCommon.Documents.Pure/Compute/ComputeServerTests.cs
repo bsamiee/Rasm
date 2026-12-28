@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Compute;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Geometry;
 using Rhino.Geometry.Intersect;
