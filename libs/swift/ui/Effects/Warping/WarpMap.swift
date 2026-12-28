@@ -102,9 +102,9 @@ extension WarpMap {
             }, rows: rows, image: image, texture: texture)
     }
 
-    public init<Record: WarpRecord>(_ record: Record, members: [FieldMember<Record>] = []) { self.init(Record.kind, record, members: members) }
+    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = []) { self.init(Record.kind, record, members: members) }
 
-    public init<Row: WarpRow>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
+    public init<Row: WarpRow & BitwiseCopyable>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
         let held = Array(rows)
         self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head in head.followed(by: Data(elements: held)) }
     }

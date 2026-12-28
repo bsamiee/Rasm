@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Size sheets, pick scales and pens, letter, hatch, name files and layers, and fill title blocks by ISO, BS EN, DIN, JIS, ASME and US National CAD Standard practice</Description>
+        <Description>Draw technical sheets by ISO, BS EN, DIN, JIS, ASME, US National CAD Standard or office practice: sizes, scales, pens, lettering, hatched cuts, plants, legends, scale bars, title blocks and names</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -21,5 +21,6 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 </Project>

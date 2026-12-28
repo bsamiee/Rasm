@@ -36,7 +36,7 @@ public static class StateJson {
                 Converters = { new MemberConverter() },
             };
 
-        [Description("Every setting of a state under its key, beside the ones an earlier read did not know")]
+        [Description("Every setting of a state under its key, beside the ones an earlier read did not know. The options say how one value is written, so they hold a converter for each kind that JSON lacks, as Option and Seq")]
         public JsonObject Stored<TState>(TState state, JsonObject? unknown = null) where TState : notnull {
             Seq<Property<TState>> settings = Settings(state);
             return new([.. settings.Map(setting => setting.Open(new Writing<TState>(setting, state, options))), .. Unknown(settings, unknown ?? new JsonObject())]);

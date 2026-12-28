@@ -42,6 +42,14 @@ public closed record ObjectTarget {
         public static All InSpace(ActiveSpace space, ObjectType types = ObjectType.AnyObject)
             => new(Matching(types, space: space));
 
+        public static All Shaped
+            => new(new ObjectEnumeratorSettings {
+                NormalObjects = true,
+                LockedObjects = true,
+                ReferenceObjects = true,
+                ObjectTypeFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD | ObjectType.InstanceReference,
+            });
+
         public static All OfMarkup(Guid markupId) => new(Matching(ObjectType.None, markup: markupId));
     }
 
@@ -217,7 +225,7 @@ public closed record ObjectTarget {
     // --- [ENUMERATION]
 
     public IO<int> Count(RhinoDoc doc)
-        => Project(doc, Enumerable.Count, static (table, settings) => table.ObjectCount(settings)).OnMainThread;
+        => Project(doc, Enumerable.Count).OnMainThread;
 
     public IO<bool> Any(RhinoDoc doc)
         => Project(doc, Enumerable.Any).OnMainThread;
@@ -271,13 +279,9 @@ public closed record ObjectTarget {
             var layers => (All.Every(ObjectType.AnyObject) with { LayerIndices = Some(layers) }).In(doc),
         };
 
-    private IO<T> Project<T>(RhinoDoc doc, Func<IEnumerable<RhinoObject>, T> project, Func<ObjectTable, ObjectEnumeratorSettings, T>? direct = null)
+    private IO<T> Project<T>(RhinoDoc doc, Func<IEnumerable<RhinoObject>, T> project)
         => this switch {
-            All query => IO.lift(() => query.ActiveInViewport.Traverse(view => InDocument(doc, view)).As()
-                .Map(active => direct is not null && active.IsNone && query.LayerIndices.IsNone
-                    && query.Settings is [{ ClassTypeFilter: null, IncludeGrips: false, IncludePhantoms: false, IdefObjects: false } settings]
-                    ? direct(doc.Objects, settings)
-                    : project(Candidates(doc, query, active)))),
+            All query => IO.lift(() => query.ActiveInViewport.Traverse(view => InDocument(doc, view)).As().Map(active => project(Candidates(doc, query, active)))),
             Selected query => IO.lift(() => project(Candidates(doc.Objects, query))),
             Bounded query => IO.lift(() => project(Scanned(doc, query.Settings).Where(query.Includes))),
             _ => In(doc).Map(rows => project(rows)),

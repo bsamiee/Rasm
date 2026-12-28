@@ -44,7 +44,6 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"

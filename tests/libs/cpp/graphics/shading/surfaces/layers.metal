@@ -71,6 +71,32 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = packed_float2(response.lit(around).radiance.x, sampled.x);
 }
 
+[[kernel]] void divided_probe(device packed_float2* output [[buffer(0)]],
+    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    const device packed_float4* sides [[buffer(3)]],
+    constant uint& repeats [[buffer(4)]],
+    const uint index [[thread_position_in_grid]]) {
+    struct Divided_room {
+        float3 side;
+
+        auto arriving(const shading::Mirror_lobe lobe) const -> float3 {
+            const float3 across(metal::dot(side, lobe.from_cosine(float3(1.0F, 0.0F, 0.0F))), metal::dot(side, lobe.from_cosine(float3(0.0F, 1.0F, 0.0F))), metal::dot(side, lobe.axis));
+            return float3(0.5F + 0.5F * safe_normalize(across).z);
+        }
+    };
+
+    const uint item = index / repeats;
+    const float3 side = float4(sides[item]).xyz;
+    const auto response = seen(surfaces[item], float4(views[item]).xyz);
+    const auto lit = [&](const float3 toward) { return response.lit(shading::Surroundings{Divided_room{toward}, shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
+    const float2 sampled = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
+        const shading::Sampled traced = response.sample(draws(index, path));
+        return held + traced.throughput.x * float2(float(metal::dot(traced.direction, side) > 0.0F), 1.0F);
+    });
+    output[index] = packed_float2(0.5F * lit(side) / lit(float3(0.0F)), sampled.x / sampled.y);
+}
+
 [[kernel]] void window_probe(device packed_float2* output [[buffer(0)]],
     constant metal_surface_properties& surface [[buffer(1)]],
     constant packed_float4& view [[buffer(2)]],

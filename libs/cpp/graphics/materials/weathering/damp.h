@@ -1,9 +1,9 @@
 #pragma once
 
+#include "deposits.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "growth.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ static_assert(sizeof(material_capillary_rise) == 36U && alignof(material_capilla
 
 typedef struct ROLE(wear, 1.5F) SUBJECT(age) material_rising_damp {
     material_capillary_rise wall MEANING("How the wall draws water and how the air takes it, which together set the height");
-    material_deposit salt MEANING("Look of the dry salt");
+    material_deposit matter MEANING("Look of the dry salt");
     float years PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Time its foot stood in wet ground, each whole year ending in midwinter") USUAL(0.0F, 300.0F);
     float dry PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Time since that ground dried, the wall after it from the top down, while its salt stayed. 0 for one still wet") USUAL(0.0F, 100.0F);
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the foot from the origin of the material along gravity, where no object states what it stands on");
@@ -207,30 +207,19 @@ struct Risen_damp {
         const Dual<2> wet = found.reached(standing, fringe) * (metal::min(risen_still / fringe, 1.0F) * (1.0F - (1.0F - surface_dry) * saturate(found.above / max(standing + found.above, fringe))));
         const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - found.reached(depth - height * found.saturated(years), fringe)}, passed);
 
-        const Dual<2> bloomed = marks.bloomed * found.supply * ((1.0F - deliquescence) * safe_div(bloom, 1.0F - salt.porosity));
+        const Dual<2> bloomed = marks.bloomed * found.supply * ((1.0F - deliquescence) * safe_div(bloom, 1.0F - matter.porosity));
         const Dual<2> brine = marks.dried * found.supply * (2.0F * deliquescence * Risen_damp::crystal_density / (solubility * wall.water_content * wall.thickness));
-        const Dual<2> crumbs = saturating_growth(taken.without_unresolved_variance(), clinging);
-        const Deposit film{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
-        const Dual<2> clung = crumbs + film.depth;
-        const float hidden = film.hiding(salt);
-        const float powdered = -expm1(-crumbs.value * salt.scattering);
-        const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
-            held.surface, metal::mix(held.surface.roughness, 1.0F, powdered), metal::mix(held.surface.diffuse_roughness, 1.0F, powdered));
-        return held.with<&Surface_state::surface,
-            &Surface_state::constituent,
-            &Surface_state::surroundings,
-            &Surface_state::coat,
-            &Surface_state::moisture,
-            &Surface_state::hardness,
-            &Surface_state::deposit,
-            &Surface_state::age>(hidden > FLT_EPSILON ? shade_deposit(face, salt, film) : face,
-            hidden > 0.5F ? held.constituent + 1U : held.constituent,
-            held.surroundings.settled(crumbs, held.surface.base.rgb).settled(film.depth, float3(salt.fresh.color)),
-            held.coat + clung,
-            max(max(held.moisture.field(), wet), min(brine, 1.0F)),
-            held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
-            held.deposit + (1.0F - held.deposit) * -expm1(-clung.value * salt.scattering),
-            metal::min(held.age, dry + safe_div(years * clinging, taken.value, INFINITY)));
+        const Deposit clung{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
+        const Deposit film = clung.worn(held.surroundings.worn);
+        const Dual<2> crumbs = max(saturating_growth(taken.without_unresolved_variance(), clinging) - max(held.surroundings.worn - clung.depth, 0.0F), 0.0F);
+        const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface, 1.0F, 1.0F);
+        const Surface_state crumbled = held.strewn(crumbs, powder, -expm1(crumbs * -matter.scattering), held.pores);
+        const Surface_state salted = crumbled.strewn(film.depth, matter.fresh.grains(), 0.0F).with<&Surface_state::surface>(shade_deposit(crumbled.surface, matter, film));
+        return film.veiled(salted, matter, 1.0F, crumbled)
+            .with<&Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::age>(film.hiding(matter) > 0.5F ? held.constituent + 1U : held.constituent,
+                max(max(held.moisture.field(), wet), min(brine, 1.0F)),
+                held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
+                metal::min(held.age, dry + safe_div(years * clinging, taken.value, INFINITY)));
     };
     return found.wet ? soaked() : held;
 }

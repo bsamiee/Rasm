@@ -24,7 +24,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
 from rasm.nodes.groups.definitions import GroupFunction, node_group
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
@@ -129,13 +129,13 @@ class Line(msgspec.Struct, frozen=True, kw_only=True):
     """Line that can be drawn on and off."""
 
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Full length over greater frame side")] = 0.4
-    thickness: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.005
+    width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.005
     start: Annotated[Input[Unit], msgspec.Meta(description="Where the line starts along its length")] = 0.0
     end: Annotated[Input[Unit], msgspec.Meta(description="Where the line ends along its length")] = 1.0
 
     def field(self, point: Expr) -> Region:
         """Signed distance to the outline."""
-        return line(point, self.length, self.thickness, self.start, self.end)
+        return line(point, self.length, self.width, self.start, self.end)
 
 
 class Bar(Box, frozen=True, kw_only=True):
@@ -158,12 +158,12 @@ class Grid(msgspec.Struct, frozen=True, kw_only=True):
 
     cell_width: Annotated[Input[NonNegative], msgspec.Meta(description="Width of a cell over greater frame side")] = 0.1
     cell_height: Annotated[Input[NonNegative], msgspec.Meta(description="Height of a cell over greater frame side")] = 0.1
-    line: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.002
+    line_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.002
     offset: Annotated[Input[Unit], msgspec.Meta(description="Shift of every second row over the cell width")] = 0.0
 
     def field(self, point: Expr) -> Region:
         """Signed distance to the lines."""
-        return grid(point, self.cell_width, self.cell_height, self.line, self.offset)
+        return grid(point, self.cell_width, self.cell_height, self.line_width, self.offset)
 
 
 class Polygon(msgspec.Struct, frozen=True, kw_only=True):
@@ -368,10 +368,10 @@ class CellPaint(Grid, frozen=True, kw_only=True):
 
     def painted(self, frame: FrameSpace) -> Expr:
         """Color of each pixel."""
-        distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line)
+        distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line_width)
         random = random_values(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
         weight = menu_switch(self.coloring, {GridColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, GridColoring.RANDOM: random})
-        return mix(coverage(distance, Some(self.line), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
+        return mix(coverage(distance, Some(self.line_width), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
 
 
 class Fill(msgspec.Struct, frozen=True, kw_only=True):
@@ -506,11 +506,11 @@ class Lightning(DrawnShape, frozen=True, kw_only=True):
 
     start: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the bolt leaves in frame fractions")] = (0.2, 1.0)
     end: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point it strikes in frame fractions")] = (0.6, 0.4)
-    thickness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the bolt over greater frame side")] = 0.004
+    width: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the bolt over greater frame side")] = 0.004
     jaggedness: Annotated[Input[NonNegative], msgspec.Meta(description="How far the bolt strays from a straight line")] = 0.5
     fork_length: Annotated[Input[NonNegative], msgspec.Meta(description="Length of a fork over the bolt's own")] = 0.4
     fork_angle: Annotated[Input[float], msgspec.Meta(ge=0.0, le=tau / 6.0, description="Turn of a fork from the bolt", extra={"unit": "rad"})] = 0.5
-    fork_thickness: Annotated[Input[Unit], msgspec.Meta(description="Width of a fork where it leaves, over the bolt's own")] = 0.5
+    fork_width: Annotated[Input[Unit], msgspec.Meta(description="Width of a fork where it leaves, over the bolt's own")] = 0.5
     pattern: RandomPattern = RandomPattern()
     detail: Annotated[int, Fixed, msgspec.Meta(ge=1, description="Times each piece of the bolt is split")] = 5
     forks: Annotated[int, Fixed, msgspec.Meta(ge=0, description="Forks leaving the bolt")] = 3
@@ -522,7 +522,7 @@ class Lightning(DrawnShape, frozen=True, kw_only=True):
     def area(self, frame: FrameSpace, /) -> Region:
         """Splits the way from start to end again and again, each middle pushed aside, and grows forks from the first of them."""
         family, span, seed, pattern = stream(Lightning), 2**self.detail, self.pattern.seed, self.pattern.index
-        start, end, radius = self.start * frame.extent, self.end * frame.extent, math("MULTIPLY", self.thickness, 0.5)
+        start, end, radius = self.start * frame.extent, self.end * frame.extent, math("MULTIPLY", self.width, 0.5)
 
         def subdivided(first: Expr, last: Expr, radii: Expr, offset: int) -> Region:
             return Region.of(channel(self.detail)(frame.point, first, last, radii, float(family + offset), pattern, seed, self.jaggedness))
@@ -539,7 +539,7 @@ class Lightning(DrawnShape, frozen=True, kw_only=True):
             root = mix(remainder / 2**level, vertex(cell), vertex(cell + 1))
             angle = (drawn(float(family + offset), pattern, seed) * 0.5 + 1.0) * self.fork_angle * (-1.0 if index % 2 else 1.0)
             tip = root + vector_math("SCALE", vector_rotate(end - start, angle), (drawn(float(family + offset + 1), pattern, seed) * 0.5 + 1.0) * self.fork_length)
-            return subdivided(root, tip, combine_xyz(radius * self.fork_thickness), offset + 2)
+            return subdivided(root, tip, combine_xyz(radius * self.fork_width), offset + 2)
 
         return reduce(Region.nearer, map(fork, range(self.forks)), subdivided(start, end, combine_xyz(radius, radius), 0))
 
@@ -609,7 +609,7 @@ gradient: Final = CompositorEffect(
     main=(Gradient.fill, Fill.gradient, GradientPaint.linear, LinearCourse.length),
     synonyms=("ramp", "graduated filter", "nd grad", "four color gradient", "checkerboard", "checker", "solid", "fill", "background", "color wash"),
 )
-lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.RESULT, main=(Lightning.thickness,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
+lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.RESULT, main=(Lightning.width,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
 letterbox: Final = CompositorEffect(
     Letterbox,
     category="Creative",

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -7,14 +8,19 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
+using Rhino;
 using Wacton.Unicolour;
 
 namespace Darkroom.Styles;
@@ -32,7 +38,7 @@ internal static class ViewportStyleEditor {
                     .Drawn(static bound => new ColorPicker(bound) { Alpha = false }),
                 Property<ViewportStyle, bool> flag => Row(flag).Styled(control: ControlKind.ToggleSwitch),
                 { Shape: StateShape.Choice } choice => Row(choice).Styled(control: ControlKind.Menu),
-                var number when number.Measure(s_none).Exists(static scale => double.IsFinite(scale.Ends.Low) && double.IsFinite(scale.Ends.High)) => Tracked(Row(number)),
+                var number when number.Measure(s_none).Exists(static scale => double.IsFinite(scale.Ends.Low) && double.IsFinite(scale.Ends.High)) => Row(number),
                 var value when typeof(T).IsPrimitive || typeof(T) == typeof(string) => Row(value),
                 _ => None,
             };
@@ -46,6 +52,8 @@ internal static class ViewportStyleEditor {
             };
         }
     }
+
+    private sealed record StyleStep(StyleVariation Style, string Section);
 
     private static readonly ViewportStyle s_none = new();
 
@@ -69,7 +77,7 @@ internal static class ViewportStyleEditor {
             Swatch("Style.Field.Accent", static palette => palette.Accent, static (palette, color) => palette with { Accent = color }),
         ]),
         Section("Style.Section.Linework", folded: false, [
-            Tracked(Edited(static edits => edits.Pen, "Style.Field.Pen", static _ => 1d, static edits => edits with { Pen = None })),
+            Edited(static edits => edits.Pen, "Style.Field.Pen", static _ => 1d, static edits => edits with { Pen = None }),
             .. Setting(static style => style.Shadows.Visible, "Style.Field.Shadows"),
             .. Setting(static style => style.Shadows.Intensity, "Style.Field.ShadowStrength"),
             .. Setting(static style => style.Shadows.Blur, "Style.Field.ShadowSoftness"),
@@ -176,8 +184,8 @@ internal static class ViewportStyleEditor {
                 .Styled(icon: Overlays.IconFor("Undo")) with { Name = None, Help = "Style.FieldReset", Shown = stated }, static _ => false)),
         };
 
-    private static Field<StyleVariation, T> Tracked<T>(Field<StyleVariation, T> field) where T : notnull
-        => field.Drawn(static bound => GradeTrack.Of(bound));
+    private static Workspace Drafted(Workspace state, StyleVariation style)
+        => state with { View = state.View with { StyleVariations = style.In(state.View.StyleVariations) } };
 
     // --- [EDITOR]
 
@@ -191,13 +199,7 @@ internal static class ViewportStyleEditor {
         StateScope<Workspace, StyleVariation> scope = new(state => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id)) {
             Key = PanelInterface.KeyOf(active.Id),
             Language = (Wording.Catalog, culture),
-            Write = Some<Func<Workspace, StyleVariation, Fin<Workspace>>>((state, next) => state with {
-                View = state.View with {
-                    StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == next.Id)
-                        ? state.View.StyleVariations.Map(draft => draft.Id == next.Id ? next : draft).Strict()
-                        : next.Cons(state.View.StyleVariations),
-                },
-            }),
+            Write = Some<Func<Workspace, StyleVariation, Fin<Workspace>>>(static (state, next) => Drafted(state, next)),
         };
         View settings = new Form<Workspace>(form.State, [
             .. s_groups.Map(group => group.Under(scope)),
@@ -215,7 +217,7 @@ internal static class ViewportStyleEditor {
         View footer = new View.Flex(PhysicalAxis.Horizontal, [
             Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), state => comparison.Cancel(state.Document)).Button(form.State),
             new View.Layers().Stretched(PhysicalAxis.Horizontal),
-            .. active.HasEdits ? Seq(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"), state => ViewportComparison.Reset(state, active)).Button(form.State)) : [],
+            .. active.HasEdits ? Seq(Row.Change<Workspace>(Wording.Write(culture, "Style.Reset"), state => Drafted(state, active.Reset())).Button(form.State)) : [],
             (Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"), state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }).Button(form.State),
         ]) {
             Align = UnitPoint.Center,
@@ -245,18 +247,17 @@ internal static class ViewportStyleEditor {
     private static View.Flex Header(Workspace workspace, ViewportComparison comparison, StyleVariation active, StateScope<Workspace, StyleVariation> scope, Form<Workspace> form) {
         QuantityFormat format = form.State.Format;
         CultureInfo culture = format.Culture;
-        bool saved = comparison.IsSaved(active.Id);
+        bool saved = comparison.SavedStyles.Exists(style => style.Id == active.Id);
         Property<Workspace, string> name = scope.Lift(new Property<StyleVariation, string>(new Key.Named(nameof(StyleEdits.Name)), "Style.Field.Name", static held => held.Edits.Name) {
             Write = Some<Func<StyleVariation, string, Fin<StyleVariation>>>(static (held, next) => held.Revise(edits => edits with { Name = next })),
             Domain = _ => new Domain<string>.Text(new TextRules { Placeholder = active.Source.Name }),
         });
         Seq<Row<Workspace>> actions = [
-            Row.Run<Workspace>(Wording.Write(culture, "Style.Duplicate"), state => comparison.Duplicate(state, active)),
-            Row.Run<Workspace>(Wording.Write(culture, "Style.Export"), state => ViewportComparison.Export(state, active)),
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Duplicate"), state => ViewportComparison.Duplicate(state.Document, active)),
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Export"), state => ViewportComparison.Export(state.Document, comparison.Choice(active))),
             Row.Run<Workspace>(Wording.Write(culture, "Style.Import"), state => comparison.Import(state)),
-            Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"), state => ViewportComparison.Reset(state, active)) with { Shown = _ => active.HasEdits },
-            Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"), state => comparison.Discard(state, active)) with { Shown = _ => active.HasEdits || !saved },
-            Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"), state => comparison.Forget(state, active)) with { Shown = _ => saved },
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"), state => ViewportComparison.Discard(state.Document, active)) with { Shown = _ => active.HasEdits || !saved },
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"), state => comparison.Forget(state.Document, active)) with { Shown = _ => saved },
             new Group<Workspace>(comparison.Registered.Map<Row<Workspace>>(mode => Row.Run<Workspace>(mode.Name, _ => DisplayModes.Remove(comparison.Owner, mode.Id)) with {
                 Key = PanelInterface.KeyOf(mode.Id),
                 Emphasis = Emphasis.Destructive,
@@ -311,5 +312,96 @@ internal static class ViewportStyleEditor {
         };
 
         Option<string> Worded<T>(Option<T> value) where T : notnull => value.Bind(held => new Domain<T>.Any().Worded(format, held));
+    }
+
+    // --- [OPTIONS]
+
+    private static readonly Seq<(string Name, Func<StyleVariation, bool> Shown, Seq<(Field<StyleVariation> Row, string Word)> Settings)> s_sections =
+        s_groups.Add(s_rest).Bind(static group => toSeq(group.Preorder().OfType<Group<StyleVariation>>()))
+            .Map(static group => (Name: WordOf(group.Key.ToSeq()), group.Shown, Settings: WordsOf(toSeq(group.Rows.OfType<Field<StyleVariation>>()).Strict())))
+            .Filter(static section => !section.Settings.IsEmpty).Strict();
+
+    private static string WordOf(Seq<Key> keys, int most = int.MaxValue) {
+        Seq<Key> segments = keys.Bind(static key => new Key.Path([key]).Segments).Strict();
+        return string.Concat(segments.Skip(int.Max(0, segments.Count - most)).Map(static key => key is Key.Named { Name: var name } ? name.Split('.')[^1] : key.Identifier));
+    }
+
+    [Description("Settings of a section by one word each. Settings that share a word carry the name of the part they belong to before it")]
+    private static Seq<(Field<StyleVariation> Row, string Word)> WordsOf(Seq<Field<StyleVariation>> rows) {
+        Seq<(Field<StyleVariation> Row, string Word)> words = rows.Map(static row =>
+            (row, row.Property.Name.Split('.') is [_, .., var word] ? word : WordOf([row.Property.Key], most: 1))).Strict();
+        return words.Map(entry => words.Count(other => string.Equals(other.Word, entry.Word, StringComparison.OrdinalIgnoreCase)) is 1
+            ? entry : (entry.Row, WordOf([entry.Row.Property.Key], most: 2))).Strict();
+    }
+
+    private static Seq<Property<StyleStep>> Settings(StyleStep step) => [
+        Property.Of(static (StyleStep held) => held.Section) with {
+            Domain = static held => new Domain<string>.Offered(s_sections.Filter(section => section.Shown(held.Style)).Map(static section => section.Name).Strict()),
+        },
+        .. s_sections.Filter(section => string.Equals(section.Name, step.Section, StringComparison.Ordinal)).Bind(static section => section.Settings)
+            .Filter(setting => setting.Row.Shown(step.Style))
+            .Map(static setting => (setting.Row.Property with { Key = new Key.Named(setting.Word), Name = Wording.Write(LocalText.Culture, setting.Row.Property.Name) })
+                .Under<StyleStep>(static held => held.Style, static (held, style) => held with { Style = style })),
+    ];
+
+    // --- [COMMAND]
+
+    internal static CommandDefinition Command { get; } = new("DarkroomViewportStyle", static run => {
+        RhinoDoc doc = run.Document;
+        return GradeCommands.Worked(run, "Command.Style",
+            ("Set", Offered(doc, static (workspace, styles, choice) => styles.Apply(workspace, choice))),
+            ("Compare", Workspace.Read(doc).Bind(static workspace => ViewportComparison.Open(workspace))),
+            ("Edit", Offered(doc, Asked)),
+            ("Copy", Offered(doc, static (workspace, styles, choice) =>
+                from style in styles.Variation(workspace, choice)
+                from name in Named(workspace.Document, style.CopyName)
+                from kept in styles.Keep(workspace.Document, style.Copied(name))
+                select unit)),
+            ("Rename", Saved(doc, static (document, styles, style) => Named(document, style.Edits.Name)
+                .Bind(name => styles.Keep(document, style.Revise(edits => edits with { Name = name }))).Map(static _ => unit))),
+            ("Restore", Saved(doc, static (document, styles, style) => styles.Keep(document, style.Reset()).Map(static _ => unit))),
+            ("Delete", Saved(doc, static (document, styles, style) => styles.Forget(document, style))),
+            ("RemoveFromRhino", from styles in ViewportComparison.Read(doc)
+                                from mode in GradeCommands.Chosen(doc, "Command.WhichStyle", styles.Registered, static mode => mode.Name)
+                                from removed in DisplayModes.Remove(styles.Owner, mode.Id)
+                                select removed),
+            ("Import", ViewportComparison.Imported(doc).Map(static _ => unit)),
+            ("Export", Offered(doc, static (workspace, _, choice) => ViewportComparison.Export(workspace.Document, choice))));
+    }) { Refusal = GradeCommands.Refused };
+
+    private static IO<Unit> Offered(RhinoDoc doc, Func<Workspace, ViewportComparison, ViewportStyleChoice, IO<Unit>> act)
+        => from workspace in Workspace.Read(doc)
+           from styles in ViewportComparison.Read(doc)
+           from choice in GradeCommands.Chosen(doc, "Command.WhichStyle", styles.Current.Cons(styles.List(workspace)), static choice => choice.Name)
+           from done in act(workspace, styles, choice)
+           select done;
+
+    private static IO<Unit> Saved(RhinoDoc doc, Func<RhinoDoc, ViewportComparison, StyleVariation, IO<Unit>> act)
+        => from styles in ViewportComparison.Read(doc)
+           from style in GradeCommands.Chosen(doc, "Command.WhichStyle", styles.SavedStyles, static style => style.Edits.Name)
+           from done in act(doc, styles, style)
+           select done;
+
+    private static IO<string> Named(RhinoDoc doc, string current)
+        => Prompt.Of(Wording.Write(LocalText.Culture, "Style.Field.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
+            Default = current,
+            Entry = TextEntry.Literal,
+        }).Ask(doc).Map(static entered => entered.Value.Trim());
+
+    [Description("Edits a style in the prompt through the draft an open panel shows. Enter keeps the style, and a cancel puts back what the panel held")]
+    private static IO<Unit> Asked(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice) {
+        RhinoDoc doc = workspace.Document;
+        return (from opened in styles.Opened(workspace, choice)
+                from style in new Stages<StyleStep, StyleVariation>(new(opened.Draft, s_sections[0].Name), static step =>
+                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.pure<StageStep<StyleStep, StyleVariation>>(new StageStep<StyleStep, StyleVariation>.Done(step.Style)))) {
+                    Properties = Settings,
+                    Changed = (step, commit) =>
+                        from next in IO.lift(commit.Change(step))
+                        from drawn in Workspace.Write(doc, view => view with { StyleVariations = next.Style.In(view.StyleVariations) })
+                        select (StageStep<StyleStep, StyleVariation>)new StageStep<StyleStep, StyleVariation>.Next(next) { Undoable = false },
+                }.Ask(doc)
+                from kept in opened.Comparison.Save(workspace, style)
+                select kept).Ensuring(ended => ended.IsFail
+                    ? Workspace.Write(doc, view => view with { ViewportComparison = workspace.View.ViewportComparison, StyleVariations = workspace.View.StyleVariations }) : unitIO);
     }
 }

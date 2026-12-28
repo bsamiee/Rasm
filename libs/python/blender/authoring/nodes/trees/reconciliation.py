@@ -30,8 +30,7 @@ from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_
 from rasm.nodes.trees.interfaces import edited_interface, InterfaceEdit
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import arrange_tree
-from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcile_links, rerouted, SocketAddress, top_first
-from rasm.nodes.trees.traversal import predecessors, successors
+from rasm.nodes.trees.links import endpoints, links_of, predecessors, preserve_links, reconcile_links, rerouted, SocketAddress, successors, top_first
 from rasm.records import transactions
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Identifier

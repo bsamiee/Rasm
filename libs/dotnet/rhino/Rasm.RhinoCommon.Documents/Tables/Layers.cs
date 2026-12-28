@@ -212,17 +212,7 @@ public sealed class Layers : CurrentTable<Layer> {
             from available in IO.lift(Calls.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
             from moved in ObjectEdits.Attributes(
                 doc,
-                new ObjectTarget.All(new ObjectEnumeratorSettings {
-                    ObjectTypeFilter = ObjectType.AnyObject,
-                    ReferenceObjects = false,
-                    IncludeLights = true,
-                    IncludeMarkups = true,
-                    LayerIndexFilter = merged.Index,
-                    NormalObjects = true,
-                    LockedObjects = true,
-                    HiddenObjects = true,
-                    IdefObjects = false,
-                }),
+                new ObjectTarget.Where(new ObjectTarget.On([merged.Id]), static found => found is { IsReference: false, IsInstanceDefinitionGeometry: false }),
                 _ => [Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, kept.Index)],
                 Some(ObjectModes.Ignored))
             from idefs in MigrateDefinitions(doc, merged.Index, kept.Index)
@@ -242,13 +232,7 @@ public sealed class Layers : CurrentTable<Layer> {
     private static IO<Unit> MigrateClippingPlanes(RhinoDoc doc, int fromLayer, int toLayer)
         => ObjectEdits.Edit<ClippingPlaneSurface>(
             doc,
-            new ObjectTarget.All(new ObjectEnumeratorSettings {
-                ObjectTypeFilter = ObjectType.ClipPlane,
-                ReferenceObjects = false,
-                NormalObjects = true,
-                LockedObjects = true,
-                HiddenObjects = true,
-            }),
+            new ObjectTarget.Where(ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.ClipPlane), static found => !found.IsReference),
             found => Optional(found as ClippingPlaneObject).Bind(plane => ClipParticipation.Of(plane.ClippingPlaneGeometry).Moved(fromLayer, toLayer))
                 .Map(ClippingPlanes.Participation).ToSeq(),
             Some(ObjectModes.Ignored)).Map(unit);

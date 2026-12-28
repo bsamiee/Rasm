@@ -12,7 +12,7 @@ from rasm.nodes.expressions.conditions import menu_switches, switch, where
 from rasm.nodes.expressions.values import combine_matrix, combine_transform, Expr, invert_matrix, mix, separate_matrix, transform_direction
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.geometry.fields import named_attribute
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

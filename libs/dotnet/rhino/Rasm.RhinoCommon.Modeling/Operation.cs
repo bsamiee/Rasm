@@ -114,7 +114,7 @@ public static class Operations {
             : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => (long)source.MemoryEstimate())))
                from room in IO.liftAsync(() => Room(size, scope.Token))
                from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
-               from running in Session.Detached((owned ?? work)(copies).Ensuring(ended =>
+               from running in Session.Detached(IO.pure(copies).Bind(owned ?? work).Ensuring(ended =>
                    IO.lift(() => Calls.Disposed(copies.Filter(copy => !ended.Map(made => ReferenceEquals(made, copy)).IfFail(false)))))).Scoped(Some(scope))
                from outcome in IO.liftAsync(() => Awaited(running, size, scope.Token))
                from made in IO.lift(outcome)

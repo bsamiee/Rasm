@@ -588,6 +588,17 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     (scope.planes * cells <= scope_group_bins) ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
 }
 
+[[kernel]] void imaging_scope_cells(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_scope& settings [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const imaging_scope scope = settings;
+    const float2 share = shading::sample_position(position) / float2(texture_extent(picture));
+    const float4 color = straight_color(picture.read(position), scope.pixels.alpha);
+    const float4 values = Color_reading{scope.pixels}(color);
+    const auto cell = [&](const uint plane) { return float(scope_bin(scope, color, values, share, plane)); };
+    output.write(float4(cell(0U), cell(1U), cell(2U), cell(3U)), position);
+}
+
 [[kernel]] void imaging_scope_tallies(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_scope& scope [[buffer(0)]], const device uint* const bins [[buffer(2)]]) {
     const uint2 position = grid_position();
     const uint cell = position.y * scope.columns + position.x;

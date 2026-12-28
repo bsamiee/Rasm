@@ -89,13 +89,13 @@ extension ImageWarp.Map {
 
     private static func stated(_ kind: warp_map_code, share: Float, across: warp_edge, down: warp_edge) -> Warp_map { Warp_map(kind: kind, share: share, across: across, down: down, fields: 0) }
 
-    public init<Record: WarpRecord>(_ record: Record, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Record>] = []) throws(RenderingError) {
+    public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Record>] = []) throws(RenderingError) {
         var stated = record
         stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
         try self.init(Record.kind, stated, members)
     }
 
-    public init<Row: WarpRow>(
+    public init<Row: WarpRow & BitwiseCopyable>(
         _ rows: some Collection<Row>, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_rows>] = []
     ) throws(RenderingError) {
         let record = Warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))

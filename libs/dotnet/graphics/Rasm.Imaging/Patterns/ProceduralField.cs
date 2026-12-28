@@ -207,6 +207,16 @@ public closed record ProceduralField {
         [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
     }
 
+    [Description("A scene with water in it. Linear Rec.709")]
+    public sealed record Sea(Skies.Sea Settings, Picture Scene, Camera Camera) : ProceduralField {
+        public Option<Picture> Depth { get; init; }
+        [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
+        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
+        [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light of that larger picture at any size. Without it the water mirrors this part alone")] public Option<Picture> Whole { get; init; }
+        public Option<Picture> WholeDepth { get; init; }
+    }
+
     [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
     public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField {
         [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }

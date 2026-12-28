@@ -12,7 +12,7 @@ import zlib
 
 from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
-from expression import Ok, option
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -224,16 +224,16 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads the look a file holds, None for a transform file without one."""
         raw = PyOpenColorIO.Config.CreateRaw()
 
-        def decoded(recipe: str) -> LookFile:
-            return self.decoder.decode(zlib.decompress(base64.b64decode(recipe, validate=True)))
+        def decoded(recipe: str) -> Outcome[LookFile]:
+            try:
+                return Ok(self.decoder.decode(zlib.decompress(base64.b64decode(recipe, validate=True))))
+            except (ValueError, zlib.error, msgspec.DecodeError) as error:
+                return Error(Fault.of(Reason.INVALID, path, error))
 
         def held(source: str) -> Outcome[LookFile | None]:
             return called(lambda: raw.getProcessor(PyOpenColorIO.FileTransform(src=source)).createGroupTransform().getFormatMetadata(), path).bind(
                 lambda metadata: (
-                    option
-                    .of_optional(next((recipe.getElementValue() for info in children(metadata, "Info") for recipe in children(info, RECIPE)), None))
-                    .map(lambda recipe: catch(decoded, exception=ValueError)(recipe).map_error(partial(Fault.of, Reason.INVALID, path)))
-                    .default_value(Ok(None))
+                    option.of_optional(next((recipe.getElementValue() for info in children(metadata, "Info") for recipe in children(info, RECIPE)), None)).map(decoded).default_value(Ok(None))
                 )
             )
 

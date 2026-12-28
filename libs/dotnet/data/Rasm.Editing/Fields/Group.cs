@@ -127,7 +127,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     // --- [SHAPES]
 
     private static Seq<Group<TState>> Groups(Seq<StateMember> members) {
-        (Seq<StateMember> records, Seq<StateMember> values) = members.Partition(static member => member.Shape is StateShape.Record { Lead.IsNone: true });
+        (Seq<StateMember> records, Seq<StateMember> values) = members.Partition(static member => member.Shape is StateShape.Record { Lead.IsNone: true, IsNamed: false });
         Func<StateMember, Seq<Row<TState>>> opened = Membered([typeof(TState)]);
         return Seq(new Group<TState>(values.Bind(opened))).Filter(static group => !group.Rows.IsEmpty)
             + toSeq(records.Bind(opened).OfType<Group<TState>>());
@@ -157,6 +157,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             _ when DrivenValues.InnerShape(typeof(T)).IsSome || typeof(T).GetCustomAttribute<ImmutableObjectAttribute>() is { Immutable: true } => [field],
             StateShape.Record { Lead: { IsSome: true } lead, Members: var members }
                 => lead.ToSeq().Bind(held => held.Shape.Read(new Opening.Led(field.Member.Key, held.Key, members.Filter(member => member.Key != held.Key), path))),
+            StateShape.Record { IsNamed: true } => [field with { Folded = Some(Nested(field, shape, path)).Filter(static group => !group.Rows.IsEmpty) }],
             StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Appearance = field.Appearance }],
             StateShape.Sequence { Element: var element } => element.Read(new Opening.Listed(field.Member)) switch {
                 { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],

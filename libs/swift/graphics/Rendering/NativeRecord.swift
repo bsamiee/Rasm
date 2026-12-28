@@ -17,9 +17,9 @@ private struct RecordMember: CodingKey {
 
 package func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }
 
-extension NativeRecord {
-    public static var listing: String { "[]" }
+extension NativeRecord { public static var listing: String { "[]" } }
 
+extension NativeRecord where Self: BitwiseCopyable {
     private var bytes: [UInt8] { withUnsafeBytes(of: self) { bytes in unsafe Array(bytes) } }
 
     public static func == (left: Self, right: Self) -> Bool {

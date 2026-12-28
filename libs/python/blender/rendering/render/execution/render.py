@@ -20,11 +20,11 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
-from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
+from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
 from rasm.render.resolution.framing import bordered, Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
@@ -126,15 +126,13 @@ def _replayed(
     def supplied(frame: int, source: bpy.types.Scene) -> Outcome[None]:
         return passes(source, frame).map(lambda found: held.update({(frame, source.session_uid): found}))
 
-    with replaying(namespace, layer_passes) as engine, ExitStack() as scope:
-        sized = accumulated(rendered_as(scope, source, scene) for source in sources)
+    def replay(span: range | None) -> Outcome[tuple[Written, ...]]:
+        held.clear()
+        ready = completed(supplied(frame, source) for frame in ((scene.frame_current,) if span is None else span) for source in sources)
+        with replaying(namespace, sources, layer_passes) as entered:
+            return combined(ready, entered).bind(lambda *_: run(span))
 
-        def replay(name: str, span: range | None) -> Outcome[tuple[Written, ...]]:
-            held.clear()
-            frames = (scene.frame_current,) if span is None else span
-            return completed(supplied(frame, source) for frame in frames for source in sources).bind(lambda _: engined(sources, name, lambda: run(span)))
-
-        return combined(engine, sized).bind(lambda name, _: completed(replay(name, span) for span in spans))
+    return completed(map(replay, spans))
 
 
 def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished: FrameFinished | None, span: range | None, /) -> Outcome[tuple[Written, ...]]:
@@ -225,7 +223,13 @@ def listening(*hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene
 
 @contextmanager
 def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
-    """Holds the layers, camera, region and values a call asks for while Blender's interface is locked, then returns every scene it renders to its frame and camera."""
+    """Holds the layers, camera, region and values a call asks for while Blender's interface is locked, then puts every scene it renders back at its frame and camera.
+
+    A scene the compositor reads takes the size and border of the one that reads it, as Blender has it do when it renders both.
+
+    Yields:
+        Nothing, or the faults of what the call names and what Blender refused.
+    """
     settings = scene.render
     with ExitStack() as scope, bpy.context.temp_override(scene=scene):
 
@@ -233,7 +237,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
             active = bpy.context.view_layer
             scope.enter_context(bpy.context.temp_override(view_layer=active if active in chosen else next(iter(chosen), scene.view_layers[0])))
             uses = accumulated(write(layer, {"use": layer in chosen}, scope=scope) for layer in scene.view_layers)
-            return combined(uses, write(settings, {"use_single_layer": False}, scope=scope)).map(lambda *_: None)
+            return combined(uses, hold_settings(scope, scene, {"render.use_single_layer": False})).map(lambda *_: None)
 
         def filmed(name: str) -> Outcome[None]:
             camera = scene.objects.get(name)
@@ -245,9 +249,10 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
         def held(_: object) -> Outcome[None]:
             sources = rendered_scenes(scene)
             seq.iter(partial(SceneFrame.preserve, scope))(sources)
-            locked = accumulated(write(source.render, {"use_lock_interface": True}, scope=scope) for source in sources)
+            locked = accumulated(hold_settings(scope, source, {"render.use_lock_interface": True}) for source in sources)
             region = Ok(None) if call.region is None else framed_region(scope, settings, call.region)
-            return combined(locked, region, Ok(None) if call.camera is None else filmed(call.camera)).map(lambda *_: None)
+            sized = region.bind(lambda _: accumulated(_sized(scope, source, Framing.of(settings)) for source in sources if source != scene))
+            return combined(locked, sized, Ok(None) if call.camera is None else filmed(call.camera)).map(lambda *_: None)
 
         def chosen(_: object) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
             alone = bpy.context.view_layer if settings.use_single_layer else None
@@ -283,11 +288,7 @@ def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     return tuple(reachable((scene,), read))
 
 
-def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scene, /) -> Outcome[None]:
-    """Gives a scene the size and border of the one whose compositor reads it until the scope unwinds, as Blender does when it renders both."""
-    if source == scene:
-        return Ok(None)
-    framing = Framing.of(scene.render)
+def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Outcome[None]:
     width, height = framing.size
     size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100}
     return write(source.render, {**size, **bordered(framing.border, crop=framing.crop)}, scope=scope).map(lambda _: None)
@@ -312,4 +313,4 @@ NATIVE_RENDERER: Final = NativeRenderer()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "Renderer", "listening", "private", "private_scenes", "render", "render_scope", "rendered_as", "rendered_scenes"]
+__all__ = ["FrameFinished", "RenderCall", "Renderer", "listening", "private", "private_scenes", "render", "render_scope", "rendered_scenes"]

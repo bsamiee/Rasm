@@ -41,11 +41,12 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
-from rasm.review.comparison import ComparisonLayout, STRIP
+from rasm.review.comparison import ComparisonLayout, hold_original, IMAGE_SPACE
+from rasm.review.frames import PICTURE
 from rasm.review.history import HISTORY
 from rasm.review.instruments import Difference, difference
-from rasm.review.readings import cycle_loupe, PICTURE
-from rasm.review.viewer import hold_original, IMAGE_SPACE
+from rasm.review.scopes import cycle_loupe
+from rasm.review.slices import STRIP
 
 from . import queue
 from .catalog import effect_chain

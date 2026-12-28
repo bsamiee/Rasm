@@ -177,8 +177,8 @@ typedef struct simulation_fluid_step {
     float air PARAMETER(
         parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature the heat of the state before is counted from, as the offset simulation_fluid_field_place gave it then. 0 while the air stays as it is");
     uint32_t reserved;
-    double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time at which the frame starts");
-    double interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time it covers. 0 starts the flow, at rest and empty");
+    double time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time at which the frame starts");
+    double interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time it covers. 0 starts the flow, at rest and empty");
 } simulation_fluid_step;
 
 static_assert(sizeof(simulation_fluid_step) == 112U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);

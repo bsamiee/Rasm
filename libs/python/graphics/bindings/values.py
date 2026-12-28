@@ -144,10 +144,9 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return started.bind(lambda record: self._filled(kind, record, stated, place))
 
     def _cleared(self, kind: str, place: str, /) -> Outcome[ctypes.Structure]:
-        """Returns a record at 0, moved to the nearest number each control accepts, its parts as they start."""
+        """Returns a record with every control at its start, its parts as they start."""
         record, controls = self.types.structure(kind)(), self._described(kind).parameters
-        nearest = {control: control.least if control.least is not None and control.least > 0 else control.most for control in controls if control.outside(0)}
-        _place(record, {control.path: (limit,) * control.lanes for control, limit in nearest.items() if limit is not None})
+        _place(record, {control.path: (control.start,) * control.lanes for control in controls if control.outside(0.0)})
         parts = {control.path: control.part for control in controls if control.kind == "part" and control.part is not None and control.count is None}
         return accumulated(self._built(part, self._based(part, {}), place).map(partial(setattr, record, path)) for path, part in parts.items()).map(lambda _: record)
 
@@ -382,13 +381,14 @@ def _within(control: Control | None, value: object, place: str, /) -> Outcome[ob
     return Error(Fault.of(Reason.OUTSIDE, place, broken[0], member=f"{limits} {control.code}" if control.code != "1" else limits))
 
 
-def _place(record: ctypes.Structure, values: Mapping[str, tuple[float, ...]], /) -> None:
+def _place(record: ctypes.Structure, values: Mapping[str, tuple[float | None, ...]], /) -> None:
     """Writes lanes at paths inside a record, a number in brackets counting the entries of an array."""
 
     def step(held: object, name: str, /) -> object:
         return held[int(name)] if isinstance(held, ctypes.Array) else getattr(held, name)
 
-    for path, lanes in values.items():
+    for path, stated in values.items():
+        lanes = tuple(math.inf if lane is None else lane for lane in stated)
         *steps, last = _STEP.findall(path)
         owner = reduce(step, steps, record)
         present = to_builtins(step(owner, last))

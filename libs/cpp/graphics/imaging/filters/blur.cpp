@@ -28,10 +28,12 @@ using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texels;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr auto between_texels = 2.0;
 constexpr auto widest_tents = 8.0;
 constexpr auto widened_texels = 0.7;
 constexpr auto normal_reach = 3.0;
@@ -117,8 +119,6 @@ auto carried(const imaging_blur_frame& frame, float softness, scheduling::Contro
     });
 }
 
-auto texels(double reach) -> std::uint16_t { return static_cast<std::uint16_t>(std::min(std::ceil(reach) + 2.0, 65534.0)); }
-
 auto leveled(Plan& plan, const Pictures& held, Resource picture, float octave) -> Resource {
     const auto levels = static_cast<std::uint32_t>(std::ceil(octave)) + 1U;
     return levels > 1U ? downsampled(plan, picture, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic ? 3U : 0U) : picture;
@@ -134,7 +134,7 @@ auto along(Plan& plan, const Pictures& held, const imaging_path_blur& path, cons
     const auto& readout = path.shutter.readout;
     const bool placed = std::abs(path.zoom) + std::abs(path.spin) + std::abs(readout.x) + std::abs(readout.y) > 0.0F;
     const auto reached = [&](double exposures, double gap) {
-        const auto along_axis = [&](float travel) { return texels(exposures * (2.0 * std::abs(double{travel}) + double{moving.farthest}) / double{pixel} + gap); };
+        const auto along_axis = [&](float travel) { return texels(exposures * (2.0 * std::abs(double{travel}) + double{moving.farthest}) / double{pixel} + gap + between_texels); };
         const Reach reach{.across = along_axis(path.travel.x), .down = along_axis(path.travel.y)};
         return placed || repeats(path.edge) ? std::vector<Reach>{} : std::vector{reach, reach, reach, Reach{}, Reach{}, reach};
     };
@@ -189,7 +189,7 @@ auto spread_of(double wide, double narrow, double angle) -> packed_float3 {
 }
 
 auto softened(Plan& plan, Resource levels, float octave, Resource share, const Ending& ending, const packed_float3& spread, double texel) -> void {
-    const auto along_axis = [&](float variance) { return texels(normal_reach * std::sqrt(double{variance}) / texel + std::exp2(1.0 + double{std::ceil(octave)})); };
+    const auto along_axis = [&](float variance) { return texels(normal_reach * std::sqrt(double{variance}) / texel + std::exp2(1.0 + double{std::ceil(octave)}) + between_texels); };
     const Reach reach{.across = along_axis(spread.x), .down = along_axis(spread.y)};
     plan.output({.function = "imaging_blur_softened"},
         ending.output,
@@ -208,7 +208,7 @@ auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pi
     const auto gathered = [&](Resource share, const Ending& ending) {
         const auto most = static_cast<float>(ending.pass.reads);
         const auto octave = imaging_blur_octave(0.0F, covered, most);
-        const auto along_axis = [&](float squared) { return texels(std::sqrt(double{squared}) + std::exp2(1.0 + double{std::ceil(octave)})); };
+        const auto along_axis = [&](float squared) { return texels(std::sqrt(double{squared}) + std::exp2(1.0 + double{std::ceil(octave)}) + between_texels); };
         const Reach reach{.across = along_axis(window.x), .down = along_axis(window.y)};
         return plan.run({.function = "imaging_blur_opened", .weight = most},
             ending.output,

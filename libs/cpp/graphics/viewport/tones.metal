@@ -100,7 +100,7 @@ template <typename Bent>
         const float4 material = unpremultiply(source_over(premultiply(own), read_or(object, pixel, float4(0.0F))));
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;
-        return with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);
+        return premultiply(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), metal::saturate(surface.coverage));
     };
     const float2 place = surface.coverage > 0.0F ? float2(share(tones.across), share(tones.down)) : float2(NAN);
     output.write(present(place) ? colored(place) : float4(0.0F), pixel);

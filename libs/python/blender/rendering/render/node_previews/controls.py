@@ -177,7 +177,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Panel(
             key=self.key,
             items=(
-                Property(NODE_PREVIEWS.path("enabled")),
+                Property(DataPath(NODE_PREVIEWS, "enabled")),
                 *(Button(row) for row in (self.refresh, self.clear, self.export)),
                 Panel(
                     key=f"{self.key}_active",

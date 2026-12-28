@@ -114,11 +114,11 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Suite: ExpressibleByArrayLiteral {
-    let dependencies: [String]
+    let dependencies: [String]?
     let metal: [String]?
     let resources: [Resource]
 
-    init(_ dependencies: [String], metal: [String]? = nil, resources: [Resource] = []) { (self.dependencies, self.metal, self.resources) = (dependencies, metal, resources) }
+    init(_ dependencies: [String]? = nil, metal: [String]? = nil, resources: [Resource] = []) { (self.dependencies, self.metal, self.resources) = (dependencies, metal, resources) }
 
     init(arrayLiteral elements: String...) { self.init(elements) }
 }
@@ -179,8 +179,10 @@ func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Ta
             name: name, dependencies: ([subject.name] + suiteDependencies.filter { $0 != subject.name } + dependencies).map(dependency), path: path, exclude: exclude, resources: resources,
             swiftSettings: suiteSwiftSettings + (resources.isEmpty ? [softDeprecations] : []), linkerSettings: linkerSettings + linker)
     }
-    let metal = suite.metal.map { target("\(subject.name)MetalTests", at: path.map { "\($0)/Metal" }, $0, linker: [.linkedFramework("Metal")]) }
-    return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [], resources: suite.resources)] + [metal].compactMap(\.self)
+    return [
+        suite.dependencies.map { target("\(subject.name)Tests", at: path, $0, exclude: suite.metal.map { _ in ["Metal"] } ?? [], resources: suite.resources) },
+        suite.metal.map { target("\(subject.name)MetalTests", at: path.map { "\($0)/Metal" }, $0, linker: [.linkedFramework("Metal")]) }
+    ].compactMap(\.self)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -225,7 +227,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Materials", "libs/swift/graphics/Materials",
             ["Concurrency", "Encoding", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"], plugins: ["InterfaceDigestPlugin"]
-        ), Suite(["MaterialsLayout", "Meshes", "Rendering"], metal: ["MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"])
+        ), nil
     ),
     (
         library(

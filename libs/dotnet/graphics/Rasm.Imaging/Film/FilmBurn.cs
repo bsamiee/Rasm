@@ -4,6 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Film;
 
@@ -16,6 +17,8 @@ public sealed partial record FilmStop {
 }
 
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
+    private static readonly PixelExtent s_small = PixelExtent.Validated(256, 256).ThrowIfFail();
+
     [Description("When the film sticks in the gate, for how long, and how it creeps there")]
     public FilmStop Stop { get; init; } = FilmStop.Default;
 
@@ -33,13 +36,30 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
 
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + new EffectNeeds { Time = true, Shot = true };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        NodaTime.Duration now = context.Time.IfNone(Stop.Start + Still);
-        return Stop.Stood(now) == NodaTime.Duration.Zero
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Filter(_ => Behind.IsNone).Bind(reads => Film(context).Bind(film => reads(film)).ToOption());
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Stop.Stood(Seen(context)) == NodaTime.Duration.Zero
             ? Option<EffectResult>.None
             : from scene in context.Time.Map(time => context.At(time - Stop.Stood(time))).IfNone((input, context))
-              from burned in Laid(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Burned(this, now, context.Seeded(Seed))), context)
+              from film in Film(context)
+              from burned in Laid(new Picture.Filtered(scene.Context.Decoded(scene.Input), film), context)
               select Some<EffectResult>(context.Encoded(burned.Opaque));
+
+    private NodaTime.Duration Seen(EffectContext context) => context.Time.IfNone(Stop.Start + Still);
+
+    private Fin<ImageFilter.Burned> Film(EffectContext context)
+        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
+           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small))
+           select new ImageFilter.Burned(this, run with { Heat = heat });
+
+    [Description("Heat of film from a small picture of the frame that stands in the gate, so every size and every part of that frame burns alike. None where a still, or a shot without frames, shows no more than the part in hand")]
+    internal static Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film) {
+        PixelExtent size = context.Canvas.Fitted(s_small);
+        return context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
+            .Map(found => found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => new Picture.Filtered(
+                held.Context.Extent == size ? held.Context.Decoded(held.Input) : new Picture.Filtered(held.Context.Decoded(held.Input), new ImageFilter.Scale(size, Sampling.Linear)),
+                new ImageFilter.Heated(film(new FilmRun(size, run.Time) { Reel = run.Reel })))));
     }
 
     [Description("Light that passed the film, with what shows through the hole laid under it")]

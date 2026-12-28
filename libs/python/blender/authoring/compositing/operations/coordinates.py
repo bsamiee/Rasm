@@ -27,7 +27,7 @@ from rasm.nodes.expressions.values import (
     vector_math,
     vector_rotate,
 )
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
 from rasm.rasters.frames import Homography
 from rasm.records.fields import Identifier

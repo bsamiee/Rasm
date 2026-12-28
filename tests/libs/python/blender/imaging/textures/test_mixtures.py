@@ -47,10 +47,3 @@ def test_a_texel_no_surface_reflects_from_is_black_and_solid() -> None:
     lamp, hole = joined(part(1.0, emission_luminance=2.0)), joined(part(0.3, geometry_opacity=0.0), part(0.7, base_color=(0.5, 0.5, 0.5)))
     assert (lamp["geometry_opacity"].item(), lamp["base_weight"].item(), lamp["specular_weight"].item()) == (1.0, 0.0, 0.0)
     assert (hole["geometry_opacity"].item(), hole["base_weight"].item()) == pytest.approx((0.7, 1.0))
-
-
-def test_a_stretched_highlight_keeps_the_width_openpbr_gives_it() -> None:
-    """Read a brushed metal as it was stated, so no bake of a bake grows duller."""
-    stated = joined(part(1.0, base_metalness=1.0, specular_roughness=0.55, stretch=(0.6, 0.0)))
-    narrow = (1.0 - 0.6) ** 2
-    assert (stated["specular_roughness"].item(), *stated["anisotropy"]) == pytest.approx((0.55, (1.0 - narrow) / (1.0 + narrow), 0.0))

@@ -54,6 +54,8 @@ public struct GPU: CaseResource {
         try await provide(.metal4, to: body)
     }
 
+    package func recoverAfterChildExit() async throws { try await Self.turn.recoverBorrower { try await submit(resident: []) { _ in } } }
+
     private func expectAnswer(after holder: String) async throws {
         try await Self.commands.run("The recovery command after \(holder)") { try await send(resident: []) { _ in } }
         Issue.record("\(holder) held the GPU and ended unfinished, and the GPU answers again", severity: .warning)

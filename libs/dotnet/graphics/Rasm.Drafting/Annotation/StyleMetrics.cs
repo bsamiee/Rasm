@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using System.Globalization;
 using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
 using UnitsNet.Units;
@@ -9,7 +12,7 @@ namespace Rasm.Drafting.Annotation;
 
 public sealed record StyleMetrics {
     public StyleMetrics(SheetSize size, DrawingScale scale, Option<DraftingConvention> convention = default)
-        : this(size, scale, convention.IfNone(size.Convention), None, None, None) { }
+        : this(size, scale, convention.IfNone(() => DraftingConvention.Of(size)), None, None, None) { }
 
     private StyleMetrics(SheetSize size, DrawingScale scale, DraftingConvention convention, Option<UnitsNet.Length> height, Option<LetteringForm> form,
         Option<DimensionMetrics> dimensions) {
@@ -38,10 +41,20 @@ public sealed record StyleMetrics {
 
     public DimensionMetrics Dimensions { get; }
 
+    [Description("The outline of what lies at a distance behind the cut, in the model, by the depths of the practice")]
+    public StrokeStyle Outline(UnitsNet.Length behindCut)
+        => behindCut < UnitsNet.Length.Zero
+            ? Lines.Stroke(LineRole.InFront)
+            : toSeq(Convention.Depth.Filter(step => step.Beyond <= behindCut).OrderBy(static step => step.Beyond)).Last.Match(
+                Some: step => new StrokeStyle(LineType.Continuous, Lines.Width(step.Weight)) { Screening = step.Screening },
+                None: () => Lines.Stroke(LineRole.Outline));
+
     [MethodShape]
     public static Fin<StyleMetrics> Validated(SheetSize size, DrawingScale scale, DraftingConvention convention, UnitsNet.Length height,
         Option<LetteringForm> form = default, Option<DimensionMetrics> dimensions = default)
-        => Fault.Unless(SheetBounds.Positive(height), DraftingReason.Range, height).Map(_ => new StyleMetrics(size, scale, convention, height, form, dimensions));
+        => (Fault.Unless(SheetBounds.Positive(height), DraftingReason.Range, height),
+            Fault.Unless(dimensions.Bind(static held => held.Refused).IsNone, DraftingReason.Range, dimensions))
+            .Apply((_, _) => new StyleMetrics(size, scale, convention, height, form, dimensions)).As();
 
     // --- [PRECISION]
 
@@ -60,24 +73,53 @@ public sealed record StyleMetrics {
             ? UnitsNet.Length.From(QuantityValue.FromTerms(1, FractionalDenominator(unit, maximum)), unit)
             : UnitsNet.Length.From(QuantityValue.FromPowerOfTen(1, -DecimalPlaces(unit, maximum)), unit);
 
+    // --- [KEYS]
+
+    [Description("Area on paper for a sample in a legend")]
+    public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
+
+    [Description("One row for each name, downward from the origin. Marks state in their key what they show. Give a name in another language to put it in the legend")]
+    public DrawingMarks Legend(Seq<(string Name, DrawingMarks Sample)> key)
+        => toSeq(key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Map((entry, index) => (entry.Name, entry.Sample, Bottom: BaselineSpacing * 3 * -index - Swatch.Height))
+            .Fold(new DrawingMarks(), (rows, row) => rows + row.Sample.Moved(UnitsNet.Length.Zero, row.Bottom) with { Key = [] }
+                + new DrawingMarks(Labels: [(row.Name, (Swatch.Right + Height, row.Bottom + Swatch.Center.Y), Height, LabelAnchor.Left)]));
+
+    [Description("A bar as long as divisions of 1, 2 or 5 in a unit fit into a length on paper, or of a division you state")]
+    public Fin<DrawingMarks> ScaleBar(UnitsNet.Length paperLength, LengthUnit unit, int divisions = 5, Option<UnitsNet.Length> division = default)
+        => (Fault.Unless(SheetBounds.Positive(paperLength) && division.ForAll(SheetBounds.Positive), DraftingReason.Range, (paperLength, division)),
+            Fault.Unless(divisions >= 1, DraftingReason.Range, divisions))
+            .Apply((_, _) => {
+                QuantityValue widest = Scale.ToModel(paperLength).ToUnit(unit).Value / divisions;
+                int power = (int)double.Floor(double.Log10(widest.ToDouble()));
+                UnitsNet.Length each = division.IfNone(() => UnitsNet.Length.From(Seq(5, 2, 1).Map(step => QuantityValue.FromPowerOfTen(step, power)).Find(step => step <= widest)
+                    .IfNone(QuantityValue.FromPowerOfTen(1, power)), unit));
+                (UnitsNet.Length step, UnitsNet.Length height) = (Scale.ToPaper(each), Height / 2);
+                return new DrawingMarks(
+                    [(Lines.Stroke(LineRole.Dimension), new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, step * divisions, height).Outline)],
+                    toSeq(Enumerable.Range(0, divisions + 1)).Map(at => (
+                        string.Create(CultureInfo.InvariantCulture, $"{(each * at).Value}") + (at == divisions ? $" {UnitsNet.Length.GetAbbreviation(each.Unit, CultureInfo.InvariantCulture)}" : ""),
+                        (step * at, height + Height), Height, LabelAnchor.Center)),
+                    toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger)
+                        .Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
+            }).As();
+
     // --- [PLACEMENT]
 
     public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
-        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<TextOrientation> orientation = default) {
+        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
             : UnitsNet.Length.Zero;
         Angle axis = ReadableAngle(lineAngle);
         UnitsNet.Length width = SheetBounds.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
         UnitsNet.Length height = SheetBounds.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
-        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = orientation.IfNone(Convention.Dimensions.TextOrientation) switch {
-            TextOrientation.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
-            TextOrientation.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
+        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = Convention.Dimensions.Unidirectional
+            ? (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
                 var degrees when degrees == QuantityValue.Zero => width,
                 var degrees when degrees == 90 => height,
                 _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
-            }),
-        };
+            })
+            : (axis, height / 2 + Dimensions.TextGap, width);
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
         (bool arrowsOutside, bool textOutside) = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {
@@ -91,15 +133,13 @@ public sealed record StyleMetrics {
             : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }
 
-    public static Angle ReadableAngle(Angle lineAngle, TextOrientation orientation = TextOrientation.Aligned)
-        => orientation switch {
-            TextOrientation.Unidirectional => Angle.Zero,
-            TextOrientation.Aligned => QuantityValue.IsFinite(lineAngle.Value)
-                ? ((lineAngle.Degrees % 360 + 540) % 360 - 180) switch {
-                    var degrees when degrees > 90 => Angle.FromDegrees(degrees - 180),
-                    var degrees when degrees <= -90 => Angle.FromDegrees(degrees + 180),
-                    var degrees => Angle.FromDegrees(degrees),
-                }
-                : Angle.Zero,
-        };
+    [Description("Angle at which text along a line reads from the bottom or the right of the sheet")]
+    public static Angle ReadableAngle(Angle lineAngle)
+        => QuantityValue.IsFinite(lineAngle.Value)
+            ? ((lineAngle.Degrees % 360 + 540) % 360 - 180) switch {
+                var degrees when degrees > 90 => Angle.FromDegrees(degrees - 180),
+                var degrees when degrees <= -90 => Angle.FromDegrees(degrees + 180),
+                var degrees => Angle.FromDegrees(degrees),
+            }
+            : Angle.Zero;
 }

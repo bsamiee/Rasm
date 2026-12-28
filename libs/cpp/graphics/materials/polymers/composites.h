@@ -279,7 +279,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         };
         const Pigment wet{Pigment::from(Band_spectrum::reflecting(dry.base.rgb, dry.metamerism)).absorption * turned(1.0F), turned(resin.index())};
         return with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
-            beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
+            beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.solved().color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
     };
     const auto reinforce = [&](thread Cloth_layer& laid, const bool sheet, const float coarsening, const float density, const uint seed) __attribute__((noinline)) {
         const float scale = metal::exp2(coarsening);

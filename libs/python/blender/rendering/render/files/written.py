@@ -13,7 +13,7 @@ from expression.collections import Map
 import msgspec
 import OpenImageIO
 
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.cameras import render_views

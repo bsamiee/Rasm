@@ -117,10 +117,8 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             stated = sources[0].maps.values if listing.stored.keys() <= properties.keys() else ()
-            wanted = (name for name in dict.fromkeys((*properties, *stated)) if _held(sources, name) or (name in properties and listing.channels[name].derived))
-            planes = {name: [item.maps[name] for item in sources] for name in wanted}
-            even = {name: held[0] for name, held in planes.items() if all(plane.shape[:2] == (1, 1) and numpy.array_equal(plane, held[0]) for plane in held)}
-            names, begun = tuple(name for name in planes if name not in even), 0.0
+            names = tuple(name for name in dict.fromkeys((*properties, *stated)) if _held(sources, name) or (name in properties and listing.channels[name].derived))
+            begun = 0.0
             if names not in readings:
                 readings[names], begun = (yield from portion(_Reading.of(self, sources, names), start=0.0, share=0.3)), 0.3
             match readings[names]:
@@ -129,8 +127,7 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     def formed(area: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
                         yield 0.0
                         shown, laid = reading.shown(area)
-                        covered = even.get(COVERAGE, shown.get(COVERAGE, numpy.ones((1, 1, 1), numpy.float32)))
-                        held = {**{name: shown[name] for name in names}, **even, COVERAGE: covered if laid.all() else covered * laid[..., None]}
+                        held = {**{name: shown[name] for name in names}, COVERAGE: shown.get(COVERAGE, numpy.float32(1.0)) * laid[..., None]}
                         return Ok({name: _reduced(plane, reduction, listing.channels[name].transform) for name, plane in held.items()})
 
                     return (yield from portion(stepped(formed, window, reduction, rows=_FORMED // (window.width * reduction)), start=begun, share=1.0 - begun))
@@ -219,6 +216,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         def shifted(name: str, /) -> Plane:
             channel, lane = channels[name], lanes[name]
             apart = _dense(one[both, lane], channel) - _dense(other[both, lane], channel)
+            if not apart.any() and name not in kept:
+                return numpy.zeros((count, 3 if channel.transform is Transform.HEIGHT else channel.lanes), numpy.float32)
             steps = numpy.nan_to_num(numpy.stack([median(values, within, numpy.arange(len(joints))) for values in apart.T], axis=1)) * meetings[:, None]
             aims = numpy.zeros((count, channel.lanes))
             numpy.add.at(aims, joints % count, steps)
@@ -361,11 +360,8 @@ def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
 
 def _reduced(plane: Plane, reduction: int, transform: Transform, /) -> Plane:
     """Mean of each square of texels, or the label in its middle."""
-    if reduction == 1 or plane.shape[:2] == (1, 1):
-        return plane
-    if transform is Transform.IDENTITY:
-        return plane[reduction // 2 :: reduction, reduction // 2 :: reduction]
-    return plane.reshape(plane.shape[0] // reduction, reduction, plane.shape[1] // reduction, reduction, plane.shape[2]).mean(axis=(1, 3))
+    middles = plane[reduction // 2 :: reduction, reduction // 2 :: reduction]
+    return middles if reduction == 1 or transform is Transform.IDENTITY else plane.reshape(len(middles), reduction, middles.shape[1], reduction, -1).mean(axis=(1, 3))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

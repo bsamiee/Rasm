@@ -84,7 +84,7 @@ private:
 
     simulation_domain domain_;
     simulation_resolution resolution_;
-    std::array<std::uint32_t, 3> cells_{};
+    std::array<std::uint32_t, 3> cells_;
 };
 
 }

@@ -83,11 +83,6 @@ typedef enum rhino_mesh_boolean_kind : uint32_t {
     rhino_mesh_boolean_kind_split
 } rhino_mesh_boolean_kind;
 
-typedef struct rhino_progress {
-    void* _Nullable context;
-    void (*_Nullable report)(void* _Nullable context, double fraction);
-} rhino_progress;
-
 typedef struct rhino_mesh_boolean {
     const ON_Geometry* _Nonnull const* _Nullable first;
     size_t first_count;
@@ -100,7 +95,7 @@ typedef struct rhino_mesh_boolean {
     bool resolves_self_intersections;
     uint8_t reserved[2];
     rhino_cancellation cancellation;
-    rhino_progress progress;
+    double* _Nullable share;
 } rhino_mesh_boolean;
 
 typedef enum rhino_mesh_boolean_outcome : uint32_t { rhino_mesh_boolean_outcome_declined, rhino_mesh_boolean_outcome_unchanged, rhino_mesh_boolean_outcome_changed } rhino_mesh_boolean_outcome;

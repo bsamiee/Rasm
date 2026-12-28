@@ -628,7 +628,7 @@ struct Scene {
         const material_path reached = with<&material_path::throughput>(lit, float3(path.throughput) * (scattered ? flight.scattered() : flight.passed(distance)));
         const auto turned = [&] {
             const metal_phase_lobe phase{path.asymmetry, 0.0F};
-            const float cosine = shading::drawn_cosine(phase, random.z);
+            const float cosine = phase.cosine(random.z);
             const float3 direction = cone_sample(basis(path.direction), cosine, random.w);
             const float3 carried(reached.throughput);
             const float chance = survival(carried, path.walked);
@@ -643,7 +643,7 @@ struct Scene {
                 &material_path::state>(reached,
                 float3(path.origin) + flight.distance * float3(path.direction),
                 direction,
-                shading::draine(cosine, phase),
+                phase(cosine),
                 0.0F,
                 0.0F,
                 carried / metal::max(chance, FLT_MIN),

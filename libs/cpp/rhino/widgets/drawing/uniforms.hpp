@@ -2,6 +2,8 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+#include "graphics/vector/paints.h"
 
 #ifndef __METAL_VERSION__
 extern "C" {
@@ -36,8 +38,6 @@ struct Surface_fragment {
 
 // --- [STROKES]
 
-enum rhino_widget_gradient_kind : uint32_t { rhino_widget_gradient_kind_linear, rhino_widget_gradient_kind_radial };
-
 enum rhino_widget_stroke_cap : uint32_t { rhino_widget_stroke_cap_flat, rhino_widget_stroke_cap_round };
 
 enum __attribute__((flag_enum)) rhino_widget_stroke_ends : uint32_t { rhino_widget_stroke_ends_joined = 0U, rhino_widget_stroke_ends_start = 1U << 0U, rhino_widget_stroke_ends_finish = 1U << 1U };
@@ -46,11 +46,6 @@ struct rhino_widget_stroke_point {
     simd_float4 clip;
     packed_float3 coord MEANING("Place in the gradient: along the stroke, or from the center of a radial one");
     float along MEANING("Pixels from the start of the stroke");
-};
-
-struct rhino_widget_gradient_stop {
-    packed_float4 color;
-    float position;
 };
 
 struct rhino_widget_dash_gap {
@@ -70,18 +65,18 @@ struct rhino_widget_stroke_uniforms {
     float spread MEANING("Pixels the halo reaches past the stroke");
     uint32_t dash_count;
     float dash_cycle;
-    float repeat;
+    float turns MEANING("Times the ramp runs from place 0 to place 1");
     uint32_t stop_count;
     uint32_t count MEANING("Points bound, with one neighbor at either end");
     rhino_widget_stroke_ends ends;
     rhino_widget_stroke_cap cap;
-    rhino_widget_gradient_kind gradient;
+    metal_wrap_mode_code across;
+    vector_paint_kind gradient;
 };
 
 static_assert(sizeof(rhino_widget_stroke_point) == 32U && alignof(rhino_widget_stroke_point) == 16U);
-static_assert(sizeof(rhino_widget_gradient_stop) == 20U && alignof(rhino_widget_gradient_stop) == 4U);
 static_assert(sizeof(rhino_widget_dash_gap) == 16U && alignof(rhino_widget_dash_gap) == 8U);
-static_assert(sizeof(rhino_widget_stroke_uniforms) == 96U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 92U);
+static_assert(sizeof(rhino_widget_stroke_uniforms) == 112U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 96U);
 
 // --- [BURSTS]
 

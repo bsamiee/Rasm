@@ -11,8 +11,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import new_group, new_node, select_node
-from rasm.nodes.trees.links import new_link
-from rasm.nodes.trees.traversal import feeds, SocketOccurrence, upstream
+from rasm.nodes.trees.links import feeds, new_link, SocketOccurrence, upstream
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

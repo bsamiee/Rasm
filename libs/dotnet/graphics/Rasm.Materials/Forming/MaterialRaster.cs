@@ -329,28 +329,30 @@ public sealed unsafe class MaterialRaster : IDisposable {
            select maps;
 
     [Description("""
-        Writes properties to one EXR, all of them where none is named, and holds as much of the surface at a time as there is room for.
+        Writes properties to one EXR, all of them where none is named, and holds as much of the surface at a time as there is room for. A window writes that part alone, at its place in the whole.
         A placement replaces that of the domain, for a tile laid at another width. An uncompressed file is read where it is looked at, so a wall of any size can be opened again
         """)]
     public IO<Unit> Archive(
-        Stream stream, Seq<material_property> properties = default, MaterialExr? format = null, Option<MapPlacement> placement = default, Option<IProgress<double>> progress = default)
+        Stream stream, Seq<material_property> properties = default, MaterialExr? format = null, Option<MapPlacement> placement = default, Option<Rectangle> window = default,
+        Option<IProgress<double>> progress = default)
         => _session.InTurn(from measure in Measured(properties.IsEmpty
                                ? MaterialMeasure.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : Asked(properties),
                                Part(progress, 0d, MeasureShare))
                            let stored = measure.Varying.IsEmpty ? measure.Properties.Take(1).Strict() : measure.Varying
-                           from height in IO.lift(() => Windows(Whole, stored).Map(static windows => windows[0].Height))
-                           let formed = Followed(measure, stored, height, Part(progress, MeasureShare, 1d - MeasureShare))
+                           let area = window.IfNone(Whole)
+                           from height in IO.lift(() => Windows(area, stored).Map(static windows => windows[0].Height))
+                           let formed = Followed(area, measure, stored, height, Part(progress, MeasureShare, 1d - MeasureShare))
                            from saved in (format ?? new()).Write(stream, placement.IfNone(Placement), measure.Constants, stored.Map(property => (property,
-                               new PixelStream(Extent, Whole, new PixelContent.Values(), region => formed(region).Bind(maps => maps.Stream(property).Read(region))), measure.Range(property))).Strict())
+                               new PixelStream(Extent, area, new PixelContent.Values(), region => formed(region).Bind(maps => maps.Stream(property).Read(region))), measure.Range(property))).Strict())
                            select saved);
 
     [Description("Maps that hold a region asked for from the top down. A window is formed as tall as the room allows and kept until a region reaches past it")]
-    private Func<Rectangle, IO<MaterialMaps>> Followed(MaterialMeasure measure, Seq<material_property> stored, int height, Option<IProgress<double>> progress) {
+    private Func<Rectangle, IO<MaterialMaps>> Followed(Rectangle whole, MaterialMeasure measure, Seq<material_property> stored, int height, Option<IProgress<double>> progress) {
         Atom<Option<MaterialMaps>> formed = Atom(Option<MaterialMaps>.None);
         return region => IO.lift(() => formed.Value.Filter(held => held.Window.Contains(region))).Bind(found => found.Match(Some: IO.pure, None: () =>
             from dropped in IO.lift(() => formed.Swap(static _ => None))
-            let area = region with { Height = int.Min(int.Max(height, region.Height), Extent.Height - region.Y) }
-            from maps in Laid(area, measure.Constants, stored, measure.Range, Part(progress, area, Whole))
+            let area = region with { Height = int.Min(int.Max(height, region.Height), whole.Bottom - region.Y) }
+            from maps in Laid(area, measure.Constants, stored, measure.Range, Part(progress, area, whole))
             from held in IO.lift(() => formed.Swap(_ => Some(maps)))
             select maps));
     }

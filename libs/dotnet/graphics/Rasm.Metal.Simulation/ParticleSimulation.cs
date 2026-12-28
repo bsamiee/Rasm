@@ -66,6 +66,12 @@ public closed record ParticleSource(ParticleBirth Birth) {
         public bool Even { get; init; } = true;
     }
 
+    [Description("Cells of a box, each of which gives one birth from its middle where the shape is, as the grains a picture crumbles into. A color that follows a picture gives each grain its own")]
+    public sealed record Grid(SimulationShape Shape, [property: Description("Side of a cell, near which the box is divided evenly")] UnitsNet.Length Width, ParticleBirth Birth) : ParticleSource(Birth) {
+        [Description("Time at which a cell lets its grain go. Following a picture of arrival, a distance or a noise, grains come loose as it passes")]
+        public Followed<NodaTime.Duration> Moment { get; init; } = NodaTime.Duration.Zero;
+    }
+
     [Description("Particles of other sources, named by their place in the design from 0. Children can have children")]
     public sealed record Children(Seq<int> Parents, ParticleBirth Birth) : ParticleSource(Birth) {
         public ParticleOccasion Occasion { get; init; }
@@ -92,24 +98,34 @@ public closed record ParticleSource(ParticleBirth Birth) {
                     (fields, pins) => (nint)pins.Of<simulation_particle_shape_source>(new[] {
                         new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even ? 1u : 0u, seed = Seed },
                     })),
+                Grid source => Crumbling(source),
                 Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, (new simulation_particle_child_source {
                     parents = source.Parents.Fold(0u, static (held, parent) => held | (1u << parent)), occasion = (simulation_particle_occasion)source.Occasion, count = source.Count,
                     every = (float)source.Every.TotalSeconds, inherited = source.Inherited, seed = Seed, birth = birth,
                 }, Within<simulation_particle_child_source>(nameof(simulation_particle_child_source.birth)))),
             };
 
+            FollowingRecord Crumbling(Grid source) {
+                StatedNumber moment = source.Moment.Stated(
+                    FollowedNumbers.Place<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.moment)), 1u, static held => new((float)held.TotalSeconds));
+                return new((uint)simulation_particle_origin.grid, Within<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.birth)) + moment.Follows,
+                    (fields, pins) => (nint)pins.Of<simulation_particle_grid_source>(new[] {
+                        new simulation_particle_grid_source { shape = source.Shape.Record(fields), width = (float)source.Width.Meters, moment = moment.Value.X, birth = birth, seed = Seed },
+                    }));
+            }
+
             Seq<FollowedNumber> Within<TRecord>(string member) where TRecord : unmanaged
                 => follows.Map(number => number with { Offset = number.Offset + (int)FollowedNumbers.Place<TRecord>(member) }).Strict();
         }
     }
 
-    internal Option<SimulationField> Field => this is Emitted { Shape.Field: var field } ? field : None;
+    internal Option<SimulationField> Field => this switch { Emitted { Shape.Field: var field } => field, Grid { Shape.Field: var field } => field, Children => None };
 }
 
 // --- [DESIGN]
 
 public enum ParticleOverflow {
-    [Description("Births wait until others have ended. Children have none to wait for and are dropped")] Wait = (int)simulation_particle_overflow.wait,
+    [Description("Births wait until others have ended. Children and the cells of a grid have none to wait for and are dropped")] Wait = (int)simulation_particle_overflow.wait,
     [Description("Births without room never happen")] Drop = (int)simulation_particle_overflow.drop,
     [Description("The oldest end to make room")] Oldest = (int)simulation_particle_overflow.oldest,
 }
@@ -238,6 +254,7 @@ public sealed record ParticleView(Camera Camera) {
 [Description("Living particles of one frame, for a kernel of the caller's own to read. Hold the frame until that work has ended")]
 public sealed record SolvedParticles(
     [property: Description("A simulation_particle at each place the order lists")] KernelRows Particles,
+    [property: Description("A simulation_particle_home at each of those places, with its color and where it was born")] KernelRows Homes,
     [property: Description("Places of the living, those born first before those born later")] KernelRows Order,
     [property: Description("How many are living, a uint")] KernelRows Count, SimulationFrame Frame);
 
@@ -264,7 +281,7 @@ public sealed unsafe class ParticleSimulation : SimulationSolver {
 
     public IO<SolvedParticles> Solved(SimulationFrame frame)
         => Stored(frame).Map(held => new SolvedParticles(
-            Rows<simulation_particle>(held.Particles, (int)Capacity), Rows<uint>(held.Order, (int)Capacity), Rows<uint>(held.Store, 1), frame));
+            Rows<simulation_particle>(held.Particles, (int)Capacity), Rows<simulation_particle_home>(held.Homes, (int)Capacity), Rows<uint>(held.Order, (int)Capacity), Rows<uint>(held.Store, 1), frame));
 
     [Description("The particles of a frame as a camera sees them, to lay over a picture, hide behind its depth and draw. Hold the frame until the GPU has drawn it")]
     public IO<SpriteScene> Seen(SimulationFrame frame, ParticleView view)
@@ -275,12 +292,12 @@ public sealed unsafe class ParticleSimulation : SimulationSolver {
 
     // --- [STATE]
 
-    private IO<(IMTLBuffer Particles, IMTLBuffer Order, IMTLBuffer Store, double Time)> Stored(SimulationFrame frame)
+    private IO<(IMTLBuffer Particles, IMTLBuffer Homes, IMTLBuffer Order, IMTLBuffer Store, double Time)> Stored(SimulationFrame frame)
         => IO.lift(() => frame.Read(instant => Read(particles => {
             simulation_particle_buffers found = default;
             simulation_particle_buffers* buffers = &found;
             return SimulationLibrary.Called(error => NativeMethods.simulation_particles_buffers_read((simulation_particles*)particles, (simulation_frame*)instant, buffers, error), nameof(ParticleSimulation))
-                .Bind(_ => (Held(buffers->particles), Held(buffers->order), Held(buffers->store)).Apply((all, order, store) => (all, order, store, buffers->time)).As());
+                .Bind(_ => (Held(buffers->particles), Held(buffers->homes), Held(buffers->order), Held(buffers->store)).Apply((all, homes, order, store) => (all, homes, order, store, buffers->time)).As());
         })));
 
     private static Fin<IMTLBuffer> Held(void* buffer) => Optional(Runtime.GetINativeObject<IMTLBuffer>((nint)buffer, owns: false)).ToFin(Fault.Of(MetalReason.Missing, nameof(simulation_particle_buffers)));
@@ -289,10 +306,11 @@ public sealed unsafe class ParticleSimulation : SimulationSolver {
 
     // --- [SPRITES]
 
-    private KernelPlan Shown(ParticleView view, Seq<FollowingRecord> looks, BoundFields fields, (IMTLBuffer Particles, IMTLBuffer Order, IMTLBuffer Store, double Time) stored) {
+    private KernelPlan Shown(ParticleView view, Seq<FollowingRecord> looks, BoundFields fields, (IMTLBuffer Particles, IMTLBuffer Homes, IMTLBuffer Order, IMTLBuffer Store, double Time) stored) {
         return new KernelPlan(typeof(ParticleSimulation).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_particle_sprites_plan)), view.Camera.Lens.Extent, Stated) {
             Reads = [
-                ((uint)simulation_particle_sprites_role.particles, Rows<simulation_particle>(stored.Particles, (int)Capacity)), ((uint)simulation_particle_sprites_role.order, Rows<uint>(stored.Order, (int)Capacity)),
+                ((uint)simulation_particle_sprites_role.particles, Rows<simulation_particle>(stored.Particles, (int)Capacity)), ((uint)simulation_particle_sprites_role.homes, Rows<simulation_particle_home>(stored.Homes, (int)Capacity)),
+                ((uint)simulation_particle_sprites_role.order, Rows<uint>(stored.Order, (int)Capacity)),
                 ((uint)simulation_particle_sprites_role.store, Rows<simulation_particle_store>(stored.Store, 1)),
                 .. view.Slices.Bind(static slices => slices.Fluence).Map(static fluence => ((uint)simulation_particle_sprites_role.fluence, (KernelResource)fluence)).ToSeq(),
                 .. Pictures().Map(static (texture, number) => ((uint)simulation_particle_sprites_role.pictures + (uint)number, (KernelResource)new KernelVolume.Held(TextureLease.Lent(texture)))),

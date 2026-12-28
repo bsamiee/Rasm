@@ -8,11 +8,10 @@
         "limestone": { "thickness": 0.9, "suction": 0.0008, "water_content": 0.2, "evaporation": [0.25, 0.05], "open": [1.0, 1.0], "season": 0.4, "variety": 0.12 },
         "adobe": { "thickness": 0.6, "suction": 0.0011, "water_content": 0.3, "evaporation": [0.95, 0.95], "open": [1.0, 1.0], "season": 0.35, "variety": 0.15 }
     },
-    "material_deposit": { "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 } },
     "material_rising_damp": {
         "old_wall": {
             "wall": "one_brick",
-            "salt": "salt",
+            "matter": "salt",
             "years": 80.6,
             "foot": 1.5,
             "unevenness": 0.12,

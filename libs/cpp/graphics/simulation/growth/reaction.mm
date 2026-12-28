@@ -11,8 +11,8 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/world.hpp"
 
@@ -56,14 +56,14 @@ private:
         std::array<scheduling::Bound, simulation_reaction_role_openness + 1U> resources{};
     };
 
-    Reaction(const simulation_domain& domain, MTLSize cells)
-        : domain_{domain}, cells_{cells} {}
+    Reaction(const simulation_domain& domain, float cell)
+        : domain_{domain}, cells_{resolved(domain, cell)} {}
 
     auto called(const Scene& scene, double time, double interval) const -> Call;
     auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure>;
 
     simulation_domain domain_;
-    MTLSize cells_;
+    std::array<std::uint32_t, 3> cells_;
 };
 
 }
@@ -74,14 +74,11 @@ struct simulation_reaction {
 
 namespace {
 
-using data::outcomes::borrowed;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
-using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::simulation::Bodies;
-using graphics::simulation::Kept_fields;
 using graphics::simulation::Reaction;
 
 }
@@ -93,36 +90,22 @@ namespace graphics::simulation {
 // --- [SCENE]
 
 auto Reaction::open(const simulation_domain& domain, float cell) -> std::expected<Reaction, Failure> {
-    return scheduling::valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
-        return Reaction{domain, cells};
-    });
+    return scheduling::valid({{.holds = cell > 0.0F, .reason = "a cell is above zero"}}).transform([&] { return Reaction{domain, cell}; });
 }
 
 auto Reaction::scene(const simulation_reaction_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    constexpr auto list = offsetof(simulation_reaction_scene, bodies) + 1U;
-    return Kept_fields::of(stated.follows)
-        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(borrowed(stated.bodies, stated.body_count), std::move(follows), list); })
-        .and_then([&](Bodies bodies) {
-            Scene made{.parameters = stated.parameters, .bodies = std::move(bodies), .pictures = {stated.raised, stated.rates, stated.pace, stated.grain}};
-            made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};
-            std::ranges::for_each(made.pictures, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
-            auto call = called(made, frame, frame);
-            return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
-        });
+    return Bodies::of(stated).and_then([&](Bodies bodies) {
+        Scene made{.parameters = stated.parameters, .bodies = std::move(bodies), .pictures = {stated.raised, stated.rates, stated.pace, stated.grain}};
+        made.needs = made.bodies.needs(made.pictures, stated.passing != 0U);
+        auto call = called(made, frame, frame);
+        return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
+    });
 }
 
 // --- [STEPS]
 
 auto Reaction::called(const Scene& scene, double time, double interval) const -> Call {
-    Call call{
-        .record = {
-            .domain = domain_,
-            .cells = {static_cast<std::uint32_t>(cells_.width), static_cast<std::uint32_t>(cells_.height), static_cast<std::uint32_t>(cells_.depth)},
-            .parameters = scene.parameters,
-            .time = static_cast<float>(time),
-            .interval = static_cast<float>(interval)
-        }
-    };
+    Call call{.record = {.domain = domain_, .cells = {cells_[0], cells_[1], cells_[2]}, .parameters = scene.parameters, .time = static_cast<float>(time), .interval = static_cast<float>(interval)}};
     std::ranges::transform(
         scene.pictures, std::next(call.resources.begin(), simulation_reaction_role_raised), [](id<MTLTexture> _Nullable held) static { return scheduling::Bound{.resource = held}; });
     return call;

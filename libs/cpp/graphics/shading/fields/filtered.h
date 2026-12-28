@@ -277,15 +277,13 @@ static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx
     return placed(at.point, {at.dx, at.dy});
 }
 
-template <int Rank>
-[[gnu::always_inline]] static inline auto placed_within(const float4 point, const metal::float2x2 pixel) {
-    const auto lanes = [](const float4 wide) { return lanes_of<Place<Rank, 2>::lanes, float>([&](const int axis) { return axis < Rank ? wide[axis] : 0.0F; }); };
-    return placed_at<Rank, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))});
-}
-
 template <typename Then>
 [[gnu::always_inline]] static inline auto placed(const float4 point, const int rank, const metal::float2x2 pixel, const Then then) {
-    return chosen<1, 2, 3, 4>(metal::max(rank, 1), [&](const auto known) { return then(placed_within<decltype(known)::value>(point, pixel)); });
+    return chosen<1, 2, 3, 4>(metal::max(rank, 1), [&](const auto known) {
+        constexpr int held = decltype(known)::value;
+        const auto lanes = [](const float4 wide) { return lanes_of<Place<held, 2>::lanes, float>([&](const int axis) { return axis < held ? wide[axis] : 0.0F; }); };
+        return then(placed_at<held, true>(lanes(point), {lanes(float4(pixel[0], 0.0F, 0.0F)), lanes(float4(pixel[1], 0.0F, 0.0F))}));
+    });
 }
 
 // --- [PROFILES]

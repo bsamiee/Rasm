@@ -17,6 +17,7 @@ from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+AWAITED: Final = "awaited"
 _COLORSPACE: Final = "colorspace_settings.name"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -26,17 +27,21 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     """How Blender reads an image, `None` leaving what it chose from the file.
 
     `colorspace` is a name, alias, role or interop ID of the active OpenColorIO configuration. `source` states a sequence, which no path does.
+    `awaited` says that a program writes the frames, so that none being there yet is no fault.
     """
 
     colorspace: str | None = None
     alpha_mode: Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"] | None = None
     use_view_as_render: bool | None = None
     source: Literal["SEQUENCE"] | None = None
+    awaited: bool = False
 
     def apply(self, image: bpy.types.Image, /) -> Outcome[None]:
         """Writes the settings, the color space of an image nothing could read yet without asking for the one before."""
 
         def written(members: dict[str, Value]) -> Outcome[object]:
+            if self.awaited:
+                image[AWAITED] = True
             if _COLORSPACE not in members or has_colorspace(image):
                 return write(image, members)
             settings, space = image.colorspace_settings, members.pop(_COLORSPACE)

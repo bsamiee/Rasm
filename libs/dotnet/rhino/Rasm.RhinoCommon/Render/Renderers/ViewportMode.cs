@@ -171,7 +171,7 @@ internal static unsafe class NativeViewportHost {
                 pass = progress.Pass,
                 maximum_passes = Conversions.Unset(progress.Limit),
                 frame = progress.Frame.IfNone(0u),
-                started = true,
+                started = progress.Started.ToUnixTimeMilliseconds(),
                 completed = progress.Completed,
                 frame_available = progress.Frame.IsSome,
                 paused = progress.PausedAt.IsSome,

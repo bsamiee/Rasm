@@ -222,7 +222,7 @@ def shader_writer(
     def relief(expr: Expr, /) -> Node:
         """Writes how far a surface moves, by a height along its normal or by a vector in its tangent frame."""
         native, space = {str(name): held for name, held in expr.inputs}, str(expr.members.get("space", "OBJECT"))
-        scale = product(native.get("Scale", 1.0), reach / (frame.world_scale if space == "WORLD" else 1.0))
+        scale = product(native.get("Scale", 1.0), reach / ((frame.receiver.world_scale or 1.0) if space == "WORLD" else 1.0))
         match expr.kind:
             case bpy.types.ShaderNodeDisplacement:
                 if native.get("Normal") is not None:

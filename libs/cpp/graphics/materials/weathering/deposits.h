@@ -7,15 +7,44 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct SUBJECT(age) material_tone {
+    packed_float3 color COLOR("Color of a hiding layer, linear Rec.709");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face") USUAL(0.3F, 0.95F);
+#ifdef __METAL_VERSION__
+    auto turned(const material_tone other, const float share) const -> material_tone;
+    auto grains() const -> metal_surface_properties;
+#endif
+} material_tone;
+
+typedef struct SUBJECT(age) material_deposit {
+    material_tone fresh MEANING("The layer as it forms");
+    material_tone aged MEANING("What it turns to");
+    material_tone dried MEANING("Aged matter where it dries out");
+    material_tone sealed MEANING("Matter no air reaches");
+    float turning PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which it ages, 0 where it stays");
+    float drying PARAMETER(parameter_unit_year, 0.0F, 5000.0F, "Time in which it dries out, place by place, 0 for never");
+    float sealing PARAMETER(parameter_unit_year, 0.0F, 5000.0F, "Time in which it closes against the air, place by place, 0 for never");
+    float burial PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of a mound or depth of a pit whose core is closed off, 0 for none") USUAL(0.00005F, 0.001F);
+    float separation PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Sharpness of the borders between these colors, an even blend at 0") USUAL(0.5F, 3.0F);
+    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light turned back per meter of layer, which sets the thickness that hides what lies beneath: the shadow a kilogram casts times the weight of a cubic meter") USUAL(2000.0F, 500000.0F);
+    float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that is open");
+    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the solid");
+    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that stands up as fibers or loose dust");
+    uint32_t reserved;
+#ifdef __METAL_VERSION__
+    auto hemmed(const material_tone margin, const float share) const -> material_deposit;
+    auto parted(const float seen) const -> material_deposit;
+    auto tone(const struct Deposit layer) const -> material_tone;
+#endif
+} material_deposit;
+
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
-    packed_float3 color COLOR("Color of the dust, linear Rec.709");
+    material_deposit matter MEANING("Its grains, the air between them and the shadow they cast");
     float fall PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face: 3 in a clean room, 350 by a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days of rain in a year") USUAL(0.0F, 180.0F);
     float washed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer such a day takes, each millimeter leaving half: 0.98 for 5.5 mm, 0 under shelter. A field shows where rain blew in");
     float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
-    float covering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 10000.0F, "Shadow a kilogram of it casts: 40 for city grit, 100 for house dust") USUAL(20.0F, 200.0F);
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1.0F, 10000.0F, "Weight of the settled layer with the air between its grains") USUAL(100.0F, 1000.0F);
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
     float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra dust a hollow or a corner keeps, as the logarithm of its load");
@@ -41,7 +70,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_wiping {
     WEAR
 } material_wiping;
 
-static_assert(sizeof(material_wiping) == 104U && alignof(material_wiping) == 8U);
+static_assert(sizeof(material_deposit) == 104U && sizeof(material_wiping) == 104U && alignof(material_wiping) == 8U);
 
 typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.001F, 0.1F, "Width and length of a print") USUAL(0.014F, 0.022F);
@@ -60,8 +89,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     float margin PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which contact fades at the outline");
     float strain PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deviation of a ridge from its line where skin stretches") USUAL(0.0F, 0.0005F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the pressure across a print and between prints");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the grease");
-    packed_float3 color COLOR("Color of the grease, linear Rec.709");
+    material_tone grease MEANING("Its color, and the roughness a face takes under it");
     float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it stops");
     uint32_t seed SEED("Draw of the hands");
     STAGE
@@ -71,6 +99,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -82,7 +111,112 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Deposit {
+    Dual<2> depth;
+    float age;
+    float3 mottle MEANING("How far this place is ahead in ageing, in drying out and in closing, the first in logarithms of time and the others in deviations");
+    float mound;
+
+    auto hiding(const material_deposit matter) const -> float { return -expm1(-depth.value * matter.scattering); }
+
+    auto worn(const Dual<2> loss) const -> Deposit {
+        const Dual<2> left = max(depth - loss, 0.0F);
+        return {left, age, mottle, mound * safe_div(left.value, depth.value)};
+    }
+
+    MEANING("What a face drawn under the layer keeps of its ground: its pores, its facets, and the color it takes once water fills both") [[gnu::always_inline]] auto veiled(
+        const Surface_state held, const material_deposit matter, const Dual<2> area, const Surface_state ground) const -> Surface_state {
+        const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
+        const Dual<2> open = mix(held.pores, matter.porosity, hidden);
+        const auto cleared = [&] { return ground.soaked_under(Pigment::from(float3(matter.tone(*this).color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
+        const float3 tint = depth.value * matter.porosity > 0.0F ? cleared() : metal::mix(ground.soaked_tint, float3(1.0F), hiding(matter));
+        return held.with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked_tint>(
+            held.deposit + (1.0F - held.deposit) * hidden.value, open, held.flakes.thinned(1.0F - hidden.value), metal::mix(ground.soaked_tint, tint, area.value));
+    }
+
+    [[gnu::always_inline]] auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const Surface_state ground) const -> Surface_state {
+        return veiled(held.raised(depth * area), matter, area, ground);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TONES]
+
+inline auto material_tone::turned(const material_tone other, const float share) const -> material_tone {
+    return {pigment_mix(float3(color), float3(other.color), share), metal::mix(roughness, other.roughness, share)};
+}
+
+inline auto material_tone::grains() const -> metal_surface_properties { return with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), roughness), 1.0F); }
+
+inline auto material_deposit::hemmed(const material_tone margin, const float share) const -> material_deposit {
+    return with<&material_deposit::fresh, &material_deposit::aged, &material_deposit::dried, &material_deposit::sealed>(
+        *this, fresh.turned(margin, share), aged.turned(margin, share), dried.turned(margin, share), sealed.turned(margin, share));
+}
+
+MEANING("The same matter where a pixel shows but a share of the spread between places, its borders softer by the rest") inline auto material_deposit::parted(const float seen) const -> material_deposit {
+    return with<&material_deposit::separation>(*this, separation * metal::sqrt(seen / (1.0F + separation * separation * (1.0F - seen))));
+}
+
+// --- [LAYERS]
+
+static inline auto saturating_growth(const Dual<2> grown, const Dual<2> limit) -> Dual<2> {
+    const float reach = safe_div(grown.value, limit.value, 1.0F / FLT_EPSILON);
+    const float left = metal::exp(-reach);
+    const float taken = -expm1(-reach, left);
+    const Dual<2> level = grown.mapped(limit.value * taken, left) + limit.mapped(0.0F, taken - left * reach);
+    const float2 change = grown.slope - reach * limit.slope;
+    return with<&Dual<2>::curvature>(level, level.curvature - Dual<2>::outer(change, change * safe_div(left, limit.value)));
+}
+
+static inline auto phase_progress(const float years, const float time, const float place, const float separation) -> float {
+    const float share = metal::clamp(-expm1(-safe_div(metal::max(years, 0.0F), time)), FLT_EPSILON, 1.0F - FLT_EPSILON);
+    return time > 0.0F ? normal_survival(-normal_quantile(share) * metal::sqrt(1.0F + separation * separation) - separation * place) : 0.0F;
+}
+
+inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
+    const float years = layer.age * metal::exp(layer.mottle.x);
+    const float turned = -expm1(-safe_div(metal::max(years, 0.0F), turning));
+    const float dry = turned * phase_progress(years, drying, layer.mottle.y, separation);
+    const float closed = 1.0F - (1.0F - phase_progress(years, sealing, layer.mottle.z, separation)) * metal::exp(-safe_div(layer.mound, burial));
+    return fresh.turned(aged, turned).turned(dried, dry).turned(sealed, closed);
+}
+
+static inline auto shade_deposit(const metal_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F) -> metal_surface_properties {
+    constexpr float air = 1.0F;
+    constexpr float micrometers = 1.0e+6F;
+    const float depth = layer.depth.value;
+    const auto covered = [&] {
+        const material_tone tone = matter.tone(layer);
+        const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
+        const float3 through = metal::max((film * 2.0F).direct().color(reflected), 0.0F);
+        const float shown = metal::max3(through.x, through.y, through.z);
+        const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
+        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism));
+        const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
+        const auto cover = with<&metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::metamerism,
+            &metal_surface_properties::ior,
+            &metal_surface_properties::opacity,
+            &metal_surface_properties::thickness,
+            &metal_surface_properties::thin_wall,
+            &metal_surface_properties::fuzz>(
+            dielectric_surface(color, tone.roughness), 1.0F, seen.metamerism(), metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
+        const auto filmed = host.film_weight > 0.0F ? host
+                                                    : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+                                                          host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
+        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+            filmed, cover.base, cover.metamerism, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
+        return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
+    };
+    return depth > 0.0F ? covered() : host;
+}
+
+static inline auto stained(const Surface_state held, const material_deposit matter, const Dual<2> depth) -> Surface_state {
+    return depth.value * matter.scattering > FLT_EPSILON ? held.with<&Surface_state::surface>(shade_deposit(held.surface, matter, {depth, 0.0F, {}, 0.0F})) : held;
+}
 
 // --- [DUST]
 
@@ -98,8 +232,10 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     const float elapsed = metal::min(years, held.age);
     const float taken = rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown;
     const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * metal::exp(kept) * uneven(held.site, cloud, clouding, branch(seed, 1U)).value;
-    const Dual<2> depth = max(load / density - around.worn, 0.0F);
-    const float shadow = depth.value * density * covering;
+    const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed, {}, 0.0F};
+    const Deposit layer = laid.worn(around.worn);
+    const float left = 1.0F - around.bared(laid.depth.value);
+    const float shadow = layer.depth.value * matter.scattering;
     const auto speck = [&](const float clear, const Boolean_element<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
@@ -111,10 +247,9 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
     const Strand_sample hairs = lint.sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
-    const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
-    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, 1.0F - metal::min(density / mineral, 1.0F))
-        .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
-            around.settled(depth, float3(color)), held.coat + depth + hairs.height, metal::max(held.deposit, 1.0F - open));
+    const float open = metal::exp(-shadow * (1.0F - specks)) * bare * metal::mix(1.0F, hairs.clear, left);
+    const Surface_state dusted = held.strewn(layer.depth, matter.tone(layer).grains(), 1.0F - open, matter.porosity);
+    return dusted.with<&Surface_state::coat>(dusted.coat + hairs.height * left);
 }
 
 // --- [WIPING]
@@ -133,8 +268,8 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     const auto heaped_beside = [&] {
         const Dual<2> beyond = abs(path(held.site)).without_unresolved_variance() - 0.5F * width;
         const float crest = metal::sqrt(held.surroundings.loose.value * 0.5F * width * (1.0F - left) * heaped * repose);
-        const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose, 0.0F);
-        return held.with<&Surface_state::surroundings, &Surface_state::coat>(held.surroundings.settled(ridge, held.surroundings.matter), held.coat + ridge);
+        const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose - held.surroundings.worn, 0.0F);
+        return held.strewn(ridge, dielectric_surface(held.surroundings.matter));
     };
     return path.stated() && heaped > 0.0F ? heaped_beside() : held;
 }
@@ -165,8 +300,8 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
         0.0F,
         touched,
         [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
-    const auto grease = with<&metal_surface_properties::roughness>(held.surface, metal::max(roughness, held.surface.roughness));
-    return held.replaced(grease, pressed, held.constituent, held.pores).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent, held.pores);
+    const auto greased = with<&metal_surface_properties::roughness>(held.surface, metal::max(grease.roughness, held.surface.roughness));
+    return held.replaced(greased, pressed, held.constituent, held.pores).replaced(beneath(greased, float3(grease.color)), hiding * pressed, held.constituent, held.pores);
 }
 
 #endif

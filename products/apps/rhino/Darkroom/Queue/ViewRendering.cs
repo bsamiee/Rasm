@@ -97,11 +97,12 @@ internal static partial class ViewRendering {
 
     internal static IO<Unit> Follow
         => from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           from assigned in QueueRun.Assigned
            let watch = Scopes.Replace(slot,
                from settings in QueueSettings.Read
                from queue in settings.Queue
                from watched in queue.Changed(settings.Interval).Within(static _ => Signal)
-               from working in when(settings.Stays, Start(queue.Folder)).As()
+               from working in when(settings.Stays && assigned.IsNone, Start(queue.Folder)).As()
                select working)
                | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)))
            from watching in watch
@@ -141,7 +142,7 @@ internal static partial class ViewRendering {
             IO<Unit> work = new RenderWorker(queue, [Program with { Finish = (doc, turn) => Finished(queue, doc, turn) }]) {
                 Clock = DarkroomPlugIn.Clock, Failure = settings.Failure, FrameRetries = settings.FrameRetries, Retries = settings.Retries, Delay = settings.Delay,
                 Interval = settings.Interval, Silence = settings.Silence, Lead = settings.Lead,
-                Stays = from current in QueueSettings.Read from shared in current.Queue select current.Stays && shared.Folder == folder,
+                Stays = from assigned in QueueRun.Assigned from current in QueueSettings.Read from shared in current.Queue select assigned.IsNone && current.Stays && shared.Folder == folder,
                 Report = happened => Reported(queue, happened),
             }.Run;
             return (settings.KeepAwake ? MachinePower.Awake(nameof(Darkroom), work) : work)
@@ -174,9 +175,9 @@ internal static partial class ViewRendering {
     private static IO<Unit> Delivered(RhinoDoc doc, ViewSet set, Seq<ViewJob> views)
         => !set.HasSidecars ? unitIO :
             from current in LookLibrary.ReadWithGrade(doc)
-            from plan in DeliveryPlan.For(doc, set.Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, views.Map(static view => view.Entry),
-                toHashMap(views.Map(static view => (view.Entry.Id, toHashSet(view.Completed)))), set.Date, set.Document,
-                Some(toHashMap(views.Map(static view => (view.Entry.Id, view.Committed)))), toHashMap(views.Map(static view => (view.Entry.Id, view.Work.Grade))))
+            from request in DeliveryRequest.Of(doc, set.Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, views.Map(static view => view.Entry),
+                Some(toHashMap(views.Map(static view => (view.Entry.Id, new RenderedFrames(view.Work.Grade, view.Committed))))), set.Date, set.Document)
+            from plan in DeliveryPlan.Of(request)
             from published in DeliveryReading.Publish(doc, plan)
             select unit;
 

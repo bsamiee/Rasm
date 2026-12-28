@@ -19,7 +19,7 @@ from rasm.materials.surfaces.inputs import value_or
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.trees.editing import group_tree
-from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream
+from rasm.nodes.trees.links import feeds, nested, SocketOccurrence, upstream
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
 
@@ -63,30 +63,42 @@ class Tap(Struct, frozen=True):
     target: bpy.types.NodeSocket
 
 
+class LiveNode(Struct, frozen=True):
+    """A node behind an expression, named with the groups around it."""
+
+    name: str = ""
+    node: bpy.types.Node | None = None
+
+    @property
+    def sockets(self) -> Mapping[str, type[bpy.types.NodeSocket]]:
+        """Type of each input, which converts what is linked to it."""
+        return {} if self.node is None else {socket.identifier: base_socket(type(socket)) for socket in self.node.inputs}
+
+
 class LiveTree(Struct, frozen=True):
     """Terminals of one material output as expressions.
 
     Attributes:
         terminals: Terms by socket identifier of the Material Output, the unlinked ones left out.
         nodes: Live node behind each expression.
-        sockets: Type of every input of a node, which converts what is linked to it.
         taps: Crossing of each value read in the material's own tree, which a bake can sample.
-        places: Name of each node with the groups around it.
     """
 
     terminals: Mapping[str, Input]
-    nodes: Mapping[Expr, bpy.types.Node]
-    sockets: Mapping[Expr, Mapping[str, type[bpy.types.NodeSocket]]]
+    nodes: Mapping[Expr, LiveNode]
     taps: Mapping[Expr, Tap]
-    places: Mapping[Expr, str]
+
+    def behind(self, expr: Expr, /) -> LiveNode:
+        """Finds the live node of an expression, a blank one for what is written out from another."""
+        return self.nodes.get(expr.occurrence, LiveNode())
 
     def place(self, expr: Expr, /) -> str:
         """Names a node with the groups around it, or by its class where no live node stands behind it."""
-        return self.places.get(expr.occurrence, rna_definition(expr.kind).name)
+        return self.behind(expr).name or rna_definition(expr.kind).name
 
     def label(self, expr: Expr, /) -> str:
         """Names a live node alone, blank for one written out from another."""
-        return self.places.get(expr.occurrence, "").rpartition(" > ")[2]
+        return self.behind(expr).name.rpartition(" > ")[2]
 
 
 class Link(Struct, frozen=True, tag="link"):
@@ -219,10 +231,8 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     """Reads the output one engine renders, or the shared one for `ALL`."""
     links = feeds(nested((tree,)))
     follow = upstream(links)
-    nodes: dict[Expr, bpy.types.Node] = {}
-    sockets: dict[Expr, Mapping[str, type[bpy.types.NodeSocket]]] = {}
+    nodes: dict[Expr, LiveNode] = {}
     taps: dict[Expr, Tap] = {}
-    places: dict[Expr, str] = {}
 
     def feeding(held: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         return value_or(follow(held), ())
@@ -230,17 +240,15 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     @cache
     def placed(node: bpy.types.Node, groups: tuple[bpy.types.Node, ...], /) -> Expr:
         outlet = node.outputs[0]
-        inlets = SocketOccurrence(outlet, groups).inputs()
         made = Expr(
             kind=type(node),
             members=node_settings(node) | ({OUTPUT_VALUE: typed_value(outlet)} if type(node) in {bpy.types.ShaderNodeValue, bpy.types.ShaderNodeRGB} else {}),
-            inputs=tuple((inlet.socket.identifier, term(inlet)) for inlet in inlets),
+            inputs=tuple((inlet.socket.identifier, term(inlet)) for inlet in SocketOccurrence(outlet, groups).inputs()),
             content=CONTENTS[type(node)].read(node).to_optional() if type(node) in CONTENTS else None,
             socket=outlet.identifier,
             socket_type=base_socket(type(outlet)),
         )
-        nodes[made], places[made] = node, " > ".join(held.label or held.name for held in (*groups, node))
-        sockets[made] = {inlet.socket.identifier: base_socket(type(inlet.socket)) for inlet in inlets}
+        nodes[made] = LiveNode(" > ".join(held.label or held.name for held in (*groups, node)), node)
         return made
 
     @cache
@@ -252,7 +260,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
             if shape is bpy.types.NodeSocketVector
             else Expr(kind=_CARRIERS[shape], members={OUTPUT_VALUE: value}, socket=0, socket_type=shape)
         )
-        places[made] = f"{held.node.label or held.node.name} {held.socket.name}"
+        nodes[made] = LiveNode(f"{held.node.label or held.node.name} {held.socket.name}")
         return made
 
     @cache
@@ -274,7 +282,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
 
     output = tree.get_output_node(target)
     read = {inlet.identifier: term(SocketOccurrence(inlet)) for inlet in (output.inputs if output is not None else ())}
-    return LiveTree({name: held for name, held in read.items() if isinstance(held, Expr) or (name == "Thickness" and held not in {None, 0.0})}, nodes, sockets, taps, places)
+    return LiveTree({name: held for name, held in read.items() if isinstance(held, Expr) or (name == "Thickness" and held not in {None, 0.0})}, nodes, taps)
 
 
 def default_input(held: SocketOccurrence, /) -> str:

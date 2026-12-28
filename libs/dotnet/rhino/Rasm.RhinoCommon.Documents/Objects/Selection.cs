@@ -93,15 +93,6 @@ public sealed record Selection(
                 .Filter(static row => row.State.On).Strict());
     }
 
-    public static IO<(bool Any, bool ReferenceObject, bool ReferenceBlock)> Any(RhinoDoc doc)
-        => IO.lift(() => (doc.Objects.AnySelectedObjects(out bool referenceObject, out bool referenceBlock), referenceObject, referenceBlock)).OnMainThread;
-
-    public static IO<int> Count(RhinoDoc doc, bool checkSubObjects = false)
-        => IO.lift(() => checked((int)doc.Objects.GetSelectedObjectCount(checkSubObjects))).OnMainThread;
-
-    public static IO<ObjectType> Types(RhinoDoc doc)
-        => IO.lift(doc.Objects.GetSelectedObjectTypes).OnMainThread;
-
     // --- [WRITES]
 
     public IO<Unit> Select(RhinoDoc doc, SelectionChange change)

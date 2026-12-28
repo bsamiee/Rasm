@@ -1,108 +1,103 @@
-using System.Diagnostics.CodeAnalysis;
+using System.ComponentModel;
 using UnitsNet;
+using UnitsNet.Units;
 
 namespace Rasm.Drafting.Sheets;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class SheetSeries {
-    public static readonly SheetSeries IsoA = new(Publication.Iso5457.At("Table 1"));
-    public static readonly SheetSeries Ansi = new(Publication.AsmeY14Part1.At("Table 4-1"));
-    public static readonly SheetSeries Architectural = new(Publication.Ncs.At("UDS 2.2"));
+public sealed record SheetSize {
+    private SheetSize(string name, UnitsNet.Length width, UnitsNet.Length height, Option<Clause> source = default)
+        => (Name, Sides, Source) = (name, width <= height ? (width, height) : (height, width), source);
 
-    public Clause Source { get; }
-}
+    public string Name { get; }
+    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; private init; }
+    public Option<Clause> Source { get; }
+    [Description("Width of the roll this size is cut from, and the lengths it can be cut to")]
+    public Option<(UnitsNet.Length Width, UnitsNet.Length Least, UnitsNet.Length Greatest)> Roll { get; private init; }
 
-public closed partial class SheetSize {
-    private SheetSize((UnitsNet.Length Short, UnitsNet.Length Long) sides) => Sides = sides;
-
-    public abstract string Name { get; }
-    public abstract DraftingConvention Convention { get; }
-    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; }
+    public bool IsMetric => Sides.Short.Unit is not (LengthUnit.Inch or LengthUnit.Foot);
     public QuantityValue AspectRatio => Sides.Long / Sides.Short;
     public UnitsNet.Area Area => Sides.Short * Sides.Long;
 
-    public static Seq<SheetSize> In(SheetSeries series) => toSeq<SheetSize>(Standard.Items.Where(size => size.Series == series)).Strict();
+    // --- [ISO_A]
 
-    public override bool Equals([NotNullWhen(true)] object? obj) => obj is SheetSize other && (Name, Sides, Convention).Equals((other.Name, other.Sides, other.Convention));
-    public override int GetHashCode() => (Name, Sides).GetHashCode();
+    public static readonly SheetSize A0 = Millimeters("A0", 841, 1189);
+    public static readonly SheetSize A1 = Millimeters("A1", 594, 841);
+    public static readonly SheetSize A2 = Millimeters("A2", 420, 594);
+    public static readonly SheetSize A3 = Millimeters("A3", 297, 420);
+    public static readonly SheetSize A4 = Millimeters("A4", 210, 297);
 
-    [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-    public sealed partial class Standard : SheetSize {
-        public override string Name => Key;
-        public SheetSeries Series { get; }
-        public override DraftingConvention Convention => Series.Map(isoA: DraftingConvention.Iso, ansi: DraftingConvention.Asme, architectural: DraftingConvention.Ncs);
+    public static Seq<SheetSize> Iso { get; } = [A0, A1, A2, A3, A4];
 
-        // --- [ISO_A]
+    // --- [ANSI]
 
-        public static readonly Standard A0 = new("A0", SheetSeries.IsoA, Millimeters(841, 1189));
-        public static readonly Standard A1 = new("A1", SheetSeries.IsoA, Millimeters(594, 841));
-        public static readonly Standard A2 = new("A2", SheetSeries.IsoA, Millimeters(420, 594));
-        public static readonly Standard A3 = new("A3", SheetSeries.IsoA, Millimeters(297, 420));
-        public static readonly Standard A4 = new("A4", SheetSeries.IsoA, Millimeters(210, 297));
+    public static readonly SheetSize AnsiA = Inches("ANSI A", 8.5m, 11, AnsiSource("Table 4-1"));
+    public static readonly SheetSize AnsiB = Inches("ANSI B", 11, 17, AnsiSource("Table 4-1"));
+    public static readonly SheetSize AnsiC = Inches("ANSI C", 17, 22, AnsiSource("Table 4-1"));
+    public static readonly SheetSize AnsiD = Inches("ANSI D", 22, 34, AnsiSource("Table 4-1"));
+    public static readonly SheetSize AnsiE = Inches("ANSI E", 34, 44, AnsiSource("Table 4-1"));
+    public static readonly SheetSize AnsiF = Inches("ANSI F", 28, 40, AnsiSource("Table 4-1"));
 
-        // --- [ANSI]
+    public static Seq<SheetSize> Ansi { get; } = [AnsiA, AnsiB, AnsiC, AnsiD, AnsiE, AnsiF];
 
-        public static readonly Standard AnsiA = new("ANSI A", SheetSeries.Ansi, Inches(8.5m, 11));
-        public static readonly Standard AnsiB = new("ANSI B", SheetSeries.Ansi, Inches(11, 17));
-        public static readonly Standard AnsiC = new("ANSI C", SheetSeries.Ansi, Inches(17, 22));
-        public static readonly Standard AnsiD = new("ANSI D", SheetSeries.Ansi, Inches(22, 34));
-        public static readonly Standard AnsiE = new("ANSI E", SheetSeries.Ansi, Inches(34, 44));
-        public static readonly Standard AnsiF = new("ANSI F", SheetSeries.Ansi, Inches(28, 40));
+    // --- [ANSI_ROLLS]
 
-        // --- [ARCHITECTURAL]
+    public static readonly SheetSize AnsiG = Rolled("ANSI G", 11, 22.5m, 90);
+    public static readonly SheetSize AnsiH = Rolled("ANSI H", 28, 44, 143);
+    public static readonly SheetSize AnsiJ = Rolled("ANSI J", 34, 55, 176);
+    public static readonly SheetSize AnsiK = Rolled("ANSI K", 40, 55, 176);
 
-        public static readonly Standard ArchA = new("ARCH A", SheetSeries.Architectural, Inches(9, 12));
-        public static readonly Standard ArchB = new("ARCH B", SheetSeries.Architectural, Inches(12, 18));
-        public static readonly Standard ArchC = new("ARCH C", SheetSeries.Architectural, Inches(18, 24));
-        public static readonly Standard ArchD = new("ARCH D", SheetSeries.Architectural, Inches(24, 36));
-        public static readonly Standard ArchE1 = new("ARCH E1", SheetSeries.Architectural, Inches(30, 42));
-        public static readonly Standard ArchE = new("ARCH E", SheetSeries.Architectural, Inches(36, 48));
+    // --- [ARCHITECTURAL]
 
-        private static (UnitsNet.Length Short, UnitsNet.Length Long) Millimeters(int shorter, int longer) => (UnitsNet.Length.FromMillimeters(shorter), UnitsNet.Length.FromMillimeters(longer));
-        private static (UnitsNet.Length Short, UnitsNet.Length Long) Inches(decimal shorter, decimal longer) => (UnitsNet.Length.FromInches(shorter), UnitsNet.Length.FromInches(longer));
-    }
+    public static readonly SheetSize ArchA = Inches("ARCH A", 9, 12, ArchSource);
+    public static readonly SheetSize ArchB = Inches("ARCH B", 12, 18, ArchSource);
+    public static readonly SheetSize ArchC = Inches("ARCH C", 18, 24, ArchSource);
+    public static readonly SheetSize ArchD = Inches("ARCH D", 24, 36, ArchSource);
+    public static readonly SheetSize ArchE1 = Inches("ARCH E1", 30, 42, ArchSource);
+    public static readonly SheetSize ArchE = Inches("ARCH E", 36, 48, ArchSource);
 
-    public sealed class Custom : SheetSize {
-        private Custom(string name, (UnitsNet.Length Short, UnitsNet.Length Long) sides, DraftingConvention convention) : base(sides) => (Name, Convention) = (name, convention);
+    public static Seq<SheetSize> Architectural { get; } = [ArchA, ArchB, ArchC, ArchD, ArchE1, ArchE];
 
-        public override string Name { get; }
-        public override DraftingConvention Convention { get; }
+    public static Seq<SheetSize> Published => Iso + Ansi + Architectural;
 
-        [MethodShape]
-        public static Fin<Custom> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, DraftingConvention convention) {
-            Custom candidate = new(name.Trim(), width <= height ? (width, height) : (height, width), convention);
-            UnitsNet.Length border = convention.Frame.Border.At(candidate);
-            return (Fault.Unless(candidate.Name.Length > 0, DraftingReason.Blank, nameof(Name)),
-                    Fault.Unless(!Standard.TryGet(candidate.Name, out _), DraftingReason.Repeated, candidate.Name),
-                    Fault.Unless(SheetBounds.Measured(width) && SheetBounds.Measured(height)
-                        && candidate.Sides.Short > UnitMath.Max(convention.Frame.Binding + border, border * 2), DraftingReason.Range, (width, height)))
-                .Apply((_, _, _) => candidate).As();
-        }
+    private static Clause ArchSource => Publication.Ncs.At("UDS 2.2");
 
-        public static Fin<Custom> Elongated(Standard narrow, Standard wide)
-            => Fault.Unless(narrow.Series == SheetSeries.IsoA && wide.Series == SheetSeries.IsoA && wide.Sides.Long > narrow.Sides.Long, DraftingReason.Order, (narrow.Name, wide.Name))
-                .Bind(_ => Validated($"{narrow.Name}.{wide.Name[1..]}", narrow.Sides.Short, wide.Sides.Long, narrow.Convention));
-    }
-}
+    private static Clause AnsiSource(string table) => Publication.AsmeY14Part1.At(table);
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class SheetRoll {
-    public static readonly SheetRoll G = new("ANSI G", UnitsNet.Length.FromInches(11), (UnitsNet.Length.FromInches(22.5m), UnitsNet.Length.FromInches(90)));
-    public static readonly SheetRoll H = new("ANSI H", UnitsNet.Length.FromInches(28), (UnitsNet.Length.FromInches(44), UnitsNet.Length.FromInches(143)));
-    public static readonly SheetRoll J = new("ANSI J", UnitsNet.Length.FromInches(34), (UnitsNet.Length.FromInches(55), UnitsNet.Length.FromInches(176)));
-    public static readonly SheetRoll K = new("ANSI K", UnitsNet.Length.FromInches(40), (UnitsNet.Length.FromInches(55), UnitsNet.Length.FromInches(176)));
+    private static SheetSize Millimeters(string name, int width, int height)
+        => new(name, UnitsNet.Length.FromMillimeters(width), UnitsNet.Length.FromMillimeters(height), Publication.Iso5457.At("Table 1"));
 
-    public string Name { get; }
-    public UnitsNet.Length Width { get; }
-    public (UnitsNet.Length Least, UnitsNet.Length Greatest) Lengths { get; }
+    private static SheetSize Inches(string name, decimal width, decimal height, Clause source)
+        => new(name, UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(height), source);
 
-    public static Clause Source { get; } = Publication.AsmeY14Part1.At("Table 4-2");
+    private static SheetSize Rolled(string name, decimal width, decimal least, decimal greatest) => Inches(name, width, least, AnsiSource("Table 4-2")) with {
+        Roll = (UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(least), UnitsNet.Length.FromInches(greatest)),
+    };
 
-    public Fin<SheetSize.Custom> Cut(UnitsNet.Length length)
-        => Fault.Unless(length >= Lengths.Least && length <= Lengths.Greatest, DraftingReason.Range, length)
-            .Bind(_ => SheetSize.Custom.Validated(Name, Width, length, DraftingConvention.Asme));
+    // --- [OFFICE]
+
+    [MethodShape]
+    public static Fin<SheetSize> Validated(string name, UnitsNet.Length width, UnitsNet.Length height)
+        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
+            Fault.Unless(!Published.Exists(size => string.Equals(size.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)), DraftingReason.Repeated, name),
+            Fault.Unless(SheetBounds.Positive(width) && SheetBounds.Positive(height), DraftingReason.Range, (width, height)))
+            .Apply((_, _, _) => new SheetSize(name.Trim(), width, height)).As();
+
+    public static Fin<SheetSize> OnRoll(string name, UnitsNet.Length width, UnitsNet.Length least, UnitsNet.Length greatest)
+        => Fault.Unless(least <= greatest, DraftingReason.Order, (least, greatest))
+            .Bind(_ => Validated(name, width, least)).Map(size => size with { Roll = (width, least, greatest) });
+
+    public Fin<SheetSize> Cut(UnitsNet.Length length)
+        => Roll.ToFin(Fault.Of(DraftingReason.Missing, nameof(Roll))).Bind(roll => Fault.Unless(length >= roll.Least && length <= roll.Greatest, DraftingReason.Range, length)
+            .Map(_ => this with { Sides = length <= roll.Width ? (length, roll.Width) : (roll.Width, length) }));
+
+    [Description("The short side of this ISO size with the long side of a larger one, as A3.1")]
+    public Fin<SheetSize> Elongated(SheetSize wide)
+        => Fault.Unless(Iso.Exists(Equals) && Iso.Exists(wide.Equals) && wide.Sides.Long > Sides.Long, DraftingReason.Order, (Name, wide.Name))
+            .Map(_ => new SheetSize($"{Name}.{wide.Name[1..]}", Sides.Short, wide.Sides.Long, Source));
+
+    public override string ToString() => Name;
 }
 
 [SmartEnum]

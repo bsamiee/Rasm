@@ -288,7 +288,7 @@ class Reduction(Struct, frozen=True, eq=False):
     @property
     def charts(self) -> tuple[str, ...]:
         """UV properties of the meshes, the drawn one first."""
-        return tuple(dict.fromkeys((self.meshes.primary, *self.meshes.names.values())))
+        return tuple(dict.fromkeys((self.meshes.primary, *self.meshes.charts.values())))
 
     def shown(self, charts: Mapping[str, Samples], lookup: Callable[[SampledImage, Samples], Samples], /) -> dict[str, Samples]:
         """Calculates every input over some points, undefined where it reads a port without a value there."""
@@ -434,7 +434,7 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
     plain.flattenSubgraphs("", lambda node: node.getNodeDef().hasAttribute("blender_node"))
     worn, values, losses = plain.getMaterialNodes()[0], dict[str, tuple[float, ...] | Sample](), list[Fault]()
     pictures = pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
-    parts: tuple[tuple[str, Callable[[Node], Appearance]], ...] = (("surface", _appearance), ("displacement", lambda node: _raised(node, meshes.world_scale())))
+    parts: tuple[tuple[str, Callable[[Node], Appearance]], ...] = (("surface", _appearance), ("displacement", lambda node: _raised(node, meshes.world_scale)))
     for output, appear in parts:
         if (node := worn.getConnectedNode(f"{output}shader")) is None:
             continue

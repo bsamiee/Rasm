@@ -60,7 +60,7 @@ public sealed class MaterialOrderTests : IDisposable {
     public async Task UnitsTakenFromOtherPlacesOfAnotherWallBringTheirLotsAlong() {
         MaterialDesign stacked = Stacked();
         MaterialDesign design = stacked.Edit(
-            stacked.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots).Set(("red", new material_lot { share = 1f, gathered = 1f }), ("pale", new material_lot { share = 1f, gathered = 1f })),
+            stacked.Control<material_fired_clay>("wall").Rows(static (ref material_fired_clay stage) => ref stage.units.lots).Set(("red", new material_lot { share = 1f, gathered = 1f }), ("pale", new material_lot { share = 1f, gathered = 1f })),
             MaterialEdit.Set("wall.units.gathering.pack", 0.42, 0.18)).ThrowIfFail();
         LayoutWall first = new() { High = new Vector3(0.83f, 0.71f, 0.1f), Object = 1u };
         LayoutWall second = first with { Object = 2u };
@@ -80,10 +80,11 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
-    public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
+    public async Task ADesignOnNoWallListsOneRepeatOfItsBondWithAWholeJointAcrossEachBorder() {
         MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(0.01, Assert.Single(listed.Pieces).Outline.Area, 1e-6);
+        Assert.Equal([0.06, 0.21], listed.Middles().Subpaths.Map(static line => double.Round(Complex.Abs(line.Segments[^1].End - line.Start), 6)).Order());
         Assert.Equal((0.21, 0.06), (listed.Repeat.Width.Map(static side => double.Round(side.Meters, 6)).IfNone(0d), listed.Repeat.Height.Map(static side => double.Round(side.Meters, 6)).IfNone(0d)));
     }
 
@@ -108,11 +109,32 @@ public sealed class MaterialOrderTests : IDisposable {
         Assert.InRange(listed.Order.Bought.Sum(static units => units.Count), (int)double.Ceiling(expected.Sum(static area => area) / 0.01), expected.Count);
     }
 
+    [Fact]
+    public async Task AnOpeningOfOneWallCarriesARingOfAsManyVoussoirsAsStatedAndNoUnitReachesIntoIt() {
+        const double radius = 0.45;
+        const double thickness = 0.2;
+        const int count = 15;
+        Complex center = new(1.045, 0.8);
+        LayoutEntry voussoir = LayoutEntry.Of("voussoir");
+        ArcChain soffit = ArcChain.Validated([CircularArc.Between(center - radius, center + radius, -1d)], 1e-6).ThrowIfFail();
+        ArcPolygon opening = new([new(center + new Complex(-radius, -0.8)), new(center + new Complex(radius, -0.8)), new(center + radius, 1d), new(center - radius)]);
+        LayoutZone arch = new(soffit, new LayoutRing { Crown = UnitsNet.Length.FromMeters(thickness), Voussoirs = count, Kind = voussoir }) { Jamb = UnitsNet.Length.FromMeters(0.8) };
+
+        MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest { Instance = MaterialInstance.Of(new LayoutWall { High = new Vector3(2.09f, 1.79f, 0.1f), Zones = [arch] }) })
+            .RunAsync(TestContext.Current.CancellationToken);
+        Seq<Complex> ring = listed.Pieces.Filter(piece => piece.Kind.Exists(kind => kind.Number == voussoir.Number)).Map(piece => piece.Middle - center).Strict();
+
+        Assert.Equal(Enumerable.Range(0, count).Select(static place => (place + 0.5) * double.Pi / count), ring.Map(static middle => middle.Phase).Order(), static (one, other) => double.Abs(one - other) < 1e-4);
+        Assert.All(ring, static middle => Assert.InRange(Complex.Abs(middle), radius, radius + thickness));
+        Assert.All(listed.Pieces, piece => Assert.Equal(0d, piece.Outline.Intersection(opening, 1e-6).Sum(static part => part.Area), 1e-5));
+    }
+
     // --- [FIXTURES]
 
     private MaterialDesign Stacked()
         => MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, _library).Bind(static wall => wall.Edit(
-            MaterialEdit.Preset("wall.units.cell", "stack"),
+            MaterialEdit.Preset("wall.units.bond", "stack"),
+            MaterialEdit.Set("wall.units.bond.divisions.stretchers.cut", nameof(material_row_cut.last)),
             MaterialEdit.Set("wall.units.size", 0.2, 0.05),
             MaterialEdit.Set("wall.units.joint", 0.01, 0.01))).ThrowIfFail();
 }

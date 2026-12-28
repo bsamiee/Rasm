@@ -6,7 +6,7 @@
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
-#include "rhino/events.h"
+#include "rhino/event_kinds.h"
 #include "rhino/identities.h"
 
 #ifdef __cplusplus

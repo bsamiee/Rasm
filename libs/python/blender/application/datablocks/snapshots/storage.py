@@ -17,7 +17,7 @@ from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type PropertyOwner = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
+type PropertyOwner = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer | bpy.types.AddonPreferences
 
 
 class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):

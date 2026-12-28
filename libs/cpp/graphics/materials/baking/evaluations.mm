@@ -173,6 +173,7 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
                         .across = {pitch.x, 0.0F, 0.0F},
                         .down = {0.0F, pitch.y, 0.0F},
                         .extent = {size.x, size.y},
+                        .corner = {least.x, least.y},
                         .right = repeat(bounds.across, way(1.0F, 0.0F)),
                         .below = repeat(bounds.down, way(0.0F, 1.0F)),
                         .stretch = bounds.stretch},
@@ -210,15 +211,12 @@ auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::
         return alike(fields[held.field - 1U], fields[stated.field - 1U]) && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
     };
     const auto held = std::ranges::find_if(guides_, same);
-    const auto& place = program_->surfaces.fields[stated.field - 1U].place;
     const auto add = [&] {
         return plane_over(stated.extent, true).transform([&](Plane plane) {
             return std::cref(std::as_const(guides_.emplace_back(Guide{.field = stated.field, .lane = stated.lane, .extent = stated.extent, .plane = std::move(plane)})));
         });
     };
-    return held != guides_.end()                                ? std::expected<std::reference_wrapper<const Guide>, Failure>{std::cref(*held)}
-           : std::ranges::contains(plan.surfaced, stated.field) ? failure(Cause::unsupported, place + " reads the surface or its pieces, and a guide is prepared before there are any")
-                                                                : add();
+    return held != guides_.end() ? std::expected<std::reference_wrapper<const Guide>, Failure>{std::cref(*held)} : add();
 }
 
 // --- [STORAGE]
@@ -258,18 +256,6 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
     stages_.clear();
     guides_.clear();
     shares_.clear();
-    const auto countable = [&](const Field_share& share) -> std::expected<void, Failure> {
-        const auto& place = surfaces.fields[share.field - 1U].place;
-        return share.measure == field_measure_piece                ? failure(Cause::unsupported, place + " has a knot at a share of the pieces, which no bake counts yet")
-               : std::ranges::contains(plan.surfaced, share.field) ? failure(Cause::unsupported, place + " reads the surface, and a share of the surface is measured before there is one")
-                                                                   : std::expected<void, Failure>{};
-    };
-    const auto even = [&](const Field_evaluation& evaluation) -> std::expected<void, Failure> {
-        const auto found = std::ranges::find_if(evaluation.results, [&](std::uint32_t field) { return std::ranges::contains(plan.surfaced, field); });
-        return evaluation.reach == field_reach_surface && found != evaluation.results.end()
-                   ? failure(Cause::unsupported, surfaces.fields[*found - 1U].place + " reads the surface or its pieces, and a pattern laid across all of them takes one length and one direction")
-                   : std::expected<void, Failure>{};
-    };
     storing.outcome = storing.outcome.and_then([&] {
         return plan_fields(nodes_, data::outcomes::borrowed(surfaces.graph.nodes, surfaces.graph.count))
             .transform_error([&](const field_lowered& answer) { return refused(answer); })
@@ -277,10 +263,8 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
                 plan = std::move(made);
                 evaluations_.resize(plan.evaluations.size());
                 shares_.resize(plan.shares.size());
-                return each(plan.shares, countable);
-            })
-            .and_then([&] { return each(plan.evaluations, even); })
-            .and_then([&] { return each(std::views::zip(surfaces.nodes, plan.stages), [&](const auto& entry) { return keep_stage(std::get<0>(entry), std::get<1>(entry)); }); });
+                return each(std::views::zip(surfaces.nodes, plan.stages), [&](const auto& entry) { return keep_stage(std::get<0>(entry), std::get<1>(entry)); });
+            });
     });
 }
 

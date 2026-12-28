@@ -29,19 +29,14 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public string Name { get; init; } = "renders";
 
-    public static RenderQueue In(FolderPath folder) {
-        FolderAddress address = new(folder);
-        return new RenderQueue(address, folder, address.Clock);
-    }
+    public static RenderQueue In(FolderPath folder) => new(new FolderAddress(folder), folder, new FolderAddress(folder).Clock);
 
     // --- [CODECS]
 
-    internal static Fin<(QueuedJob Job, Option<JobProgress> Progress)> Decoded(WorkId id, JsonElement data, Option<JsonElement> checkpoint)
-        => from job in RhinoJson.Decoded(nameof(QueuedJob), () => data.Deserialize<QueuedJob>(s_options))
-           from progress in checkpoint.Traverse(static saved => RhinoJson.Decoded(nameof(JobProgress), () => saved.Deserialize<JobProgress>(s_options))).As()
-           select (Job: progress.Fold(job with { Id = id.To() }, static (held, saved) => held.At(saved)), Progress: progress);
+    internal static Fin<QueuedJob> Decoded(WorkId id, JsonElement data, Option<JsonElement> checkpoint)
+        => RhinoJson.Decoded(nameof(QueuedJob), () => checkpoint.IfNone(data).Deserialize<QueuedJob>(s_options)).Map(job => job with { Id = id.To() });
 
-    internal static JsonElement Encoded<T>(T value) => JsonSerializer.SerializeToElement(value, s_options);
+    internal static JsonElement Encoded(QueuedJob job) => JsonSerializer.SerializeToElement(job, s_options);
 
     // --- [FILES]
 
@@ -50,10 +45,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal Fin<FolderPath> Tiles => Folder.Subfolder([s_tiles]);
 
     public IO<long> Bytes
-        => IO.liftAsync(env => Task.Run(() => new DirectoryInfo(Folder.To()) switch {
-            { Exists: true } folder => folder.EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length),
-            _ => 0L,
-        }, env.Token));
+        => IO.liftAsync(env => Task.Run(() => Directory.Exists(Folder.To())
+            ? new DirectoryInfo(Folder.To()).EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length) : 0L, env.Token));
 
     // --- [SUBMISSION]
 
@@ -63,7 +56,10 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
         => from author in WorkerId.Current
            from source in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
            let submission = Guid.CreateVersion7()
-           let stated = jobs.Map(job => job with { Submission = submission, Together = jobs.Count, Source = source, Document = doc.RuntimeSerialNumber, Author = Some(author) }).Strict()
+           let stated = jobs.Map(job => new QueuedJob(job.Program, job.Version, job.Title, job.Frames, job.Work) {
+               Weight = job.Weight, Key = job.Key, Priority = job.Priority, Delay = job.Delay,
+               Submission = submission, Together = jobs.Count, Source = source, Document = doc.RuntimeSerialNumber, Author = Some(author),
+           }).Strict()
            from model in IO.lift(Model(submission))
            from folder in IO.lift(() => Directory.CreateDirectory(model.Folder.To()))
            from written in when(copied, doc.Write([new DocumentFile(model, ModelFormat.Default)], FileWriteMode.CreateNew).Map(unit)).As()
@@ -85,8 +81,9 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal IO<Seq<QueuedJob>> Read(Store store, Seq<RenderProgram> programs)
         => from jobs in Forecast(store, programs)
            from running in RenderWorker.Running
-           from known in IO.lift(() => jobs.Map(job => Located(job.Ended ? job : running.Find(drawn => drawn.Id == job.Id).Map(drawn => job with { State = drawn.State }).IfNone(job))).Strict()).OnMainThread
-           select known;
+           let current = jobs.Map(job => job.Ended ? job : running.Find(drawn => drawn.Id == job.Id).Map(drawn => job with { State = drawn.State }).IfNone(job))
+           from located in IO.lift(() => current.Map(Located).Strict()).OnMainThread
+           select located;
 
     internal IO<Seq<QueuedJob>> Forecast(Store store, Seq<RenderProgram> programs)
         => from now in Now
@@ -153,7 +150,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            select unit;
 
     private static HashSet<Guid> Submissions(Seq<WorkItem<JsonElement, JsonElement>> items)
-        => toHashSet(items.Choose(static item => Decoded(item.Id, item.Data, None).ToOption().Map(static read => read.Job.Submission)));
+        => toHashSet(items.Choose(static item => Decoded(item.Id, item.Data, None).ToOption().Map(static job => job.Submission)));
 
     internal static IO<Unit> Removed(FolderPath folder) => when(Directory.Exists(folder.To()), IO.lift(() => Directory.Delete(folder.To(), recursive: true))).As();
 

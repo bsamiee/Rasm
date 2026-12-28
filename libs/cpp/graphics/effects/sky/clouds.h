@@ -181,7 +181,7 @@ typedef struct SUBJECT(color) effect_cloud_paint {
 
 // --- [DECKS]
 
-typedef struct SUBJECT(form) effect_cloud_deck {
+typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effect_cloud_deck {
     effect_cloud_body body MEANING("Which of the bodies below the deck holds");
     uint32_t seed SEED("Draw of its clouds");
     float base_height PARAMETER(

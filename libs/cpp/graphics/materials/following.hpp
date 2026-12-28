@@ -19,6 +19,14 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Surface_reads {
+    std::uint32_t reader{};
+    std::uint32_t uneven{};
+    bool following{};
+    std::vector<std::uint32_t> named{};
+    std::vector<std::uint32_t> measured{};
+};
+
 struct Field_evaluation {
     std::uint32_t before{};
     field_reach reach{};
@@ -53,7 +61,6 @@ struct Field_plan {
     std::vector<Field_evaluation> evaluations{};
     std::vector<Followed_stage> stages{};
     std::vector<Field_share> shares{};
-    std::vector<std::uint32_t> surfaced{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -61,6 +68,10 @@ struct Field_plan {
 auto field_nodes(std::span<const material_node> fields) -> std::vector<field_node>;
 
 auto reads_picture(std::string_view stage, std::span<const std::byte> record) -> bool;
+
+auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads;
+
+auto lays_out(std::string_view stage, std::size_t offset) -> bool;
 
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;
 

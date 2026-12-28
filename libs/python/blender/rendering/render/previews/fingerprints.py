@@ -26,8 +26,7 @@ from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.keys import runtime_properties
-from rasm.nodes.trees.links import endpoints, interface_sockets
-from rasm.nodes.trees.traversal import predecessors
+from rasm.nodes.trees.links import endpoints, interface_sockets, predecessors
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable

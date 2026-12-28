@@ -54,6 +54,7 @@ auto grid_of(const imaging_field_picture& picture, const scheduling_request& req
         .down = {0.0F, down.step, 0.0F},
         .inward = {},
         .extent = {across.whole, down.whole},
+        .corner = {},
         .right = {repeat(picture.across, across.whole), 0.0F, 0.0F},
         .below = {0.0F, repeat(picture.down, down.whole), 0.0F},
         .stretch = 1.0F,

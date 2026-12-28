@@ -111,12 +111,12 @@ public static class Contents {
 
     private static Seq<RenderContent> Listed(RhinoDoc doc, Func<ContentTable, bool> tables) => s_tables.Filter(tables).Bind(table => Conversions.Rows(table.Rows(doc)));
 
-    internal static Seq<T> Listed<T>(RhinoDoc doc) where T : RenderContent
+    public static Seq<T> Listed<T>(RhinoDoc doc) where T : RenderContent
         => Listed(doc, static table => table.Serves(typeof(T))).Choose(static content => Optional(content as T)).Strict();
 
     internal static bool Lists<T>(RenderContentKind kind) where T : RenderContent => s_tables.Exists(table => table.Kind == kind && table.Serves(typeof(T)));
 
-    internal static Option<T> Live<T>(RhinoDoc doc, Guid id) where T : RenderContent
+    public static Option<T> Live<T>(RhinoDoc doc, Guid id) where T : RenderContent
         => Optional(RenderContent.FromId(doc, id) as T).Filter(content => Conversions.Serial(Top(content).DocumentOwner) == Some(doc.RuntimeSerialNumber));
 
     private static RenderContent Top(RenderContent content) => content.TopLevelParent ?? content;
@@ -124,7 +124,7 @@ public static class Contents {
     private static Seq<string> Slots(RenderContent content)
         => toSeq(LanguageExt.List.unfold(content, static held => Optional(held.Parent).Map(parent => (held.ChildSlotName, parent)))).Rev().Strict();
 
-    internal static Seq<RenderContent> Children(RenderContent content)
+    public static Seq<RenderContent> Children(RenderContent content)
         => toSeq(LanguageExt.List.unfold(Optional(content.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling))))).Strict();
 
     public static Seq<RenderContent> Tree(RenderContent root) => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => Children(item))).Strict();
@@ -392,7 +392,7 @@ public static class Contents {
             select ids).OnMainThread;
 
     [Description("What objects, layers, the ground and the environments show, with what those take their look from, as Rhino counts uses later than the edit that changed them")]
-    internal static IO<FrozenSet<Guid>> Used(RhinoDoc doc)
+    public static IO<FrozenSet<Guid>> Used(RhinoDoc doc)
         => from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static ground => Fin.Succ(ground.MaterialInstanceId))
            from lit in RenderEnvironments.Read(doc)
            from worn in IO.lift(() => (Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IdefObjects = true, ReferenceObjects = true })).Bind(static owner => Materials(owner))

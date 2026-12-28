@@ -10,8 +10,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.settings.attachments import Attached
-from rasm.addons.settings.preferences import Preference
+from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -42,7 +41,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     render: Renderer
     planning: Callable[[Addon, Plan], Outcome[Plan]] | None
     preparing: Callable[[Addon, Plan], Outcome[Plan]] | None
-    preference: Preference[QueuePreferences]
+    preference: Attachment[QueuePreferences]
     temporal: FollowUp | None = None
 
     # --- [REQUESTS]

@@ -30,7 +30,7 @@ public sealed class WidgetPresentation {
 public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     private static readonly WidgetPresentation s_absent = new(static _ => IO.pure(Option<bool>.None));
 
-    internal Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
+    public Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
     private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
     internal rhino_handle Handle => LiveHandle();
     public Figure Content

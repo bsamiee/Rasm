@@ -25,7 +25,7 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
            from assets in design.AssetDigest
            select (held, new XxHash128().Integer(held.Digest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
 
-    internal static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
+    public static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
 
     // --- [REPEATS]
 
@@ -57,26 +57,28 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
         => Stated(surface.Finish.Design).Map(stated => new FinishMaps(
             ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(stated.Design).Integer(surface.Digest)),
             (extent, properties) => (from program in use(stated.Library.Compile(surface.Finish.Design))
-                                     from maps in surface.Formed(extent, chart => MaterialBake.Reused(
-                                         ContentKeys.Of(nameof(LaidChart), hash => hash.Integer(stated.Design).Integer(chart.Identity)
+                                     from maps in surface.Formed(extent, part => MaterialBake.Reused(
+                                         ContentKeys.Of(nameof(LaidDomain), hash => hash.Integer(stated.Design).Integer(part.Identity)
                                              .Rows(properties, static (rows, property) => rows.Integer((int)property))),
-                                         stream => Formed(stated.Library, program, surface, extent, chart, properties, stream)))
+                                         stream => Formed(stated.Library, program, surface.Texel(extent), part, properties, stream)))
                                      select maps).Bracket()));
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties, Stream stream)
-        => (from points in use(library.Texture(chart.Extent))
-            from laid in chart.Write(points.Texels<Vector4>)
-            from known in chart.Known.MapM(plane => use(library.Texture(plane.Values)).Map(texture => (Plane: plane, Texture: texture)))
-            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, surface.Texel(extent))) {
-                Instance = chart.Instance,
+    private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, UnitsNet.Length pitch, LaidDomain part, Seq<material_property> properties, Stream stream)
+        => (from extent in IO.lift(PixelExtent.Validated(part.Area.Width, part.Area.Height))
+            from points in use(library.Texture(extent))
+            from charts in use(library.Texture(extent, lanes: 1, texture_scalar.uint32))
+            from onward in part.Write(points.Texels<Vector4>, charts.Texels<uint>)
+            from known in part.Known.MapM(plane => use(library.Texture(plane.Values)).Map(texture => (Plane: plane, Texture: texture)))
+            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, pitch) { Charts = Some(charts), Continuations = onward }) {
+                Instance = part.Instance,
                 Surroundings = new() {
                     Supplies = known.Map(static row => new MaterialSupply(row.Texture, row.Plane.Property) {
                         Radius = Some(UnitsNet.Length.FromMeters(row.Plane.Radius)), Basis = material_supply_basis.@object,
                     }).Strict(),
-                    Outline = chart.Outline,
+                    Outline = part.Outline,
                 },
             }))
-            from written in raster.Archive(stream, properties, s_kept)
+            from written in raster.Archive(stream, properties, s_kept, window: part.Window with { X = part.Window.X - part.Area.X, Y = part.Window.Y - part.Area.Y })
             select written).Bracket();
 }

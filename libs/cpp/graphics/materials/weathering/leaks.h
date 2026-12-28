@@ -1,11 +1,11 @@
 #pragma once
 
+#include "deposits.h"
 #include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "growth.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -241,7 +241,7 @@ struct Run_course {
         const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
         const Dual<2> depth = max(load * (1.0F - exp(held.opened() * (-1.0F / closed)) * slip) * thickness - held.surroundings.worn, 0.0F);
         const Deposit layer{depth, elapsed, {}, depth.value};
-        const Surface_state dried = layer.laid(held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent, held.pores), matter, 1.0F);
+        const Surface_state dried = layer.laid(held.with<&Surface_state::surface>(shade_deposit(held.surface, matter, layer)), matter, 1.0F, held);
         const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
         const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
         const auto wet = [&] { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };

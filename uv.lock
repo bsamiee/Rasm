@@ -29,7 +29,6 @@ members = [
     "rasm-bench-fonts",
     "rasm-bench-records",
     "rasm-bindings",
-    "rasm-bindings-tests",
     "rasm-cli",
     "rasm-cli-tests",
     "rasm-fonts",
@@ -39,12 +38,10 @@ members = [
     "rasm-records",
     "rasm-records-tests",
     "rasm-solvers",
-    "rasm-solvers-tests",
     "rasm-telemetry",
     "rasm-telemetry-tests",
     "rasm-testing",
     "rasm-visual-effects",
-    "rasm-visual-effects-tests",
     "refurb-taraz",
     "refurb-taraz-tests",
 ]
@@ -7785,19 +7782,6 @@ build = [
 ]
 
 [[package]]
-name = "rasm-bindings-tests"
-version = "0.1.0"
-source = { virtual = "tests/libs/python/graphics/bindings" }
-dependencies = [
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-bindings" },
-    { name = "rasm-records" },
-    { name = "rasm-testing" },
-]
-
-[[package]]
 name = "rasm-cli"
 version = "0.1.0"
 source = { editable = "libs/python/terminal/cli" }
@@ -7948,18 +7932,6 @@ build = [
 ]
 
 [[package]]
-name = "rasm-solvers-tests"
-version = "0.1.0"
-source = { virtual = "tests/libs/python/graphics/solvers" }
-dependencies = [
-    { name = "expression" },
-    { name = "pytest" },
-    { name = "rasm-records" },
-    { name = "rasm-solvers" },
-    { name = "rasm-testing" },
-]
-
-[[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
 source = { editable = "libs/python/observability/telemetry" }
@@ -8073,21 +8045,6 @@ scenes = [
 build = [
     { name = "hatchling" },
     { name = "packaging" },
-]
-
-[[package]]
-name = "rasm-visual-effects-tests"
-version = "0.1.0"
-source = { virtual = "tests/libs/python/graphics/visual_effects" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-bindings" },
-    { name = "rasm-records" },
-    { name = "rasm-testing" },
-    { name = "rasm-visual-effects", extra = ["scenes"] },
 ]
 
 [[package]]

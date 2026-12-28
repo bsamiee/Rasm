@@ -7,13 +7,12 @@ import pytest
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
-from rasm.compositing.color.grading import Gain, LiftGammaGain, Linear, Strength
 from rasm.compositing.effects.camera.lens import Defocus, defocus
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.color.display import view_transform, ViewTransform
 from rasm.compositing.effects.color.dither import Dither, dither
 from rasm.compositing.effects.color.posterize import gradient_map, GradientMap
-from rasm.compositing.effects.color.primary import primary_grade, PrimaryGrade
+from rasm.compositing.effects.color.primary import Gain, LiftGammaGain, Linear, primary_grade, PrimaryGrade, Strength
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, PassThrough
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask, MaskOperation
@@ -89,7 +88,6 @@ def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.S
 
 def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(scene: bpy.types.Scene) -> None:
     """Trying another tone mapper keeps the finishing around it. Once it is removed, an effect of its name finds no keyframe left."""
-
     effects, share = SceneEffects(scene, CATALOG, STUDIO), item_key(Entry.blend, Blend.opacity)
     for record in (_Glare(), _Tail()):
         settled(effects.place(Entry(record)))

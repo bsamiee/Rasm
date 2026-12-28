@@ -101,6 +101,10 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_paper_coating {
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MOLD]
@@ -181,7 +185,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
         caliper * mass.value,
-        float4(shading::brightener_light, brightener),
+        float4(brightener_light, brightener),
         remaining * shape_coverage(rim).value);
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
@@ -216,7 +220,7 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
             shading::lit_through(held.surface, sides > 1U ? laid_over(front, lit(laid)) : front),
             metal::mix(held.surface.roughness, roughness, covered),
             held.surface.anisotropy * (1.0F - covered),
-            float4(safe_div(shading::brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
+            float4(safe_div(brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
             held.surface.thickness + left.value + laid * float(sides > 1U));
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores>(finished, face, face, held.pores * (1.0F - covered));
     };
