@@ -380,7 +380,7 @@ inline auto field_pressing::operator()(const Dual<2> x, const Dual<2> y, const d
 
 inline auto field_pressing::operator()(const Surface_location at, const Pattern_period period, const device field_section_corner* const drawn) const -> Dual<2> {
     const float2 heading = bearing(turn);
-    const metal::float2x2 axes = metal::transpose(repeating(steps(), period).stated);
+    const metal::float2x2 axes = metal::transpose(repeating(steps(), period.on(at)).stated);
     return pressed(plane_axis(at, axes[0]) - metal::dot(float2(origin), heading), plane_axis(at, axes[1]) - wedge(heading, float2(origin)), drawn);
 }
 

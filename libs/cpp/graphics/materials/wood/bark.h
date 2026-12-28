@@ -419,16 +419,15 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.length, furrows.spacing, furrows.spacing), branch(seed, uneven_change)); };
     const Dual<2> stray = trunk.unevenness * furrows.spacing > 0.0F ? strayed() : Dual<2>();
     const Dual<2> since = trunk.built(thick, stray);
-    const float2 tile = metal::abs(down.y) > metal::abs(down.x) ? held.period.length.yx : held.period.length;
     const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark found) {
         const material_bark_wound wound = wounds.first[index];
-        return wound.healed(found, place, Pattern_period(tile, held.period.stretch), trunk, thick.value, branch(branch(seed, scarred), index));
+        return wound.healed(found, place, held.period.on(stem), trunk, thick.value, branch(branch(seed, scarred), index));
     });
     const Healing healing = scar.healing;
 
     // --- [FURROWS]
 
-    const Surface_location grown = Surface_location::of(scar.point, stem.outward);
+    const Surface_location grown = Surface_location::of(scar.point, stem.outward, stem.sides);
     const Split_bark parting = since.value > 0.0F && furrows.active() ? trunk.split(furrows, thick, since) : Split_bark{};
     const material_fractures cracks{
         .network = with<&material_fracture_network::aperture, &material_fracture_network::share, &material_fracture_network::depth, &material_fracture_network::closing>(
@@ -461,7 +460,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const auto spread = [&](const Dual<2> at) { return at.pulled_back(metal::transpose(pixel)); };
     const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
     const Dual<2> ring = rings.around({upright.along, upright.strike, upright.depth, 0.0F, pixel}, branch(seed, ringed));
-    const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F).closing(held.period, rotation(down)));
+    const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F, held.period));
     const Dual<2> swell = crack.lift(motion, 1.0F - open) + crack.settled + healing.rise + ring * rings.rise + string.height * (1.0F - open);
     const auto arrived = [&](const float radius, const float changing, const uint index) -> Dual<2> {
         constexpr float settled = 4.0F;
@@ -530,7 +529,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const Dual<2> bare = 1.0F - (1.0F - open) * (1.0F - dressed.broken) * (1.0F - healing.cork) * (1.0F - ring * rings.torn) * kept;
     const auto torn = [&]() __attribute__((always_inline)) {
         const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
-        const Strand_sample fiber = fibers.sampled(straight_guide(stem, 0.0F).closing(held.period, rotation(down)));
+        const Strand_sample fiber = fibers.sampled(straight_guide(stem, 0.0F, held.period));
         const float shade = metal::exp(variety * fiber.coverage() * triangular_quantile(unit_draws(uint2(fiber.element)).x));
         const auto broken = toned(inside.surface, depth * shade, 0.0F, inside.surface.roughness);
         return blended(dressed.state, inside.with<&Surface_state::surface, &Surface_state::constituent>(broken, uint(material_bark_part_break)).raised(fiber.height), bare);
@@ -565,15 +564,10 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const float whole = girth.built(thick, 0.0F).value * girth.laid + girth.inner;
     const float worn = metal::clamp(whole - held.edge.value, 0.0F, whole);
     const auto unrolled = [&]() -> Surface_state {
-        const Surface_location chart{float3(-place[0].value, -arc.value, 0.0F), float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)};
+        const float around = math_tau * girth.radius;
+        const Surface_location chart{float3(-place[0].value, -arc.value, 0.0F), float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F), 1.0F, {{float3(0.0F), float3(0.0F, around, 0.0F)}}};
         return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::period, &Surface_state::height, &Surface_state::coat, &Surface_state::surface, &Surface_state::surroundings>(
-            chart,
-            chart,
-            Pattern_period(float2(0.0F, math_tau * girth.radius)),
-            0.0F,
-            0.0F,
-            with<&metal_surface_properties::opacity>(held.surface, 1.0F),
-            with<&Surface_surroundings::worn>(held.surroundings, worn));
+            chart, chart, Pattern_period(float2(0.0F, around)), 0.0F, 0.0F, with<&metal_surface_properties::opacity>(held.surface, 1.0F), with<&Surface_surroundings::worn>(held.surroundings, worn));
     };
     const auto cut = [&](const Surface_state bark) __attribute__((always_inline)) -> Surface_state {
         const Dual<2> relief(bark.height.value, (bark.height.slope.x * place[0].slope + bark.height.slope.y * arc.slope) * (-1.0F / width));

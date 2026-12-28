@@ -108,7 +108,7 @@ inline auto material_mold::relief(const material_interlacing laid, const Surface
     constexpr float distant = 64.0F;
     const auto settled = [&] {
         const float span = distant * fold(Steps<field_rows_limit>(laid.ways.count), 0.0F, [&](const uint way, const float widest) { return metal::max(widest, laid.ways.first[way].pitch); });
-        return laid(Surface_location{at.point, float3(span, 0.0F, 0.0F), float3(0.0F, span, 0.0F)}, period).height.value;
+        return laid(at.widened(safe_div(span, at.footprint())), period).height.value;
     };
     return laid.ways.count > 0U ? laid(at, period).height - settled() : Dual<2>();
 }

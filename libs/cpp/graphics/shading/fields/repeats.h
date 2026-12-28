@@ -150,6 +150,12 @@ struct Pattern_period {
 
     Pattern_period(const float2 span = 0.0F, const float most = 1.0F)
         : length(span), stretch(most) {}
+
+    MEANING("What of it a pattern drawn at a place closes: the tile that place lies on, however its frame is turned or stretched, and nothing on a piece, which ends at its own edges") auto on(
+        const Surface_location at) const -> Pattern_period {
+        const metal::float2x2 tile = at.tile();
+        return {metal::any(length > 0.0F) ? metal::abs(tile[0]) + metal::abs(tile[1]) : length, stretch};
+    }
 };
 
 struct Lattice_repeat {
@@ -349,11 +355,6 @@ struct Strand_guide {
         return with<&Repeating_lattice::cell>(lattice, frame * lattice.cell);
     }
 
-    auto closing(const Pattern_period period, const metal::float2x2 axes) const -> Strand_guide {
-        const metal::float2x2 edges(float2(period.length.x, 0.0F), float2(0.0F, period.length.y));
-        return with<&Strand_guide::stretch, &Strand_guide::tile>(*this, period.stretch, metal::transpose(axes) * edges);
-    }
-
     auto steered(const Dual<2> offset) const -> Strand_guide { return with<&Strand_guide::across>(*this, across + offset); }
 
     auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
@@ -391,20 +392,23 @@ struct Repeating_guide {
     auto row(const float index) const -> int { return wrapped_index(int(index), rows); }
 };
 
-static inline auto straight_guide(const Surface_location at, const float angle, const Pattern_period period = {}) -> Strand_guide {
-    const metal::float2x2 axes = rotation(angle);
-    return Strand_guide{plane_axis(at, axes[0]), plane_axis(at, axes[1]), false}.closing(period, axes);
+MEANING("Guide along and across two ways in the plane of a place, which closes the tile that place lies on unless nothing repeats") static inline auto straight_guide(
+    const Surface_location at, const metal::float2x2 axes, const Pattern_period period = {}) -> Strand_guide {
+    const bool closes = metal::any(period.length > 0.0F);
+    return {plane_axis(at, axes[0]), plane_axis(at, axes[1]), false, period.stretch, closes ? metal::transpose(axes) * at.tile() : metal::float2x2(0.0F)};
 }
+
+static inline auto straight_guide(const Surface_location at, const float angle, const Pattern_period period = {}) -> Strand_guide { return straight_guide(at, rotation(angle), period); }
 
 MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does") static inline auto straight_guide(
     const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
     const bool beside = step.x <= 0.0F && step.y > 0.0F;
     const metal::float2x2 steps(float2(beside ? step.y : step.x, 0.0F), float2(0.0F, beside ? 0.0F : step.y));
-    const Repeating_lattice tile = repeating(steps, period, beside ? angle + M_PI_2_F : angle);
+    const Repeating_lattice tile = repeating(steps, period.on(at), beside ? angle + M_PI_2_F : angle);
     const metal::float2x2 axes = metal::transpose(beside ? rotation(float2(0.0F, 1.0F)) * tile.stated : tile.stated);
     const float2 change(metal::length(axes[0]), metal::length(axes[1]));
     const metal::float2x2 taken(axes[0] / change.x, axes[1] / change.y);
-    return {Strand_guide{plane_axis(at, taken[0]), plane_axis(at, taken[1]), false}.closing(period, taken), step / change, beside ? tile.columns() : tile.rows()};
+    return {straight_guide(at, taken, period), step / change, beside ? tile.columns() : tile.rows()};
 }
 
 MEANING("Place measured from the nearest of its copies one step apart, or from the one past it on each axis asked for. A step of 0 leaves it alone") static inline auto from_nearest(

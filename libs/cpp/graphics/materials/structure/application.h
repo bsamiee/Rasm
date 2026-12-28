@@ -210,13 +210,14 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         const bool bordering = path == material_application_path_border && area.field != 0U;
         const float straying = overlap / (1.0F - overlap);
 
-        const Repeating_lattice lattice = repeating(spacings()[0], period);
+        const Pattern_period tile = period.on(at);
+        const Repeating_lattice lattice = repeating(spacings()[0], tile);
         const float2 fitted(metal::length(lattice.cell[0]), metal::length(lattice.cell[1]));
         const float2 size = fitted / (1.0F - overlap);
         const float2 half_size = 0.5F * size;
         const metal::float2x2 base = rotation(lattice.cell[0] / fitted.x);
         const metal::float2x2 sides(base[0] * size.x, base[1] * size.y);
-        const Lattice_repeat days = Lattice_repeat::fitted(period, float2(day));
+        const Lattice_repeat days = Lattice_repeat::fitted(tile, float2(day));
         const auto day_at = [&](const float2 point) { return metal::select(float2(0.0F), metal::floor(point / days.pitch), days.pitch > 0.0F); };
         const float2 today = day_at(at.point.xy);
 

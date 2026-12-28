@@ -155,7 +155,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const Surface_location at = deeper ? under.seat(start.stock, ply.turn, ply.top) : start.stock;
         const float scale = metal::exp2(mat.ply.coarsening);
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(cut_to, cut_to.length * scale, cut_to.width * scale, branch(cut_to.seed, mat.index));
-        const Strand_guide guide = straight_guide(at, 0.0F).closing(start.period, rotation(mat.turn));
+        const Strand_guide guide = straight_guide(at, 0.0F, start.period);
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(flake.element, wood.seed);
