@@ -45,7 +45,9 @@ internal static class AppleFiles {
                 [(Text(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal]).Bind(FileMetadata.Zoned)),
                     (Text(tiff?[ImageIO.CGImageProperties.TIFFDateTime]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTime]).Bind(FileMetadata.Zoned))],
                 Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
-                Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded))).Bracket();
+                Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded)) with {
+                FocalLengthIn35mmFilm = Optional(exif?[ImageIO.CGImageProperties.ExifFocalLenIn35mmFilm] as NSNumber).Map(static length => length.UInt16Value),
+            }).Bracket();
 
     private static Option<string> Text(NSObject? value) => Optional(value?.ToString());
 

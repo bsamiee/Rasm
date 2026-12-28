@@ -43,6 +43,7 @@ internal static class RasterFiles {
     private const int RowsAtOnce = 64;
     private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly ExifKey s_offsetTime = new((ushort)ExifTag.OffsetTime, ExifIfd.Exif);
+    private static readonly ExifKey s_focalLength = new((ushort)ExifTag.FocalLengthIn35mmFilm, ExifIfd.Exif);
     private static readonly EgamiContext s_context = EgamiContext.Default.WithHeic().WithDpx().WithCineon() with {
         Limits = SafetyLimits.Default with {
             MaxWidth = int.MaxValue,
@@ -89,6 +90,7 @@ internal static class RasterFiles {
                     Tagged(image, ExifKey.ResolutionUnit).Map(static unit => (int)unit.AsInteger()).IfNone((int)ResUnit.INCH)))
                 || Optional(image.Resolution).Filter(static stated => stated.Unit is not ResolutionUnit.None).Map(static stated => stated.ToPerInch().X),
             toSeq(image.Text).Map(static text => (text.Key, text.Value)) + Text(image, ExifKey.ImageDescription).ToSeq().Bind(FileMetadata.Fielded) + Framed(image)) with {
+            FocalLengthIn35mmFilm = Tagged(image, s_focalLength).Map(static entry => (ushort)entry.AsInteger()),
             Peak = Nits(image.Hdr?.MaxContentLightLevel),
             Average = Nits(image.Hdr?.MaxFrameAverageLightLevel),
             Mastered = from peak in Nits(image.Hdr?.MasteringMaxLuminance)

@@ -176,10 +176,12 @@ internal static class TiffFiles {
         (Option<string> software, Seq<(string Key, string Value)> fields) = (Text(tiff, TiffTag.SOFTWARE), Text(tiff, TiffTag.IMAGEDESCRIPTION).ToSeq().Bind(FileMetadata.Fielded).Strict());
         (Option<string> Stamp, Option<TimeSpan> Offset) dated = (Text(tiff, TiffTag.DATETIME), Text(tiff, s_zone).Bind(FileMetadata.Zoned));
         Option<long> exif = tiff.GetField(TiffTag.EXIFIFD) is [var directory] ? Some(directory.ToLong()) : None;
-        Seq<(Option<string> Stamp, Option<TimeSpan> Offset)> original = exif.Filter(tiff.ReadEXIFDirectory).ToSeq()
+        Option<long> opened = exif.Filter(tiff.ReadEXIFDirectory);
+        Option<ushort> focal = opened.Bind(_ => Optional(tiff.GetField(TiffTag.EXIF_FOCALLENGTHIN35MMFILM))).Map(static field => field[0].ToUShort());
+        Seq<(Option<string> Stamp, Option<TimeSpan> Offset)> original = opened.ToSeq()
             .Map(_ => (Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)(ushort)ExifTag.OffsetTimeOriginal).Bind(FileMetadata.Zoned))).Strict();
         exif.Iter(_ => ignore(Placed(tiff, page)));
-        return FileMetadata.Of(software, original.Add(dated), density, fields);
+        return FileMetadata.Of(software, original.Add(dated), density, fields) with { FocalLengthIn35mmFilm = focal };
     }
 
     private static Option<string> Text(Tiff tiff, TiffTag tag)

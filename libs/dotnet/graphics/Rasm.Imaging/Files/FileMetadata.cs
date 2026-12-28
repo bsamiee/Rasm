@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using BitMiracle.LibTiff.Classic;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 
 namespace Rasm.Imaging.Files;
@@ -26,6 +27,8 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     [Description("Display the picture was graded on. DisplayDevice.From brings its signal to another display")]
     public Option<DisplayDevice> Mastered { get; init; }
 
+    internal Option<ushort> FocalLengthIn35mmFilm { get; init; }
+
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
     public Option<string> Zone => Created.Map(static created => string.Create(CultureInfo.InvariantCulture, $"{created:zzz}"));
     public Fin<Option<string>> Description
@@ -45,6 +48,10 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     internal FileMetadata Levelled(UnitsNet.Luminance peak, UnitsNet.Luminance average) => this with { Peak = Peak | Some(peak), Average = Average | Some(average) };
 
     // --- [READING]
+
+    [Description("Focal length in pixels from the 35 mm equivalent in EXIF. Use the full frame, which may be rotated or scaled uniformly. Cropping changes the ratio to its longer side")]
+    public Option<float> FocalLength(PixelExtent picture)
+        => FocalLengthIn35mmFilm.Filter(static length => length > 0).Map(length => length / 36f * int.Max(picture.Width, picture.Height));
 
     internal static FileMetadata Of(Option<string> software, Seq<(Option<string> Stamp, Option<TimeSpan> Offset)> captured, Option<double> density, Seq<(string Key, string Value)> fields) {
         Option<DateTimeOffset> created = captured.Choose(static row => row.Stamp.Bind(stamp => row.Offset.Bind(offset => Stamped(stamp, offset)))).Head;
