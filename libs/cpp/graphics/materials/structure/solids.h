@@ -124,13 +124,13 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_backing {
 
 typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_constituent matrix;
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
     material_face faces MEANING("Near face and far face")[2];
     material_roughness cords MEANING("Streaks of unequal melt, their height the path they add through the body");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
 #ifdef __METAL_VERSION__
     auto formed(const Surface_state held, const Dual<2> relief = 0.0F) const -> Surface_state;
 
