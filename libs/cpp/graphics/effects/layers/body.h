@@ -107,7 +107,8 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
     const float depth = backing->thickness + fabsf(body->outline.dome) + fmaxf(-body->outline.rise, 0.0F) + figures;
     const float way = depth / index + backing->distance;
-    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
+    const bool bends = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F || body->lean.x != 0.0F || body->lean.y != 0.0F;
+    const float shift = bends ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
     const float front = material->roughness * material->roughness;
     const float back = backing->roughness * backing->roughness;
     const float rough = effect_layer_face_spread * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
@@ -130,6 +131,7 @@ struct Layer_crossing {
     Layer_form form;
     float distance;
     float index;
+    Shape_contour wall;
 
     auto reach() const -> float { return form.depth() / index + distance; }
 
@@ -143,7 +145,10 @@ struct Layer_crossing {
         const float3 beyond = across - metal::sqrt(metal::max(1.0F - metal::length_squared(across), 0.0F)) * inner;
         const float2 sideways = beyond.xy / metal::max(-beyond.z, metal::length(beyond.xy) / effect_layer_farthest_exit);
         const float level = 1.0F - dielectric_fresnel(outer.z, bend);
-        return {form.depth() * within.xy / -within.z + distance * sideways, safe_div(1.0F - dielectric_fresnel(cosine, 1.0F, bend), level)};
+        const float2 crossed = form.depth() * within.xy / -within.z;
+        const float past = wall.distance + metal::dot(wall.slope, crossed);
+        const float returns = past > 0.0F && bend * bend > 2.0F ? safe_div(2.0F * (past + distance * metal::dot(wall.slope, sideways)), metal::length_squared(wall.slope)) : 0.0F;
+        return {crossed + distance * sideways - returns * wall.slope, safe_div(1.0F - dielectric_fresnel(cosine, 1.0F, bend), level)};
     }
 
     auto spread(const shading::Microfacets front, const float back_roughness, const float pixel) const -> metal::float2x2 {
@@ -181,11 +186,16 @@ struct Layer_passage {
 };
 
 template <typename Content>
-[[gnu::always_inline]] static inline auto seen_behind(
-    const thread metal_surface_properties& material, const effect_layer_backing backing, const Layer_form form, const float2 point, const float pixel, const bool spreads, const Content content)
-    -> Layer_passage {
+[[gnu::always_inline]] static inline auto seen_behind(const thread metal_surface_properties& material,
+    const effect_layer_backing backing,
+    const Layer_form form,
+    const Shape_contour wall,
+    const float2 point,
+    const float pixel,
+    const bool spreads,
+    const Content content) -> Layer_passage {
     constexpr float widest = 0.9F;
-    const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F)};
+    const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F), wall};
     const Layer_exit straight = path(path.index);
     const auto front = shading::Microfacets::rough(material.roughness, material.anisotropy);
     const auto spread = path.spread(front, backing.roughness, pixel);
@@ -232,6 +242,7 @@ template <typename Content>
 [[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
     const device metal_light* const lamps,
     const Layer_form form,
+    const Shape_contour wall,
     const float plain,
     const float2 point,
     const float pixel,
@@ -265,7 +276,7 @@ template <typename Content>
     const float3 diffused = response.lobes.outgoing.downward;
     const bool spreads = material.haze.a > 0.0F || metal::any(diffused > faint);
     const bool clear = body.content == effect_layer_content_beneath && metal::any(passed + diffused > 0.0F);
-    const Layer_passage behind = clear ? seen_behind(material, backing, form, point, pixel, spreads, content) : Layer_passage{};
+    const Layer_passage behind = clear ? seen_behind(material, backing, form, wall, point, pixel, spreads, content) : Layer_passage{};
     const float3 facing = slope_normal(form.front.slope);
     const float rim = body.light.surroundings.x * metal::saturate(2.0F - 2.0F * facing.z * facing.z);
     const auto bordering = [&]() __attribute__((always_inline)) {
@@ -385,7 +396,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
             const Dual<2> lean(0.0F, float2(body.lean));
             const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean};
             const auto bodied = [&]() __attribute__((always_inline)) {
-                return lit_body(body, rows.lamps, form, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+                return lit_body(body, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
             };
             const Lit_layer seen = Bodied && share > 0.0F ? bodied() : Lit_layer{};
             const float2 corner = float2(body.light.origin) + point;
