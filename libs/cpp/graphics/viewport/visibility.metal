@@ -254,7 +254,9 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
         query.accept_any_intersection(true);
         return float(query.intersect(metal::raytracing::ray(origin, direction, 0.0F, settings.reach), scene, settings.mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
     };
-    const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);
+    const bool built = surface.identity.cut == 0U;
+    const float2 sum = built ? viewport::exposed(settings, suns, surface, pixel, before, visible) : float2(0.0F);
+    const float4 texel = viewport::exposure_texel(settings, sum, surface.coverage);
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    output.write(viewport::exposure_texel(settings, sum, surface.coverage), pixel);
+    output.write(float4(present(texel.x, built), texel.yzw), pixel);
 }

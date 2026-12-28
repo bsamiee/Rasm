@@ -187,6 +187,7 @@ public final class ComputeEffectSession: Sendable {
         var history = 0
         var resources: [ResourceSlot: CachedEntry] = [:]
         var evolved: [(scope: [ConcurrencyExtras.AnyHashableSendable], progress: Progress)] = []
+        var needsFrame = false
         var frame: Double?
         var missesInput = false
 
@@ -249,6 +250,11 @@ public final class ComputeEffectSession: Sendable {
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
         set { storage.held.withLock { state in storage.change(&state) { $0.isResident = newValue } } }
+    }
+
+    public var needsFrame: Bool {
+        get { storage.held.withLock(\.needsFrame) }
+        set { storage.held.withLock { state in state.needsFrame = newValue } }
     }
 
     public var history: Int {
@@ -417,7 +423,7 @@ public final class ComputeEffectSession: Sendable {
 
     private var evolved: [Progress] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.starts(with: scope) ? entry.progress : nil } } }
 
-    public var isBehind: Bool { evolved.contains(where: \.isBehind) }
+    public var isBehind: Bool { needsFrame || evolved.contains(where: \.isBehind) }
 
     public func nextStep(before time: Double) -> Double? { evolved.compactMap { progress in progress.next(before: time) }.min() }
 

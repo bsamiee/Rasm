@@ -292,6 +292,7 @@ extension ModelScene {
             }
         let mapping = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: frame.context.destination))
         try graph.encode(ImagePresentation(blend: .disabled).passes(drawn.picture, into: target, color: mapping), label: "Viewport.Picture")
+        session.needsFrame = session.needsFrame || drawn.isRefining
         return drawn.isRefining
     }
 }

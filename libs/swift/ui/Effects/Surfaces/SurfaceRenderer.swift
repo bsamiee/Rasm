@@ -173,6 +173,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 }
                 finish(draft, submission)
             case (.session(let encode), _):
+                session.needsFrame = false
                 let submission = try tick.submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in
                     try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.content.state, draft.context, active.budget, session)
                 }
