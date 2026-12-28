@@ -4,15 +4,15 @@ from itertools import pairwise, product, starmap
 import math
 from typing import ClassVar, Self
 
+from colour.models import eotf_ST2084
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.errors import RasterReason
 
-from rasm.rasters.color.colorimetry import st2084_eotf
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import unassociated
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
@@ -91,6 +91,12 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Covered pixels with finite luminance."""
         return numpy.asarray(self.covered & numpy.isfinite(self.luminance), dtype=numpy.bool)
 
+    def chroma(self, held: NDArray[numpy.bool]) -> NDArray[numpy.float64]:
+        """Returns full-range Cb and Cr rows of the `held` pixels under the working luminance weights, exactly zero for a neutral."""
+        colors, weights = self.color[held].astype(numpy.float64), self.basis[1, [0, 2]]
+        opponents = colors[:, [0, 2]] - colors[:, 1:2]
+        return numpy.asarray(((opponents - (opponents @ weights)[:, None]) / (2.0 * (1.0 - weights)))[:, ::-1], dtype=numpy.float64)
+
     def peak(self) -> Option[float]:
         """Returns covered percentile PQ peak in cd/m² through the SMPTE ST 2084 EOTF, absent without covered samples."""
         return pq_peak(self.color, self.covered)
@@ -139,7 +145,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
             covered = samples.finite
             found, weights = samples.luminance[covered], numpy.where(self.middle.mask(*samples.covered.shape), 1.0, 1.0 - self.center_weight)[covered]
             start = min(math.floor(found.size * min(self.low, self.high) / 100.0), found.size - 1)
-            kept = numpy.argsort(found, stable=True)[start : max(math.ceil(found.size * max(self.low, self.high) / 100.0), start + 1)]
+            stop = max(math.ceil(found.size * max(self.low, self.high) / 100.0), start + 1)
+            kept = numpy.argsort(found, stable=True)[start:stop] if stop - start < found.size else numpy.s_[:]
             return Some(weights[kept]).filter(lambda selected: bool(selected.sum(dtype=numpy.float64) > 0.0)).map(lambda selected: Samples.stops(found[kept], selected))
 
         return Samples.of(config, plane[self.region.window(*plane.shape[:2])], working=working).map(metered)
@@ -222,7 +229,7 @@ def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> O
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
     return _sampled(codes[covered & numpy.isfinite(codes)]).map(
-        lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
+        lambda held: float(eotf_ST2084(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
     )
 
 
