@@ -6,6 +6,7 @@
 #include "library.h"
 #include "materials.h"
 #include "scene.h"
+#include "search.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,6 +19,7 @@ extern "C" {
 #define MATERIAL_OPERATIONS(OPERATION) \
     MATERIAL_LIBRARY_OPERATIONS(OPERATION) \
     MATERIAL_DESIGN_OPERATIONS(OPERATION) \
+    MATERIAL_SEARCH_OPERATIONS(OPERATION) \
     MATERIAL_PROGRAM_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)
