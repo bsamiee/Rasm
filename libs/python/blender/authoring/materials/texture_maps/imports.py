@@ -209,7 +209,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     """What one press asks for, read from the settings, lengths in meters.
 
     - `develop`: Turns a file of a camera into one that can be read
-    - `pictures`: Files of each picture and the width they show, and `uses` the rest an exemplar states
+    - `pictures`: Files of each picture and the width they show, and `uses` what makes an exemplar of its maps
     - `strokes`: What is painted in each layer, `(rows, columns, 4)`, its last lane 0 where no brush went
     - `folder`: Where a tile goes that is too large for the .blend file
     """
@@ -222,7 +222,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     synthesis: Synthesis
     develop: Callable[[Path], Outcome[Path]]
     pictures: tuple[tuple[tuple[Path, ...], float], ...]
-    uses: tuple[Mapping[str, object], ...]
+    uses: tuple[Callable[..., Exemplar], ...]
     strokes: Mapping[str, NDArray[numpy.uint8]]
     folder: Path | None
 
@@ -244,7 +244,8 @@ class _Laid(msgspec.Struct, frozen=True, eq=False):
     """What a material was last laid from in this session, with the picture of it somebody paints over in an image for each layer."""
 
     order: _Order
-    chosen: _Chosen
+    plan: PatchPlan
+    finished: bool
     picture: NDArray[numpy.uint8]
     layers: Mapping[str, IdReference[bpy.types.Image]]
 
@@ -406,12 +407,13 @@ def _ordered(
         seed=tile.seed,
     )
     uses = tuple(
-        {
-            "evened": picture.evened * unit or None,
-            "weight": picture.weight,
-            "mirrored": picture.use_mirror,
-            "turns": tuple(math.tau * turn / picture.turns for turn in range(picture.turns)) if picture.turns > 1 else None,
-        }
+        partial(
+            Exemplar,
+            evened=picture.evened * unit or None,
+            weight=picture.weight,
+            mirrored=picture.use_mirror,
+            turns=tuple(math.tau * turn / picture.turns for turn in range(picture.turns)) if picture.turns > 1 else None,
+        )
         for _, picture in held
     )
     large = tile.texels**2 * min(across, down) / max(across, down) > PACKED_TEXELS
@@ -434,14 +436,14 @@ def _ordered(
     return order if held else Error(Fault.of(Reason.ABSENT, name, member="photographs"))
 
 
-def _exemplar(developing: Callable[[Path], Outcome[Path]], picture: tuple[tuple[Path, ...], float], uses: Mapping[str, object], /) -> Outcome[Exemplar]:
+def _exemplar(developing: Callable[[Path], Outcome[Path]], picture: tuple[tuple[Path, ...], float], use: Callable[..., Exemplar], /) -> Outcome[Exemplar]:
     """Reads the maps of one picture. What is cut out of it, as a window or a passer-by, gives no pieces."""
     files, width = picture
 
     def sized(textures: TextureSet, /) -> Outcome[Exemplar]:
         columns, rows = textures.native
         maps = msgspec.structs.replace(textures, size=(width, width * rows / columns)).maps()
-        return maps.map(lambda held: Exemplar(maps=held, usable=None if held["geometry_opacity"].shape[:2] == (1, 1) else held["geometry_opacity"][..., 0] > 0.5, **uses))
+        return maps.map(lambda held: use(maps=held, usable=None if held["geometry_opacity"].shape[:2] == (1, 1) else held["geometry_opacity"][..., 0] > 0.5))
 
     return completed(map(developing, files)).bind(TextureSet.read).bind(sized)
 
@@ -454,10 +456,10 @@ def _choosing(order: _Order, before: _Laid | None, /, *, anew: bool) -> Generato
         return read
     exemplars, channels = read.ok, read.ok[0].maps.listing.channels
     finest = max(min(exemplar.pitch for exemplar in exemplars), max(order.synthesis.size) / order.texels)
-    held = before.chosen if before is not None and order.follows(before.order) else None
+    held = before if before is not None and order.follows(before.order) else None
     earlier, changed = None if held is None else held.plan, None
-    if before is not None and held is not None and not anew:
-        changed = _changed(order.strokes, before.order.strokes)
+    if held is not None and not anew:
+        changed = _changed(order.strokes, held.order.strokes)
         if not held.finished:
             earlier, changed = held.plan.at(held.plan.pitch, mask=~changed), None
     pitch = finest if earlier is None else earlier.pitch * 2.0 ** round(math.log2(finest / earlier.pitch))
@@ -523,7 +525,7 @@ def _laying(
 
         def noted(shows: bpy.types.Material, /) -> Outcome[OperatorResult]:
             last = LAID[addon].get(shows.session_uid)
-            LAID[addon][shows.session_uid] = _Laid(order, chosen, picture, {} if last is None else last.layers)
+            LAID[addon][shows.session_uid] = _Laid(order, chosen.plan, chosen.finished, picture, {} if last is None else last.layers)
             answer = combined(begun(shows) if target is None else Ok(None), Ok(None) if last is None else last.repainted(picture))
             if not bpy.app.background:
                 addon.log.faults(call_operator(bpy.ops.ed.undo_push, {"message": "Lay Photographs"}))
@@ -568,12 +570,13 @@ def make_repeating_material(photographs: Photographs, call: Call[TileChoice], /)
 
     def begun(material: bpy.types.Material, /) -> Outcome[object]:
         def filled(settings: PhotographedTile, /) -> Outcome[object]:
-            for files in chosen.default_value(()):
+            def listed(files: tuple[Path, ...], /) -> Outcome[object]:
                 row = settings.pictures.add()
                 for file in files:
                     row.files.add().path = str(file)
-                write(row, {"name": files[0].stem, **uses})
-            return write(settings, values)
+                return write(row, {"name": files[0].stem, **uses})
+
+            return completed(map(listed, chosen.default_value(()))).bind(lambda _: write(settings, values))
 
         return TILE.read(addon, material).bind(filled)
 
@@ -611,7 +614,7 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
 
     def unwrapped(item: bpy.types.Object, tile: PhotographedTile, laid: _Laid, name: str, /) -> Outcome[None]:
         """Gives the object a UV map in which the picture lies once where the tile lies once, for the brush to paint through."""
-        mesh, plan = item.data, laid.chosen.plan
+        mesh, plan = item.data, laid.plan
         if not isinstance(mesh, bpy.types.Mesh) or mesh.uv_layers.active is None:
             return Error(Fault.of(Reason.ABSENT, item, member="UV map to paint through"))
         tile.uv_map = tile.uv_map or mesh.uv_layers.active.name
@@ -632,7 +635,8 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
     def painted(material: bpy.types.Material, tile: PhotographedTile, laid: _Laid, item: bpy.types.Object, /) -> Outcome[object]:
         name, tools = f"{material.name} {label(layer)}", context.tool_settings
         with ExitStack() as scope:
-            image = commit(unwrapped(item, tile, laid, f"{material.name} Tile").bind(lambda _: begun(laid, name, scope)), scope)
+            still = call_operator(bpy.ops.object.mode_set, {"mode": "OBJECT"})
+            image = commit(still.bind(lambda _: unwrapped(item, tile, laid, f"{material.name} Tile")).bind(lambda _: begun(laid, name, scope)), scope)
         for canvas in image.to_option().to_list() if tools is not None else ():
             LAID[addon][material.session_uid] = msgspec.structs.replace(laid, layers={**laid.layers, layer: IdReference.of(canvas)})
             tools.image_paint.mode, tools.image_paint.canvas = "IMAGE", canvas
@@ -657,7 +661,7 @@ def _layers(lay: Operator[LayChoice], layout: bpy.types.UILayout, context: bpy.t
     """Draws a button to paint each layer and one to wipe it, once there is something to paint over."""
     laid = _tile(addon, context).map(lambda held: LAID[addon].get(held[0].session_uid)).default_value(None)
     row = layout.row(align=True)
-    Button(OperatorCall(lay, {}), text="Lay" if laid is None or laid.chosen.finished else "Go On").draw(row, context, addon)
+    Button(OperatorCall(lay, {}), text="Lay" if laid is None or laid.finished else "Go On").draw(row, context, addon)
     if laid is not None:
         Button(OperatorCall(lay, {"use_anew": True}), text="Lay Everything Again").draw(row, context, addon)
         for layer in Layer:
