@@ -1,6 +1,5 @@
 """Shader socket types, fallback values, and arithmetic and color matrices on literal or connected terms."""
 
-from collections.abc import Callable
 from typing import Annotated, overload, TYPE_CHECKING
 
 import bpy
@@ -31,11 +30,6 @@ def value_or[T](value: T | None, default: T, /) -> T:
     return default if value is None else value
 
 
-def given[T, R](apply: Callable[[T], R], value: T | None, /) -> R | None:
-    """Applies a function to a stated value, leaving an absent one absent."""
-    return None if value is None else apply(value)
-
-
 @overload
 def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input[float]) -> Input[float]: ...
 
@@ -60,6 +54,17 @@ def product(first: Input, second: Input, /) -> Input: ...
 def product(first: Input, second: Input, /) -> Input:
     """Multiplies two terms."""
     return arithmetic("MULTIPLY", first, second)
+
+
+def lanes(color: Input, /) -> tuple[Input[float], Input[float], Input[float]]:
+    """Red, green and blue of a color."""
+    match color:
+        case Expr():
+            return color["Red"], color["Green"], color["Blue"]
+        case (int() | float() as red, int() | float() as green, int() | float() as blue, *_):
+            return red, green, blue
+        case _:
+            raise TypeError(color)
 
 
 @overload

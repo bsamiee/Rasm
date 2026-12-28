@@ -195,7 +195,7 @@ def install_maps(
 
     def bound(maps: MaterialMaps, coarse: Plane | float, times: tuple[float, float], /) -> Outcome[tuple[SurfaceFields, frozenset[Path]]]:
         image = (lambda plane, _: plane) if packed else _session_image
-        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=uv_map, name=name, white_luminance=white_luminance, padding=0, repeat=times, geometry_m=coarse, image=image)
+        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=uv_map, name=name, white_luminance=white_luminance, padding=0, repeat=times, mesh_height=coarse, image=image)
         return made.map(lambda fields: (fields, frozenset()))
 
     match maps:
@@ -206,8 +206,8 @@ def install_maps(
         case _ if maps:
             edge = min((file.summary.edge for file in maps.values() if file.summary.edge is not None), default=None)
             place = next(file.file.path.parent for file in maps.values()) if folder is None else folder
-            relief = None if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
-            made = yield from SurfaceFields.from_tiles(maps, place, name=name, uv_map=uv_map, white_luminance=white_luminance, relief=relief)
+            coarse = None if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
+            made = yield from SurfaceFields.from_tiles(maps, place, name=name, uv_map=uv_map, white_luminance=white_luminance, mesh_height=coarse)
             yield 1.0
             tiled = made.bind(lambda held: (Ok(None) if receiver is None else uv_density(context, receiver, held[0].uv_map)).map(lambda _: held))
         case _:
@@ -245,7 +245,7 @@ def _shown(
 
     def surfaced(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
         method: Literal["BUMP", "BOTH"] = "BUMP" if edge is None else "BOTH"
-        installed = install_surface(material, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method=method, scope=scope)
+        installed = install_surface(material, terms, namespace, method=method, scope=scope)
         return installed if receiver is None else installed.bind(lambda held: subdivided(receiver, held, edge, namespace, meters_per_unit=unit, scope=scope).map(lambda _: held))
 
     def worn(scope: ExitStack, target: bpy.types.Material | str, slots: tuple[int, ...], /) -> Outcome[bpy.types.Material]:

@@ -14,7 +14,7 @@ import msgspec
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import udim_path
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
+from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
@@ -63,8 +63,8 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
         bindings = (udim_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
         return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
-    def shader(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> tuple[Expr, Expr | None]:
-        """Builds the shader and what displaces the mesh, as `install_surface` takes them, `sources` showing an image in place of a file."""
+    def outputs(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
+        """Builds the `surface` and what gives the mesh its `displacement`, as `install_surface` takes them, `sources` showing an image in place of a file."""
         bindings: dict[MapKind, ImageSource] = {**{member: Path(path) for member, path in self.maps.items()}, **sources}
         deforms = self.displacement_scale is not None and MapKind.DISPLACEMENT in bindings
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
@@ -74,15 +74,17 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
         normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
         height, gloss, displaced = map(maps.get, (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
         base = bindings.get(MapKind.BASE_COLOR) if self.opacity_channel == "Alpha" and MapKind.ALPHA not in maps else None
-        kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
-        defaults = (
-            (openpbr_role(MapKind.ROUGHNESS.input), 1.0 - gloss if gloss is not None else None),
-            (openpbr_role(MapKind.ALPHA.input), placed(MapKind.BASE_COLOR, base, "Alpha") if base is not None else None),
-            ("Emission Luminance", 1.0 if MapKind.EMISSION in maps else None),
-            ("Geometry Normal", bump(height, normal=normal) if height is not None else normal),
-        )
-        inputs = bsdf_inputs(kind, (*defaults, *((openpbr_role(member.input), value) for member, value in maps.items() if member.input)))
-        return bsdf(inputs, kind=kind), displacement(displaced, scale=self.displacement_scale, midlevel=self.midlevel) if displaced is not None and deforms else None
+        terms = {
+            MapKind.ROUGHNESS.input: None if gloss is None else 1.0 - gloss,
+            MapKind.ALPHA.input: None if base is None else placed(MapKind.BASE_COLOR, base, "Alpha"),
+            "emission_luminance": 1.0 if MapKind.EMISSION in maps else None,
+            "geometry_normal": normal if height is None else bump(height, normal=normal),
+            **{member.input: value for member, value in maps.items() if member.input},
+        }
+        return {
+            "surface": bsdf(terms, kind=bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled),
+            "displacement": displacement(displaced, scale=self.displacement_scale, midlevel=self.midlevel) if displaced is not None and deforms else None,
+        }
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -10,13 +10,14 @@ from expression import Some
 import numpy
 
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.closures import ports
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import Graph, OUTPUTS
-from rasm.nodes.trees.editing import tree_of
+from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, Outcome
 from rasm.records.transactions import commit, unwrap
@@ -29,40 +30,53 @@ DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, "displacement_met
 
 
 def install_surface(
-    held: bpy.types.Material,
-    shader: Input,
+    material: bpy.types.Material | str,
+    terms: Mapping[str, Input],
     namespace: str,
     /,
     *,
-    displacement: Input | None = None,
-    volume: Input = None,
-    thickness: Input = None,
-    targets: Mapping[Literal["EEVEE", "CYCLES"], Mapping[Literal["Surface", "Volume", "Displacement", "Thickness"], Input]] = MappingProxyType({}),
+    targets: Mapping[Literal["EEVEE", "CYCLES"], Mapping[str, Input]] = MappingProxyType({}),
     method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None,
     aovs: Iterable[Expr] = (),
     scope: ExitStack | None = None,
 ) -> Outcome[bpy.types.Material]:
-    """Installs the default terminal and optional renderer-specific install_surface, volume and displacement."""
-    shared: dict[str, Input] = {"Surface": shader, "Volume": volume, "Displacement": displacement, "Thickness": thickness}
+    """Gives a material the surface that some terms describe, as the outputs of `SurfaceFields` and `Textured` do.
+
+    Args:
+        material: Material to shade, or the name of a new one.
+        terms: What goes to its output, by the names `surface`, `volume`, `displacement` and `thickness`. Any other is left alone.
+        namespace: Owner of the nodes.
+        targets: Terms that take the place of these in one render engine.
+        method: How the displacement shows, by what moves the mesh where left out.
+        aovs: Shader passes to write beside the surface.
+        scope: Scope that takes the change back when it closes.
+
+    Returns:
+        The material.
+    """
+    if isinstance(material, str):
+        made = bpy_call(material, bpy.data.materials.new, material).bind(emptied)
+        return build_id(made, lambda held: install_surface(held, terms, namespace, targets=targets, method=method, aovs=aovs), scope)
+    placed = {"ALL": terms} | {target: {**terms, **own} for target, own in targets.items()}
     outputs = tuple(
         Expr(
             kind=bpy.types.ShaderNodeOutputMaterial,
-            inputs=tuple(ports((shared | dict(override)).items()).items()),
+            inputs=tuple(ports((name.title(), held.get(name)) for name in ("surface", "volume", "displacement", "thickness")).items()),
             members={"target": target, "is_active_output": True},
             key=Some(OUTPUTS if target == "ALL" else f"{OUTPUTS}_{target.lower()}"),
         )
-        for target, override in (("ALL", {}), *targets.items())
+        for target, held in placed.items()
     )
-    heights = tuple(term for term in (displacement, *(inputs.get("Displacement") for inputs in targets.values())) if term is not None)
+    heights = tuple(term for held in placed.values() if (term := held.get("displacement")) is not None)
     object_maps = heights and all(isinstance(term, Expr) and term.kind is bpy.types.ShaderNodeDisplacement and term.members.get("space") == "OBJECT" for term in heights)
     mode = method or ("BOTH" if object_maps else "DISPLACEMENT" if heights else DISPLACEMENT_METHOD.prop.default)
     with ExitStack() as rollback:
         return commit(
-            combined(Graph.of(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(held))
+            combined(Graph.of(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(material))
             .bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=rollback))
-            .bind(lambda _: DISPLACEMENT_METHOD.write(held, mode))
-            .map(lambda prior: prior.map(lambda value: rollback.callback(DISPLACEMENT_METHOD.write, held, value)))
-            .map(lambda _: held),
+            .bind(lambda _: DISPLACEMENT_METHOD.write(material, mode))
+            .map(lambda prior: prior.map(lambda value: rollback.callback(DISPLACEMENT_METHOD.write, material, value)))
+            .map(lambda _: material),
             rollback,
             scope,
         )

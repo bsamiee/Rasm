@@ -1,131 +1,118 @@
-"""Principled and OpenPBR BSDF inputs, metallic reflection and thin films."""
+"""Closures of Blender in the terms of OpenPBR, both ways, with films over part of them and metals of a measured index."""
 
 from collections.abc import Iterable, Mapping
 from functools import cache
 from itertools import starmap
 from types import MappingProxyType
-from typing import Annotated, Final, Self
+from typing import Final
 
 import bpy
 from expression import Ok, option
-import msgspec
 
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor
-from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, mix
+from rasm.materials.surfaces.inputs import arithmetic, lanes, product, unit_factor
+from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FILM_THICKNESS: Final = "Thin Film Thickness"
-FILM_WEIGHT: Final = "Thin Film Weight"
-
 PRINCIPLED_INPUTS: Final[Mapping[str, str | None]] = MappingProxyType({
-    "Base Weight": None,
-    "Base Metalness": "Metallic",
-    "Base Diffuse Roughness": "Diffuse Roughness",
-    "Specular Weight": "Specular IOR Level",
-    "Specular Color": "Specular Tint",
-    "Specular Roughness": "Roughness",
-    "Specular Roughness Anisotropy": "Anisotropic",
-    "Specular IOR": "IOR",
-    "Transmission Color": None,
-    "Transmission Depth": None,
-    "Transmission Scatter": None,
-    "Transmission Scatter Anisotropy": None,
-    "Subsurface Color": None,
-    "Subsurface Radius": "Subsurface Scale",
-    "Subsurface Radius Scale": "Subsurface Radius",
-    "Subsurface Scatter Anisotropy": "Subsurface Anisotropy",
-    "Coat Color": "Coat Tint",
-    "Coat Roughness Anisotropy": None,
-    "Coat Darkening": None,
-    "Fuzz Weight": "Sheen Weight",
-    "Fuzz Color": "Sheen Tint",
-    "Fuzz Roughness": "Sheen Roughness",
-    "Emission Luminance": "Emission Strength",
-    "Geometry Opacity": "Alpha",
-    "Geometry Thin Walled": "Thin Wall",
-    "Geometry Normal": "Normal",
-    "Geometry Tangent": "Tangent",
-    "Geometry Coat Normal": "Coat Normal",
-    "Geometry Coat Tangent": None,
+    "base_weight": None,
+    "base_metalness": "Metallic",
+    "base_diffuse_roughness": "Diffuse Roughness",
+    "specular_weight": "Specular IOR Level",
+    "specular_color": "Specular Tint",
+    "specular_roughness": "Roughness",
+    "specular_roughness_anisotropy": "Anisotropic",
+    "specular_ior": "IOR",
+    "transmission_color": None,
+    "transmission_depth": None,
+    "transmission_scatter": None,
+    "transmission_scatter_anisotropy": None,
+    "subsurface_color": None,
+    "subsurface_radius": "Subsurface Scale",
+    "subsurface_radius_scale": "Subsurface Radius",
+    "subsurface_scatter_anisotropy": "Subsurface Anisotropy",
+    "coat_color": "Coat Tint",
+    "coat_roughness_anisotropy": None,
+    "coat_darkening": None,
+    "fuzz_weight": "Sheen Weight",
+    "fuzz_color": "Sheen Tint",
+    "fuzz_roughness": "Sheen Roughness",
+    "emission_luminance": "Emission Strength",
+    "thin_film_weight": None,
+    "geometry_opacity": "Alpha",
+    "geometry_thin_walled": "Thin Wall",
+    "geometry_normal": "Normal",
+    "geometry_tangent": "Tangent",
+    "geometry_coat_normal": "Coat Normal",
+    "geometry_coat_tangent": None,
 })
+"""Inputs of a Principled BSDF by the OpenPBR term they share, `None` for one it lacks. Any other goes by the same name."""
+_PRINCIPLED_UNITS: Final[Mapping[str, float]] = MappingProxyType({"specular_weight": 0.5, "thin_film_thickness": 1000.0})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOpenPBR]
 
 
-class ThinFilm(msgspec.Struct, frozen=True):
-    """An optical film in micrometers with its own index of refraction and area weight."""
-
-    thickness_um: Annotated[Input, FILM_THICKNESS]
-    ior: Annotated[Input, "Thin Film IOR"] = None
-    weight: Annotated[Input, FILM_WEIGHT] = None
-
-    @classmethod
-    def from_inputs(cls, kind: Bsdf, native: Mapping[str, Input], /) -> Self | None:
-        """Resolves authored film inputs from a native closure in micrometers."""
-        thickness, weight = native.get(FILM_THICKNESS), native.get(FILM_WEIGHT)
-        if thickness is None and weight is None:
-            return None
-        micrometers, area = (1.0, stock_default(kind, FILM_WEIGHT)) if kind is bpy.types.ShaderNodeBsdfOpenPBR else (0.001, 1.0)
-        return cls(product(input_value(kind, FILM_THICKNESS, native), micrometers), input_value(kind, "Thin Film IOR", native), unit_factor(area if weight is None else weight))
-
-    def inputs(self, kind: Bsdf, /) -> dict[str, Input]:
-        """Projects micrometers to the native closure's film thickness units."""
-        return bsdf_inputs(kind, ((FILM_THICKNESS, self.thickness_um), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SOCKETS]
+# --- [TERMS]
 
 
-def ports(terms: Iterable[tuple[str | None, Input]], /) -> dict[str, Input]:
-    """Collects supplied terms for available native sockets."""
-    return {name: term for name, term in terms if name is not None and term is not None}
+def ports(terms: Iterable[tuple[str, Input]], /) -> dict[str, Input]:
+    """Collects the terms that are stated."""
+    return {name: term for name, term in terms if term is not None}
 
 
 def openpbr_role(term: str, /) -> str:
-    """Names the input role of a term in the OpenPBR specification, as `specular_ior` names `Specular IOR`."""
+    """Names the input of a term in the OpenPBR specification, as `specular_ior` names `Specular IOR`."""
     return " ".join(word.upper() if word == "ior" else word.capitalize() for word in term.split("_"))
 
 
 def openpbr_term(role: str, /) -> str:
-    """Names the specification term of an input role."""
+    """Names the specification term of an input."""
     return role.lower().replace(" ", "_")
 
 
-def bsdf_socket(kind: Bsdf, openpbr_name: str, /) -> str | None:
-    """Returns the native input name for an OpenPBR input role, when supported."""
-    return PRINCIPLED_INPUTS.get(openpbr_name, openpbr_name) if kind is bpy.types.ShaderNodeBsdfPrincipled else openpbr_name
+@cache
+def is_length(term: str, /) -> bool:
+    """Whether Blender takes an OpenPBR term in units of the scene."""
+    return NodeInput(node=bpy.types.ShaderNodeBsdfOpenPBR, input=openpbr_role(term)).socket_type is bpy.types.NodeSocketFloatDistance
 
 
-def socket_name(kind: Bsdf, role: str, /) -> str:
-    """Resolve a shader role to its native socket name."""
-    return bsdf_socket(kind, role) or role
+def usual_value(kind: Bsdf, term: str, /) -> Input:
+    """Value an OpenPBR term has where a closure is left as Blender makes it, that of OpenPBR for one the closure lacks."""
+    socket = PRINCIPLED_INPUTS.get(term, openpbr_role(term)) if kind is bpy.types.ShaderNodeBsdfPrincipled else None
+    value = stock_default(bpy.types.ShaderNodeBsdfOpenPBR, openpbr_role(term)) if socket is None else stock_default(kind, socket)
+    return arithmetic("DIVIDE", value, _PRINCIPLED_UNITS[term]) if socket is not None and term in _PRINCIPLED_UNITS else value
 
 
-def input_value(kind: Bsdf, role: str, native: Mapping[str, Input], /) -> Input:
-    """Read a shader input or the node's default for the selected BSDF."""
-    socket = socket_name(kind, role)
-    return option.of_optional(native.get(socket)).default_with(lambda: stock_default(kind, socket))
-
-
-def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Input]], /) -> dict[str, Input]:
-    """Projects shared roles and units using the destination closure's native inputs."""
-    supplied = ports(roles)
+def bsdf_inputs(kind: Bsdf, terms: Mapping[str, Input], /) -> dict[str, Input]:
+    """States OpenPBR terms by the inputs of a closure, in the units each one takes."""
+    stated = ports(terms.items())
     if kind is bpy.types.ShaderNodeBsdfOpenPBR:
-        return supplied
-    if (weight := supplied.get("Base Weight")) not in {None, 1.0}:
-        color = option.of_optional(supplied.get("Base Color")).default_with(lambda: stock_default(kind, "Base Color"))
-        supplied = supplied | {"Base Color": mix(1.0, color, weight, blend="MULTIPLY", socket_type=bpy.types.NodeSocketColor)}
-    if (radius := supplied.get("Subsurface Radius Scale")) is not None:
-        supplied = supplied | {"Subsurface Radius Scale": broadcast(radius, bpy.types.NodeSocketVector)}
-    scale = {FILM_THICKNESS: 1000.0, "Specular Weight": 0.5}
-    return ports((bsdf_socket(kind, role), product(term, scale.get(role, 1.0))) for role, term in supplied.items())
+        return {openpbr_role(term): value for term, value in stated.items()}
+
+    def held(term: str, /) -> Input:
+        return stated[term] if term in stated else usual_value(kind, term)
+
+    weight, amount, radius = stated.get("base_weight", 1.0), stated.get("specular_roughness_anisotropy", 0.0), stated.get("subsurface_radius_scale")
+    stretch = arithmetic("MINIMUM", amount, 0.9)
+    fitted = {
+        **stated,
+        **({} if weight == 1.0 else {"base_color": product(held("base_color"), weight)}),
+        **(
+            {}
+            if amount == 0.0
+            else {"specular_roughness": arithmetic("DIVIDE", held("specular_roughness"), stretch_gain(stretch)), "specular_roughness_anisotropy": arithmetic("DIVIDE", stretch, 0.9)}
+        ),
+        **({} if radius is None else {"subsurface_radius_scale": broadcast(radius, bpy.types.NodeSocketVector)}),
+    }
+    sockets = {term: PRINCIPLED_INPUTS.get(term, openpbr_role(term)) for term in fitted}
+    return {socket: product(fitted[term], _PRINCIPLED_UNITS[term]) if term in _PRINCIPLED_UNITS else fitted[term] for term, socket in sockets.items() if socket is not None}
 
 
 def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
@@ -145,10 +132,10 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
     def read(name: str, /) -> Input:
         return option.of_optional(native.get(name)).default_with(lambda: stock_default(bpy.types.ShaderNodeBsdfPrincipled, name))
 
-    roles = {socket: role for role, socket in PRINCIPLED_INPUTS.items()}
-    shared = {openpbr_term(roles.get(name, name)): term for name, term in native.items() if term is not None and name not in {"Anisotropic Rotation", "Subsurface IOR"}}
+    terms = {socket: term for term, socket in PRINCIPLED_INPUTS.items()}
+    shared = {terms.get(name, openpbr_term(name)): term for name, term in native.items() if term is not None and name not in {"Anisotropic Rotation", "Subsurface IOR"}}
     level, index, metallic, clear = (read(name) for name in ("Specular IOR Level", "IOR", "Metallic", "Transmission Weight"))
-    stretch, thickness, radius = product(read("Anisotropic"), 0.9), product(read(FILM_THICKNESS), 0.001), read("Subsurface Radius")
+    stretch, thickness, radius = product(read("Anisotropic"), 0.9), product(read("Thin Film Thickness"), 0.001), read("Subsurface Radius")
     return {
         **shared,
         **_reflectance(level, index, plain=metallic == 0.0 or clear != 0.0),
@@ -176,8 +163,7 @@ def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
 
 def _root(color: Input, /) -> Input:
     """Square root of a color, its alpha at 1."""
-    lanes = (color[name] for name in ("Red", "Green", "Blue")) if isinstance(color, Expr) else color[:3]
-    red, green, blue = (arithmetic("POWER", lane, 0.5) for lane in lanes)
+    red, green, blue = (arithmetic("POWER", lane, 0.5) for lane in lanes(color))
     return combine_color(red, green, blue) if isinstance(color, Expr) else (red, green, blue, 1.0)
 
 
@@ -250,9 +236,9 @@ def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, 
         case bpy.types.ShaderNodeBsdfTransparent:
             return {"transmission_weight": 1.0, "transmission_color": color, "geometry_thin_walled": 1.0, "specular_weight": 0.0, "specular_ior": 1.0, "specular_roughness": 0.0}, ""
         case _ if color is None:
-            return {"geometry_opacity": 0.0}, f"No property describes {kind.bl_rna.name}, so it stands as nothing"
+            return {"geometry_opacity": 0.0}, f"No property describes {rna_definition(kind).name}, so it stands as nothing"
         case _:
-            return matte, f"No property describes {kind.bl_rna.name}, so a matte body of its color stands in"
+            return matte, f"No property describes {rna_definition(kind).name}, so a matte body of its color stands in"
 
 
 def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[str, Input]:
@@ -270,7 +256,7 @@ def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[st
 
 def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
     """States a film that is there wherever its thickness in nanometers is above 0."""
-    thickness = product(native.get(FILM_THICKNESS, 0.0), 0.001)
+    thickness = product(native.get("Thin Film Thickness", 0.0), 0.001)
     return {
         "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", thickness, 0.0),
         "thin_film_thickness": thickness,
@@ -299,7 +285,7 @@ def stock_default(kind: Bsdf, name: str, /) -> Value:
 
 
 def mix_shader(factor: Input, uncovered: Expr, covered: Expr, /) -> Expr:
-    """Mixes two complete install_surface closures by lateral area fraction."""
+    """Covers a share of a shader with another."""
     match factor:
         case int() | float() if factor <= 0.0:
             return uncovered
@@ -309,61 +295,32 @@ def mix_shader(factor: Input, uncovered: Expr, covered: Expr, /) -> Expr:
             return Expr.of(bpy.types.ShaderNodeMixShader, factor, uncovered, covered, socket_type=bpy.types.NodeSocketShader)
 
 
-def bsdf(inputs: Mapping[str, Input], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Input | None = None, film: ThinFilm | None = None) -> Expr:
-    """Builds a BSDF from native socket terms, physical cutout, and optical film."""
-    terms = (film.inputs(kind) if film is not None else {}) | ports(inputs.items())
-    alpha = bsdf_socket(kind, "Geometry Opacity") or "Geometry Opacity"
-    supplied = terms | ({} if coverage is None else {alpha: product(unit_factor(terms.get(alpha, 1.0)), unit_factor(coverage))})
-    return _film_area(kind, supplied) if kind is bpy.types.ShaderNodeBsdfPrincipled and FILM_WEIGHT in supplied else _shader(kind, supplied)
+def bsdf(terms: Mapping[str, Input], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled) -> Expr:
+    """Builds a closure from OpenPBR terms, lengths in units of the scene and the film in micrometers."""
+    native = bsdf_inputs(kind, terms)
+    return _shader(kind, native) if kind is bpy.types.ShaderNodeBsdfOpenPBR else _under_film(kind, native, terms.get("thin_film_weight"))
+
+
+def conductor_bsdf(ior: Input, extinction: Input, terms: Mapping[str, Input], /) -> Expr:
+    """Builds a metal from its index of refraction in each band, with the highlight, film and opacity that OpenPBR terms state."""
+    shared = ("specular_roughness", "thin_film_", "geometry_normal", "geometry_tangent")
+    lobe = bsdf_inputs(bpy.types.ShaderNodeBsdfPrincipled, {name: term for name, term in terms.items() if name.startswith(shared)})
+    native = {"IOR": ior, "Extinction": extinction, **{"Anisotropy" if name == "Anisotropic" else name: term for name, term in lobe.items()}}
+    shader = _under_film(bpy.types.ShaderNodeBsdfMetallic, native, terms.get("thin_film_weight"), fresnel_type="PHYSICAL_CONDUCTOR")
+    return mix_shader(terms.get("geometry_opacity", 1.0), Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
 
 
 def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Input], /, **members: Value) -> Expr:
     return Expr(kind=kind, inputs=tuple(native.items()), members=members, socket="BSDF", socket_type=bpy.types.NodeSocketShader)
 
 
-def _film_area(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], supplied: dict[str, Input], /, **members: Value) -> Expr:
-    native = {name: term for name, term in supplied.items() if name != FILM_WEIGHT}
-    bare = native | {FILM_THICKNESS: 0.0}
-    weight = unit_factor(supplied.get(FILM_WEIGHT, 1.0))
-    match weight, native.get(FILM_THICKNESS):
-        case (0.0, _) | (_, 0.0):
-            return _shader(kind, bare, **members)
-        case 1.0, _:
-            return _shader(kind, native, **members)
-        case _:
-            return mix_shader(weight, _shader(kind, bare, **members), _shader(kind, native, **members))
-
-
-def conductor_bsdf(
-    ior: Input,
-    extinction: Input,
-    /,
-    *,
-    roughness: Input,
-    anisotropy: Input = None,
-    normal: Input = None,
-    tangent: Input = None,
-    opacity: Input = 1.0,
-    film_nm: tuple[Input, Input, Input] = (None, None, None),
-) -> Expr:
-    """Builds multiscatter GGX with complex RGB IOR and a separately weighted optical film."""
-    thickness, film_ior, film_weight = film_nm
-    native = ports((
-        ("IOR", ior),
-        ("Extinction", extinction),
-        ("Roughness", roughness),
-        ("Anisotropy", anisotropy),
-        ("Normal", normal),
-        ("Tangent", tangent),
-        (FILM_THICKNESS, thickness),
-        ("Thin Film IOR", film_ior),
-        (FILM_WEIGHT, film_weight),
-    ))
-    kind = bpy.types.ShaderNodeBsdfMetallic
-    shader = _film_area(kind, native, fresnel_type="PHYSICAL_CONDUCTOR")
-    return shader if opacity == 1.0 else mix_shader(opacity, Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
+def _under_film(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Input], weight: Input, /, **members: Value) -> Expr:
+    """Lays its film over a share of a closure that takes a thickness alone."""
+    share = 0.0 if weight is None or native.get("Thin Film Thickness") in {None, 0.0} else unit_factor(weight)
+    bare = {name: term for name, term in native.items() if not name.startswith("Thin Film")}
+    return mix_shader(share, _shader(kind, bare, **members), _shader(kind, native, **members))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ThinFilm"]
+__all__ = ()
