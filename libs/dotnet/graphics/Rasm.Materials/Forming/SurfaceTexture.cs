@@ -40,10 +40,10 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
     [Description("Where the texels lie, for native code of the caller")]
     public texture_memory Memory { get; }
 
-    private static int Bytes(texture_scalar scalar) => scalar switch {
-        texture_scalar.float32 or texture_scalar.uint32 or texture_scalar.int32 => sizeof(float),
-        texture_scalar.float16 or texture_scalar.uint16 or texture_scalar.int16 or texture_scalar.unorm16 => sizeof(short),
-        texture_scalar.uint8 or texture_scalar.int8 or texture_scalar.unorm8 => sizeof(byte),
+    private static int Bytes(TextureScalar scalar) => scalar switch {
+        TextureScalar.Float32 or TextureScalar.Uint32 or TextureScalar.Int32 => sizeof(float),
+        TextureScalar.Float16 or TextureScalar.Uint16 or TextureScalar.Int16 or TextureScalar.Unorm16 => sizeof(short),
+        TextureScalar.Uint8 or TextureScalar.Int8 or TextureScalar.Unorm8 => sizeof(byte),
     };
 
     private MemoryTexture(PixelExtent extent, texture_memory memory, System.Array? own) : base(extent) => (Memory, _own) = (memory, own);
@@ -56,7 +56,7 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
            from extent in PixelExtent.Validated(checked((int)texels.width), checked((int)texels.height))
            select new MemoryTexture(extent, texels with { row = texels.row > 0 ? texels.row : (ulong)texels.width * texels.lanes * (ulong)Bytes(texels.scalar) }, own: null);
 
-    internal static Fin<MemoryTexture> Of(PixelExtent extent, int lanes, texture_scalar scalar) {
+    internal static Fin<MemoryTexture> Of(PixelExtent extent, int lanes, TextureScalar scalar) {
         long across = ((long)extent.Width * lanes * Bytes(scalar) + sizeof(Vector4) - 1) / sizeof(Vector4);
         return Fault.Unless(across * extent.Height <= System.Array.MaxLength, MaterialReason.OutOfMemory, (extent, lanes, scalar)).Map(_ => {
             Vector4[] own = GC.AllocateUninitializedArray<Vector4>((int)across * extent.Height, pinned: true);

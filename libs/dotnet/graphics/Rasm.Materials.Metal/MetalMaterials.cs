@@ -87,7 +87,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     internal override int LargestSide => _renderer.Map(static held => held.Textures.LargestSide).IfNone(base.LargestSide);
 
-    internal override Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, texture_scalar scalar, bool mapped)
+    internal override Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
         => from textures in Textures
            from lease in mapped ? textures.Mapped(Shape(extent, lanes, scalar)) : textures.Leased(Shape(extent, lanes, scalar))
            select (SurfaceTexture)new MetalTexture(lease);
@@ -105,21 +105,21 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
     internal override Fin<long> Rows(int width, Seq<int> lanes, int share)
         => from textures in Textures
            from row in PixelExtent.Validated(width, 1)
-           from bytes in lanes.Traverse(count => textures.MappedBytes(Shape(row, count, texture_scalar.float32))).As()
+           from bytes in lanes.Traverse(count => textures.MappedBytes(Shape(row, count, TextureScalar.Float32))).As()
            select long.Min(textures.Available / share / long.Max(1L, bytes.Sum()), (long)textures.Device.MaxBufferLength / bytes.Fold(1L, long.Max));
 
-    private static TextureShape Shape(PixelExtent extent, int lanes, texture_scalar scalar) {
+    private static TextureShape Shape(PixelExtent extent, int lanes, TextureScalar scalar) {
         (MTLPixelFormat one, MTLPixelFormat two, MTLPixelFormat four) = scalar switch {
-            texture_scalar.float32 => (MTLPixelFormat.R32Float, MTLPixelFormat.RG32Float, MTLPixelFormat.RGBA32Float),
-            texture_scalar.float16 => (MTLPixelFormat.R16Float, MTLPixelFormat.RG16Float, MTLPixelFormat.RGBA16Float),
-            texture_scalar.uint32 => (MTLPixelFormat.R32Uint, MTLPixelFormat.RG32Uint, MTLPixelFormat.RGBA32Uint),
-            texture_scalar.int32 => (MTLPixelFormat.R32Sint, MTLPixelFormat.RG32Sint, MTLPixelFormat.RGBA32Sint),
-            texture_scalar.uint16 => (MTLPixelFormat.R16Uint, MTLPixelFormat.RG16Uint, MTLPixelFormat.RGBA16Uint),
-            texture_scalar.int16 => (MTLPixelFormat.R16Sint, MTLPixelFormat.RG16Sint, MTLPixelFormat.RGBA16Sint),
-            texture_scalar.uint8 => (MTLPixelFormat.R8Uint, MTLPixelFormat.RG8Uint, MTLPixelFormat.RGBA8Uint),
-            texture_scalar.int8 => (MTLPixelFormat.R8Sint, MTLPixelFormat.RG8Sint, MTLPixelFormat.RGBA8Sint),
-            texture_scalar.unorm16 => (MTLPixelFormat.R16Unorm, MTLPixelFormat.RG16Unorm, MTLPixelFormat.RGBA16Unorm),
-            texture_scalar.unorm8 => (MTLPixelFormat.R8Unorm, MTLPixelFormat.RG8Unorm, MTLPixelFormat.RGBA8Unorm),
+            TextureScalar.Float32 => (MTLPixelFormat.R32Float, MTLPixelFormat.RG32Float, MTLPixelFormat.RGBA32Float),
+            TextureScalar.Float16 => (MTLPixelFormat.R16Float, MTLPixelFormat.RG16Float, MTLPixelFormat.RGBA16Float),
+            TextureScalar.Uint32 => (MTLPixelFormat.R32Uint, MTLPixelFormat.RG32Uint, MTLPixelFormat.RGBA32Uint),
+            TextureScalar.Int32 => (MTLPixelFormat.R32Sint, MTLPixelFormat.RG32Sint, MTLPixelFormat.RGBA32Sint),
+            TextureScalar.Uint16 => (MTLPixelFormat.R16Uint, MTLPixelFormat.RG16Uint, MTLPixelFormat.RGBA16Uint),
+            TextureScalar.Int16 => (MTLPixelFormat.R16Sint, MTLPixelFormat.RG16Sint, MTLPixelFormat.RGBA16Sint),
+            TextureScalar.Uint8 => (MTLPixelFormat.R8Uint, MTLPixelFormat.RG8Uint, MTLPixelFormat.RGBA8Uint),
+            TextureScalar.Int8 => (MTLPixelFormat.R8Sint, MTLPixelFormat.RG8Sint, MTLPixelFormat.RGBA8Sint),
+            TextureScalar.Unorm16 => (MTLPixelFormat.R16Unorm, MTLPixelFormat.RG16Unorm, MTLPixelFormat.RGBA16Unorm),
+            TextureScalar.Unorm8 => (MTLPixelFormat.R8Unorm, MTLPixelFormat.RG8Unorm, MTLPixelFormat.RGBA8Unorm),
         };
         return new(extent, lanes switch { 1 => one, 2 => two, _ => four }, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
     }

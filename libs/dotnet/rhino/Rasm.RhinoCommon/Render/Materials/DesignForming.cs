@@ -114,7 +114,7 @@ public class DesignForming {
     private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, UnitsNet.Length pitch, LaidDomain part, Seq<MaterialProperty> properties, MaterialExr format, Stream stream)
         => (from extent in IO.lift(PixelExtent.Validated(part.Area.Width, part.Area.Height))
             from points in use(library.Texture(extent))
-            from charts in use(library.Texture(extent, lanes: 1, texture_scalar.uint32))
+            from charts in use(library.Texture(extent, lanes: 1, TextureScalar.Uint32))
             from onward in part.Write(points.Texels<Vector4>, charts.Texels<uint>)
             from known in part.Known.MapM(plane => use(library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)))
             from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, pitch) { Charts = Some(charts), Continuations = onward }) {
