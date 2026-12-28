@@ -24,6 +24,7 @@ Tags:
     - { Name: material_glass_constituent, EnumKind: CFClosedEnum }
     - { Name: material_photovoltaic_constituent, EnumKind: CFClosedEnum }
     - { Name: material_leaf_constituent, EnumKind: CFClosedEnum }
+    - { Name: material_vein_course, EnumKind: CFClosedEnum }
     - { Name: material_contact, EnumKind: CFClosedEnum }
     - { Name: material_liquid_constituent, EnumKind: CFClosedEnum }
     - { Name: material_bark_part, EnumKind: CFClosedEnum }
