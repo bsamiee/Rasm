@@ -65,11 +65,11 @@ private let lights = [
 private let reliefs: KeyValuePairs<String, effect_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let foils = reliefs.map { name, relief in
-    EffectCase(LayerBody.foil(relief), ["variant": "foil", "relief": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
+    EffectCase(LayerBody.foil(relief), ["variant": "foil", "relief": name], answer: changes(light: 0.5...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
 }
 
 private let finishes = [
-    EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
+    EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 0.7...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
     EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
     EffectCase(NeonTube(width: 24), answer: changes(light: 1.0005...3, detail: 0.5...4, touched: 0.005...1, balance: nil)),

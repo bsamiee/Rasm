@@ -6,6 +6,7 @@ internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import Vector
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -211,6 +212,18 @@ extension Warp {
         public static func resting(columns: Int, rows: Int) -> Self {
             let last = SIMD2(Float(max(2, columns) - 1), Float(max(2, rows) - 1))
             return Self(points: (0..<max(2, rows)).flatMap { row in (0..<max(2, columns)).map { column in SIMD2(Float(column), Float(row)) / last } }, columns: max(2, columns))
+        }
+
+        public static func sheet(through curves: [Path], drawnIn size: CGSize, columns: Int = 48) -> Self {
+            let last = max(2, columns) - 1
+            let points = curves.flatMap { curve in
+                let start = VectorSegment.contours(of: curve.cgPath).first?.first?.quadratics(within: 1).first?.p0
+                return (0...last).compactMap { column -> SIMD2<Float>? in
+                    let end = column == 0 ? nil : curve.trimmedPath(from: 0, to: Double(column) / Double(last)).currentPoint
+                    return (end.map { place in SIMD2(Float(place.x), Float(place.y)) } ?? start).map { place in place / size.extent }
+                }
+            }
+            return Self(points: points, columns: last + 1)
         }
 
         private func landed(in frame: EffectFrame) -> WarpMap {

@@ -58,7 +58,7 @@ typedef struct SUBJECT(light) effect_layer_foil {
     packed_float2 hues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the rainbow it shows, from violet at 0 to red at 1");
     packed_float2 center MEANING("Points right and down from the corner of the layer to the middle of the figure");
     float span PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points a unit of the figure spans");
-    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light the grooves send back") USUAL(0.0F, 1.0F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light the grooves send back, which up to 1 is taken from what lies beneath") USUAL(0.0F, 1.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the grooves, which blurs one color into the next") USUAL(0.05F, 0.5F);
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a second set of grooves across the first, whose rainbow rolls against it as the sheet leans");
     float turn MEANING("Turns added to every groove");
@@ -122,18 +122,24 @@ PRESET effect_foil_relief effect_foil_relief_sunburst = {.arms = 24.0F, .core = 
 
 struct Layer_ray {
     float3 toward;
-    float spread;
+    float3 across;
+    float3 up;
     float3 irradiance;
 
     static auto of(const device metal_light* const lamp, const float3 point) -> Layer_ray {
+        constexpr float3 turned(1.0F, -1.0F, 1.0F);
         const shading::Light light{*lamp};
-        const bool distant = light.distant();
-        const float3 offset = float3(light.held.center) - (distant ? float3(0.0F) : point);
-        const float3 toward = safe_normalize(offset);
-        const float near = safe_div(0.5F * (metal::length(float3(light.held.across)) + metal::length(float3(light.held.up))), metal::length(offset));
+        const shading::Face face = light.seen_from(point);
+        const float3 toward = safe_normalize(face.middle);
         const float3 arriving = shading::Lamps<1U, const device metal_light*>{lamp, 1U}.irradiance(point, toward);
-        return {toward * float3(1.0F, -1.0F, 1.0F), 0.5F * (distant ? light.held.angular_radius : metal::min(near, 1.0F)), toward.z > 0.0F ? arriving : float3(0.0F)};
+        const auto deviation = [&](const float3 axis) {
+            const float share = safe_div(light.round() ? 0.5F : metal::rsqrt(3.0F), metal::max(metal::length(face.middle), metal::length(axis)));
+            return turned * share * (axis - metal::dot(axis, toward) * toward);
+        };
+        return {turned * toward, deviation(face.across), deviation(face.up), toward.z > 0.0F ? arriving : float3(0.0F)};
     }
+
+    auto variance() const -> float { return 0.5F * (metal::length_squared(across) + metal::length_squared(up)); }
 };
 
 // --- [GROOVES]
@@ -168,19 +174,26 @@ static inline auto groove_turns(const thread effect_foil_relief& relief, const f
 
 [[gnu::always_inline]] static inline auto groove_light(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
     constexpr float faintest = 3.5F;
+    constexpr float sharpest = 0x1p-16F;
+    const auto grooves = rotation(angle);
     const float3 path = (ray.toward + float3(0.0F, 0.0F, 1.0F)) * frame;
-    const float2 across = path.xy * rotation(angle);
+    const float2 across = path.xy * grooves;
+    const float2 wide = (ray.across * frame).xy * grooves;
+    const float2 tall = (ray.up * frame).xy * grooves;
     const float slopes = path.z * foil.roughness * foil.roughness;
-    const float spread = metal::max(metal::sqrt(0.5F * slopes * slopes + ray.spread * ray.spread), 0x1p-8F);
+    const float2 variance = metal::max(0.5F * slopes * slopes + wide * wide + tall * tall, sharpest);
+    const float shared = (wide.x * wide.y + tall.x * tall.y) / variance.y;
+    const float along = metal::sqrt(variance.y);
     const auto split = [&] {
+        const float spread = metal::sqrt(metal::max(variance.x - shared * shared * variance.y, sharpest));
         const float2 hues = metal::saturate(float2(foil.hues));
         const float2 seen = metal::mix(float2(visible_light.shortest), float2(visible_light.longest), float2(hues.x, metal::max(hues.x, hues.y)));
         const metal_spectral_quadrature range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), visible_light.count, visible_light.offset, visible_light.averaging};
-        const float3 received = observed(Diffraction{foil.grating, range, across.x, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
-        const float aligned = normal_density(across.y / spread) / spread;
+        const float3 received = observed(Diffraction{foil.grating, range, across.x - shared * across.y, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
+        const float aligned = normal_density(across.y / along) / along;
         return metal::max(transform(rec709_gamut.from_xyz) * received, 0.0F) * (aligned / observed(visible_light, illuminant_d65).received.y) * ray.irradiance;
     };
-    return metal::abs(across.y) < faintest * spread ? split() : float3(0.0F);
+    return metal::abs(across.y) < faintest * along ? split() : float3(0.0F);
 }
 
 // --- [LIGHT]
@@ -209,7 +222,7 @@ struct Layer_finish {
         return foil.strength * sent;
     }
 
-    [[gnu::always_inline]] auto sparkled(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float3 {
+    [[gnu::always_inline]] auto sparkled(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float4 {
         const effect_layer_flake flake = record.flake;
         const uint count = record.body.light.lamps;
         const auto rays = collected<effect_layer_most_lamps>([&](const uint index) { return index < count ? Layer_ray::of(lamps + index, point) : Layer_ray{}; });
@@ -221,8 +234,8 @@ struct Layer_finish {
         const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
             return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
         };
-        const float3 sent = scatter_fold(
-            record.flakes, at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float3(0.0F), [&](const float3 held, const Scattered found, const float2 offset, const Scatter_lattice) {
+        const float4 sent = scatter_fold(
+            record.flakes, at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float4(0.0F), [&](const float4 held, const Scattered found, const float2 offset, const Scatter_lattice) {
                 const float2 lean = bearing(flake.tilt * metal::sqrt(found.draw.x));
                 const float3 facet = frame * float3(lean.y * bearing(math_tau * found.draw.y), lean.x);
                 const float disc = scatter_disc(found, offset, flake.softness, pixel);
@@ -233,18 +246,25 @@ struct Layer_finish {
                 const auto answered = [&](const uint index, const float3 sum) {
                     const Layer_ray ray = rays[index];
                     const float match = metal::dot(facet, safe_normalize(ray.toward + float3(0.0F, 0.0F, 1.0F)));
-                    const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), ray.spread * ray.spread);
+                    const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), 0.5F * ray.variance());
                     const float spark = flash > 0.0F ? 0.25F * facets.distribution(float3(metal::sqrt(metal::max(1.0F - match * match, 0.0F)), 0.0F, match)) : 0.0F;
                     return sum + (flash * spark + even) * ray.irradiance;
                 };
-                return flash + even > 0.0F ? held + found.share * found.gain * fold(Steps<effect_layer_most_lamps>(count), float3(0.0F), answered) : held;
+                return flash + even > 0.0F ? held + found.share * float4(found.gain * fold(Steps<effect_layer_most_lamps>(count), float3(0.0F), answered), disc) : held;
             });
-        return flake.strength * float3(flake.color) * sent;
+        return float4(flake.strength * float3(flake.color) * sent.rgb, metal::saturate(flake.strength) * metal::saturate(sent.a));
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_form form, const device metal_light* const lamps, const float3 point) const -> float3 {
+    auto mirrored() const -> float3 {
+        const float3 whole = record.foil.grating.efficiency(float4(0.0F), 2.0F, Wavelengths{float4(rgb_wavelengths, 1.0F), 0.0F}).rgb;
+        return metal::mix(float3(1.0F), whole, metal::saturate(record.foil.strength * (1.0F + record.foil.crossing)));
+    }
+
+    [[gnu::always_inline]] auto operator()(const Layer_form form, const device metal_light* const lamps, const float3 point) const -> Layer_finished {
         const metal::float3x3 frame = shading::basis(slope_normal(form.front.slope), float3(1.0F, 0.0F, 0.0F));
-        return (foiled() ? grooved(frame, lamps, point) : float3(0.0F)) + (flaked() ? sparkled(frame, lamps, point) : float3(0.0F));
+        const Layer_finished foil = foiled() ? Layer_finished{mirrored(), grooved(frame, lamps, point)} : Layer_finished{};
+        const float4 flakes = flaked() ? sparkled(frame, lamps, point) : float4(0.0F);
+        return {foil.kept * (1.0F - flakes.a), foil.light * (1.0F - flakes.a) + flakes.rgb};
     }
 };
 
