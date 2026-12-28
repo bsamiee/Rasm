@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-telemetry"
 version           = "0.1.0"
-description       = "Logging and telemetry of a process or threadless host: log settings, JSON entries in rotated files, child output and unhandled exceptions as entries, and OpenTelemetry instrumentation"
+description       = "Logs, traces and metrics of a program, or of one package inside a host: JSON lines in rotated files, exceptions and crashes, and OpenTelemetry export"
 classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.telemetry"]
@@ -24,8 +24,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+faults        = [
+    "expression>=7",                                # Failed results a span records
+    "rasm-records",                                 # Faults a span states as its error
+]
 export        = [
-    "expression>=7",                                # Ordered processor registration
     "opentelemetry-sdk",                            # Tracer provider outside the process-wide one, resource detectors, and the span processor exporting on flush
 ]
 process       = [
@@ -34,9 +37,7 @@ process       = [
     "rasm-telemetry[export]",                       # Providers the scope shuts down and the resource of each exported signal
 ]
 otlp-http     = [
-    "opentelemetry-exporter-otlp-common",           # Compression values a collector takes beside the HTTP exporter's own
     "opentelemetry-exporter-otlp-proto-http",       # OTLP exporters over HTTP, `otlp_proto_http` and `otlp` under the `http/protobuf` protocol, and the collector of a host plug-in
-    "rasm-telemetry[export]",                       # Span processor and provider a collector's exporter joins
 ]
 otlp-grpc     = [
     "opentelemetry-exporter-otlp-proto-grpc",       # OTLP exporters over gRPC, `otlp_proto_grpc` and `otlp` under the `grpc` protocol

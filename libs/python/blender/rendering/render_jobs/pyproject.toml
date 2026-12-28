@@ -7,21 +7,18 @@ description       = "Render output names, queues, scheduling, worker supervision
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.render_jobs"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "httpx2",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "opentelemetry-api",
-    "opentelemetry-instrumentation-httpx",
-    "opentelemetry-semantic-conventions",
-    "portalocker",
     "rasm-records",
-    "rasm-telemetry",
-    "tenacity",
-    "wakepy",
 ]
+
+[project.optional-dependencies]
+notices     = ["httpx2", "opentelemetry-instrumentation-httpx", "tenacity"]
+supervision = ["rasm-telemetry[faults]", "tenacity", "wakepy"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

@@ -7736,7 +7736,6 @@ name = "rasm-bench-runtime"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/libraries/runtime" }
 dependencies = [
-    { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "opentelemetry-sdk" },
@@ -7757,10 +7756,10 @@ dependencies = [
     { name = "msgspec" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-configuration" },
-    { name = "opentelemetry-semantic-conventions" },
     { name = "platformdirs" },
     { name = "rasm-records" },
-    { name = "rasm-telemetry", extra = ["configuration", "metrics", "otlp-grpc", "otlp-http", "process"] },
+    { name = "rasm-telemetry", extra = ["configuration", "faults", "metrics", "otlp-grpc", "otlp-http", "process"] },
+    { name = "rich" },
     { name = "structlog" },
     { name = "sysexits" },
 ]
@@ -7774,14 +7773,10 @@ dependencies = [
     { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "opentelemetry-semantic-conventions" },
     { name = "platformdirs" },
     { name = "pytest" },
     { name = "rasm-cli" },
     { name = "rasm-records" },
-    { name = "rasm-telemetry" },
     { name = "rasm-testing", extra = ["telemetry"] },
     { name = "sysexits" },
 ]
@@ -7828,6 +7823,9 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec", extra = ["toml"] },
     { name = "numpy" },
+    { name = "portalocker" },
+    { name = "tenacity" },
+    { name = "typing-extensions" },
 ]
 
 [[package]]
@@ -7840,6 +7838,7 @@ dependencies = [
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "numpy" },
+    { name = "portalocker" },
     { name = "pytest" },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["bench"] },
@@ -7863,8 +7862,11 @@ configuration = [
     { name = "opentelemetry-configuration" },
 ]
 export = [
-    { name = "expression" },
     { name = "opentelemetry-sdk" },
+]
+faults = [
+    { name = "expression" },
+    { name = "rasm-records" },
 ]
 metrics = [
     { name = "opentelemetry-instrumentation-system-metrics" },
@@ -7873,13 +7875,9 @@ otlp-grpc = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
 ]
 otlp-http = [
-    { name = "expression" },
-    { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
-    { name = "opentelemetry-sdk" },
 ]
 process = [
-    { name = "expression" },
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },
@@ -7894,12 +7892,11 @@ dependencies = [
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
-    { name = "opentelemetry-exporter-otlp-common" },
-    { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-proto" },
     { name = "opentelemetry-sdk" },
     { name = "pytest" },
-    { name = "rasm-telemetry", extra = ["configuration", "otlp-http", "process"] },
+    { name = "rasm-records" },
+    { name = "rasm-telemetry", extra = ["configuration", "faults", "otlp-http", "process"] },
     { name = "rasm-testing", extra = ["hosting", "telemetry"] },
     { name = "structlog" },
 ]

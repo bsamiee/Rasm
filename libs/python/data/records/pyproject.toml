@@ -14,6 +14,9 @@ dependencies = [
     "expression>=7",         # Results, options, and collections over records, `Ok` and `Error` classes to match on. Packages depending on this one inherit the bound
     "msgspec[toml]>=0.23.0", # Records, tagged unions, field bounds, and JSON, TOML, and MessagePack codecs, typed through `TypeForm` from 0.23.0. Packages depending on this one inherit the bound
     "numpy>=2.3.4",          # Content hashes of array buffers, 2.3.4 the release Blender bundles
+    "portalocker",           # Lock around a record file every session updates
+    "tenacity",              # Renames tried again while a reader holds the target on Windows or an SMB share
+    "typing-extensions",     # `TypeForm` on Python 3.13
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

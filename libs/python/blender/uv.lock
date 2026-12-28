@@ -371,6 +371,18 @@ wheels = [
 ]
 
 [[package]]
+name = "greenlet"
+version = "3.5.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/6e/0091f175ccd02b02bc8811bbcbcc6ac2e980be116e3b2f7a736ca322bf84/greenlet-3.5.6.tar.gz", hash = "sha256:8e67c43bdfc88d5fee6db0d3e40175b362fc95fb85f0412d233b9b203c53a575", size = 207653, upload-time = "2026-09-14T15:42:51.806Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/a1/e720a38852366c589e1a46cf570b886507ad2cf591050c203365638baab0/greenlet-3.5.6-cp313-cp313-macosx_11_0_universal2.whl", hash = "sha256:f96f0e30b5a95c7631b12bfe214cbc90ec8fe8cfa36920596c10514a65743519", size = 294627, upload-time = "2026-09-14T14:24:40.102Z" },
+    { url = "https://files.pythonhosted.org/packages/85/cb/ab0c123c514ed4e94c0dc9ee2e86362633e6b998cfc05de7fc9ac2eb9690/greenlet-3.5.6-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f98e8215e172f567ce80eeaed9107fb4d32b6c44f26983d9b8334658136a205a", size = 623779, upload-time = "2026-09-14T14:36:01.104Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/37/50f8813163148d6234e08b23dcad6a9e37f01d148c8ec976e4c44ea2d918/greenlet-3.5.6-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:06c0e933290fba8ffe53ead4ae1b8044b0e9754b75cebf381aa2bc3e50d82fac", size = 1647590, upload-time = "2026-09-14T14:35:51.173Z" },
+    { url = "https://files.pythonhosted.org/packages/86/da/b7669b09586365654083a62bd0724cf06cb74bd5085a15cdd161271f992f/greenlet-3.5.6-cp313-cp313-win_amd64.whl", hash = "sha256:5b602b4201b965a8354d74e232364a66ff243dd142e350d035f46169bb36e13d", size = 324086, upload-time = "2026-09-14T14:23:48.428Z" },
+]
+
+[[package]]
 name = "grpcio"
 version = "1.86.1"
 source = { registry = "https://pypi.org/simple" }
@@ -559,6 +571,7 @@ dependencies = [
     { name = "hatchling" },
     { name = "materialx" },
     { name = "mitsuba-oidn" },
+    { name = "numpy" },
     { name = "opencolorio" },
     { name = "openexr" },
     { name = "packaging" },
@@ -594,6 +607,33 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl", hash = "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67", size = 134899, upload-time = "2025-03-05T20:05:00.369Z" },
+]
+
+[[package]]
+name = "jsonschema"
+version = "4.26.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "jsonschema-specifications" },
+    { name = "referencing" },
+    { name = "rpds-py" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b3/fc/e067678238fa451312d4c62bf6e6cf5ec56375422aee02f9cb5f909b3047/jsonschema-4.26.0.tar.gz", hash = "sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326", size = 366583, upload-time = "2026-01-07T13:41:07.246Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl", hash = "sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce", size = 90630, upload-time = "2026-01-07T13:41:05.306Z" },
+]
+
+[[package]]
+name = "jsonschema-specifications"
+version = "2025.9.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "referencing" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/19/74/a633ee74eb36c44aa6d1095e7cc5569bebf04342ee146178e2d36600708b/jsonschema_specifications-2025.9.1.tar.gz", hash = "sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d", size = 32855, upload-time = "2025-09-08T01:34:59.186Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl", hash = "sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe", size = 18437, upload-time = "2025-09-08T01:34:57.871Z" },
 ]
 
 [[package]]
@@ -896,6 +936,21 @@ wheels = [
 ]
 
 [[package]]
+name = "opentelemetry-configuration"
+version = "0.67b2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jsonschema" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/87/73/b9734ede7bb15714929f62dff12338285a93588ab1705b91794d709ad967/opentelemetry_configuration-0.67b2.tar.gz", hash = "sha256:54172c2ae1aea112f46d69c2511dce095d8ad76c3399667f007b3d6b425e183d", size = 93065, upload-time = "2026-12-17T10:11:17.141Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/db/10/30a42d16aed6422f4566878b2d02abe3f076f863821ca75b542f776f57aa/opentelemetry_configuration-0.67b2-py3-none-any.whl", hash = "sha256:ba9bf086ec69c86d3c6a6f41bd1cce3c3b75b3eccdb8b0851be883ea1ded142a", size = 61572, upload-time = "2026-12-17T10:10:56.817Z" },
+]
+
+[[package]]
 name = "opentelemetry-distro"
 version = "0.67b2"
 source = { registry = "https://pypi.org/simple" }
@@ -1018,6 +1073,21 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e3/cd/4dbd97fcc80b6e462851ab92f395f7611a572fd68375ea38d36d5a81caff/opentelemetry_instrumentation_httpx-0.67b2.tar.gz", hash = "sha256:d9798952a10b3a48304ff69b3cb772cc997a896179922c637343489c89f84396", size = 27027, upload-time = "2026-12-17T10:13:57.182Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b1/59/4334c5ec2c59c73382d857a1675a5adae71a74dbff74759a6908cb34e4b1/opentelemetry_instrumentation_httpx-0.67b2-py3-none-any.whl", hash = "sha256:87e5585ecb86f249c0df33ca20902f06b69e72bfcd06d6faf5a30e3582e9ff3a", size = 18129, upload-time = "2026-12-17T10:13:16.481Z" },
+]
+
+[[package]]
+name = "opentelemetry-instrumentation-system-metrics"
+version = "0.67b2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "psutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/74/58c53d2b8c3bf971975e306f036c75e7cb56fb08849b33413758e15e68dd/opentelemetry_instrumentation_system_metrics-0.67b2.tar.gz", hash = "sha256:13043a45a8ee13d46d007bdfc42290826abc3ab4343bc6b0445abecc9e69d5a3", size = 17218, upload-time = "2026-12-17T10:14:08.635Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/f0/9fa067faf91392a5c7155c86722968a6afd9d0348df11121613400409099/opentelemetry_instrumentation_system_metrics-0.67b2-py3-none-any.whl", hash = "sha256:e12039664e2ff3a1f3ba247bb1f66873ab1ebb90bac92fa4a9a46f5635560d87", size = 13915, upload-time = "2026-12-17T10:13:32.113Z" },
 ]
 
 [[package]]
@@ -1414,19 +1484,37 @@ wheels = [
 ]
 
 [[package]]
+name = "pyyaml"
+version = "6.0.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/84/61687654a726c5a28b92f74c70745ee9bf769167e0222135399fe183abbe/pyyaml-6.0.5.tar.gz", hash = "sha256:0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4", size = 139350, upload-time = "2026-12-15T00:32:42.355Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8b/87/1a880870af3b20046734a240d26cef63c8233c4decbed3cdcc8d04314004/pyyaml-6.0.5-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:a4b16f83777eef76db37cc56ff6a00db7a9fd140e3b3eac8e3c10ba8bde7fe9b", size = 180512, upload-time = "2026-12-15T00:31:51.245Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/02/123fb71a562339d0d384f474ebd0020cf4abb4520716ba5e68b52aa69a43/pyyaml-6.0.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e", size = 839453, upload-time = "2026-12-15T00:31:55.381Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/0d/aac4f4903238bd4ecfdf46d7e72adc6cadf6af4e8e57b1120d2c535f03fc/pyyaml-6.0.5-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:544e1ee9cafed6c542e73f221e9802014b979aa26a359900e3c828b8d083c27f", size = 815371, upload-time = "2026-12-15T00:31:57.566Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5e/5d53fea63184b75c8feac06df4c6ac13b63df5210fbcd1dbc73a99e4e726/pyyaml-6.0.5-cp313-cp313-win_amd64.whl", hash = "sha256:3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230", size = 154876, upload-time = "2026-12-15T00:31:59.669Z" },
+]
+
+[[package]]
 name = "rasm-addons"
 version = "0.1.0"
 source = { editable = "application/addons" }
 dependencies = [
+    { name = "cachetools" },
+    { name = "concurrent-log-handler" },
     { name = "expression" },
     { name = "msgspec" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "opentelemetry-semantic-conventions" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-records" },
-    { name = "rasm-telemetry", extra = ["otlp-grpc", "otlp-http", "process"] },
     { name = "structlog" },
+]
+
+[package.optional-dependencies]
+telemetry = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
+    { name = "rasm-telemetry", extra = ["faults", "otlp-http", "process"] },
 ]
 
 [[package]]
@@ -1476,6 +1564,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "pytest" },
+    { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-render" },
@@ -1548,6 +1637,7 @@ version = "0.1.0"
 source = { editable = "../../../tests/support/python/blender_host" }
 dependencies = [
     { name = "expression" },
+    { name = "greenlet" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openexr" },
@@ -1555,7 +1645,7 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "psutil" },
     { name = "pytest" },
-    { name = "rasm-addons" },
+    { name = "rasm-addons", extra = ["telemetry"] },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-nodes" },
@@ -1664,7 +1754,7 @@ dependencies = [
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
+    { name = "rasm-render-jobs", extra = ["notices", "supervision"] },
 ]
 
 [[package]]
@@ -1711,12 +1801,31 @@ dev = [
     { name = "scipy-stubs" },
     { name = "ty" },
     { name = "types-defusedxml" },
+    { name = "types-greenlet" },
     { name = "types-psutil" },
     { name = "vulture" },
 ]
 test = [
     { name = "defusedxml" },
     { name = "rasm-testing" },
+]
+
+[[package]]
+name = "rasm-cli"
+version = "0.1.0"
+source = { editable = "../runtime/cli" }
+dependencies = [
+    { name = "cyclopts" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-configuration" },
+    { name = "platformdirs" },
+    { name = "rasm-records" },
+    { name = "rasm-telemetry", extra = ["configuration", "faults", "metrics", "otlp-grpc", "otlp-http", "process"] },
+    { name = "rich" },
+    { name = "structlog" },
+    { name = "sysexits" },
 ]
 
 [[package]]
@@ -1730,7 +1839,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
-    { name = "rasm-addons" },
+    { name = "rasm-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
@@ -1772,7 +1881,7 @@ dependencies = [
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
+    { name = "rasm-render-jobs", extra = ["supervision"] },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
@@ -1786,7 +1895,6 @@ dependencies = [
     { name = "numpy" },
     { name = "rasm-addons" },
     { name = "rasm-blender-datablocks" },
-    { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "typing-extensions" },
     { name = "uniseg" },
@@ -1797,13 +1905,14 @@ name = "rasm-extension-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/extension" }
 dependencies = [
+    { name = "colour-science" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "pytest" },
-    { name = "rasm-addons" },
+    { name = "rasm-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
@@ -1819,6 +1928,7 @@ dependencies = [
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "rasm-textures" },
 ]
 
 [[package]]
@@ -1849,6 +1959,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-lighting-design" },
     { name = "rasm-rasters" },
+    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["ocio"] },
 ]
 
@@ -1860,6 +1971,7 @@ dependencies = [
     { name = "anyio" },
     { name = "cyclopts" },
     { name = "expression" },
+    { name = "httpx2" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openimageio" },
@@ -1867,10 +1979,13 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
+    { name = "rasm-cli" },
     { name = "rasm-rasters", extra = ["photos", "video"] },
     { name = "rasm-records" },
+    { name = "rasm-render-jobs" },
     { name = "rasm-textures" },
     { name = "scipy" },
+    { name = "tenacity" },
 ]
 
 [[package]]
@@ -1938,6 +2053,9 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec", extra = ["toml"] },
     { name = "numpy" },
+    { name = "portalocker" },
+    { name = "tenacity" },
+    { name = "typing-extensions" },
 ]
 
 [[package]]
@@ -1946,14 +2064,19 @@ version = "0.1.0"
 source = { editable = "rendering/render_jobs" }
 dependencies = [
     { name = "expression" },
-    { name = "httpx2" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
-    { name = "opentelemetry-instrumentation-httpx" },
-    { name = "opentelemetry-semantic-conventions" },
-    { name = "portalocker" },
     { name = "rasm-records" },
-    { name = "rasm-telemetry" },
+]
+
+[package.optional-dependencies]
+notices = [
+    { name = "httpx2" },
+    { name = "opentelemetry-instrumentation-httpx" },
+    { name = "tenacity" },
+]
+supervision = [
+    { name = "rasm-telemetry", extra = ["faults"] },
     { name = "tenacity" },
     { name = "wakepy" },
 ]
@@ -1971,7 +2094,7 @@ dependencies = [
     { name = "opentelemetry-sdk" },
     { name = "pytest" },
     { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
+    { name = "rasm-render-jobs", extra = ["notices", "supervision"] },
     { name = "rasm-testing", extra = ["hosting"] },
 ]
 
@@ -1989,20 +2112,24 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-configuration = []
+configuration = [
+    { name = "opentelemetry-configuration" },
+]
 export = []
-metrics = []
+faults = [
+    { name = "expression" },
+    { name = "rasm-records" },
+]
+metrics = [
+    { name = "opentelemetry-instrumentation-system-metrics" },
+]
 otlp-grpc = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
 ]
 otlp-http = [
-    { name = "expression" },
-    { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
-    { name = "opentelemetry-sdk" },
 ]
 process = [
-    { name = "expression" },
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },
@@ -2057,6 +2184,7 @@ dependencies = [
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "scipy" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -2087,9 +2215,12 @@ source = { virtual = "../../../tests/libs/python/blender/imaging/textures" }
 dependencies = [
     { name = "expression" },
     { name = "materialx" },
+    { name = "msgspec" },
     { name = "numpy" },
+    { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-rasters" },
+    { name = "rasm-records" },
     { name = "rasm-testing" },
     { name = "rasm-textures", extra = ["materialx", "metal"] },
 ]
@@ -2106,6 +2237,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/58/0ddf2f7381efa2205d34da2692f94c7ffef29d8b6e91786c1ee22fc2888c/rawpy-0.28.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:2628942390a8acf9811cfa29430c8716f1c4ee559f836e94745d0795aacef58c", size = 2060815, upload-time = "2026-10-31T19:48:37.342Z" },
     { url = "https://files.pythonhosted.org/packages/54/f1/415dc62d8571d15199b859bb682d81f22e25c7c208083d2dd890f317839f/rawpy-0.28.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:52b20d0fb94d11edabb7bd410db7b9a664d400a41d793d827ab75092a7a93ff5", size = 2958539, upload-time = "2026-10-31T19:48:41.013Z" },
     { url = "https://files.pythonhosted.org/packages/d4/01/32de29d5a43067d41d48e8c4c0b2de28d33843de6019fe65581cc565ba59/rawpy-0.28.0-cp313-cp313-win_amd64.whl", hash = "sha256:5dddd07b8c126402962f75562a66f94b30ee554405d5b4ae4d4ca2dbad8c5aca", size = 922832, upload-time = "2026-10-31T19:48:42.64Z" },
+]
+
+[[package]]
+name = "referencing"
+version = "0.37.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "rpds-py" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/22/f5/df4e9027acead3ecc63e50fe1e36aca1523e1719559c499951bb4b53188f/referencing-0.37.0.tar.gz", hash = "sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8", size = 78036, upload-time = "2025-10-13T15:30:48.871Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl", hash = "sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231", size = 26766, upload-time = "2025-10-13T15:30:47.625Z" },
 ]
 
 [[package]]
@@ -2174,6 +2318,18 @@ wheels = [
 ]
 
 [[package]]
+name = "rpds-py"
+version = "2026.12.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/04/a77c9b884034402146cfca306ee4d350f2d42551f21a4b8a31a51755f740/rpds_py-2026.12.2.tar.gz", hash = "sha256:25ef24f80492d603a231817ccbbb31c89807cc871b4cc092f326eb16d2682f81", size = 75924, upload-time = "2026-12-24T20:38:42.023Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a7/db/11931315c30431b1371761808358e77620365b7906f3cd804ce7586ee596/rpds_py-2026.12.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:e3ed3e61f29b8f22d91e800cf27b775dfe6069462a86bb5a4121c8ff0a6ee751", size = 340234, upload-time = "2026-12-24T20:36:44.909Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/44/b8418e71d6bffe76552139f1f5e82315f9bead4bdd42be4a2b77a1977589/rpds_py-2026.12.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ab65e50ee17fdc6bffc64aaf4b5c904b1f0b022f9f823fdfe01929f8e6c2752c", size = 370391, upload-time = "2026-12-24T20:36:52.871Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/d6/e5c5a9dba22ea4102ff5e3c825335146590479dabb5a882d332d191772ab/rpds_py-2026.12.2-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:c54adb40529fa96cd74969edb3f3f78af8576d6b0b328f900993ac06e49ccc5b", size = 577509, upload-time = "2026-12-24T20:36:58.469Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/cf/6a354556201da81192eb37b86faa2cf80c5f6da8854536e66c0da2910f7b/rpds_py-2026.12.2-cp313-cp313-win_amd64.whl", hash = "sha256:2bf8492dd919de30588bf6403a023f81368d2eee63c5bdd75355ee5feb4a48ad", size = 233592, upload-time = "2026-12-24T20:37:01.085Z" },
+]
+
+[[package]]
 name = "scipy"
 version = "2.0.0rc1"
 source = { registry = "https://pypi.org/simple" }
@@ -2217,6 +2373,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5e/89/b4a0bcfdf4f71a3dea31379f095929613d7e4528a0996bca6aa964cd0dca/structlog-26.1.0.tar.gz", hash = "sha256:f63a716cbd1b1291cf7661de7794b455acfa4c43c5bcf1630e6ad5ddc1adb3b7", size = 1459881, upload-time = "2026-06-06T07:33:39.348Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl", hash = "sha256:e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e", size = 73764, upload-time = "2026-06-06T07:33:38.046Z" },
+]
+
+[[package]]
+name = "sysexits"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/28/a47a662771e306a79607081ce6900d96462af4b953760a93f3fb5a73095d/sysexits-0.5.0.tar.gz", hash = "sha256:e9fc1fdab013b146dcd507d2df55cd7a005a3bf4c97b787160432c0d66a02ea5", size = 6456, upload-time = "2022-05-20T13:36:20.236Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/16/7b9d246fca6fd26e827a6a2f9e2a157dfa3bb0e5d612787bccf2e5a03875/sysexits-0.5.0-py3-none-any.whl", hash = "sha256:16e7ab45d1c558ee9d7177c387b4fedff4302470d07b7c49909171618d6dae46", size = 4895, upload-time = "2022-05-20T13:36:18.528Z" },
 ]
 
 [[package]]
@@ -2312,6 +2477,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/da/d2/4553c8fa9cdebfe1e84b950cf790a4d2376a97fa016e43f7c65323fa6c7d/types_defusedxml-0.7.0.20260504.tar.gz", hash = "sha256:2ab2828a3f97111ba1c16cee273ad4124a831fc9198c41bf8368ff6ea48ad300", size = 10729, upload-time = "2026-05-04T05:22:50.192Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bf/2d/8a4b5ba1d732b8bc691f0efbb1c6f77cb5f6f473b2afe181d83d910773c5/types_defusedxml-0.7.0.20260504-py3-none-any.whl", hash = "sha256:a959e3a0a43b93e464bd625d91ec9193a2703ddc10443bdd627792485fae0b10", size = 13467, upload-time = "2026-05-04T05:22:49.319Z" },
+]
+
+[[package]]
+name = "types-greenlet"
+version = "3.5.0.20260518"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/58/ec7e4d35ce36557d7599d347c51632723e5f89af551af776d25bab7c605f/types_greenlet-3.5.0.20260518.tar.gz", hash = "sha256:2abc0b31a60d10244bba4a9f9e5d19b7254749b14ea85cb2f72eef282fab39f4", size = 9084, upload-time = "2026-05-18T06:03:08.352Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4e/1f/112ebbffe68c40af3bca8e948a9d2df66a53dd7b3124e031e3110fcba3e5/types_greenlet-3.5.0.20260518-py3-none-any.whl", hash = "sha256:ce8f2b59314ffd683648d8f7fc1eab7b7a36a0330adb4a054d0a2157b9624166", size = 8816, upload-time = "2026-05-18T06:03:07.06Z" },
 ]
 
 [[package]]

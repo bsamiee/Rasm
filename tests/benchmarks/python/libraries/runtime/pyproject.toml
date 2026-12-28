@@ -5,7 +5,6 @@ name    = "rasm-bench-runtime"
 version = "0.1.0"
 
 dependencies = [
-    "cyclopts",                # App and meta command of the generated tool
     "expression",              # Results the generated commands answer in
     "msgspec",                 # Result lines and log records the oracles decode
     "opentelemetry-sdk",       # Tracer provider whose spans the entries correlate with

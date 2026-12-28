@@ -8,6 +8,7 @@ dependencies = [
     "hatchling",         # Build hook interface `hatch_build.py` implements
     "materialx==1.39.6",
     "mitsuba-oidn",
+    "numpy",
     "opencolorio",       # Module whose stubs the hook generates
     "openexr",
     "packaging",

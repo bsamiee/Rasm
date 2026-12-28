@@ -11,6 +11,7 @@ requires-python   = ">=3.13"
 
 dependencies = [
     "expression",                      # Outcome and option types across archive and registration helpers
+    "greenlet",                        # Waits for Blender's event loop from inside a running case
     "msgspec",                         # Frozen configuration, manifest, and session verdict records
     "numpy",                           # Image arrays and .npz failure evidence dumps
     "openexr",
@@ -18,7 +19,7 @@ dependencies = [
     "opentelemetry-api",               # Severity numbers that mark a profile log record a fault
     "psutil",                          # Process-tree termination when a Blender session times out
     "pytest",                          # Fixtures, markers, hooks, and in-Blender test execution
-    "rasm-addons",
+    "rasm-addons[telemetry]",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-nodes",

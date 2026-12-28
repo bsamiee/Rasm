@@ -28,6 +28,7 @@ dev   = [
     "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
     "types-defusedxml",
+    "types-greenlet",
     "types-psutil",
 ]
 test  = ["defusedxml", "rasm-testing"]
@@ -109,7 +110,6 @@ rasm-blender-render      = { workspace = true }
 rasm-blender-review      = { workspace = true }
 rasm-editors             = { workspace = true }
 rasm-lighting-design     = { workspace = true }
-rasm-mahak               = { workspace = true }
 rasm-rasters             = { workspace = true }
 rasm-records             = { workspace = "../../.." }
 rasm-render-jobs         = { workspace = true }

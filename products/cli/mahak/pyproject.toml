@@ -14,16 +14,20 @@ dependencies = [
 
     "anyio",                      # Sandboxes and judges working side by side, each a child process
     "expression",                 # Results and options of every module
+    "httpx2",                     # Questions to the models that judge
     "msgspec",                    # Kit, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",                      # Planes, crops and pairs
     "openimageio",                # Native codes of each picture read and written without resampling
     "rasm-blender-datablocks",
     "rasm-blender-materials",     # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-blender-nodes",         # Node trees those shaders lie in
+    "rasm-cli",                   # Settings, folders, results as lines and exit statuses
     "rasm-rasters[photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
     "rasm-records",               # Fault results
+    "rasm-render-jobs",           # Files sent to a worker and its results read back
     "rasm-textures",              # Listing of the material library and the maps a bake holds
     "scipy",                      # Exact bounds of a share and quantiles of a small sample
+    "tenacity",                   # Another try where a service that judges is busy
 
     # --- [COMMANDS]
 
@@ -45,3 +49,8 @@ dev-mode-dirs              = ["../../../.config/python/rasm-mahak"]
 exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!subjects/families/*.json", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/mahak" }
+
+# --- [UV] -------------------------------------------------------------------------------
+
+[tool.uv.sources]
+rasm-cli = { workspace = "../../.." } # uv reads the sources of this folder from here up, which passes the Blender root by

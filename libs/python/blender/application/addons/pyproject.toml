@@ -3,23 +3,24 @@
 [project]
 name              = "rasm-addons"
 version           = "0.1.0"
-description       = "Blender add-on registration, commands, keymaps, settings and lifecycle"
+description       = "Blender extensions declared as values: operators, keymaps, callbacks, settings, presets, command-line commands and their registration"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.addons"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
-    "opentelemetry-api",
-    "opentelemetry-sdk",
-    "opentelemetry-semantic-conventions",
+    "cachetools",
+    "concurrent-log-handler",
+    "expression",
+    "msgspec",
     "rasm-blender-datablocks",
     "rasm-records",
-    "rasm-telemetry[otlp-grpc,otlp-http,process]",
     "structlog",
 ]
+
+[project.optional-dependencies]
+telemetry = ["opentelemetry-api", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-sdk", "rasm-telemetry[faults,otlp-http,process]"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

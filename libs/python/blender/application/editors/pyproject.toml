@@ -3,19 +3,18 @@
 [project]
 name              = "rasm-editors"
 version           = "0.1.0"
-description       = "Blender editor contexts, panels, layouts and GPU drawing"
+description       = "Panels, menus, lists, gizmos, tools and preferences declared as values, and GPU drawing in Blender editors"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.editors"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "numpy",
     "rasm-addons",
     "rasm-blender-datablocks",
-    "rasm-rasters",
     "rasm-records",
     "typing-extensions",
     "uniseg>=0.10.1",

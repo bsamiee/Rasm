@@ -13,5 +13,6 @@ dependencies = [
     "pytest",
     "rasm-lighting-design",
     "rasm-rasters",
+    "rasm-records",
     "rasm-testing[ocio]",
 ]

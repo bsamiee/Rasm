@@ -7,11 +7,11 @@ description       = "Open, save, link, override, pack, publish and exchange .ble
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blend_files"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "rasm-blender-datablocks",
     "rasm-records",
 ]
