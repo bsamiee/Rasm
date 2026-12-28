@@ -1,8 +1,12 @@
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using AVFoundation;
 using CoreGraphics;
 using CoreImage;
 using CoreMedia;
+using CoreVideo;
+using Egami.Colors;
+using Egami.Metadata;
 using Foundation;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -14,6 +18,8 @@ namespace Rasm.Imaging.Files;
 
 [SupportedOSPlatform("macos26.0")]
 internal static class AppleMovies {
+    private sealed record Movie(AVAssetImageGenerator Reader, double Start, double Rate, int Count, FileMetadata Metadata);
+
     private const int TicksPerSecond = 1_000_000_000;
     private const double SteadyWithin = 0.005d;
 
@@ -25,23 +31,37 @@ internal static class AppleMovies {
     internal static IO<PictureSequence> Open(string path)
         => from movie in IO.liftAsync(environment => Task.Run(() => Opened(path), environment.Token)).Bind(IO.lift)
            from first in Decoded(movie, 0, path)
-           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelStream)frame));
+           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelStream)frame));
 
-    private static Fin<(AVAssetImageGenerator Reader, double Start, double Rate, int Count)> Opened(string path)
+    [Description("Light levels of a movie, which its container states in the bytes HEIF has for them")]
+    private static FileMetadata Stated(CMFormatDescription format) {
+        return RasterFiles.Stated(new RasterMetadata {
+            CodePoints = Try.lift(() => new ColorCodePoints(
+                (byte)CVImageBuffer.GetCodePoint(CVImageBufferColorPrimariesExtensions.GetValue(format.GetExtension(CMFormatDescriptionExtensionKeys.ColorPrimaries) as NSString)),
+                (byte)CVImageBuffer.GetCodePoint(CVImageBufferTransferFunctionExtensions.GetValue(format.GetExtension(CMFormatDescriptionExtensionKeys.TransferFunction) as NSString)),
+                MatrixCoefficients: 0, FullRange: true)).Run().ToOption().ToNullable(),
+            Hdr = HeifFiles.Levels(Bytes(CMFormatDescriptionExtensionKeys.ContentLightLevelInfo), Bytes(CMFormatDescriptionExtensionKeys.MasteringDisplayColorVolume)),
+        });
+
+        byte[] Bytes(NSString key) => (format.GetExtension(key) as NSData)?.ToArray() ?? [];
+    }
+
+    private static Fin<Movie> Opened(string path)
         => Try.lift(() => {
             using NSUrl address = NSUrl.FromFilename(path);
             using AVUrlAsset asset = AVUrlAsset.FromUrl(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
             return toSeq(asset.GetTracks(AVMediaTypes.Video)).Head.ToFin(Fault.Of(ImagingReason.UnknownFormat, path)).Map(track => {
                 double shortest = 1d / track.MinFrameDuration.Seconds;
                 double rate = double.Abs(shortest - track.NominalFrameRate) <= SteadyWithin * track.NominalFrameRate ? shortest : track.NominalFrameRate;
-                return (Reader: new AVAssetImageGenerator(asset) {
+                return new Movie(new AVAssetImageGenerator(asset) {
                     AppliesPreferredTrackTransform = true, RequestedTimeToleranceBefore = CMTime.Zero, RequestedTimeToleranceAfter = CMTime.Zero,
                     DynamicRangePolicy = AVAssetImageGeneratorDynamicRangePolicy.DynamicRangePolicyMatchSource,
-                }, Start: track.TimeRange.Start.Seconds, Rate: rate, Count: int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate)));
+                }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate)),
+                    toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty));
             });
         }).Run().Flatten();
 
-    private static IO<PixelFrame> Decoded((AVAssetImageGenerator Reader, double Start, double Rate, int Count) movie, int index, string path)
+    private static IO<PixelFrame> Decoded(Movie movie, int index, string path)
         => (from drawn in use(IO.liftAsync(environment => {
             TaskCompletionSource<CGImage> made = new(TaskCreationOptions.RunContinuationsAsynchronously);
             movie.Reader.GenerateCGImageAsynchronously(CMTime.FromSeconds(movie.Start + (index + 0.5d) / movie.Rate, TicksPerSecond), (image, _, error) => ignore(image is not null

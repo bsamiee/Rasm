@@ -8,7 +8,6 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -39,22 +38,18 @@ internal static class RadianceFiles {
 
         public FileMetadata Metadata {
             get {
-                Option<DateTimeOffset> created =
-                    from stamp in Find(Captured)
-                    from local in FileMetadata.Local(stamp)
+                Option<TimeSpan> offset =
+                    from local in Find(Captured).Bind(FileMetadata.Local)
                     from universal in Find(Universal).Bind(FileMetadata.Local)
-                    from stamped in FileMetadata.Stamped(stamp, local - universal)
-                    select stamped;
-                return FileMetadata.Of(Find(Software), Seq((Find(Captured), (FileMetadata.Empty with { Created = created }).Zone)), None,
-                    Variables.Filter(static row => !Reserved(row.Key)));
+                    select local - universal;
+                return FileMetadata.Of(Find(Software), Seq((Find(Captured), offset)), None, Variables.Filter(static row => !Reserved(row.Key)));
             }
         }
 
         public Fin<PixelContent> Content
             => Find(Primaries).Match(
                 None: static () => Fin.Succ(Gamut.StandardRgb),
-                Some: static text => LutText.Numbers(text).Bind(static held => held is [var redX, var redY, var greenX, var greenY, var blueX, var blueY, var whiteX, var whiteY]
-                    ? Gamut.Of(new(redX, redY), new(greenX, greenY), new(blueX, blueY), new WhitePoint(whiteX, whiteY)).ToOption() : None)
+                Some: static text => LutText.Numbers(text).Bind(static held => Gamut.Of(toSeq(held).Map(static at => (double)at)).ToOption())
                     .ToFin(Fault.Of(ImagingReason.Malformed, (Primaries, text))))
                 .Map<PixelContent>(static gamut => new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(gamut)));
 
@@ -76,8 +71,7 @@ internal static class RadianceFiles {
         => from stream in use(() => ImageFile.Reader(bytes))
            from header in IO.lift(() => Opened(stream, path))
            let lines = new Scanlines(stream, header)
-           select new OpenedImage(header.Metadata, IO.pure(Seq<string>()), reading => IO.lift(reading.Layer.Match(
-               Some: static layer => Fault.Of(ImagingReason.NoSamples, layer), None: () => Pixels(lines, header, path, reading))));
+           select OpenedImage.Flat(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
 
     private static Fin<PixelStream> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
         => from stated in header.Content
@@ -91,12 +85,7 @@ internal static class RadianceFiles {
                ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
            let light = space * Matrix4x4.CreateScale(gain)
            let content = reading.Values ? new PixelContent.Values() : stated
-           select PixelStream.Declared(extent, content) with {
-               Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
-                   (PixelFrame frame, Memory2D<Vector4> canvas) = PixelFrame.Blank(region.Location, size, extent, content);
-                   return frame.Checked(path, reading.Partial, lines.Fill(region, light, canvas, environment.Token).AsEnumerable());
-               })),
-           };
+           select PixelStream.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
 
     private static Fin<Header> Opened(Stream stream, string path) {
         Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();
@@ -227,7 +216,7 @@ internal static class RadianceFiles {
                    Seq("#?RADIANCE"),
                    Stated(Software, metadata.Software), Stated(Captured, metadata.Stamp), Stated(Universal, universal.Stamp),
                    metadata.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"),
-                   Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => Chromaticities(encoding.Gamut))), Stated(Format, Some(Rgbe)),
+                   Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))), Stated(Format, Some(Rgbe)),
                    Seq("", string.Create(CultureInfo.InvariantCulture, $"-Y {extent.Height} +X {extent.Width}")))
                .Flatten().Map(static line => $"{line}\n"))))
            let rows = int.Clamp((1 << 20) / (4 * extent.Width), 1, extent.Height)
@@ -240,12 +229,6 @@ internal static class RadianceFiles {
            select written;
 
     private static Seq<string> Stated(string key, Option<string> value) => value.Map(held => $"{key}={held}").ToSeq();
-
-    private static string Chromaticities(Gamut gamut) {
-        RgbConfiguration rgb = gamut.Configuration.Rgb;
-        return string.Join(' ', Seq(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint.Chromaticity)
-            .Bind(static point => Seq(point.X, point.Y)).Map(static value => ((float)value).ToString(CultureInfo.InvariantCulture)));
-    }
 
     private static void Encoded(PixelFrame frame, int top, int rows, ArrayPoolBufferWriter<byte> coded) {
         int width = frame.Extent.Width;

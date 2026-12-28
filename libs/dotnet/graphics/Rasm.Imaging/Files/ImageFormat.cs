@@ -22,20 +22,24 @@ public enum ImageFacts {
     Created = 1 << 7,
     Software = 1 << 8,
     Fields = 1 << 9,
+    LightLevels = 1 << 10,
+    Mastering = 1 << 11,
 }
 
 [SmartEnum<string>]
 public sealed partial class ImageFormat {
     private const ImageFacts Described = ImageFacts.Density | ImageFacts.Created | ImageFacts.Software | ImageFacts.Fields;
+    internal const ImageFacts Levelled = ImageFacts.LightLevels | ImageFacts.Mastering;
 
     public static readonly ImageFormat Exr = new("exr", toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict(),
         Described | ImageFacts.Alpha | ImageFacts.Unbounded | ImageFacts.Integers | ImageFacts.Color | ImageFacts.Window | ImageFacts.Layers);
     public static readonly ImageFormat Tiff = new("tif", toSeq(OutputDepth.Items).Strict(), Described | ImageFacts.Alpha | ImageFacts.Unbounded | ImageFacts.Color | ImageFacts.Layers);
-    public static readonly ImageFormat Png = new("png", [OutputDepth.UInt8, OutputDepth.UInt16], Described | ImageFacts.Alpha | ImageFacts.Color);
+    public static readonly ImageFormat Png = new("png", [OutputDepth.UInt8, OutputDepth.UInt16], Described | Levelled | ImageFacts.Alpha | ImageFacts.Color);
     public static readonly ImageFormat Jpeg = new("jpg", [OutputDepth.UInt8], Described | ImageFacts.Color);
     public static readonly ImageFormat Radiance = new("hdr", [OutputDepth.Float16], ImageFacts.Unbounded | ImageFacts.Color | ImageFacts.Created | ImageFacts.Software | ImageFacts.Fields);
     public static readonly ImageFormat Dng = new("dng", [OutputDepth.Float32], Described | ImageFacts.Unbounded | ImageFacts.Color);
-    public static readonly ImageFormat Heic = new("heic", [OutputDepth.UInt8, OutputDepth.UInt10], Described | ImageFacts.Color);
+    public static readonly ImageFormat Heic = new("heic", [OutputDepth.UInt8, OutputDepth.UInt10], Described | Levelled | ImageFacts.Color);
+    public static readonly ImageFormat Avif = new("avif", [OutputDepth.UInt8, OutputDepth.UInt10, OutputDepth.UInt12], Described | Levelled | ImageFacts.Alpha | ImageFacts.Color);
     public static readonly ImageFormat Bmp = new("bmp", [OutputDepth.UInt8], ImageFacts.Alpha | ImageFacts.Color | ImageFacts.Density);
     public static readonly ImageFormat Targa = new("tga", [OutputDepth.UInt8], ImageFacts.Alpha);
 

@@ -21,7 +21,6 @@
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="SuperLinq" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />

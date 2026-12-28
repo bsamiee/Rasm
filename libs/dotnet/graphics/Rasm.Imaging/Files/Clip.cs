@@ -62,6 +62,9 @@ public sealed partial record Clip([property: Description("The movie, or any one 
 
     // --- [READING]
 
+    [Description("What the movie states beside its pictures, its light levels among it, or what the first of numbered pictures does")]
+    public IO<FileMetadata> Metadata() => Open(Path).Map(static held => held.Metadata);
+
     [GeneratedRegex(@"^(?<name>.*?)(?<number>\d+)$", RegexOptions.CultureInvariant)]
     private static partial Regex Numbering { get; }
 
@@ -72,15 +75,15 @@ public sealed partial record Clip([property: Description("The movie, or any one 
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(System.IO.Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
             : from files in IO.lift(() => Numbered(path))
-              from extent in ImageFile.Open(files[0], static image => image.Pixels(new()).Map(static pixels => pixels.Extent))
-              select Sequenced(extent, PicturesPerSecond, files.Length, index => files[index], index => ImageFile.Streamed(files[index], new()));
+              from first in ImageFile.Open(files[0], static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
+              select Sequenced(first.Extent, PicturesPerSecond, files.Length, first.Metadata, index => files[index], index => ImageFile.Streamed(files[index], new()));
 
-    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, Func<int, string> file, Func<int, IO<PixelStream>> opened)
+    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelStream>> opened)
         => new(extent, rate, index => new Picture.Image(new ImageSource.Deferred(
             new XxHash128().Integer(new ImageLocation(file(index)).Digest(new())).Integer(index).GetCurrentHashAsUInt128(),
             new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb),
             opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))
-                .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count };
+                .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count, Metadata = metadata };
 
     [Description("Files of one numbering from its first number to its last. A number left out shows the picture before it")]
     private static ImmutableArray<string> Numbered(string path) {

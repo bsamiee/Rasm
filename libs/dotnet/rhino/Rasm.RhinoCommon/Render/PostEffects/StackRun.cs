@@ -364,13 +364,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public IO<Unit> Save(RenderedView view, FilePath path, OutputDepth depth, Option<FrameLayers> layers = default, Option<FileMetadata> metadata = default)
         => from drawn in Streams(view, graph => {
             ColorEncoding encoding = depth.Levels.IsSome ? Display.Encoding : graph.Start.Encoding;
-            return Fin.Succ((Seq((graph.Root.Converted(graph.Context.Encoding, encoding), encoding)), encoding));
+            return Fin.Succ((Seq((graph.Root.Converted(graph.Context.Encoding, encoding), encoding)), (Encoding: encoding, graph.Context.Display)));
         })
            let picture = drawn.Pictures[0]
            from file in layers.Match(
-               Some: held => (held with { Working = Working }).Read(view).Bind(beside => Layered(path, depth, held.Naming, picture, drawn.Value, beside)),
+               Some: held => (held with { Working = Working }).Read(view).Bind(beside => Layered(path, depth, held.Naming, picture, drawn.Value.Encoding, beside)),
                None: () => IO.lift(Imaging.Files.ImageFile.Of(picture, path.To(), depth)))
-           from saved in file.Save(path.To(), metadata.IfNone(() => FileMetadata.Empty with { Density = PrintWidth.Map(width => picture.Extent.Width / width.Inches) }))
+           let stated = metadata.IfNone(() => FileMetadata.Empty with { Density = PrintWidth.Map(width => picture.Extent.Width / width.Inches) })
+           from saved in file.Save(path.To(), drawn.Value.Encoding.Transfer is Transfer.Pq or Transfer.Hlg ? stated with { Mastered = stated.Mastered | Some(drawn.Value.Display) } : stated)
            select saved;
 
     private IO<Imaging.Files.ImageFile> Layered(FilePath path, OutputDepth depth, ChannelNaming naming, PixelStream picture, ColorEncoding encoding, Seq<FrameLayer> beside) {

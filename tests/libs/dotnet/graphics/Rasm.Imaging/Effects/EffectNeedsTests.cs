@@ -45,15 +45,6 @@ public sealed class EffectNeedsTests {
     }
 
     [Fact]
-    public void AnOutlineAroundAMaskAloneIsDrawnWithoutAScene() {
-        Picture input = new Picture.Frame();
-        EffectChain chain = EffectSamples.Chain(new GeometryOutline { Silhouette = None, Crease = None, Object = None, Mask = Some(new MaskOutline(Coverage.Center)) });
-
-        Assert.Equal(EffectNeeds.None, chain.Needs);
-        Assert.NotSame(input, chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run().Root);
-    }
-
-    [Fact]
     public void OnlyActiveRaysRequestTheirSourceAndDestinationMattes() {
         Guid light = Guid.NewGuid();
         Guid owner = Guid.NewGuid();

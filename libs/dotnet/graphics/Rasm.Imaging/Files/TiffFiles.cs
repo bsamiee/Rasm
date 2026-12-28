@@ -159,10 +159,10 @@ internal static class TiffFiles {
     private static FileMetadata Described(Tiff tiff, short page) {
         Option<double> density = Optional(tiff.GetField(TiffTag.XRESOLUTION)).Bind(resolution => FileMetadata.DotsPerInch(resolution[0].ToDouble(), tiff.Field(TiffTag.RESOLUTIONUNIT)));
         (Option<string> software, Seq<(string Key, string Value)> fields) = (Text(tiff, TiffTag.SOFTWARE), Text(tiff, TiffTag.IMAGEDESCRIPTION).ToSeq().Bind(FileMetadata.Fielded).Strict());
-        (Option<string> Stamp, Option<string> Zone) dated = (Text(tiff, TiffTag.DATETIME), Text(tiff, s_zone));
+        (Option<string> Stamp, Option<TimeSpan> Offset) dated = (Text(tiff, TiffTag.DATETIME), Text(tiff, s_zone).Bind(FileMetadata.Zoned));
         Option<long> exif = tiff.GetField(TiffTag.EXIFIFD) is [var directory] ? Some(directory.ToLong()) : None;
-        Seq<(Option<string> Stamp, Option<string> Zone)> original = exif.Filter(tiff.ReadEXIFDirectory).ToSeq()
-            .Map(_ => (Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)(ushort)ExifTag.OffsetTimeOriginal))).Strict();
+        Seq<(Option<string> Stamp, Option<TimeSpan> Offset)> original = exif.Filter(tiff.ReadEXIFDirectory).ToSeq()
+            .Map(_ => (Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)(ushort)ExifTag.OffsetTimeOriginal).Bind(FileMetadata.Zoned))).Strict();
         exif.Iter(_ => ignore(Placed(tiff, page)));
         return FileMetadata.Of(software, original.Add(dated), density, fields);
     }
@@ -191,12 +191,8 @@ internal static class TiffFiles {
            from decode in Optional(Decoder(format, bits)).ToFin(Fault.Of(ImagingReason.Unsupported, (path, format, bits)))
            let content = reading.Values || plate.IsSome ? Some<PixelContent>(new PixelContent.Values())
                : EncodingOf(tiff).Map<PixelContent>(held => new PixelContent.Colors(layout.Alpha, Some(held)))
-           select content.Map(held => PixelStream.Declared(layout.Extent, held) with {
-               Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
-                   (PixelFrame frame, Memory2D<Vector4> canvas) = PixelFrame.Blank(region.Location, size, layout.Extent, held);
-                   return frame.Checked(path, reading.Partial, layout.Read(tiff, region, canvas, decode, environment.Token));
-               })),
-           }).Map(stored => stored.Turned(tiff.Field(TiffTag.ORIENTATION)));
+           select content.Map(held => PixelStream.Decoded(layout.Extent, held, path, reading.Partial, (region, canvas, token) => layout.Read(tiff, region, canvas, decode, token))
+               .Turned(tiff.Field(TiffTag.ORIENTATION)));
 
     private static Action<ReadOnlySpan<byte>, Span<float>>? Decoder(SampleFormat format, int bits)
         => (format, bits) switch {

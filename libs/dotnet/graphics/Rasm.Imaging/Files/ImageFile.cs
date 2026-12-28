@@ -53,6 +53,10 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     [Description("What a standard display shows of a file whose gain map reaches further")]
     public Option<IO<PixelStream>> Standard { get; init; }
 
+    [Description("An image whose file holds one picture alone, with no layer to ask for")]
+    internal static OpenedImage Flat(FileMetadata metadata, Func<ImageReading, IO<PixelStream>> pixels)
+        => new(metadata, IO.pure(Seq<string>()), reading => reading.Layer.Match(Some: static layer => IO.fail<PixelStream>(Fault.Of(ImagingReason.NoSamples, layer)), None: () => pixels(reading)));
+
     [Description("This picture as another kind of file, by the extension of its name. Losses of that file says what it cannot keep")]
     public IO<ImageFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
         => from pixels in Pixels(reading ?? new())
@@ -119,6 +123,8 @@ public closed record ImageFile {
 
     public sealed record Heic(PixelStream Pixels, OutputDepth Depth, int Quality) : ImageFile;
 
+    public sealed record Avif(PixelStream Pixels, OutputDepth Depth, bool Alpha, int Quality) : ImageFile;
+
     [Description("A picture for standard displays with a map that expands it to the light it was made from")]
     public sealed record GainMap(PixelStream Pixels, ImageFormat Container, int Quality) : ImageFile {
         [Description("What a standard display shows. Omit to tone map the light")]
@@ -146,6 +152,7 @@ public closed record ImageFile {
             Png png => (ImageFormat.Png, png.Depth, [(png.Pixels, Dropped(png.Alpha))]),
             Jpeg jpeg => (ImageFormat.Jpeg, ImageFormat.Jpeg.Depths[0], [(jpeg.Pixels, ImageFacts.Alpha)]),
             Heic heic => (ImageFormat.Heic, heic.Depth, [(heic.Pixels, ImageFacts.Alpha)]),
+            Avif avif => (ImageFormat.Avif, avif.Depth, [(avif.Pixels, Dropped(avif.Alpha))]),
             GainMap map => (map.Container, map.Container.Depths[0], [(map.Pixels, ImageFacts.Alpha)]),
             Radiance radiance => (ImageFormat.Radiance, ImageFormat.Radiance.Depths[0], [(radiance.Pixels, ImageFacts.Alpha)]),
             Bmp bmp => (ImageFormat.Bmp, ImageFormat.Bmp.Depths[0], [(bmp.Pixels, Dropped(bmp.Alpha))]),
@@ -154,10 +161,16 @@ public closed record ImageFile {
 
     private static ImageFacts Dropped(bool alpha) => alpha ? ImageFacts.None : ImageFacts.Alpha;
 
+    private Option<int> Coded => this switch { Heic heic => heic.Quality, Avif avif => avif.Quality, GainMap map => map.Quality, _ => None };
+
+    [Description("What the picture and its metadata hold that this file cannot keep")]
     public ImageFacts Losses(FileMetadata metadata) {
         (ImageFormat format, OutputDepth depth, Seq<(PixelStream Pixels, ImageFacts Dropped)> planes) = Stored;
-        ImageFacts held = this is GainMap || (this is Heic && depth == OutputDepth.UInt10) ? format.Holds | ImageFacts.Unbounded
-            : depth.Levels.IsSome ? format.Holds & ~ImageFacts.Unbounded : format.Holds;
+        ImageFacts held = this switch {
+            GainMap => (format.Holds | ImageFacts.Unbounded) & ~ImageFormat.Levelled,
+            Heic when depth == OutputDepth.UInt10 => format.Holds | ImageFacts.Unbounded,
+            _ => depth.Levels.IsSome ? format.Holds & ~ImageFacts.Unbounded : format.Holds,
+        };
         return planes.Fold(metadata.Facts & ~held, (lost, plane) => lost | (plane.Pixels.Facts & ~(held & ~plane.Dropped)));
     }
 
@@ -178,6 +191,7 @@ public closed record ImageFile {
                jpeg: static state => state.Expands ? new GainMap(state.Pixels, ImageFormat.Jpeg, state.Quality) : new Jpeg(state.Pixels, JpegCodec.Default),
                radiance: static state => new Radiance(state.Pixels),
                heic: static state => state.Expands ? new GainMap(state.Pixels, ImageFormat.Heic, state.Quality) : new Heic(state.Pixels, state.Depth, state.Quality),
+               avif: static state => new Avif(state.Pixels, state.Depth, state.Alpha, state.Quality),
                dng: static _ => Fault.Of(ImagingReason.Missing, nameof(Dng.CameraModel)),
                bmp: static state => new Bmp(state.Pixels, state.Alpha),
                targa: static state => new Targa(state.Pixels, state.Alpha, RunLength: true))
@@ -225,8 +239,10 @@ public closed record ImageFile {
             (ImageFamily.Raster, _) => RasterFiles.Image(input.Bytes, input.File.Name) | @catch(Unidentified, error => Camera(input.Bytes, input.File.Name, error)),
         };
 
-    [Description("A picture ImageIO alone decodes: HEIC, or what a camera sensor recorded")]
-    internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, Error refused) => HasImageIO ? AppleFiles.Image(bytes, name) : IO.fail<OpenedImage>(refused);
+    [Description("A picture ImageIO alone decodes: HEIC, or what a camera sensor recorded. Metadata read without it is known on every system")]
+    internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, Error refused, Option<FileMetadata> metadata = default)
+        => HasImageIO ? AppleFiles.Image(bytes, name, metadata)
+            : IO.lift(metadata.ToFin(refused).Map(held => OpenedImage.Flat(held, _ => IO.fail<PixelStream>(refused))));
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
         return (from input in Reading(source.To())
@@ -283,16 +299,18 @@ public closed record ImageFile {
 
     public IO<Unit> Write(FileMetadata metadata, Stream stream) {
         (ImageFormat format, OutputDepth depth, _) = Stored;
-        return IO.lift(Fault.Unless(format.Depths.Exists(offered => offered == depth), ImagingReason.Unsupported, depth))
+        return IO.lift(Fault.Unless(format.Depths.Exists(offered => offered == depth), ImagingReason.Unsupported, depth)
+                .Bind(_ => Fault.Unless(Coded.ForAll(static quality => quality >= JpegCodec.Qualities.Low && quality <= JpegCodec.Qualities.High), ImagingReason.Range, Coded)))
             .Bind(_ => this switch {
                 Exr exr => ExrOutput.Write(exr, metadata, stream),
                 Tiff tiff => TiffFiles.Written(tiff, metadata, stream),
                 Separations separations => TiffFiles.Written(separations, metadata, stream),
                 Document document => Documents.Written(document, metadata, stream),
                 Dng dng => TiffFiles.Written(dng, metadata, stream),
-                Png png => PngFiles.Written(png, metadata, stream),
+                Png png => RasterFiles.Written(png, metadata, stream),
                 Jpeg jpeg => RasterFiles.Written(jpeg, metadata, stream),
                 Heic heic => HasImageIO ? AppleFiles.Written(heic, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
+                Avif avif => RasterFiles.Written(avif, metadata, stream),
                 GainMap map when format == ImageFormat.Jpeg => RasterFiles.Written(map, metadata, stream),
                 GainMap map => HasImageIO && format == ImageFormat.Heic ? AppleFiles.Written(map, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
                 Radiance radiance => RadianceFiles.Written(radiance, metadata, stream),

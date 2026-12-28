@@ -15,6 +15,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -146,6 +147,15 @@ internal static class Wording {
                 ("printW", (paper.Width.Inches.ToDouble() * scale).ToString("0.0##", culture)), ("printH", (paper.Height.Inches.ToDouble() * scale).ToString("0.0##", culture)),
                 ("unit", Rhino.UI.Localization.UnitSystemName(resolution.Unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", resolution.PerInch)))
             .IfNone(() => Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height)));
+
+    public static Seq<string> Light(FileMetadata file, CultureInfo culture) {
+        return (from peak in file.Peak
+                from average in file.Average
+                select Write(culture, "Files.Light", ("peak", Nits(peak)), ("average", Nits(average)))).ToSeq()
+            + file.Mastered.Map(display => Write(culture, "Files.GradedOn", ("peak", Nits(display.Peak)))).ToSeq();
+
+        static double Nits(UnitsNet.Luminance level) => double.Round(level.Nits.ToDouble());
+    }
 
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
 

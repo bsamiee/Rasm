@@ -42,6 +42,10 @@ public sealed partial record Gamut : IConvertible<string> {
     internal Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
+    [Description("Red, green, blue and white in x and y, as a file states them")]
+    internal Seq<double> Coordinates
+        => Seq(Configuration.Rgb.ChromaticityR, Configuration.Rgb.ChromaticityG, Configuration.Rgb.ChromaticityB, Configuration.Rgb.WhitePoint.Chromaticity).Bind(static point => Seq(point.X, point.Y)).Strict();
+
     public Vector4 Linear(Unicolour color) {
         Unicolour held = color.ConvertToConfiguration(Configuration);
         return new(Vector(held.RgbLinear), (float)held.Alpha.A);
@@ -55,6 +59,10 @@ public sealed partial record Gamut : IConvertible<string> {
         Vector256<float> stated = Primaries(red, green, blue, white.Chromaticity);
         return Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white));
     }
+
+    internal static Fin<Gamut> Of(Seq<double> stated)
+        => Fault.Unless(stated.Count is 8, ImagingReason.Miscounted, stated)
+            .Bind(_ => Of(new(stated[0], stated[1]), new(stated[2], stated[3]), new(stated[4], stated[5]), new WhitePoint(stated[6], stated[7])));
 
     internal static Fin<Gamut> Of(Matrix4x4 toXyz, Vector3 white) {
         Chromaticity neutral = Point(white);
@@ -142,7 +150,7 @@ public sealed partial record Gamut : IConvertible<string> {
     private static Fin<Gamut> Read(string value)
         => value.Split(':') switch {
             [PrimariesForm, .. { Length: 8 } stated] => toSeq(stated)
-                .Traverse(Transfer.Number<double>).As().Bind(static at => Of(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]))),
+                .Traverse(Transfer.Number<double>).As().Bind(static at => Of(at)),
             [PrimariesForm, ..] => Fault.Of(ImagingReason.Malformed, value),
             _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.Missing, value)),
         };
