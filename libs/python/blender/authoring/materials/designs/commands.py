@@ -334,8 +334,9 @@ def _revealed(context: bpy.types.Context, tree: DesignTree, identities: dict[str
         for node in wirings[held].steps:
             if isinstance(node, StageNode):
                 yield held, node
-            elif isinstance(node.node_tree, DesignTree):
-                yield from steps(node.node_tree)
+            elif isinstance(inner := node.node_tree, DesignTree):
+                for _ in range(node.times):
+                    yield from steps(inner)
 
     picked = next((pair for index, pair in enumerate(steps(tree), 1) if index == identities["stage"]), None)
     if picked is None:
