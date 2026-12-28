@@ -39,21 +39,7 @@ struct View {
     emulation::Image image;
 };
 
-struct Storage {
-    std::deque<emulation::Raster> rasters{};
-    std::deque<std::vector<std::byte>> buffers{};
-    std::vector<Held> held{};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [RESOURCES]
-
-auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
-    const auto buffer = [&] { return Held{.buffer = storage.buffers.emplace_back(resource.bytes)}; };
-    const auto image = [&] { return Held{.image = &storage.rasters.emplace_back(shape_of(resource)).image()}; };
-    return resource.kind == scheduling_resource_kind_buffer ? buffer() : image();
-}
 
 // --- [PASSES]
 
@@ -159,32 +145,31 @@ auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape {
 // --- [PLANS]
 
 auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers) -> std::expected<void, std::string> {
-    Storage storage{};
+    std::deque<emulation::Raster> rasters;
+    std::deque<std::vector<std::byte>> buffers;
+    std::vector<Held> held;
+    held.reserve(plan.resource_count);
+    const auto resources = borrowed(plan.resources, plan.resource_count);
     const auto place = [&](const scheduling_resource& resource) -> std::expected<void, std::string> {
         const auto found = std::ranges::find(supplied, resource.role, &Supplied::role);
-        const bool given = (resource.role != 0U || resource.source == scheduling_source_caller) && found != supplied.end();
-        const auto own = [&] { storage.held.push_back(given ? Held{.image = found->image, .buffer = borrowed(static_cast<std::byte*>(found->buffer), resource.bytes)} : stored(storage, resource)); };
-        const auto prepared = [&](const scheduling_plan& made) {
-            std::vector<Supplied> known{std::from_range, supplied};
-            own();
-            known.push_back({.role = resource.role, .image = storage.held.back().image, .buffer = storage.held.back().buffer.data()});
-            return run(made, known, workers);
+        const bool required = resource.source == scheduling_source_caller || resource.source == scheduling_source_previous;
+        const auto claimed = [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == resource.role; };
+        const bool available = resource.source == scheduling_source_next && std::ranges::none_of(resources, claimed);
+        const bool given = found != supplied.end() && (required || resource.source == scheduling_source_prepared || available);
+        const auto store = [&] {
+            const auto& placed = held.emplace_back(given ? Held{.image = found->image, .buffer = borrowed(static_cast<std::byte*>(found->buffer), resource.bytes)}
+                                                   : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
+                                                                                                      : Held{.image = &rasters.emplace_back(shape_of(resource)).image()});
+            const auto prepare = [&](const scheduling_plan& made) {
+                std::vector<Supplied> known{std::from_range, supplied};
+                known.push_back({.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()});
+                return run(made, known, workers);
+            };
+            return !given && resource.source == scheduling_source_prepared && resource.made != nullptr ? prepare(*resource.made) : std::expected<void, std::string>{};
         };
-        switch (resource.source) {
-        case scheduling_source_scratch:
-        case scheduling_source_next:
-            return std::expected<void, std::string>{}.transform(own);
-        case scheduling_source_caller:
-        case scheduling_source_previous:
-            return given ? std::expected<void, std::string>{}.transform(own) : std::unexpected{std::format("the plan reads role {}, which nothing supplies", resource.role)};
-        case scheduling_source_prepared:
-            return given || resource.made == nullptr ? std::expected<void, std::string>{}.transform(own) : prepared(*resource.made);
-        }
-        __builtin_verbose_trap("scheduling_source", "a resource comes from no source a case names");
+        return required && !given ? std::unexpected{std::format("the plan reads role {}, which nothing supplies", resource.role)} : store();
     };
-    return each(borrowed(plan.resources, plan.resource_count), place).and_then([&] {
-        return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, storage.held, workers); });
-    });
+    return each(resources, place).and_then([&] { return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); }); });
 }
 
 }
