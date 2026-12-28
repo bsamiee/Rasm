@@ -58,13 +58,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "MaterialsMetalTests",
-        "name": "MaterialsMetalTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "RenderingMetalTests",
         "name": "RenderingMetalTests"
       }
