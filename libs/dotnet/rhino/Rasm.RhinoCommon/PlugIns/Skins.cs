@@ -7,6 +7,7 @@ using Eto.Forms;
 using Foundation;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -95,7 +96,7 @@ public sealed class SkinBody {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
-        _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => HostLifecycle.Closing.Within(_ => owner.Close)));
+        _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => ApplicationEvents.Closing.Within(_ => owner.Close)));
     }
 
     private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));

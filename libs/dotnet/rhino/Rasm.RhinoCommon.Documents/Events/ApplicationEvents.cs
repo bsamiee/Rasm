@@ -44,6 +44,8 @@ public closed record ApplicationEvent {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ApplicationEvents {
+    public static HostEvent<Unit> Initialized { get; } = Notified(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
+
     public static HostEvent<Unit> Closing { get; } = Notified(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
 
     public static HostEvent<Unit> EscapeKeyPressed { get; } = Notified(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);

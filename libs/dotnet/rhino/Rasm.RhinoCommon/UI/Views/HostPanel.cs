@@ -21,24 +21,6 @@ public sealed partial class PanelClose {
     public static readonly PanelClose Panel = new();
 }
 
-public closed record PanelScope {
-    public sealed record Application : PanelScope;
-
-    public sealed record Document(uint DocumentSerial) : PanelScope {
-        public Option<RhinoDoc> Live => Optional(RhinoDoc.FromRuntimeSerialNumber(DocumentSerial));
-    }
-}
-
-public sealed record PanelIdentity(Guid DefinitionId, PanelScope Scope, Option<Guid> DockBar, Option<Window> Window);
-
-public closed record PanelTransition {
-    public sealed record Shown(uint DocumentSerial, ShowPanelReason Reason) : PanelTransition;
-
-    public sealed record Hidden(uint DocumentSerial, ShowPanelReason Reason) : PanelTransition;
-
-    public sealed record Closed(uint DocumentSerial, PanelClose Reason) : PanelTransition;
-}
-
 public closed record DockPlacement {
     public sealed record Last : DockPlacement;
 
@@ -59,10 +41,6 @@ public sealed record HostPanel(Guid Id) {
 
     public static IO<Seq<HostPanel>> Open => IO.lift(static () => toSeq(Panels.GetOpenPanelIds()).Map(static id => new HostPanel(id)).Strict()).OnMainThread;
 
-    public static IO<Seq<T>> Live<T>(uint documentSerialNumber) where T : class => IO.lift(() => Conversions.Rows(Panels.GetPanels<T>(documentSerialNumber))).OnMainThread;
-
-    public static IO<Option<T>> Single<T>(uint documentSerialNumber) where T : class => IO.lift(() => Optional(Panels.GetPanel<T>(documentSerialNumber))).OnMainThread;
-
     public IO<Option<T>> Instance<T>(Option<uint> serial = default) where T : class
         => IO.lift(() => Panels.GetPanel(Id, IsApplication ? 0u : serial.IfNone(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u)) is T panel
             ? Some(panel) : None).OnMainThread;
@@ -74,18 +52,6 @@ public sealed record HostPanel(Guid Id) {
     private static bool Available(Guid bar) => bar != Guid.Empty && (HostUtils.RunningOnOSX || Panels.DockBarIdInUse(bar));
 
     public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
-
-    internal PanelIdentity Identity(uint serial, Option<Window> window)
-        => new(Id, IsApplication ? new PanelScope.Application() : new PanelScope.Document(serial),
-            IsApplication || RhinoDoc.ActiveDoc?.RuntimeSerialNumber == serial ? Bars().Head : None, window);
-
-    public IO<PanelIdentity> Identity(Option<RhinoDoc> doc = default)
-        => (from open in IO.lift(() => doc || Optional(RhinoDoc.ActiveDoc))
-            let serial = open.Map(static held => held.RuntimeSerialNumber).IfNone(0u)
-            from live in Instance<Control>(Some(serial))
-            let window = live.Bind(static panel => Optional(panel.ParentWindow))
-                || open.Bind(static held => Optional(RhinoEtoApp.MainWindowForDocument(held)))
-            select Identity(serial, window)).OnMainThread;
 
     public IO<bool> Visible(bool isSelectedTab) => IO.lift(() => Panels.IsPanelVisible(Id, isSelectedTab)).OnMainThread;
 
@@ -122,13 +88,6 @@ public sealed record HostPanel(Guid Id) {
                 + HostEvent.Of<PanelEventArgs>(static h => Panels.Closed += h, static h => Panels.Closed -= h))
             .Choose(args => Conversions.Present(args.PanelId == Id, args))
             .Documented(static args => Some(args.DocumentSerialNumber));
-
-    public HostEvent<PanelTransition> Transitions(Option<RhinoDoc> doc = default)
-        => doc.Match(Some: Changed.In, None: () => Changed).Choose(static args => Some<PanelTransition>(args switch {
-            ShowPanelEventArgs { Show: true } => new PanelTransition.Shown(args.DocumentSerialNumber, ShowPanelReason.Show),
-            ShowPanelEventArgs => new PanelTransition.Hidden(args.DocumentSerialNumber, ShowPanelReason.Hide),
-            _ => new PanelTransition.Closed(args.DocumentSerialNumber, args.Document is { IsClosing: true } ? PanelClose.Document : PanelClose.Panel),
-        }));
 
     public HostEvent<bool> Shown(RhinoDoc doc)
         => (Changed.In(doc).Signal() + DocumentEvents.Activated.In(doc).Signal())

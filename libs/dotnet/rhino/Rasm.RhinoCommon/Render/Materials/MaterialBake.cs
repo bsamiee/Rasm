@@ -105,7 +105,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     // --- [STORAGE]
 
-    internal static Fin<string> Store() => HostLifecycle.SettingsDirectory().Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
+    internal static Fin<string> Store() => PlugInFolders.Settings().Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
 
     internal static Fin<MaterialBake> Read(string text)
         => from bake in DictionaryCodec.Decoded(nameof(MaterialBake), () => JsonSerializer.Deserialize<MaterialBake>(text))
