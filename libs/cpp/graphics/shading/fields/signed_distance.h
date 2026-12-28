@@ -215,6 +215,29 @@ static inline auto smooth_maximum(const Number first, const Number second, const
     return -smooth_minimum(-first, -second, smoothing);
 }
 
+template <int N>
+[[gnu::always_inline]] static inline auto exponential_maximum(const Dual<N>& first, const Dual<N>& second, const float rounding, const float least = -INFINITY) -> Dual<N> {
+    const bool later = second.value > first.value;
+    const Dual<N> high = select(first, second, later);
+    const Dual<N> low = select(second, first, later);
+    const auto rounded = [&]() __attribute__((always_inline)) {
+        const float2 scaled = metal::exp((float2(low.value, least) - high.value) / rounding);
+        const float total = 1.0F + (scaled.x - scaled.y);
+        const float2 share = float2(1.0F, scaled.x) / total;
+        const float2 power = share * share;
+        const metal::vec<float, N> slope = share.x * high.slope + share.y * low.slope;
+        const auto bent = [&](const Dual<N>& side) __attribute__((always_inline)) { return side.curvature + Dual<N>::outer(side.slope, (side.slope - slope) / rounding); };
+        return Dual<N>{
+            high.value + rounding * metal::log(total),
+            slope,
+            share.x * bent(high) + share.y * bent(low),
+            metal::dot(power, float2(high.variance, low.variance)),
+            power.x * high.slope_covariance + power.y * low.slope_covariance
+        };
+    };
+    return rounding > 0.0F && low.value > least ? rounded() : high;
+}
+
 template <typename Number>
 static inline auto onion(const Number level, const float thickness) -> Number {
     return abs(level) - 0.5F * thickness;
