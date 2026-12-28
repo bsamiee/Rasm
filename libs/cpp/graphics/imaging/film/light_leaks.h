@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -58,7 +59,7 @@ inline auto Light_leak::operator()(const float2 uv, const float aspect) const ->
     const auto exposed = [&] {
         const float light = exposure * metal::exp(-inside / reach) * fold(Steps<leak_opening_limit>(openings), 0.0F, gap);
         const float3 layers = float3(color) * light * float3(1.0F, transmission, transmission * transmission);
-        return peak * (1.0F - metal::exp(-layers / peak));
+        return peak * -expm1(-layers / peak);
     };
     return exposure > 0.0F && peak > 0.0F ? exposed() : float3(0.0F);
 }

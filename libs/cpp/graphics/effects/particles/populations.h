@@ -8,6 +8,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -407,7 +408,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
         const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
         const float side = values.x * lattice.scale;
-        const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
+        const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
         return blend_normal_premul(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;

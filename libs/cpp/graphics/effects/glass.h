@@ -147,6 +147,7 @@ static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U)
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Lit_matter {
     float4 matter;
@@ -205,7 +206,7 @@ struct Glass {
         const float3 absorbed = metal::powr(metal::max(tint, FLT_MIN), float3(safe_div(path, held.thickness)));
         const float open = 1.0F - illumination.mirrored(normal.z, index);
         const bool backed = held.lift > 0.0F;
-        const float cloud = optical_coverage(held.scattering * path);
+        const float cloud = -expm1(-held.scattering * path);
         const auto place = [&](const float at) { return position + Glass_ray::through(normal, at).offset(form.surface.height, held.lift); };
         const float4 behind = lens_light(content, place, held.lens, metal::max(pixel, held.frost));
         const float4 passed = behind * float4(absorbed * (open * (backed ? 1.0F - illumination.mirrored(facing.z, index) : 1.0F)), 1.0F);

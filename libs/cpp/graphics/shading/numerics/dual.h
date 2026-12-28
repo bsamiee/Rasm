@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
+#include "special_functions.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -283,6 +284,12 @@ struct Dual_vector {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELEMENTARY_FUNCTIONS]
+
+template <int N>
+[[gnu::always_inline]] static inline auto expm1(const Dual<N>& a) -> Dual<N> {
+    const float level = metal::exp(a.value);
+    return a.mapped(expm1(a.value, level), level, level);
+}
 
 template <int N>
 [[gnu::always_inline]] static inline auto log(const Dual<N>& a) -> Dual<N> {

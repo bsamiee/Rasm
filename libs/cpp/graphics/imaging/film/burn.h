@@ -9,6 +9,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -79,7 +80,7 @@ struct Film_heating {
     }
 
     [[gnu::always_inline]] static auto of(const Film_burn burn) -> Film_heating {
-        const float held = burn.seconds * shading::survival_integral(burn.cooling * burn.seconds);
+        const float held = burn.seconds * exprel(-burn.cooling * burn.seconds);
         const float node = 0.5F * metal::rsqrt(3.0F);
         const float2 ages(time_from_exposure(held * (0.5F - node), burn.cooling), time_from_exposure(held * (0.5F + node), burn.cooling));
         return {burn, seeded(burn.seed), held, 1.0F / (burn.beam * burn.beam + burn.spreading * burn.spreading * ages)};
@@ -251,11 +252,11 @@ PRESET Film_burn film_burn_cleared_emulsion = {
         const float reach = 0.5F * (window + size * metal::exp(burn.blister_spread * limits.y) * elongation) + 0.26F * size * metal::length(bent);
         const int2 first = int2(metal::floor((at - reach) / pitch));
         const uint2 span = uint2(int2(metal::floor((at + reach) / pitch)) - first + 1);
-        const auto growth_fraction = [&](const float local, const float begin) { return shading::removed_share(heat.time_above_threshold(local, begin) * burn.heating / onset); };
+        const auto growth_fraction = [&](const float local, const float begin) { return -expm1(-heat.time_above_threshold(local, begin) * burn.heating / onset); };
         const float resolved_scale = metal::smoothstep(1.0F, 3.0F, size * metal::sqrt(area) / window);
         const float mean_growth = growth_fraction(heat_exposure, onset * (0.5F * (0.84F + 1.35F)));
         const float mean_area = 0.25F * M_PI_F * burn.crowding * burn.crowding * area * mean_growth;
-        const float mean_cover = shading::removed_share(mean_area);
+        const float mean_cover = -expm1(-mean_area);
         const Blister found =
             fold(Steps<widest * widest>(resolved_scale > 0.0F ? span.x * span.y : 0U), Blister{-INFINITY, -INFINITY, 1.0F, float2(0.0F), 0.0F}, [&](const uint index, const Blister best) {
                 const int2 near = first + int2(uint2(index % span.x, index / span.x));
@@ -361,7 +362,7 @@ template <typename Picture>
     const float thinned = burn.thinning * metal::smoothstep(0.08F, 0.4F, gradient_noise(at / (0.4F * pitch), branch(heat.field, 27U)));
     const float bead = metal::exp(-metal::powr(metal::abs(torn - 0.993F) / 0.006F, 2.0F));
     const float haze = soft * burn.buckling / burn.shards * (0.6F + buckle.x) + burn.scorch * metal::powr(melted(burn.boiling, burn.packing), 2.0F);
-    const float runoff = burn.clearing * shading::removed_share(heat.time_above_threshold(heat_exposure, burn.packing) * burn.heating / burn.packing);
+    const float runoff = burn.clearing * -expm1(-heat.time_above_threshold(heat_exposure, burn.packing) * burn.heating / burn.packing);
     const float drained = runoff * metal::mix(window, 1.0F, membrane);
     const float packed_density = haze + walls + band * (1.0F - 0.88F * lip) * (1.0F - thinned);
     const float deposits = soft * burn.grain * metal::saturate(0.4F + mottled) * grain + burn.front * front + burn.bead * bead + burn.crease * crease;

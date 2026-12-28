@@ -48,9 +48,10 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Crystal_border {
     float radius;
@@ -241,7 +242,7 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Dual<
         const float rise = safe_div(2.0F * swell, swell_pitch);
         const auto pitted = [&](const Dual<2> face, const Strewn<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
         const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
-            const Strewn_level once{.share = 1.0F - metal::exp(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
+            const Strewn_level once{.share = -expm1(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
             return pits * level.seen + once.bowls(-rise);
         };
         return strewn<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);

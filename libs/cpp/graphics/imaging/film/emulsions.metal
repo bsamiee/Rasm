@@ -3,8 +3,9 @@
 #include "emulsions.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #include "stocks.h"
 
@@ -79,7 +80,7 @@ struct Film_pipeline {
         const float thermal = metal::exp(stage.activation_over_gas_constant * (1.0F / metal::max(stage.temperature_reference, 1.0F) - 1.0F / metal::max(stage.temperature, 1.0F)));
         const float active = stage.development_reference > 0.0F ? (stage.development_seconds / stage.development_reference) * thermal * stage.agitation : 1.0F;
         const float push = development.push + metal::log2(metal::max(active, 0x1p-8F));
-        const float activity = shading::removed_share(metal::saturate(active)) / shading::removed_share(1.0F);
+        const float activity = -expm1(-metal::saturate(active)) / -expm1(-1.0F);
         return {stock, {push, development.retained_silver, development.inhibition}, activity};
     }
 

@@ -5,8 +5,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
-#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -354,7 +355,7 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
         const float2 turned = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing));
         const float cutting = metal::rsqrt(metal::max(section.shoulder, 1.0F));
         const float met = density * (1.0F - sparing * 2.0F * cutting * (1.0F - cutting));
-        const float shown = metal::mix(1.0F, shading::survival_integral(met), effaced);
+        const float shown = metal::mix(1.0F, exprel(-met), effaced);
         const float aspect = depth / width;
         const float power = density * shown * whole.y * bounded_moment(2.0F * depth_spread - width_spread) / mean_width * (aspect * aspect);
         const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);

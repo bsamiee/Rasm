@@ -7,6 +7,7 @@
 #include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "spot_colors.h"
 #endif
@@ -265,7 +266,7 @@ static inline auto swell(const float2 point, const float2 size, const float angl
     const float tilt = 0.5F * crease.opening;
     const Dual<2> ridge = exp(-apart * Dual<2>(1.0F / relaxation)) * Dual<2>(tilt * relaxation);
     const Dual<2> behind = min(distance, Dual<2>(0.0F)) * Dual<2>(-2.0F);
-    const float drawn = metal::copysign(0.25F * tilt * tilt * relaxation * (1.0F - metal::exp(-2.0F * metal::abs(distance.value) / relaxation)), distance.value);
+    const float drawn = metal::copysign(0.25F * tilt * tilt * relaxation * -expm1(-2.0F * metal::abs(distance.value) / relaxation), distance.value);
     const float2 toward = safe_normalize(distance.slope);
     const float width = crease.softness * (1.0F + metal::max(fibers, 0.0F));
     const float cracked = crease.wear * metal::exp(-0.5F * metal::pow(distance.value / width, 2.0F)) * metal::abs(sheet.facing.value);

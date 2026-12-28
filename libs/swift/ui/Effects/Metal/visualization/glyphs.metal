@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/bezier.h"
@@ -287,7 +288,7 @@ static inline auto shaded(const shader_glyph_neon record, const Glyph_site site,
     const auto emitted = [](const float4 color, const float amount) { return color.rgb * (color.a * amount); };
     const float3 light = power * (emitted(record.wall, bounce) + emitted(record.bloom, bloom) + emitted(record.gas, record.gas_gain * gas) + emitted(record.core, record.core_gain * core));
     const float filled = metal::saturate((core * record.core.a + gas * record.gas.a * record.gas_opacity) * metal::saturate(power));
-    return float4(light, metal::max(filled, optical_coverage(record.luminous_opacity * metal::max3(light.r, light.g, light.b))));
+    return float4(light, metal::max(filled, -expm1(-record.luminous_opacity * metal::max3(light.r, light.g, light.b))));
 }
 
 // --- [INK]

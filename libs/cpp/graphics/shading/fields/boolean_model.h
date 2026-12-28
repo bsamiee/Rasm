@@ -4,6 +4,7 @@
 #include "discs.h"
 #include "gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/surfaces/location.h"
 
@@ -46,7 +47,7 @@ struct Strewn_level {
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
     auto covered() const -> Dual<2> {
-        const float area = shading::removed_share(share);
+        const float area = -expm1(-share);
         return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
     }
 
