@@ -7,8 +7,6 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using CoreImage;
 using Foundation;
 using Metal;
@@ -74,6 +72,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     internal PipelineCache Pipelines { get; }
     public TexturePool Textures { get; }
     public GpuSupport Support { get; }
+    public PixelExtent Largest { get; } = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
     internal MpsKernelCache MpsKernels { get; }
     internal GraphCache Graphs { get; }
     internal ScalerCache Scalers { get; }
@@ -263,36 +262,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             (buffer, _) => IO.lift(() => buffer.Measured().Map(values => values[reading])));
     }
 
-    public static IO<ColorTransform> Bake(LutSpace space, int size, Func<Picture, Picture> chain, Gamut working, ColorEncoding target)
-        => from nodes in IO.lift(Nodes(size))
-           from extent in IO.lift(TexturePool.Folded(nodes))
-           from renderer in Default
-           let linear = new ColorEncoding(working, new Transfer.Linear())
-           let cube = Computed(extent, nodes, index => {
-               (int blue, int plane) = int.DivRem(index, size * size);
-               (int green, int red) = int.DivRem(plane, size);
-               return new Vector4(red, green, blue, size - 1) / (size - 1);
-           })
-           let lattice = new Picture.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-           from read in renderer.ReadBack(new Picture.Point(chain(lattice), linear.To(target)))
-           from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
-           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : renderer.Shaper(space).Map(static curve => Seq(curve))
-           select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
-
-    private static Fin<int> Nodes(int size)
-        => size < 2 ? Fault.Of(ImagingReason.Range, size)
-        : (Int128)size * size * size is var count && count <= (long)TexturePool.MaximumExtent * TexturePool.MaximumExtent ? (int)count
-        : Fault.Of(MetalReason.Oversize, (size, count));
-
-    private IO<ColorTransform> Shaper(LutSpace space)
-        => from bounds in ReadBack(new Picture.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back))
-           from extent in IO.lift(TexturePool.Folded(ushort.MaxValue + 1))
-           let low = bounds.View.Span[0, 0]
-           let high = bounds.View.Span[0, 1]
-           from curve in ReadBack(new Picture.Point(Ramp(extent, low, high), space.Into))
-           from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
-           select (ColorTransform)new ColorTransform.ChannelCurve(table);
-
     public IO<PixelFrame> ReadBack(Picture pass, Option<FramePixels> supplied = default)
         => Read(pass, supplied, [], static (stream, root) => stream.Copied(root),
             (_, copy) => IO.lift(() => CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)));
@@ -322,28 +291,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 from copied in Completed(stream).Uninterrupted
                 select target,
                 static target => IO.lift(target.Dispose)), _ => IO.lift(ReleaseStream));
-
-    private static Picture Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
-        int count = extent.Width * extent.Height;
-        return Computed(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
-    }
-
-    private static unsafe Picture Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
-        => Picture.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
-            block[(4 * count)..].Clear();
-            fixed (float* start = block)
-                ParallelHelper.For(0, count, new Placed((Vector4*)start, sample));
-        }));
-
-    private readonly unsafe struct Placed(Vector4* destination, Func<int, Vector4> sample) : IAction {
-        public void Invoke(int i) => destination[i] = sample(i);
-    }
-
-    private static ReadOnlyMemory<float> Samples(PixelFrame frame, int count) {
-        float[] samples = GC.AllocateUninitializedArray<float>(3 * count);
-        frame.Block[..(4 * count)].AsSpan2D(count, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(count, 3));
-        return samples;
-    }
 
     // --- [PASSES]
 

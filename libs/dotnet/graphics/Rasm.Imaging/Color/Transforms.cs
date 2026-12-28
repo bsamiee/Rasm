@@ -325,47 +325,6 @@ public sealed record InkFamilies(Seq<(float Center, InkChange Change)> Hues) {
 
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
 
-public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, ColorTransform Back) {
-    private static readonly LogCurve s_allocation = LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f);
-
-    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, s_allocation);
-
-    public static LutSpace AgXLog { get; } = Of(Gamut.StandardRgb, LogCurve.Of(
-        s_allocation.Base, s_allocation.LogSideSlope, s_allocation.LogSideOffset, s_allocation.LinSideSlope, s_allocation.LinSideOffset,
-        Vector3.Exp(-float.Log(2f) * s_allocation.LogSideOffset / s_allocation.LogSideSlope)));
-
-    private static readonly ColorTransform s_formed = ColorTransform.Of([
-        new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * Gamut.Rec2020
-            .Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f))).ThrowIfFail().MatrixTo(Gamut.Rec2020)),
-        Filmic.Into]);
-    private static readonly ColorTransform s_unformed = s_formed.Inverse().ThrowIfFail();
-
-    public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
-
-    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(ColorEncoding.Linear(gamut), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
-
-    public static LutSpace Rational(Gamut gamut) {
-        LogCurve forward = new(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One);
-        LogCurve reverse = new(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One);
-        return new(
-            ColorEncoding.Linear(gamut),
-            ColorTransform.Of([new ColorTransform.Log(forward), new ColorTransform.Log(reverse, Inverted: true)]),
-            ColorTransform.Of([
-                new ColorTransform.Log(reverse),
-                new ColorTransform.Log(forward, Inverted: true),
-                new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue))),
-            ]));
-    }
-
-    public static LutSpace AgX(Lut3D compensation)
-        => new(
-            ColorEncoding.Linear(Gamut.EGamut),
-            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, s_formed]),
-            s_unformed);
-
-    public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Luts {

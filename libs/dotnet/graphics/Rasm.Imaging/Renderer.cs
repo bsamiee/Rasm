@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging;
@@ -5,6 +6,9 @@ namespace Rasm.Imaging;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface IRenderer {
+    [Description("Largest picture it draws at once")]
+    public PixelExtent Largest { get; }
+
     public IO<PixelFrame> Rendered(Picture picture, FramePixels frame);
 
     public IO<MeasuredValue> Measured(Picture picture, Measurement measurement);

@@ -31,4 +31,7 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
     public ColorEncoding Target => new(Gamut, Transfer);
 
     public LutSpace Space(Gamut working) => LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low)));
+
+    public IO<ColorTransform> Baked(EffectGraph graph, IRenderer renderer)
+        => Space(graph.Start.Working).Baked(renderer, Size, graph.Colored, graph.Start.Working, Target);
 }
