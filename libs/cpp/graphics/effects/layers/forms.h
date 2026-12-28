@@ -91,7 +91,8 @@ PRESET effect_layer_section effect_layer_section_chamfer = {.edge = 1.0F, .round
 PRESET effect_layer_section effect_layer_section_ogee = {.edge = 2.0F, .fillet = 0.5F, .roundness = 1.0F};
 
 typedef struct effect_layer_outline {
-    effect_layer_outline_source source MEANING("Where the body ends: at the bounds of the layer, around its regions, where the layer turns clear, or on the picture of distances of the first region");
+    effect_layer_outline_source source MEANING("Where the body ends: at the bounds of the layer, around its regions, where the layer turns clear, or on the picture of distances of the first region. "
+                                               "Opacity with one region takes the distances of that opacity from the picture");
     float flow MEANING("Points over which regions run together");
     packed_float2 bezel MEANING("Points over which the edge rises at least, and share of the corner radius it follows");
     float rise MEANING("Points the face stands above its edge, below 0 where it is cut in");

@@ -47,13 +47,7 @@ public enum LayerOutline: Equatable, Sendable {
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let lowered = lowered(in: frame)
         let (record, reach) = (lowered.record, CGSize.square(max(lowered.reach, Float(frame.context.pixelLength))))
-        switch surface {
-        case .some: return EffectDraw(LayerFunction.body, record, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
-        case nil:
-            let styles = effect_layer_styles(
-                source: record.outline.source, flow: record.outline.flow, origin: record.light.origin, regions: record.regions, styles: record.styles, lines: record.lines, lamps: record.light.lamps)
-            return EffectDraw(LayerFunction.styles, styles, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
-        }
+        return EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
     }
 
     internal func lowered(in frame: EffectFrame) -> Lowered {

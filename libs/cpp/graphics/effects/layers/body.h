@@ -47,7 +47,7 @@ typedef struct effect_layer_backing {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the back, beside the one the material states for the front") USUAL(0.0F, 0.6F);
     float saturation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the color of what passes") USUAL(0.0F, 2.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light of what passes") USUAL(0.5F, 1.5F);
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body over the layer");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body over the layer, 0 for the layer itself with its styles");
     float legibility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the body flattens and clears where letters or lines lie behind it");
     packed_float2 contrast MEANING("Step between neighboring pixels at which a letter starts and is certain");
 } effect_layer_backing;
@@ -321,13 +321,17 @@ struct Layer_edge {
 
 // --- [BODIES]
 
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_body& body, const Layer_site<Layer> at) -> Lit_layer {
+struct Styled_layer {
+    effect_layer_body body;
+};
+
+template <bool Bodied, typename Layer>
+[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at) -> Lit_layer {
     const Site site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
     const float4 under = site.linear(at.center());
-    const float opacity = body.backing.opacity;
+    const float opacity = Bodied ? body.backing.opacity : 0.0F;
     const bool own = body.outline.source == effect_layer_outline_source_alpha;
     const Layer_rows rows = Layer_rows::after(site.payload, body.regions, body.styles, body.lines, body.light.lamps);
     const auto tap = at.clamped_linear();
@@ -357,7 +361,7 @@ template <typename Layer>
             return lit_body(body, eased, rows.lamps, form, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
         };
         const float share = opacity * cover;
-        const Lit_layer seen = share > 0.0F ? made() : Lit_layer{};
+        const Lit_layer seen = Bodied && share > 0.0F ? made() : Lit_layer{};
         const Layer_stack start{own ? float4(0.0F) : under, (1.0F - opacity) * (own ? under : cover * under) + share * seen.matter, cover, share * seen.light};
         const auto adorned = [&]() __attribute__((always_inline)) {
             const float2 corner = float2(body.light.origin) + point;
@@ -368,6 +372,16 @@ template <typename Layer>
         return body.styles > 0U ? adorned() : start.finished();
     };
     return opacity > 0.0F || body.styles > 0U ? laid() : Lit_layer{under, float3(0.0F)};
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_body& body, const Layer_site<Layer> at) -> Lit_layer {
+    return laid_out<true>(body, at);
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread Styled_layer& layer, const Layer_site<Layer> at) -> Lit_layer {
+    return laid_out<false>(layer.body, at);
 }
 
 #endif

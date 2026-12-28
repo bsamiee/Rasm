@@ -203,7 +203,7 @@ struct EffectsOracleTests {
         let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: EffectFrame(size: size))
         let counts = unsafe [
             spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_spotlight.self).regions },
-            joined.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_styles.self).regions },
+            joined.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_body.self).regions },
             gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_color_field.self).points }
         ]
         expectNoDifference(counts, [256, 256, 256])
