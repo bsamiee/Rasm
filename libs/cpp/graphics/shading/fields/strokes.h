@@ -19,7 +19,7 @@ typedef struct SUBJECT(form) Stroke_marks {
     float length PARAMETER(parameter_unit_one, 0.0F, 256.0F, "Longest stroke in spacings of its rows, 0 for a line without ends") USUAL(0.0F, 14.0F);
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Widest stroke as a share of the spacing");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness the strokes begin at");
-    float full PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Darkness they reach their full width at");
+    float full PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Darkness they reach their full width at. Below the onset they stand in the light and end toward the dark");
     float breaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness below which strokes shorten too, so lines break into dashes and dots in the light. 0 keeps their length");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which a stroke lies away from the middle");
     float shortening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length the shortest strokes lack where they end") USUAL(0.3F, 0.6F);
@@ -103,7 +103,11 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
     return {float2(metal::dot(along, point), metal::dot(across, point)), along, across};
 }
 
-inline auto Stroke_marks::width_at(const float darkness) const -> float { return metal::min(width * metal::smoothstep(onset, metal::max(full, onset + FLT_EPSILON), darkness), 1.0F); }
+inline auto Stroke_marks::width_at(const float darkness) const -> float {
+    const float way = full - onset;
+    const float drawn = metal::saturate((darkness - onset) / (way < 0.0F ? way : metal::max(way, FLT_EPSILON)));
+    return metal::min(width * drawn * drawn * (3.0F - 2.0F * drawn), 1.0F);
+}
 
 inline auto Stroke_marks::length_at(const float pitch, const float darkness) const -> float {
     const float drawn = breaking > 0.0F ? metal::saturate(darkness / breaking) : 1.0F;
