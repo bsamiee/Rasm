@@ -45,7 +45,7 @@ struct ChartTable {
     let knots: Pass.Plan.Resource
     let buffers: [any MTLBuffer]
 
-    var isEmpty: Bool { rows.lazy.map(\.count).allSatisfy { count in count == 0 } }
+    var isEmpty: Bool { rows.allSatisfy { row in row.count == 0 } }
     var reads: [PassResourceUsage] { buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) } }
 }
 

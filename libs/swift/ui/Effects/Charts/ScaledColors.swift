@@ -15,8 +15,8 @@ public import ShadingLayout
     @TaggedCodable(tag: "kind") public enum Reading: Equatable, Sendable {
         case light(_ lane: field_lane)
         case stored(_ lane: field_lane)
-        case distance(to: FieldPicture, by: Match = Match())
-        case lightness(to: FieldPicture, by: Match = Match())
+        case distance(to: FieldPicture, by: ScaledColors.Match = .init())
+        case lightness(to: FieldPicture, by: ScaledColors.Match = .init())
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Match: Equatable, Sendable {

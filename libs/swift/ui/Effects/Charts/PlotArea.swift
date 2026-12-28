@@ -1,6 +1,7 @@
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,18 +36,23 @@ public struct PlotArea: View {
         (self.onSelection, self.onPointing, self.onPresentation) = (onSelection, onPointing, onPresentation)
     }
 
-    public var body: some View {
-        let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
-            let (shown, page) = (drawing.state, drawing.frame)
-            try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
-        }
-        let presented: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? = onPresentation.map { report in
-            { shown in
+    private var presented: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? {
+        switch onPresentation {
+        case nil: nil
+        case let report?:
+            { @MainActor @Sendable (shown: SurfacePresentation<Shown>?) in
                 switch shown?.presented {
                 case .some: report(.success(()))
                 case nil: ()
                 }
             }
+        }
+    }
+
+    public var body: some View {
+        let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
+            let (shown, page) = (drawing.state, drawing.frame)
+            try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
         }
         MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand), onPresentation: presented).onStatusChange { [failures, onPresentation] status in
             failures?.found([status.error].compactMap(\.self))

@@ -180,7 +180,7 @@ extension UInt64: ChartNumber { public static let scalar = chart_scalar.uint64 }
 extension MTLBuffer {
     fileprivate func holds(_ other: any MTLBuffer, at offset: Int, _ start: Int, bytes count: Int) -> Bool {
         let isReadable = storageMode == .shared && other.storageMode == .shared
-        return isReadable && unsafe memcmp(contents() + offset, other.contents() + start, count) == 0
+        return isReadable && (unsafe memcmp(contents() + offset, other.contents() + start, count) == 0)
     }
 }
 

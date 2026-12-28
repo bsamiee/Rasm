@@ -2,7 +2,7 @@ internal import Algorithms
 public import ChartsLayout
 internal import Color
 internal import Concurrency
-public import CoreGraphics
+internal import CoreGraphics
 public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -97,7 +97,7 @@ extension ChartPage {
     ) -> Pass {
         .plan(
             Pass.Plan(
-                unsafe planner, record, reading: supplied.merging([.knots: table.knots]) { stated, _ in stated }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle),
+                planner, record, reading: supplied.merging([.knots: table.knots]) { stated, _ in stated }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle),
                 reaching: table.buffers))
     }
 

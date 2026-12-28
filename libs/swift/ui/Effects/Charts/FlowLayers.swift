@@ -72,7 +72,7 @@ extension FlowField {
 
     fileprivate func record(_ stated: chart_flow, on frame: ChartFrame, over area: CGRect, pixel: Double) throws(RenderingError) -> chart_flow {
         let extent = SIMD2(vectors.across.upperBound - vectors.across.lowerBound, vectors.up.upperBound - vectors.up.lowerBound)
-        let isStraight = frame.layout == .rectangular && [frame.across, frame.up].allSatisfy { axis in axis.scale.transfer == .linear }
+        let isStraight = frame.layout == .rectangular && frame.across.scale.transfer == .linear && frame.up.scale.transfer == .linear
         try RenderingError.require(vectors.columns == nil && isStraight && extent.min() > 0, .parameters)
         let (isFalling, rise): (Bool, Double) = (vectors.rows == .falling, frame.up.highest - frame.up.lowest)
         let texels: SIMD2<Double> = SIMD2(Double(vectors.texture.width), Double(vectors.texture.height)) / extent
