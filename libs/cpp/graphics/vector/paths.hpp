@@ -23,6 +23,7 @@
 #include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
 #include "paths.h"
@@ -80,12 +81,11 @@ public:
         : room_{room}, used_{header}, alignment_{alignment} {}
 
     template <std::ranges::contiguous_range Rows>
-    MEANING("Puts rows after those before them and returns their place, empty where there is no room") auto store(const Rows& rows) -> std::span<std::byte> {
+    MEANING("Puts rows after those before them, where there is room") auto store(const Rows& rows) -> void {
         const auto bytes = std::as_bytes(std::span{rows});
         const auto place = used_ + bytes.size() <= room_.size() ? room_.subspan(used_, bytes.size()) : std::span<std::byte>{};
         std::ranges::copy(bytes.first(place.size()), place.begin());
         used_ += (bytes.size() + alignment_ - 1U) / alignment_ * alignment_;
-        return place;
     }
 
     auto fits() const -> bool { return used_ <= room_.size(); }
@@ -225,8 +225,9 @@ struct Path_record {
     auto write(std::span<std::byte> room) const -> std::size_t {
         Rows_writer writer{room, sizeof(vector_paths)};
         const auto store = [&]<typename Item>(const std::vector<Item>& items, const Item* _Nullable& held, std::size_t& count) {
-            const auto place = writer.store(items);
-            held = place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item)));
+            const auto place = writer.used();
+            writer.store(items);
+            held = items.empty() || !writer.fits() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(room.subspan(place).data(), alignof(Item)));
             count = items.size();
         };
         vector_paths record{};

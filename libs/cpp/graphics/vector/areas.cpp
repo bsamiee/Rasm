@@ -71,19 +71,21 @@ auto finest_of(std::span<const vector_curve> curves) -> double {
 class Edges {
 public:
     explicit Edges(std::vector<Quadratic> edges)
-        : sorted_{std::move(edges)}, highest_(sorted_.size()) {
-        std::ranges::sort(sorted_, {}, [](const Quadratic& edge) static { return edge.low().y; });
-        static_cast<void>(reach(0U, sorted_.size()));
-    }
+        : sorted_{rising(std::move(edges))}, highest_(sorted_.size()), most_{reach(0U, sorted_.size())} {}
 
     auto all() const [[clang::lifetimebound]] -> std::span<const Quadratic> { return sorted_; }
 
     template <typename State>
     auto over(double low, double high, State held, const auto& step) const -> State {
-        return over(0U, sorted_.size(), low, high, std::move(held), step);
+        return low <= most_ ? over(0U, sorted_.size(), low, high, std::move(held), step) : held;
     }
 
 private:
+    static auto rising(std::vector<Quadratic> edges) -> std::vector<Quadratic> {
+        std::ranges::sort(edges, {}, [](const Quadratic& edge) static { return edge.low().y; });
+        return edges;
+    }
+
     auto reach(std::size_t first, std::size_t last) -> double {
         const auto middle = std::midpoint(first, last);
         const auto own = [&] { return highest_[middle] = std::max({sorted_[middle].high().y, reach(first, middle), reach(middle + 1U, last)}); };
@@ -103,22 +105,20 @@ private:
 
     std::vector<Quadratic> sorted_;
     std::vector<double> highest_;
+    double most_;
 };
 
 struct Exposure {
-    const Edges& edges;
+    std::reference_wrapper<const Edges> edges;
     vector_fill_rule rule;
     double clearance;
 
     auto inside(simd_double2 at) const -> bool {
-        return filled(edges.over(at.y,
-                          at.y,
-                          0,
-                          [&](int sum, const Quadratic& edge) {
-                              const auto met = crossing(edge, at.y);
-                              return sum + (met.along < at.x ? met.winding : 0);
-                          }),
-            rule);
+        const auto winding = edges.get().over(at.y, at.y, 0, [&](int sum, const Quadratic& edge) {
+            const auto found = crossing(edge, at.y);
+            return sum + (found.along < at.x ? found.winding : 0);
+        });
+        return filled(winding, rule);
     }
 
     auto side(const Quadratic& edge, double t) const -> int {
@@ -129,7 +129,7 @@ struct Exposure {
     }
 
     auto crowded(const Quadratic& edge) const -> bool {
-        return edges.over(edge.low().y, edge.high().y, false, [&](bool held, const Quadratic& other) {
+        return edges.get().over(edge.low().y, edge.high().y, false, [&](bool held, const Quadratic& other) {
             const auto low = simd_max(edge.low(), other.low());
             const auto high = simd_min(edge.high(), other.high());
             const auto ends = [&](const Quadratic& own) { return met(low, own.start) || met(low, own.end); };
@@ -209,7 +209,7 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
 }
 
 auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Outline_tree, scheduling_refusal> {
-    const auto traced = [&]() -> std::expected<Outline_tree, scheduling_refusal> {
+    const auto traced = [&] -> std::expected<Outline_tree, scheduling_refusal> {
         const auto [curves, contours, before] = outlined(paths);
         const auto seam = 4 * finest_of(curves);
         const auto finest = std::max(double{flatness}, finest_of(curves));
@@ -306,7 +306,8 @@ auto inside(std::span<const Quadratic> outline, const Ruled_line& line, vector_f
                | std::ranges::to<std::vector>();
     std::ranges::sort(met, {}, &Crossing::along);
     std::vector<double> edges{};
-    std::ranges::for_each(met, [&, winding = 0](const Crossing& found) mutable {
+    int winding{};
+    std::ranges::for_each(met, [&](const Crossing& found) {
         const auto before = std::exchange(winding, winding + found.winding);
         edges.append_range(std::views::repeat(found.along, filled(before, rule) != filled(winding, rule) ? 1 : 0));
     });
@@ -340,7 +341,7 @@ struct Hatcher {
         return spread([](simd_double2 at) static { return at.x; });
     }
 
-    auto lengths() const -> std::span<const float> { return std::span{hatch.family.lengths}.first(hatch.family.dashes); }
+    auto lengths() const [[clang::lifetimebound]] -> std::span<const float> { return std::span{hatch.family.lengths}.first(hatch.family.dashes); }
 
     auto period() const -> double {
         return std::ranges::fold_left(lengths(), 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
@@ -365,11 +366,12 @@ struct Hatcher {
         return std::views::indices(turns * count)
                | std::views::filter([&](std::size_t place) { return !(lengths()[place % count] < 0.0F); })
                | std::views::transform([&](std::size_t place) {
-                     const auto turn = phase + (first + static_cast<double>(place / count)) * whole;
+                     const auto turned = place / count;
+                     const auto turn = phase + (first + static_cast<double>(turned)) * whole;
                      return Dash{.piece = drawn.cut({.low = turn + starts[place % count], .high = turn + starts[place % count + 1U]}), .dot = !(lengths()[place % count] > 0.0F)};
                  })
                | std::views::filter([](const Dash& dash) static { return dash.piece.low < dash.piece.high || (dash.dot && dash.piece.low <= dash.piece.high); })
-               | std::views::transform(&Dash::piece)
+               | std::views::transform([](const Dash& dash) static { return dash.piece; })
                | std::ranges::to<std::vector>();
     }
 
@@ -413,7 +415,8 @@ struct Hatcher {
         };
 
         add(made, strand.seed, [&] {
-            std::ranges::for_each(std::views::enumerate(strand.lines), [&, last = Lift{}](const auto& entry) mutable {
+            Lift last{};
+            std::ranges::for_each(std::views::enumerate(strand.lines), [&](const auto& entry) {
                 const auto& [number, line] = entry;
                 const auto [low, high] = line.drawn;
                 const auto [from, to] = number % 2 == 0 ? std::pair{low, high} : std::pair{high, low};
@@ -485,7 +488,8 @@ struct Hatcher {
 
     auto strands(double first, std::int64_t count, double middle) const -> std::vector<Strand> {
         std::vector<Strand> made{};
-        std::ranges::for_each(std::views::indices(count), [&, open = std::vector<std::size_t>{}](std::int64_t index) mutable {
+        std::vector<std::size_t> open{};
+        std::ranges::for_each(std::views::indices(count), [&](std::int64_t index) {
             const auto number = first + static_cast<double>(index);
             const auto row = row_of(number);
             const auto own = lines(line_at(number, middle), row);
