@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Effect, FileSystem, Predicate, Record, Schema } from 'effect';
 import { recordTasks } from '#/record-tasks';
 
@@ -54,7 +55,7 @@ const plugin = Plugin({
     glob: '{package,project}.json',
     options: Schema.Struct({}),
     nodes:
-        (_, { configFiles, glob, readProjectName, targetName, upgrade }) =>
+        (_, { configFiles, glob, readProjectName, targetName, upgrade, workspaceRoot }) =>
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
@@ -66,7 +67,7 @@ const plugin = Plugin({
                           ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'], environment: ['nix', 'develop', '--command', 'env', '-0'] }) as const),
                           ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['arbitre', 'update', '--apply'], preview: ['arbitre', 'update', '--diff'] } as const] : []),
-                          ...Array.map(actions.length > 0 ? flakes : [], () => ({ apply: ['node', FOLLOW_LOCK, ...actions] }) as const),
+                          ...Array.map(actions.length > 0 ? flakes : [], () => ({ apply: ['node', NxWorkspace.relativize(workspaceRoot, FOLLOW_LOCK), ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),
                           ...(hasFlake ? [{ apply, preview: [...apply, '--dryRun'] } as const] : []),
                       ];
