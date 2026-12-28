@@ -171,7 +171,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return self._layers
 
     @property
-    def effects(self) -> dict[Identifier, tuple[StackLayer[R], Entry[R]]]:
+    def effects(self) -> Mapping[Identifier, tuple[StackLayer[R], Entry[R]]]:
         """Every effect by key, with the layer it runs in."""
         return {entry.key: (layer, entry) for layer in self.layers for entry in layer.effects}
 

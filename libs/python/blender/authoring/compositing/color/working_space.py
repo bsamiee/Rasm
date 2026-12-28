@@ -10,7 +10,6 @@ from typing import Annotated
 import bpy
 from bpy_extras import anim_utils
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -135,7 +134,8 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return combined(processor(source, target), processor(target, source), self.users(addon, scene)).bind(each)
 
             def stamped(rows: tuple[tuple[Recolored, ...], ...]) -> Outcome[bool]:
-                seq.iter(lambda row: rollback.callback(stamp.write, *row))(scenes.items())
+                for scene, record in scenes.items():
+                    rollback.callback(stamp.write, scene, record)
                 turned = tuple(chain.from_iterable(rows))
                 marked = accumulated(stamp.write(scene, target) for scene in scenes)
                 return marked.bind(lambda _: animate(chain.from_iterable(curves for _, curves in turned))).map(lambda moved: moved or any(wrote for wrote, _ in turned))

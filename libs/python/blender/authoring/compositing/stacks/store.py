@@ -366,7 +366,9 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             origins, copies = ({held.owner: held for held in stacks} for stacks in (shown, made))
             keys = ((item_key(old, Source), item_key(new, Source)) for old, new in leads.items())
             pairs = ((before[old], after[new]) for old, new in keys if old in before and new in after)
-            return accumulated(nested(origins[old], copies[new]) if old in origins and new in copies else copy_animation(old, new).map(lambda _: None) for old, new in pairs).map(lambda _: None)
+            return accumulated(
+                nested(origin, twin) if (origin := origins.get(old)) is not None and (twin := copies.get(new)) is not None else copy_animation(old, new).map(lambda _: None) for old, new in pairs
+            ).map(lambda _: None)
 
         return (
             combined(source.group, self.group)
