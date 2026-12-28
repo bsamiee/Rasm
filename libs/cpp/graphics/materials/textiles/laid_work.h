@@ -151,7 +151,8 @@ inline auto material_laid_work::operator()(const Surface_state held) const -> Su
                                        .lift = lift,
                                        .key = row.draw.y,
                                        .pitch = rows.pitch,
-                                       .crown = {middle + (stitch > 0.0F ? 0.0F : 0.5F * length * (draw.z - 0.5F)), loft - below * float(layer) + form.rise, length, stand}},
+                                       .crown = {middle + (stitch > 0.0F ? 0.0F : 0.5F * length * (draw.z - 0.5F)), loft - below * float(layer) + form.rise, length, stand},
+                                       .round = rows.round * scale},
                                    {.point = point, .heading = heading, .pixel = pixel},
                                    footprint)
                                * smoothstep(-0.5F * pixel, 0.5F * pixel, left);

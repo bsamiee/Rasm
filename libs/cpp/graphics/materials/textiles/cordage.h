@@ -184,6 +184,7 @@ struct Cord_path {
     uint key;
     float pitch = 0.0F;
     Strand_crown crown;
+    float round MEANING("Meters after which the cord comes back to its start on a tile, 0 for never") = 0.0F;
 };
 
 struct Laid_row {
@@ -200,12 +201,17 @@ struct Laid_rows {
     float pitch;
     float slide;
     float cycle MEANING("Rows after which their order comes back");
+    float round MEANING("Meters after which a row comes back to its start on the tile, 0 for never");
 
     static auto fitted(const float direction, const float step, const float pitch, const Pattern_period period, const float slide = 0.0F, const float cycle = 1.0F) -> Laid_rows {
         const Repeating_lattice repeat = repeating(metal::float2x2(float2(step, 0.0F), float2(slide, pitch) * cycle), period, direction);
         const float length = metal::length(repeat.cell[0]);
         const float2 along = repeat.cell[0] / length;
-        return {repeat, rotation(along), length, metal::determinant(repeat.cell) / (length * cycle), metal::dot(repeat.cell[1], along) / cycle, cycle};
+        const int2 across = repeat.steps[0];
+        const int2 down = repeat.steps[1];
+        const int rows = repeat.rows();
+        const float turns = float(rows > 0 ? metal::abs(across.x * down.y - across.y * down.x) / rows : metal::max(metal::abs(across.x), metal::abs(down.x)));
+        return {repeat, rotation(along), length, metal::determinant(repeat.cell) / (length * cycle), metal::dot(repeat.cell[1], along) / cycle, cycle, turns * length};
     }
 
     auto below(const float2 point, const float offset) const -> float { return metal::floor(metal::dot(point, axes[1]) / pitch - offset); }
@@ -414,7 +420,7 @@ template <typename State>
     const auto alone = [&](const material_yarn yarn, const float3 color, const float squash, const float number, const Strand_crown crown) {
         const float radius = 0.5F * yarn.diameter;
         const Yarn_section section = worn(yarn,
-            {.along = path.along, .across = path.across, .heading = path.heading, .lift = path.lift, .flatness = squash, .radius = radius, .key = path.key, .pitch = path.pitch},
+            {.along = path.along, .across = path.across, .heading = path.heading, .lift = path.lift, .flatness = squash, .radius = radius, .key = path.key, .pitch = path.pitch, .round = path.round},
             {path.key, number, path.along, path.across.value * metal::sqrt(squash) / radius, 2.0F * radius * metal::sqrt(squash), crown});
         return section.cover > 0.0F ? shade_yarn_section(yarn, section, color, footprint) * section.area() : Cloth_sample{};
     };
@@ -499,7 +505,7 @@ template <typename State>
                     footprint,
                     pcg(uint3(path.key, uint(own), 8U)).x);
                 return worn(strand,
-                    with<&Yarn_path::heading, &Yarn_path::lift>(found, rotation(path.heading) * found.heading, found.lift + path.lift),
+                    with<&Yarn_path::heading, &Yarn_path::lift, &Yarn_path::round>(found, rotation(path.heading) * found.heading, found.lift + path.lift, path.round * form.slant),
                     {found.key, own, found.along / form.slant, found.across.value * metal::sqrt(squash) / found.radius.value, thickness, crown_of(number, side)});
             };
             const bool seen = (index < beside || both) && metal::abs(course(path.along.value, number, side).y.value - path.across.value) < 1.25F * reach * form.slant;
