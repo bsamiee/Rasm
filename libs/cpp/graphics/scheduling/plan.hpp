@@ -64,6 +64,13 @@ struct Kept {
     Resource next;
 };
 
+template <typename Item>
+constexpr auto listed(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
+#pragma clang unsafe_buffer_usage begin
+    return {first, first != nullptr ? count : 0UZ};
+#pragma clang unsafe_buffer_usage end
+}
+
 class Digest {
 public:
     auto value() const -> std::uint64_t { return value_; }
@@ -164,8 +171,8 @@ public:
         });
         steps_.push_back(
             {.pass = pass,
-                .linked = listed(pass.linked, pass.linked_count),
-                .constants = listed(pass.constants, pass.constant_count),
+                .linked = {std::from_range, listed(pass.linked, pass.linked_count)},
+                .constants = {std::from_range, listed(pass.constants, pass.constant_count)},
                 .arguments = std::move(arguments),
                 .records = reads.records | std::views::filter(is_stated) | std::ranges::to<std::vector>(),
                 .draw = pass.draw != nullptr ? std::optional{Drawn{*pass.draw}} : std::nullopt});
@@ -194,7 +201,7 @@ private:
         std::vector<scheduling_target> depth;
 
         explicit Drawn(const scheduling_draw& stated)
-            : draw{stated}, targets{listed(stated.targets, stated.target_count)}, depth{listed(stated.depth, stated.depth != nullptr ? 1U : 0U)} {}
+            : draw{stated}, targets{std::from_range, listed(stated.targets, stated.target_count)}, depth{std::from_range, listed(stated.depth, 1UZ)} {}
     };
 
     struct Step {
@@ -241,14 +248,6 @@ private:
     static constexpr auto record_alignment = 16UZ;
 
     static constexpr auto role_bit(std::uint32_t role) -> std::uint64_t { return std::uint64_t{1} << role; }
-
-    template <typename Item>
-    static auto listed(const Item* _Nullable first, std::size_t count) -> std::vector<Item> {
-#pragma clang unsafe_buffer_usage begin
-        const std::span<const Item> items{first, first != nullptr ? count : 0U};
-#pragma clang unsafe_buffer_usage end
-        return {items.begin(), items.end()};
-    }
 
     static auto taken(std::span<const scheduling_argument> arguments, scheduling_argument_kind kind) -> std::uint32_t {
         return static_cast<std::uint32_t>(std::ranges::count(arguments, kind, &scheduling_argument::kind));
