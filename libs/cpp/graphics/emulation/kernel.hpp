@@ -54,16 +54,16 @@ struct Kernel {
     std::string_view name;
     bool grouped;
     std::array<std::uint32_t, 3U> group;
-    void (*run)(const Bindings& bindings, const Threads& threads);
-    bool (*dispatch)(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers);
-    const Kernel* next;
+    void (*_Nonnull run)(const Bindings& bindings, const Threads& threads);
+    bool (*_Nonnull dispatch)(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers);
+    const Kernel* _Nullable next;
 };
 
 constexpr std::uint64_t kernel_layout = sizeof(Kernel) | sizeof(Threads) << 16U | sizeof(Bindings) << 32U | sizeof(Image) << 48U;
 
 struct Kernel_list {
     std::uint64_t layout;
-    const Kernel* first;
+    const Kernel* _Nullable first;
 };
 
 extern "C" {
