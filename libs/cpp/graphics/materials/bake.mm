@@ -186,7 +186,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
 Bake::Bake(std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, scheduling_pace paced, bool crosses)
     : domain{over},
       environment{std::move(around)},
-      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.memory = stated->library->queue->memory()}},
+      recorder{domain, stated->library->queue},
       pace_{paced},
       budget_{bytes},
       supplied_{given_maps(domain, environment)},
@@ -622,7 +622,7 @@ auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const
     });
     auto measured = std::exchange(surveys.held, {});
     surveys.forming.clear();
-    recorder.queue = stated->library->queue;
+    recorder.follow(stated->library->queue);
     stages.open(std::move(stated));
     surveys.plan(*stages.program, stages.evaluations, stages.formings());
     const bool closes_alike = same && seams.stays(*prior, unchanged);

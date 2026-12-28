@@ -1,9 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <concepts>
@@ -44,10 +41,20 @@ struct Planned {
 };
 
 struct Recorder {
+    Recorder(const Domain& over, std::shared_ptr<scheduling::Queue> through)
+        : domain{over}, queue{std::move(through)}, storing{.memory = queue->memory()} {}
+
+    Recorder(const Recorder&) = delete;
+
     const Domain& domain;
     std::shared_ptr<scheduling::Queue> queue;
     scheduling::Storing storing;
     std::function<std::expected<void, scheduling::Failure>(std::span<const scheduling::Step>)> send{};
+
+    auto follow(std::shared_ptr<scheduling::Queue> next) -> void {
+        storing.memory = next->memory();
+        queue = std::move(next);
+    }
 
     static auto pass(
         scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
@@ -55,16 +62,13 @@ struct Recorder {
 
     auto enqueue(const scheduling::Pass& pass) -> void;
 
-    template <auto plan>
+    template <auto Plan>
     auto run(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
-        return run(scheduling::planner_of<plan>, &asked, extent, given, wanted);
+        return run(scheduling::Operation{.planner = scheduling::planner_of<Plan>, .record = &asked}, extent, given, wanted);
     }
 
-    auto run(scheduling_planner planner,
-        const void* asked,
-        MTLSize extent,
-        const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
-        const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned;
+    auto run(scheduling::Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted)
+        -> Planned;
 
     auto dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<scheduling::Argument> arguments, double weight = 1.0, MTLSize origin = {}) -> void;
 
@@ -102,6 +106,8 @@ class Forming_queue {
 public:
     Forming_queue(Recorder& into, scheduling_pace paced, Forming_owner holder)
         : recorder_{into}, pace_{paced}, owner_{std::move(holder)} {}
+
+    Forming_queue(const Forming_queue&) = delete;
 
     auto empty() const -> bool { return tasks_.empty(); }
 

@@ -231,7 +231,7 @@ struct Stages::Tile_run {
 
     auto evaluate(const Forming_step& step, id<MTLBuffer> ground, std::size_t evaluation) -> void {
         auto& evaluations = stages.evaluations;
-        const auto& stated = evaluations.plan.evaluations[evaluation];
+        const auto& stated = evaluations.plan().evaluations[evaluation];
         const auto& named = stages.inputs_[step.node].named;
         const auto before = std::size_t{stages.program->surfaces.nodes[step.node].before};
         const auto value = [&](std::size_t surface) { return surface == before ? step.met() : step.named[static_cast<std::size_t>(std::ranges::find(named, surface) - named.begin())]; };
@@ -384,7 +384,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
         const auto spanned = program->spans[static_cast<std::size_t>(index)];
         Stage_inputs made{.before = node.before, .second = node.second, .loss = loss, .meets = meets, .spanned = spanned > 2.0F * texel ? spanned : 0.0F};
         std::ranges::for_each(evaluations.needed(static_cast<std::size_t>(index)), [&](std::size_t evaluation) {
-            const auto& read = evaluations.plan.evaluations[evaluation];
+            const auto& read = evaluations.plan().evaluations[evaluation];
             std::ranges::for_each(std::views::concat(std::views::single(read.before), read.surfaces),
                 [&](std::uint32_t surface) { made.named.insert(made.named.end(), surface == node.before || std::ranges::contains(made.named, surface) ? 0U : 1U, surface); });
         });
@@ -399,7 +399,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     readings_.assign_range(plans_ | std::views::transform([this](const Forming_plan& plan)->id<MTLBuffer> _Nullable { return plan.readings.empty() ? nil : recorder.storing.copy(plan.readings); }));
     place_size_ = most(&Forming_plan::places) != 0U ? library.stride("material_placed", 7U) : 0U;
     workloads.assign_range(nodes | std::views::transform([&](const Node& node) { return workload_of(catalog, node, texel); }));
-    field_workloads_.assign_range(evaluations.plan.evaluations | std::views::transform(evaluated));
+    field_workloads_.assign_range(evaluations.plan().evaluations | std::views::transform(evaluated));
     sunk_.resize(nodes.size());
     evaluations.resize(side);
 }
@@ -439,8 +439,8 @@ auto Stages::tile_bytes() const -> std::size_t {
     const auto exposure = std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage) ? library.state_size : 0U;
     const auto kept = history_bytes(most(&Forming_plan::rows) + most(&Forming_plan::depths), most(&Forming_plan::losses), most(&Forming_plan::places));
     const auto history = std::ranges::fold_left(kept, losing_ ? sizeof(float) : 0UZ, std::plus{});
-    const auto samples =
-        std::ranges::fold_left(std::views::indices(evaluations.plan.evaluations.size()) | std::views::transform([this](std::size_t each) { return evaluations.texel_bytes(each); }), 0UZ, std::plus{});
+    const auto samples = std::ranges::fold_left(
+        std::views::indices(evaluations.plan().evaluations.size()) | std::views::transform([this](std::size_t each) { return evaluations.texel_bytes(each); }), 0UZ, std::plus{});
     return std::max(states + copies + exposure + history + samples, 1UZ);
 }
 
@@ -603,7 +603,7 @@ auto Stages::forming(const Forming_step& step) const -> Dispatch {
         const auto& name = program->surfaces.nodes[step.node].stage;
         const auto workload = workloads[step.node];
         return Dispatch{
-            .kernel = stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, !evaluations.plan.stages[step.node].controls.empty(), losing_, program->absent[step.node]),
+            .kernel = stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, !evaluations.plan().stages[step.node].controls.empty(), losing_, program->absent[step.node]),
             .workload = step.worn != 0U ? ~workload : workload
         };
     };
@@ -617,7 +617,7 @@ auto Stages::dispatches_of(const Forming_plan& plan, const Forming_step& step) c
     const bool forms = step.work == Forming_work::loss || (step.work == Forming_work::stage && (step.taken == 0U || step.worn != 0U));
     auto made = (forms ? evaluations.needed(step.node) : std::vector<std::size_t>{}) | std::views::transform([&](std::size_t evaluation) {
         auto own = evaluating(step, evaluation);
-        own.kernel = evaluations.plan.evaluations[evaluation].measured.empty() ? own.kernel : environment.supply(own.kernel);
+        own.kernel = evaluations.plan().evaluations[evaluation].measured.empty() ? own.kernel : environment.supply(own.kernel);
         return own;
     }) | std::ranges::to<std::vector>();
     made.insert(made.end(), plan.copies(step), Dispatch{.kernel = {.name = "material_copied"}});

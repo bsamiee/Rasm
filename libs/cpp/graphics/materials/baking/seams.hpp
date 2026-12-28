@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <array>
@@ -34,6 +34,8 @@ struct Seams {
 
     explicit Seams(Stages& formed)
         : recorder{formed.recorder}, stages{formed} {}
+
+    Seams(const Seams&) = delete;
 
     Recorder& recorder;
     Stages& stages;
