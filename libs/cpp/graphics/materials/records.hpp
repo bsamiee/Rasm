@@ -181,7 +181,6 @@ struct Decoder {
     std::reference_wrapper<const Catalog> catalog;
     std::string inserted{};
     bool fields_only{};
-    bool listed{};
 
     auto step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 
