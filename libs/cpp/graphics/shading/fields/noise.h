@@ -1,11 +1,13 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
 #include "cellular.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -139,6 +141,15 @@ static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_p
 static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float finest_relief = 1.0e-4F;
+constexpr constant float brownian = 0.5F;
+constexpr constant uint wander_octaves = 12U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Noise_sample {
     float value;
     float4 site;
@@ -182,6 +193,37 @@ struct Wave_profile {
             return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile().shape.steepness(1.0F)};
         };
         return blur.width >= widest ? whole() : profile().averaged(phase(x), blur);
+    }
+};
+
+struct Relief_bands {
+    Dual<2> height;
+    Dual<2> support;
+};
+
+struct Wander {
+    float4 shift;
+    float4 blur_rate;
+    float seen_rate = 0.0F;
+    metal::float3x4 rate;
+    metal::float3x4 diagonal;
+    metal::float3x4 mixed;
+    float deviation = 1.0F;
+    float seen = 1.0F;
+    float unseen_slope = 0.0F;
+
+    auto standard() const -> float4 { return shift / deviation; }
+
+    auto uneven(const int lane) const -> Unevenness<float> { return {shift[lane] / deviation, seen}; }
+
+    auto uneven(const int lane, const Surface_location at) const -> Unevenness<Dual<2>> { return {along(relief(lane), at) / deviation, seen}; }
+
+    auto relief(const int lane) const -> Dual<3> {
+        const auto row = [lane](const metal::float3x4 data) { return float3(data[0][lane], data[1][lane], data[2][lane]); };
+        const float3 d = row(diagonal);
+        const float3 m = row(mixed);
+        const metal::float3x3 bend(float3(d.x, m.x, m.z), float3(m.x, d.y, m.y), float3(m.z, m.y, d.z));
+        return {shift[lane], row(rate), bend, 0.0F, 3.0F * unseen_slope};
     }
 };
 
@@ -710,5 +752,188 @@ template <typename Then>
         const bool uniform = code == metal_noise_basis_code_magic || (code == metal_noise_basis_code_wave && source.distortion == 0.0F);
         return float2(first, uniform ? first : sample(fields.y));
     });
+}
+
+// --- [SELF_AFFINE_FIELDS]
+
+static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
+    return along(gradient_noise(seed).scaled(1.0F / metal::max(pitch, finest_relief))(at), at) * (1.0F / noise_deviation);
+}
+
+static inline auto summed_octaves(const float ratio, const float octaves) -> float {
+    const float whole = metal::floor(octaves);
+    const float last = metal::pow(ratio, whole);
+    return safe_div(1.0F - last, 1.0F - ratio, whole) + (octaves - whole) * (octaves - whole) * last;
+}
+
+static inline auto relief_bands(const Place<3, 2, true> at, const float3 pitch, const float persistence, const uint seed, const float span = 0.0F) -> Relief_bands {
+    struct Drawn {
+        Dual<2> level;
+        Dual<2> support;
+        float power;
+        float steepness;
+    };
+
+    constexpr Lattice_kernel support = lattice_quadratures[2];
+    constexpr float steepness = (0.5F + support.falloff / 3.0F) / support.width;
+    const float3 frequency = 1.0F / metal::max(pitch, finest_relief);
+    const auto scaled = at.scaled(frequency);
+    const auto across = scaled.displacement(0);
+    const auto down = scaled.displacement(1);
+    const auto x = length_squared(across);
+    const auto y = length_squared(down);
+    const auto projected = 0.5F * (x + y + length(x - y, 2.0F * dot(across, down)));
+    const float spread = metal::max3(scaled.at[0].variance, scaled.at[1].variance, scaled.at[2].variance);
+    const Dual<2> width = sqrt(max(projected, 12.0F * spread));
+    const float rate = metal::max3(frequency.x, frequency.y, frequency.z);
+    const float finest = rate * finest_relief;
+    const float drawable = metal::clamp(1.0F - metal::log2(finest), 1.0F, float(metal_octaves_limit_count));
+    const float lasting = persistence * persistence;
+    const float growth = 4.0F * lasting;
+    const float power = 1.0F / summed_octaves(lasting, drawable);
+    const auto sampled = [&] {
+        const float count = metal::min(-metal::log2(metal::max(width.value, FLT_MIN)), drawable);
+        const auto noise = gradient_noise(seed);
+        return octave_fold(Drawn{}, {.detail = count - 1.0F, .roughness = persistence, .lacunarity = 2.0F}, [&](const Drawn sum, const Octave octave) {
+            const auto visible = smootherstep(saturate(2.0F * (1.0F - width * octave.frequency)));
+            const auto weight = visible * (octave.amplitude * metal::min(drawable - float(octave.index), 1.0F));
+            const float energy = weight.value * weight.value;
+            const auto level = noise(scaled.scaled(octave.frequency).branched(octave.index)) * weight;
+            const float carried = span > 0.0F ? noise_visibility(span * rate * octave.frequency) : 0.0F;
+            return Drawn{sum.level + level, sum.support + level * carried, sum.power + energy, sum.steepness + energy * octave.frequency * octave.frequency};
+        });
+    };
+    const Drawn drawn = width.value < 1.0F ? sampled() : Drawn{};
+    const float lost = metal::saturate(1.0F - power * drawn.power);
+    const float finer = steepness * power * metal::fdim(summed_octaves(growth, drawable), drawn.steepness);
+    const auto unresolved = hidden(scaled.at[0], finer) + hidden(scaled.at[1], finer) + hidden(scaled.at[2], finer);
+    const float scale = metal::sqrt(power) / noise_deviation;
+    return {drawn.level * scale + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost, unresolved.slope_covariance), drawn.support.without_unresolved_variance() * scale};
+}
+
+static inline auto relief_bands(const Surface_location at, const float3 pitch, const float persistence, const uint seed, const float span, const metal::float3x3 bend) -> Relief_bands {
+    const auto point = Dual_vector<3, 2>::made([&](const int axis) {
+        const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
+        return Dual<2>(at.point[axis], float2(at.dx[axis], at.dy[axis]), curvature);
+    });
+    return relief_bands(Place<3, 2, true>{.at = point, .pixel = metal::float2x2(1.0F)}, pitch, persistence, seed, span);
+}
+
+static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed, const metal::float3x3 bend = metal::float3x3(0.0F)) -> Dual<2> {
+    return relief_bands(at, pitch, persistence, seed, 0.0F, bend).height;
+}
+
+template <uint Most = wander_octaves>
+static inline auto wander(const float3 at, const float reach, const float hurst, const float ductility, const float blur, const uint seed, const float3 origin = 0.0F) -> Wander {
+    constexpr float quintic = 30.0F;
+    constexpr float corner_variance = 1.0F / 3.0F;
+    constexpr float straight = 1.0F / 3.0F;
+    constexpr float crossed = 5.0F / 14.0F;
+    constexpr float smooth = 181.0F / 462.0F;
+    constexpr float smooth_steepness = 10.0F / 7.0F;
+    const float stated = 1.0F + metal::max(metal::log2(reach / finest_relief), 0.0F);
+    const float drawable = metal::min(stated, float(Most));
+    const float drawn_octaves = metal::clamp(metal::log2(reach / metal::max(2.0F * blur, FLT_MIN)), 0.0F, drawable);
+    const float2 ratios = metal::exp2(float2(-2.0F * hurst, 2.0F - 2.0F * hurst));
+    const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
+    const float steepness = 2.0F * metal::mix(1.0F, metal::mix(1.0F, smooth_steepness, ductility), ductility);
+    const float whole_energy = summed_octaves(ratios.x, drawable);
+    const float linear = 1.0F - ductility;
+    const Wander none{
+        .shift = 0.0F,
+        .blur_rate = 0.0F,
+        .rate = metal::float3x4(0.0F),
+        .diagonal = metal::float3x4(0.0F),
+        .mixed = metal::float3x4(0.0F),
+        .deviation = metal::sqrt(corner_variance * averaged * averaged * averaged * whole_energy),
+        .seen = 0.0F,
+        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, stated) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)
+    };
+    return fold(Steps<Most>(metal::ceil(drawn_octaves)), none, [&](const uint octave, const Wander held) {
+        const float frequency = metal::exp2(float(octave)) / reach;
+        const uint3 words = pcg(uint3(seed, octave, 0U));
+        const float3 base = metal::rint(origin * frequency);
+        const float3 offset = metal::fma(origin, float3(frequency), -base) + unit_draws(words);
+        const float3 point = metal::fma(at, float3(frequency), offset);
+        const float3 whole = metal::floor(point);
+        const int3 cell = int3(base) + int3(whole);
+        const float3 local = point - whole;
+        const float3 slope = local * (1.0F - local);
+        const float3 rise = metal::mix(local, smootherstep(local), ductility);
+        const float3 rate = metal::mix(float3(1.0F), quintic * slope * slope, ductility) * frequency;
+        const float3 bend = (2.0F * quintic * ductility * frequency * frequency) * slope * (1.0F - 2.0F * local);
+        const float amplitude = metal::exp2(-hurst * float(octave));
+        const float share = metal::saturate(drawn_octaves - float(octave));
+        const float gain = share * amplitude;
+        const float change = share < 1.0F && drawn_octaves < drawable ? -amplitude * M_LOG2E_F / blur : 0.0F;
+        const float span_rate = M_SQRT1_2_F * frequency;
+        const float span = span_rate * blur;
+        const float3 offset_to_edge = local - metal::rint(local);
+        const float3 part = metal::max(span - metal::abs(offset_to_edge), 0.0F) * safe_div(1.0F, span);
+        const float3 coverage = linear * part * part;
+        const float3 fillet = coverage * part * (span / 6.0F);
+        const float3 turn = -0.5F * frequency * metal::copysign(coverage, offset_to_edge);
+        const float3 curvature = linear * frequency * frequency * part * safe_div(1.0F, span);
+        const float3 widening = (span_rate / 6.0F) * coverage * (3.0F - 2.0F * part);
+        const int3 extra = metal::select(int3(-1), int3(2), offset_to_edge < 0.0F);
+        const auto difference = [](const auto low, const auto high, const auto beyond, const int side) { return beyond + (side < 0 ? high - 2.0F * low : low - 2.0F * high); };
+        const auto corner = [&](const int x, const int y, const int z) { return signed_draws(keyed(int4(cell + int3(x, y, z), 0), words.x)); };
+        const auto edge = [&](const int y, const int z) {
+            const float4 low = corner(0, y, z);
+            const float4 high = corner(1, y, z);
+            const float4 climb = high - low;
+            const float4 crease = coverage.x > 0.0F ? difference(low, high, corner(extra.x, y, z), extra.x) : float4(0.0F);
+            return metal::float4x4(low + rise.x * climb + fillet.x * crease, rate.x * climb + turn.x * crease, bend.x * climb + curvature.x * crease, widening.x * crease);
+        };
+        struct Plane {
+            metal::float4x4 along;
+            metal::float3x4 across;
+        };
+        const auto side = [&](const int z) -> Plane {
+            const auto low = edge(0, z);
+            const auto high = edge(1, z);
+            const auto climb = high - low;
+            const auto crease = coverage.y > 0.0F ? difference(low, high, edge(extra.y, z), extra.y) : metal::float4x4(0.0F);
+            const auto value = low + rise.y * climb + fillet.y * crease;
+            const auto grade = rate.y * climb + turn.y * crease;
+            return {metal::float4x4(value[0], value[1], value[2], value[3] + widening.y * crease[0]), metal::float3x4(grade[0], grade[1], bend.y * climb[0] + curvature.y * crease[0])};
+        };
+        const Plane low = side(0);
+        const Plane high = side(1);
+        const Plane climb{high.along - low.along, high.across - low.across};
+        const auto crossed_edge = [&] {
+            const Plane beyond = side(extra.z);
+            return Plane{difference(low.along, high.along, beyond.along, extra.z), difference(low.across, high.across, beyond.across, extra.z)};
+        };
+        const Plane crease = coverage.z > 0.0F ? crossed_edge() : Plane{metal::float4x4(0.0F), metal::float3x4(0.0F)};
+        const auto along = low.along + rise.z * climb.along + fillet.z * crease.along;
+        const auto across = low.across + rise.z * climb.across + fillet.z * crease.across;
+        const auto grade = rate.z * climb.along + turn.z * crease.along;
+
+        const float square = span * span;
+        const float cube = square * span;
+        const float2 sharp = linear * span * float2(31.0F / 210.0F, 31.0F / 70.0F);
+        const float2 soft = ductility * cube * (float2(1.0F / 7.0F, 5.0F / 7.0F) + span * (float2(-3.0F / 28.0F, -9.0F / 14.0F) + span * float2(1.0F / 42.0F, 1.0F / 6.0F)));
+        const float2 energy = linear * float2(square, span * span_rate) * (sharp + soft - float2(1.0F, 2.0F) / 3.0F);
+        const float softened = linear * span * (1.4F * linear + 6.0F * ductility * square * (1.0F - span + (2.0F / 7.0F) * square));
+        const float kept = averaged + energy.x;
+        const float normalized = gain * kept * kept / (averaged * averaged * averaged * whole_energy);
+        const float folded = frequency * frequency * gain * gain * corner_variance * (kept * kept * softened - energy.x * (averaged + kept) * steepness);
+        return Wander{
+            .shift = held.shift + gain * along[0],
+            .blur_rate = held.blur_rate + change * along[0] + gain * (along[3] + widening.z * crease.along[0]),
+            .seen_rate = held.seen_rate + normalized * (2.0F * change * kept + 3.0F * gain * energy.y),
+            .rate = held.rate + gain * metal::float3x4(along[1], across[0], grade[0]),
+            .diagonal = held.diagonal + gain * metal::float3x4(along[2], across[2], bend.z * climb.along[0] + curvature.z * crease.along[0]),
+            .mixed = held.mixed + gain * metal::float3x4(across[1], rate.z * climb.across[0] + turn.z * crease.across[0], grade[1]),
+            .deviation = held.deviation,
+            .seen = held.seen + normalized * gain * kept,
+            .unseen_slope = held.unseen_slope + folded
+        };
+    });
+}
+
+static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {
+    return deviation > 0.0F && size > 0.0F ? wander(at, size, hurst, 1.0F, blur, seed).uneven(0)(deviation) : 1.0F;
 }
 #endif

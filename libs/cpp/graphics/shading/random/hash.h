@@ -191,6 +191,8 @@ static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec
     return metal::fma(metal::vec<float, Lanes>(words >> 9U), 0x1p-23F, 0x1p-24F);
 }
 
+static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * unit_draws(words) - 1.0F; }
+
 template <int L>
 static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -> float4 {
     return unit_draws(hashed(cell, field));

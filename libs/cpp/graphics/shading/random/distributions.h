@@ -35,6 +35,17 @@ static_assert(sizeof(metal_distribution_parameters) == 32U && alignof(metal_dist
 
 #ifdef __METAL_VERSION__
 
+template <typename Value>
+struct Unevenness {
+    Value standard = 0.0F;
+    float seen = 1.0F;
+
+    auto operator()(const float deviation) const -> Value {
+        using metal::exp;
+        return exp(deviation * (standard - 0.5F * deviation * seen));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [GAMMA]
@@ -242,5 +253,7 @@ static inline auto correlated(const float tail, const T own, const T correlation
     const auto partial = correlation != 0.0F && metal::abs(correlation) < 1.0F;
     return metal::any(partial) ? metal::select(kept, blended(), partial) : kept;
 }
+
+static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness<float>{standard}(deviation); }
 
 #endif
