@@ -175,3 +175,10 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
         return held(at) ? (sorted[starts[wave][digit(at)] + ranks[at]] = pairs[group * scheduling_sort_block + at]).x : 0U;
     });
 }
+
+// --- [BUCKETS]
+
+[[kernel]] void scheduling_starts(
+    device uint* const starts [[buffer(0)]], const device uint2* const pairs [[buffer(1)]], constant uint& count [[buffer(2)]], const uint bucket [[thread_position_in_grid]]) {
+    starts[bucket] = partition_point(0U, count, [&](const uint at) { return pairs[at].x < bucket; });
+}

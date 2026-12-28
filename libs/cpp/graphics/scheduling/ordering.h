@@ -18,6 +18,11 @@ enum { scheduling_group_threads = 256, scheduling_sum_block = 1024, scheduling_s
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct scheduling_index {
+    uint32_t capacity MEANING("Most pairs of a bucket and an item");
+    uint32_t buckets MEANING("Buckets, numbered from 0. An item given this number belongs to none and follows all others");
+} scheduling_index;
+
 typedef struct scheduling_sort {
     uint32_t capacity MEANING("Most pairs of a key and a value");
     uint32_t first PARAMETER(parameter_unit_one, 0U, 31U, "Lowest bit of a key that is compared. Pairs alike from here up keep the order they came in");
@@ -35,6 +40,13 @@ typedef struct scheduling_sort_round {
     uint32_t descending;
 } scheduling_sort_round;
 
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_index_role : uint32_t {
+    scheduling_index_role_count MEANING("How many pairs there are, where the GPU counted them. Without it the capacity holds"),
+    scheduling_index_role_pairs,
+    scheduling_index_role_starts MEANING("Place of the first pair of each bucket, and one more that ends the last bucket"),
+    scheduling_index_role_sorted MEANING("Pairs by bucket, those of one bucket in the order they came")
+} scheduling_index_role;
+
 typedef enum __attribute__((enum_extensibility(closed))) scheduling_sort_role : uint32_t {
     scheduling_sort_role_count MEANING("How many pairs there are, where the GPU counted them. Without it the capacity holds"),
     scheduling_sort_role_pairs,
@@ -48,11 +60,13 @@ typedef enum __attribute__((enum_extensibility(closed))) scheduling_sum_role : u
     scheduling_sum_role_places MEANING("Places of the entries that count, in order, where every count is 0 or 1")
 } scheduling_sum_role;
 
-static_assert(sizeof(scheduling_sort) == 16U && sizeof(scheduling_sum) == 4U && sizeof(scheduling_sort_round) == 12U);
+static_assert(sizeof(scheduling_index) == 8U && sizeof(scheduling_sort) == 16U && sizeof(scheduling_sum) == 4U && sizeof(scheduling_sort_round) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
+
+[[gnu::nothrow]] size_t scheduling_index_plan(const scheduling_index* index, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] size_t scheduling_sort_plan(const scheduling_sort* sort, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
