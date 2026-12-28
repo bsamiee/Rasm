@@ -1,11 +1,11 @@
 #pragma once
 
+#include "graphics/effects/exposure.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "sprites.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/blending.h"

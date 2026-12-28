@@ -16,10 +16,12 @@
             "shutter": 0.0166667,
             "aperture": 0.0,
             "focus": 10.0,
-            "sheets": 3
+            "sheets": 3,
+            "flash": { "share": 0.0, "moment": 0.0, "decay": 0.0 }
         },
         "driven_rain": { "base": "rain", "curtains": 0.7 },
         "frozen_moment": { "base": "rain", "shutter": 0.000125, "aperture": 0.012, "focus": 2.5, "nearest": 0.6, "farthest": 20.0 },
+        "flashed": { "source": "Decay from the 1/880 s over half its peak that Nikon states for an SB-910 at full output, within 1/60 s. Its share of the light estimated", "base": "rain", "flash": { "share": 0.7, "decay": 0.098 } },
         "backlit": { "base": "rain", "light": 1.5, "ringing": 0.6 },
         "drawn": { "base": "rain", "streak": { "longest": 0.25, "tail_width": 0.4, "tail_opacity": 0.15, "head_opacity": 0.9, "falloff": 1.25, "softness": 0.6 }, "count": 0.3, "width": 2.5, "curtains": 0.0, "ringing": 0.0, "light": 1.0, "shutter": 0.0333333 },
         "snow": { "base": "rain", "streak": { "softness": 0.35 }, "sway": 0.035, "ringing": 0.0, "nearest": 0.6, "shutter": 0.008 },

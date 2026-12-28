@@ -189,9 +189,11 @@ struct Drops_passed {
 };
 
 struct Streak {
+    float3 still MEANING("Way from the ray to the drop when it is sharp");
+    float smeared MEANING("Half the way it falls meanwhile");
+    float sharp MEANING("Share of what is shown that is sharp");
     float before;
     float speed;
-    float half_length;
     float blur;
     float shown;
 };
@@ -222,11 +224,26 @@ static inline auto streaked(const constant effect_precipitation_frame& frame, co
     const float when = length > spread ? metal::saturate(0.5F - 0.5F * before / length) : 1.0F;
     const float width = spread * metal::mix(look.tail_width, 1.0F, when);
     const float chord = metal::sqrt(metal::max(width * width - beside * beside, 0.0F));
-    const float stretch = metal::max(length, 1e-3F * spread);
-    const float inside = metal::saturate((metal::min(before + chord, stretch) - metal::max(before - chord, -stretch)) / (2.0F * stretch));
+    const auto hidden = [&](const float2 moments) {
+        const float middle = before + length * (1.0F - moments.x - moments.y);
+        const float half_way = metal::max(length * (moments.y - moments.x), 1e-3F * spread);
+        return metal::saturate((metal::min(middle + chord, half_way) - metal::max(middle - chord, -half_way)) / (2.0F * half_way));
+    };
+    const effect_flash flash = frame.scene.look.flash;
+    const float inside = flash(hidden);
+    const bool stopped = flash.share > 0.0F && length >= radius;
+    const float even = stopped ? (1.0F - flash.share) * hidden(float2(0.0F, 1.0F)) : 0.0F;
     const float rim = look.softness > 0.0F ? 1.0F - metal::smoothstep(1.0F - look.softness, 1.0F, beside / width) : 1.0F;
     const float cover = metal::mix(look.tail_opacity, look.head_opacity, metal::powr(when, look.falloff));
-    return {before, speed, length, blur, inside * rim * cover * radius * radius / (spread * spread)};
+    return {
+        stopped ? toward + (2.0F * flash.moment - 1.0F) * length * heading : toward,
+        stopped ? length * metal::min(flash.decay, 1.0F - flash.moment) : length,
+        1.0F - safe_div(even, inside),
+        before,
+        speed,
+        blur,
+        inside * rim * cover * radius * radius / (spread * spread)
+    };
 }
 
 template <typename Scattering>
@@ -409,17 +426,17 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
 
                 const auto rain = [&]() __attribute__((always_inline)) {
                     constexpr float magnified = 1.7F;
-                    const float turned = magnified * (streak.blur + streak.half_length) / radius;
+                    const float turned = magnified * (streak.blur + streak.smeared) / radius;
                     const auto inverted = [&] {
-                        const float3 heading = Water_sphere::turned(direction, toward / radius);
+                        const float3 heading = Water_sphere::turned(direction, streak.still / radius);
                         const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
                         const auto beyond = [&] {
                             return metal::is_null_texture(frame.scene.surroundings.radiance) ? sent.rgb : shading::Environment{frame.scene.surroundings}.radiance(heading, turned * turned);
                         };
                         const float3 passed = Scene_picture::holds(place) ? picture.shown(place, turned, narrow).rgb : beyond();
-                        const float sine = metal::min(metal::length_squared(toward) / (radius * radius), 1.0F);
+                        const float sine = metal::min(metal::length_squared(streak.still) / (radius * radius), 1.0F);
                         const float mirrored = dielectric_fresnel(metal::sqrt(1.0F - sine), water_index);
-                        return metal::mix(metal::mix(passed, sent.rgb, mirrored), sent.rgb, metal::smoothstep(0.6F, 1.2F, turned));
+                        return metal::mix(sent.rgb, metal::mix(passed, sent.rgb, mirrored), streak.sharp * (1.0F - metal::smoothstep(0.6F, 1.2F, turned)));
                     };
                     constexpr float oscillation = 0.02416F;
                     const float ringing = oscillation * metal::rsqrt(radius * radius * radius) * safe_div(-streak.before, streak.speed);
@@ -430,9 +447,9 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
                 };
                 const auto snow = [&]() __attribute__((always_inline)) {
                     constexpr float facet = 0.02F;
-                    const float detail = streak.half_length < radius ? metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
+                    const float detail = streak.smeared < radius ? streak.sharp * metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
                     const metal::float3x3 plane = shading::basis(safe_normalize(drop), float3(drop.z, 0.0F, -drop.x));
-                    const auto formed = [&] { return flake.cover(-float2(metal::dot(toward, plane[0]), metal::dot(toward, plane[1])) / radius, streak.blur / radius); };
+                    const auto formed = [&] { return flake.cover(-float2(metal::dot(streak.still, plane[0]), metal::dot(streak.still, plane[1])) / radius, streak.blur / radius); };
                     const float solid = metal::mix(flake.solid(), detail > 0.0F ? formed() : 0.0F, detail);
                     const float3 normal = flake.normal(second);
                     const float3 lit = lamplight(lamps, frame.scene.lamp_count, eye + drop, [&](const float3 lamp) {
