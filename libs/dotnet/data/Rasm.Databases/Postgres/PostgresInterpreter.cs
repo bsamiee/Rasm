@@ -36,9 +36,7 @@ internal sealed record TextTag(string Value) {
 
     internal Option<(string Kind, string Value)> Pair => Value.Split(Separator, 2) is [var kind, var value] ? Some((kind, value)) : None;
 
-    internal static Fin<Seq<TextTag>> From(Seq<(string Kind, string Value)> tags)
-        => Fault.Unless(!tags.Exists(static tag => tag.Kind.Contains(Separator, StringComparison.Ordinal)), StorageReason.Invalid, tags)
-            .Map(_ => tags.Distinct().Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
+    internal static Seq<TextTag> From(Seq<(string Kind, string Value)> tags) => tags.Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict();
 }
 
 internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(DataConnection Db, Scope Scope)> ambient)
@@ -275,12 +273,13 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     // --- [EVENTS]
 
     protected override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags) {
+        Seq<TextTag> marked = TextTag.From(tags);
         Fin<Execution<StreamReceipt>> Save(Func<IDocumentSession, IEvent[], IO<Unit>> append)
-            => TextTag.From(tags).Bind(marked => Evented(SqlAccess.Write, (_, session, at) =>
+            => Evented(SqlAccess.Write, (_, session, at) =>
                 from built in IO.lift(() => Built(session, events, marked, at))
                 from appended in append(session, built)
                 from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
-                select Receipt(built[^1]), stream));
+                select Receipt(built[^1]), stream);
 
         IO<Unit> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => ignore(stream.Switch(state: (session.Events, Built: built),
             guid: static (state, id) => state.Events.Append(id, state.Built),
@@ -296,10 +295,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     guid: static (state, id) => state.Events.AppendExclusive(id, state.Token, [.. state.Built]).ToUnit(),
                     @string: static (state, key) => state.Events.AppendExclusive(key, state.Token, [.. state.Built]).ToUnit()))),
                 Precondition.AtVersion { Version: var version } =>
-                    from valid in Fault.Unless(version >= 0 && version <= long.MaxValue - events.Count, StorageReason.Invalid, (Stream: stream, When: stated))
-                    let expected = version + events.Count
                     from plan in Save((session, built) => IO.lift(() =>
-                        ignore(stream.Switch(state: (session.Events, Expected: expected, Built: built),
+                        ignore(stream.Switch(state: (session.Events, Expected: version + events.Count, Built: built),
                             guid: static (state, id) => state.Events.Append(id, state.Expected, state.Built),
                             @string: static (state, key) => state.Events.Append(key, state.Expected, state.Built)))))
                     select Execution.Direct(plan.Run() | @catch(StorageReason.Taken.IsCauseOf, error =>
@@ -311,11 +308,11 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit)
-        => from marked in TextTag.From(tags)
-           from bounded in Fault.Unless(
+        => from bounded in Fault.Unless(
                stream.IsSome || (Sources.Address.Coordinator.IsSome && !Sources.Address.AsyncProjections.IsEmpty),
                StorageReason.Unsupported,
                (Log: typeof(TEvent), Sources.Address.Daemon))
+           let marked = TextTag.From(tags)
            from plan in Evented(SqlAccess.Read, (db, session, _) => Recorded<TEvent>(db, session, stream, marked, fromSequence, limit), stream)
            select plan;
 

@@ -60,8 +60,8 @@ public closed record Precondition {
 
     public Fin<Unit> MetVersion<TSubject>(Option<long> held, TSubject subject)
         => this switch {
-            Absent => Fault.Unless(held.IsNone, StorageReason.Taken, subject),
-            Exists => Fault.Unless(held.IsSome, StorageReason.NotFound, subject),
+            Absent => Fault.Unless(held.IsNone, StorageReason.Taken, (Subject: subject, When: this)),
+            Exists => Fault.Unless(held.IsSome, StorageReason.NotFound, (Subject: subject, When: this)),
             AtVersion { Version: var version } => Fault.Unless(
                 held.IfNone(0L) == version,
                 StorageReason.Conflict,

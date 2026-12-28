@@ -198,11 +198,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     protected override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags)
         => from codec in Codec<TEvent>()
-           from encoded in (Fault.Unless(!when.Exists(static rule => rule is Precondition.Matching), StorageReason.Unsupported, (Stream: stream, When: when)),
-                   Fault.Unless(!tags.Exists(static tag => tag.Kind.Contains('\u001F', StringComparison.Ordinal)), StorageReason.Invalid, (Stream: stream, Tags: tags)),
-                   events.Traverse(codec.Encode).As())
-               .Apply(static (_, _, payloads) => payloads)
-               .As()
+           from encoded in events.Traverse(codec.Encode).As()
            from plan in Session(
                SqlAccess.Write,
                (db, at) => Append(db, at, stream, typeof(TEvent).ToString(), encoded, when, tags),
@@ -214,14 +210,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
         => from held in IO
                .liftAsync(env => db.GetTable<EventRow>().Where(row => row.Stream == stream).MaxAsync(static row => (long?)row.Version, env.Token))
                .Map(static version => Optional(version))
-           from admitted in IO.lift(condition
-               .Traverse(rule => rule switch {
-                   Precondition.Absent => Fault.Unless(held.IsNone, StorageReason.Taken, (Stream: stream, When: rule)),
-                   Precondition.Exists => Fault.Unless(held.IsSome, StorageReason.NotFound, (Stream: stream, When: rule)),
-                   Precondition.AtVersion { Version: var version } => Fault.Unless(held.IfNone(0L) == version, StorageReason.Conflict, (Stream: stream, When: rule, Held: held)),
-                   Precondition.Matching => Fault.Of(StorageReason.Unsupported, (Stream: stream, When: rule)),
-               })
-               .As())
+           from admitted in IO.lift(condition.Traverse(rule => rule.MetVersion(held, stream)).As())
            let start = held.IfNone(0L)
            let next = start + encoded.Count
            from inserted in IO.liftAsync(env => db.BulkCopyAsync(
