@@ -479,7 +479,13 @@
         "honey": { "base": "clear", "source": "White slip trailed on red clay under an iron glaze of lead", "glazes": [{ "glaze": "honey" }], "decorations": [{ "base": "slip", "name": "trail", "motif": "interlace_upper", "thickness": 0.0009, "shoulder": 0.0025 }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
         "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
-        "cut_mosaic": { "base": "clear", "source": "Pieces of single glazes, each cut from a tile of its own", "glazes": [{ "pieces": { "kind": "dot" }, "glaze": "cobalt_blue" }, { "glaze": "turquoise" }], "tile": { "size": [0.2, 0.2] }, "chipped": 1.0 },
+        "cut_mosaic": {
+            "base": "clear",
+            "source": "Pieces of single glazes, each cut from a tile of its own. Cobalt runs from near black to mid blue from piece to piece on the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg",
+            "glazes": [{ "pieces": { "kind": "dot" }, "glaze": { "base": "cobalt_blue", "stray": 0.45 } }, { "glaze": { "base": "turquoise", "stray": 0.45 } }],
+            "tile": { "size": [0.2, 0.2] },
+            "chipped": 1.0
+        },
         "azulejo": {
             "base": "clear",
             "source": "Cobalt lies 50 to 200 µm deep in maiolica glazes, https://www.researchgate.net/publication/229180020_Microanalytical_characterization_of_surface_decoration_in_Majolica_pottery",
@@ -572,12 +578,21 @@
         },
         "painted_under_glaze": {
             "base": "clear",
-            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977",
-            "glazes": [{ "glaze": { "base": "clear", "melt": { "film": { "thickness": 0.0002, "ior": 1.58 } }, "temperature": 1173.0, "maturity": 1173.0 } }],
+            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Copper half gone about 1.1 mm past its cell and cobalt about 0.4 mm, crazes 15 to 40 mm apart, measured on Iznik tile O11489 of the V&A, https://framemark.vam.ac.uk/collections/2006AM8347/full/full/0/default.jpg. Width and stain of the crazes are estimates",
+            "glazes": [
+                {
+                    "glaze": {
+                        "base": "clear",
+                        "melt": { "film": { "thickness": 0.0002, "ior": 1.58 }, "cracks": { "base": "crazed_glaze", "pattern": { "network": { "spacing": 2.0, "length": 2.0 }, "filling": { "base": "crackle_stain", "opacity": 0.5, "alteration_strength": 0.15 } }, "depth": 0.0002, "spacing": 1.0, "loss": 0.0004 } },
+                        "temperature": 1173.0,
+                        "maturity": 1173.0
+                    }
+                }
+            ],
             "decorations": [
                 { "base": "slip", "name": "slip" },
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "outline": { "width": 0.001 } },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "spreading": 0.0004, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.001 } },
                 { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.001 } }
             ]
         },
