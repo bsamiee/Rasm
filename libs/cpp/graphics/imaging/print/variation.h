@@ -103,7 +103,7 @@ static inline auto faded_disc_area(const float radius, const float fade) -> floa
 
 static inline auto spread_mark(const float inside, const float2 outward, const float fade, const float sunk, const float rim_width, const float texel) -> Mark_cover {
     const float deep = metal::saturate((inside - sunk) / fade + 0.5F);
-    const float level = deep * deep * (3.0F - 2.0F * deep);
+    const float level = metal::smoothstep(0.0F, 1.0F, deep);
     const auto dried = [&] {
         const float resolved = rim_width / texel * -expm1(-texel / rim_width);
         return shape_coverage(-inside, metal::max(texel, 0.25F * rim_width)) * metal::exp(-metal::max(inside, 0.0F) / rim_width) * resolved;
