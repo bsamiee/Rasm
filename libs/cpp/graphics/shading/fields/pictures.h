@@ -208,7 +208,7 @@ template <typename Texture>
         const Field_sample mixed(metal::mix(fine.value, coarse.value, share), fine.slope * (1.0F - share) + coarse.slope * share);
         return with<&Field_sample::curvature>(mixed, fine.curvature * (1.0F - share) + coarse.curvature * share);
     };
-    return with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down));
+    return beyond_slope(with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down)));
 }
 
 template <typename Read>

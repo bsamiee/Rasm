@@ -112,8 +112,7 @@ template <typename Read>
     const Surface_location place = at.location();
     const float2 heading = bearing(turn);
     const float2 beside(-heading.y, heading.x);
-    const Dual<2> pressed = (*this)(plane_axis(place, heading) - metal::dot(float2(origin), heading), plane_axis(place, beside) - metal::dot(float2(origin), beside), read.rows(corners));
-    return with<&Dual<2>::variance>(pressed, metal::fdim(pressed.variance, metal::length_squared(pressed.slope) / 12.0F));
+    return beyond_slope((*this)(plane_axis(place, heading) - metal::dot(float2(origin), heading), plane_axis(place, beside) - metal::dot(float2(origin), beside), read.rows(corners)));
 }
 
 #endif

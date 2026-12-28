@@ -213,7 +213,7 @@ template <typename Record, typename Host, typename... Type>
         const device field_follower* const following = read.followers() + read.step().own;
         each(Steps<field_controls_limit>(read.step().followers), [&](const uint index) {
             const auto stored = [&] { following[index].control().store(following[index].answer(found), bytes); };
-            field_reach(following[index].reach) == reach ? stored() : void();
+            field_reach(following[index].reach) == reach&& following[index].offset < sizeof(Record) ? stored() : void();
         });
         return count + 1U;
     });
