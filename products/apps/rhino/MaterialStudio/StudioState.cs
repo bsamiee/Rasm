@@ -6,6 +6,7 @@ using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
@@ -17,6 +18,8 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
 using Rhino;
@@ -97,7 +100,7 @@ internal sealed record Workbench {
     public bool SizesAtPick { get; init; } = true;
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
-    public Option<WallMeasure> Colored { get; init; }
+    public Option<MaterialProperty> Colored { get; init; }
     public Repairing Repair { get; init; } = new();
     public Option<PickedUnit> Picked { get; init; }
     public Option<CellPen<string>> Pen { get; init; }
@@ -136,10 +139,12 @@ internal sealed record Workbench {
 }
 
 internal sealed record StudioState {
-    private sealed record Scene(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid);
+    private sealed record Scene(DocumentUnits Units, Seq<SelectedSurface> Selected);
 
     private sealed class Session(RhinoDoc doc) {
-        private sealed record Kept(bool Watched, Option<Scene> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+        private sealed record Kept(bool Watched, Option<Scene> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default) {
+            public HashMap<Option<Guid>, Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Walls { get; init; }
+        }
 
         private static readonly ReadModel<Seq<(Guid Id, MaterialEntry Row)>> s_materials = Contents.Rows<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
@@ -179,8 +184,8 @@ internal sealed record StudioState {
                 from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Aimed.Map(static over => over.Target)
                     || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
-                from painted in RepairBrush.Read(state, Reached)
-                select state with { Reached = reached, Painted = painted }).OnMainThread;
+                from walls in Walls(state)
+                select state with { Reached = reached, Walls = walls }).OnMainThread;
 
         private IO<Seq<ReachedSurface>> Reached(MaterialTarget target)
             => _kept.ValueIO.Bind(held => held.Reached.Find(target).Match(
@@ -189,18 +194,28 @@ internal sealed record StudioState {
                             from kept in _kept.SwapIO(now => now.Watched ? now with { Reached = now.Reached.AddOrUpdate(target, rows) } : now)
                             select rows));
 
+        private IO<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Walls(StudioState state) {
+            Option<Guid> worn = state.Stored.Map(static entry => entry.Id);
+            return _kept.ValueIO.Bind(held => held.Walls.Find(worn).Match(
+                Some: IO.pure,
+                None: () => from selected in Reached(new MaterialTarget.Surfaces(state.Targets))
+                            from wearing in worn.Traverse(id => Reached(new MaterialTarget.Uses(id))).As()
+                            from rows in MaterialOverrides.Read((selected + wearing.IfNone([])).Map(static row => row.Placed).Strict())
+                            from kept in _kept.SwapIO(now => now.Watched ? now with { Walls = now.Walls.AddOrUpdate(worn, rows) } : now)
+                            select rows));
+        }
+
         private IO<Scene> Fresh
             => from targets in SurfaceTarget.Selected(doc)
                from selected in targets.MapM(target => SelectedSurface.Read(doc, target))
                from units in DocumentUnits.Read(doc)
-               from laid in new MaterialTarget.Surfaces(targets).Reached(doc).Bind(static reached => MaterialOverrides.Read(reached.Map(static row => row.Placed).Strict()))
-               let read = new Scene(units, selected, laid)
+               let read = new Scene(units, selected)
                from kept in _kept.SwapIO(held => held.Watched ? held with { Scene = Some(read) } : held)
                select read;
     }
 
     private StudioState(RhinoDoc document, Session session, Scene scene, Seq<MaterialEntry> materials) {
-        (Document, Current, Units, Selected, Laid, Materials) = (document, session, scene.Units, scene.Selected, scene.Laid, materials);
+        (Document, Current, Units, Selected, Materials) = (document, session, scene.Units, scene.Selected, materials);
         Worn = Selected.Head.Bind(static row => row.Material).Filter(id => Selected.ForAll(row => row.Material == Some(id))).Bind(Stands);
     }
 
@@ -208,7 +223,8 @@ internal sealed record StudioState {
     internal RhinoDoc Document { get; }
     internal DocumentUnits Units { get; }
     internal Seq<SelectedSurface> Selected { get; }
-    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid { get; init; }
+    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Walls { get; private init; }
+    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid => Walls.Filter(wall => IsSelected(wall.Placed)).Strict();
     internal Seq<MaterialEntry> Materials { get; }
     internal Option<MaterialEntry> Worn { get; }
     internal Candidate Held { get; private init; } = new();
@@ -218,7 +234,6 @@ internal sealed record StudioState {
     internal GalleryContents Gallery { get; private init; } = new();
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
-    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Painted { get; init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
 
@@ -241,6 +256,8 @@ internal sealed record StudioState {
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
     internal Reach Reach => (Bench.Aimed.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
     internal Fin<MaterialTarget> Target => Reach.Target(this).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget)));
+
+    private bool IsSelected(PlacedObject placed) => Selected.Exists(row => row.Target.Object == placed.Owner.Id);
 
     private Option<MaterialEntry> Stands(Guid material) => Materials.Find(entry => entry.Id == material);
 
@@ -301,10 +318,7 @@ internal sealed record StudioState {
                            from state in held.Match(Some: IO.pure, None: () => session.Read)
                            from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
                                Building.Ask(doc, state.Bench.Guided ? state.Targets : [])).As()
-                           from colored in Building.Show(doc, state.Bench.Colored.Filter(_ => visible && state.Bench.Guided))
                            from moved in state.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split, split))).As()
-                           from picked in view.Read.Bind(panel => RepairBrush.Show(doc,
-                               panel.Shows(StudioTools.Paint), state.Painted))
                            from drawn in Seq((Preview: shownFirst, Next: state.OnReach, Other: false), (Preview: shownBeside, Next: state.OnOther, Other: true))
                                .IterM(half => half.Next.Filter(_ => visible && !state.Bench.Original).Match(
                                    Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, state.Side(half.Other)),
@@ -312,7 +326,7 @@ internal sealed record StudioState {
                            select unit
                from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).PerTurn().Within(_ => shown)
                from opened in shown
-               from closed in Scopes.Released(session.Visible.SwapIO(static _ => false).Map(unit) >> RepairBrush.Show(doc, open: false, []))
+               from closed in Scopes.Released(session.Visible.SwapIO(static _ => false).Map(unit))
                select unit;
     }
 
@@ -347,6 +361,12 @@ internal sealed record StudioState {
 
     internal IO<Unit> Bring(Func<Workbench, Workbench> change) => Bring(Document, change);
 
+    internal Widget Brought<T>(object identity, IO<T> read, Func<Workbench, T, Workbench> kept)
+        => Widget.Deferred(identity, read.Bind(held => Bring(bench => kept(bench, held))).Map(static _ => Widget.Empty), requiredForPresentation: false);
+
+    internal Widget Picking(object identity, SurfaceTool tool, Func<Workbench, Workbench> ended)
+        => Widget.Deferred(identity, tool.Hold(Document, Bring(ended)).Map(static _ => Widget.Empty), requiredForPresentation: false);
+
     private static IO<Unit> Take(RhinoDoc doc, string label, Option<Subject> next)
         => from bench in Mounted(doc).Bench.ValueIO
            from recorded in IO.lift(() => bench.Subject.Exists(static held => held is Subject.Draft) || doc.UndoRecordingIsActive).OnMainThread
@@ -362,10 +382,12 @@ internal sealed record StudioState {
 
     internal StudioState With(Func<Workbench, Workbench> change) => this with { Bench = change(Bench) };
 
+    internal StudioState With(Func<PlacedObject, MaterialOverrides, MaterialOverrides> change, bool everywhere = false)
+        => this with { Walls = Walls.Map(wall => everywhere || IsSelected(wall.Placed) ? wall with { Overrides = change(wall.Placed, wall.Overrides) } : wall).Strict() };
+
     private IO<Unit> Write(string label, StudioState next) {
         IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
             >> when(Bench != next.Bench, Bring(_ => next.Bench)).As()
-            >> when(Laid != next.Laid, Laying.Write(this, label, next.Laid)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(
                 Some: entry => Commits.Commit(Document, label, entry.Content(Document).Bind(content =>
                     when(Appearance != next.Appearance, appearance.Write(content)).As()
@@ -373,7 +395,8 @@ internal sealed record StudioState {
                 None: () => UndoRecords.Write(Document, label, Current.Bench.ValueIO.Map(static bench => bench.Subject),
                     subject => Bring(bench => bench with { Subject = subject }),
                     next.Bench.Subject.Map(subject => subject is Subject.Draft draft ? draft with { Appearance = appearance, Name = next.Name } : subject)))).As().Map(unit)).As();
-        return Painted == next.Painted ? written : RepairBrush.Write(this, label, next.Painted, written);
+        Seq<(PlacedObject Placed, MaterialOverrides Overrides)> changed = next.Walls.Zip(Walls).Filter(static row => row.First.Overrides != row.Second.Overrides).Map(static row => row.First).Strict();
+        return changed.IsEmpty ? written : Building.Write(this, label, changed, written);
     }
 
     internal static IO<Unit> Renamed(RenderMaterial content, string name)

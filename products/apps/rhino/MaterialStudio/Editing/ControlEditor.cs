@@ -31,7 +31,7 @@ internal static class ControlEditor {
         Shown = static state => state.Finish.IsSome,
         Content = static (snapshot, words) => (from state in snapshot.Targets.Head
                                                where state.Finish.IsSome
-                                               select MaterialEditor.Of(MaterialGrouping.Subject, state.Measured.Behind)
+                                               select MaterialEditor.Of(MaterialGrouping.Subject, state.Measured.Measures)
                                                    .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
     };
 

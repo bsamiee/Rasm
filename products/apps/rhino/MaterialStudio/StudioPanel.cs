@@ -109,7 +109,7 @@ internal static class StudioPanel {
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + ControlEditor.Model(state) + Reach.Outlined(state),
+        Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Model(state) + ControlEditor.Model(state) + Building.Model(state) + Reach.Outlined(state),
         InViewport = Some(Comparison.Divider),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = StudioState.Drafted,

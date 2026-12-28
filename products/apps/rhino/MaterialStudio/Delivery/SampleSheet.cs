@@ -392,7 +392,7 @@ internal static class SampleSheet {
     }
 
     private static Seq<(string Entry, string Name, double Share)> Mix(MaterialDesign design)
-        => Blend.Of(design).Bind(blend => blend.Lots.Weights(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Entry, name.Title, share.Part))))
+        => Blend.Of(design).Bind(blend => blend.Lots.Weights.Read(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Entry, name.Title, share.Part))))
             .Filter(static lot => lot.Part is > 0d and < 1d).Strict();
 
     private static Seq<string> Sources(MaterialDesign design)
