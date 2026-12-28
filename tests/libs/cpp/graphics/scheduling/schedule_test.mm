@@ -4,15 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <array>
 #include <chrono>
-#include <cstdint>
+#include <expected>
+#include <memory>
 #include <string>
 #include <utility>
 
 #include "graphics/scheduling/schedule.hpp"
-#include "layouts/current/digest.h"
-#include "layouts/moved/digest.h"
+#include "metal/compute.hpp"
 #include "metal/compute_harness.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,13 +41,6 @@ auto held(std::expected<Value, Failure> outcome) -> Value {
     return *std::move(outcome);
 }
 
-struct Build {
-    NSString* layout;
-    std::uint64_t digest{};
-
-    auto library() const -> NSURL* { return [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@-%@.metallib", NSBundle.mainBundle.executablePath, layout]]; }
-};
-
 auto work(Schedule& schedule) -> std::expected<void, Failure> {
     return schedule.run(Command{.touched = {}, .encode = [](id<MTL4ComputeCommandEncoder>) static {}}).and_then([&] { return schedule.finish(); });
 }
@@ -57,22 +49,20 @@ auto work(Schedule& schedule) -> std::expected<void, Failure> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("a shader library built from headers with a moved field is refused and serves no kernel", "[scheduling]") {
+TEST_CASE("a shader library built from other headers than its host is refused and serves no kernel", "[scheduling]") {
     @autoreleasepool {
         const auto device = test::metal::checked(test::metal::default_device());
-        const std::array builds{Build{.layout = @"current", .digest = current_digest}, Build{.layout = @"moved", .digest = moved_digest}};
-        const auto host = GENERATE(0UZ, 1UZ);
-        const auto shaders = GENERATE(0UZ, 1UZ);
-        CAPTURE(host, shaders);
-        const auto pipelines = held(Pipelines::open(device, {}, builds[host].digest));
-        const auto added = pipelines->add(builds[shaders].library());
-        CHECK(added.has_value() == (host == shaders));
+        const auto moved = GENERATE(0ULL, 1ULL);
+        CAPTURE(moved);
+        const auto pipelines = held(Pipelines::open(device, {}, std::stoull(test::metal::companion_layout(), nullptr, 16) ^ moved));
+        const auto added = pipelines->add([NSURL fileURLWithPath:test::metal::ns_string(test::metal::companion_library().native())]);
+        CHECK(added.has_value() == (moved == 0U));
         CHECK((added ? Cause::unsupported : added.error().cause) == Cause::unsupported);
-        CHECK((pipelines->library("noise_octaves") != nil) == (host == shaders));
+        CHECK((pipelines->library("scheduling_groups") != nil) == (moved == 0U));
     }
 }
 
-TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[scheduling]") {
+TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[native][scheduling]") {
     @autoreleasepool {
         constexpr scheduling_pace pace{.command = 0.008F, .share = 0.5F, .timeout = 0.1F};
         constexpr std::chrono::seconds bound{2};

@@ -34,8 +34,13 @@ function(discover_cases target)
 endfunction()
 
 function(add_suite target)
-    add_folder_executable(${target} SOURCES "*_test.cpp" "*_fuzzer.cpp" ${ARGN})
+    add_folder_executable(${target} ${ARGN})
     discover_cases(${target})
+    file(GLOB_RECURSE fuzzers CONFIGURE_DEPENDS "*_fuzzer.cpp")
+    foreach(fuzzer IN LISTS fuzzers)
+        cmake_path(GET fuzzer STEM name)
+        fuzz_suite(${target}-${name} "${fuzzer}" ${ARGN})
+    endforeach()
 endfunction()
 
 # --- [FUZZING]
@@ -50,27 +55,28 @@ function(fuzz_suite target source)
     string(APPEND corpus _seed_corpus)
     file(GLOB seeds CONFIGURE_DEPENDS LIST_DIRECTORIES false "${corpus}/*")
     if(NOT seeds)
-        message(FATAL_ERROR "${target} has no seed files in '${corpus}'")
+        message(FATAL_ERROR "${source} starts from the inputs in '${corpus}', which holds none")
     endif()
     add_executable(${target} "${source}")
     target_link_libraries(${target} PRIVATE compiler-rt::fuzzer magic_enum::magic_enum ${fuzz_LIBRARIES})
     target_link_options(${target} PRIVATE -fsanitize=fuzzer "$<$<PLATFORM_ID:Darwin>:LINKER:-no_warn_duplicate_libraries>")
     if(source MATCHES "[.]mm$")
-        set_target_properties(${target} PROPERTIES LINKER_LANGUAGE OBJCXX)
+        set_property(TARGET ${target} PROPERTY LINKER_LANGUAGE OBJCXX)
     endif()
+    set(options -rss_limit_mb=0 -malloc_limit_mb=2048 ${fuzz_OPTIONS})
     foreach(seed IN LISTS seeds)
         cmake_path(GET seed FILENAME input)
         set(case "${target}::${input}")
         add_test(
             NAME "${case}"
-            COMMAND ${target} ${fuzz_OPTIONS} -runs=1 -max_len=0 "${seed}"
+            COMMAND ${target} ${options} -runs=1 -max_len=0 "${seed}"
         )
         set_tests_properties("${case}" PROPERTIES FIXTURES_SETUP "${target}::seeds" REQUIRED_FILES "${seed}")
     endforeach()
     add_test(
         NAME "${target}"
         COMMAND
-            ${target} -runs=100000 -max_total_time=60 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-"
+            ${target} -runs=100000 -max_total_time=60 -seed=1 ${options} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-"
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${target}_corpus" "${corpus}"
     )
     set_tests_properties("${target}" PROPERTIES FIXTURES_REQUIRED "${target}::seeds")

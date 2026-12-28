@@ -16,25 +16,13 @@ target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundat
 # --- [SANITIZER_METADATA]
 
 if(address IN_LIST TOOLCHAIN_SANITIZERS)
-    execute_process(COMMAND "${CMAKE_OBJCXX_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE asan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    if(NOT IS_ABSOLUTE "${asan_runtime}" OR NOT IS_READABLE "${asan_runtime}" OR IS_DIRECTORY "${asan_runtime}")
-        message(FATAL_ERROR "${CMAKE_OBJCXX_COMPILER} could not locate its macOS AddressSanitizer runtime: ${asan_runtime}")
-    endif()
-    get_property(library_directory TARGET rasm-background PROPERTY LIBRARY_OUTPUT_DIRECTORY)
-    if(NOT library_directory)
-        set(library_directory "${CMAKE_CURRENT_BINARY_DIR}")
-    endif()
-    cmake_path(ABSOLUTE_PATH library_directory BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE)
-    set(runtime_input "${CMAKE_CURRENT_BINARY_DIR}/asan-runtime")
-    set(runtime_metadata "${library_directory}/${CMAKE_SHARED_LIBRARY_PREFIX}${PROJECT_NAME}${CMAKE_SHARED_LIBRARY_SUFFIX}.asan-runtime")
-    file(CONFIGURE OUTPUT "${runtime_input}" CONTENT "@asan_runtime@\n" @ONLY)
+    execute_process(COMMAND "${CMAKE_OBJC_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     add_custom_command(
-        OUTPUT "${runtime_metadata}"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${runtime_input}" "${runtime_metadata}"
-        DEPENDS "${runtime_input}"
+        TARGET rasm-background
+        POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E echo "${runtime}" > "$<TARGET_FILE:rasm-background>.asan-runtime"
         VERBATIM
     )
-    target_sources(rasm-background PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${library_directory}" FILES "${runtime_metadata}")
 endif()
 
 # --- [TESTS] ----------------------------------------------------------------------------
