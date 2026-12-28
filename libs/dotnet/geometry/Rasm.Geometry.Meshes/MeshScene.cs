@@ -24,7 +24,7 @@ public sealed unsafe class MeshScene : MeshHandle {
 
     private protected override void Destroy(nint value) => NativeMethods.mesh_scene_destroy((mesh_scene*)value);
 
-    public static IO<MeshScene> Of(params Seq<MeshPlacement> placements)
+    public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
             from shapes in placements.TraverseM(static placed => use(placed.Shape.Acquired, _ => IO.lift(placed.Shape.DangerousRelease))).As()
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
@@ -38,8 +38,8 @@ public sealed unsafe class MeshScene : MeshHandle {
                 nuint* at = &refused;
                 mesh_scene* made = null;
                 mesh_scene** opened = &made;
-                return Cancelable(token, cancellation => Checked(
-                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancellation, at, opened), nameof(MeshPlacement), (int)*at))
+                return Watched(token, progress, (cancelled, share) => Checked(
+                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at))
                     .Map(_ => new MeshScene((nint)(*opened), origin));
             })
             select scene).Bracket();
@@ -96,13 +96,15 @@ public sealed unsafe class MeshScene : MeshHandle {
 
     // --- [MEASURES]
 
-    public IO<Seq<ReadOnlyMemory<Vector2>>> Curvature(ReadOnlyMemory<mesh_site> sites, params Seq<float> radii)
+    public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(ReadOnlyMemory<mesh_site> sites, Seq<float> radii, mesh_space space = mesh_space.texture)
         => IO.lift(() => {
-            Vector2[] rows = Rows<Vector2>(checked(sites.Length * radii.Count));
-            float[] stated = Rows<float>(radii.Count);
+            int count = sites.Length;
+            (Vector2[] bends, Vector3[] directions, float[] stated) = (Rows<Vector2>(checked(count * radii.Count)), Rows<Vector3>(checked(count * radii.Count)), Rows<float>(radii.Count));
             radii.AsSpan().CopyTo(stated);
-            return Read(sites, radii, (scene, first, count) => NativeMethods.mesh_curvature_measure(scene, first, count, First(stated), (nuint)stated.Length, First(rows)))
-                .Map(_ => radii.Map((_, index) => (ReadOnlyMemory<Vector2>)rows.AsMemory(index * sites.Length, sites.Length)).Strict());
+            return Read(sites, radii, (scene, first, rows) =>
+                    NativeMethods.mesh_curvature_measure(scene, first, rows, First(stated), (nuint)stated.Length, space, First(bends), First(directions)))
+                .Map(_ => radii.Map((_, index) =>
+                    ((ReadOnlyMemory<Vector2>)bends.AsMemory(index * count, count), (ReadOnlyMemory<Vector3>)directions.AsMemory(index * count, count))).Strict());
         });
 
     public IO<(ReadOnlyMemory<Vector4> Open, ReadOnlyMemory<float> Received)> Openness(ReadOnlyMemory<mesh_site> sites, mesh_openness openness)
@@ -123,27 +125,27 @@ public sealed unsafe class MeshScene : MeshHandle {
             }).Map(_ => (ReadOnlyMemory<float>)rows);
         });
 
-    public IO<MeshDrainage> Drainage(int body, MeshAtlas atlas, mesh_rain rain)
+    public IO<MeshDrainage> Drainage(int body, MeshAtlas atlas, mesh_rain rain, Option<IProgress<double>> progress = default)
         => from token in cancelToken
            from measured in IO.lift(() => {
                (Vector2[] runoff, float[] arriving, float[] splash) = (Rows<Vector2>(atlas.Texels), Rows<float>(atlas.Texels), Rows<float>(atlas.Texels));
-               return Retained(scene => atlas.Retained(raster => Cancelable(token, cancellation => {
+               return Retained(scene => atlas.Retained(raster => Watched(token, progress, (cancelled, share) => {
                    mesh_rain stated = rain;
                    return Checked(NativeMethods.mesh_drainage_measure(
-                       (mesh_scene*)scene, (uint)body, (mesh_atlas*)raster, &stated, cancellation, First(runoff), First(arriving), First(splash)), rain);
+                       (mesh_scene*)scene, (uint)body, (mesh_atlas*)raster, &stated, cancelled, share, First(runoff), First(arriving), First(splash)), rain);
                }))).Map(_ => new MeshDrainage(runoff, arriving, splash));
            })
            select measured;
 
     // --- [LINES]
 
-    public IO<MeshLines> Edges(mesh_edge_search search)
+    public IO<MeshLines> Edges(mesh_edge_search search, Option<IProgress<double>> progress = default)
         => from token in cancelToken
-           from found in IO.lift(() => Retained(scene => Cancelable(token, cancellation => {
+           from found in IO.lift(() => Retained(scene => Watched(token, progress, (cancelled, share) => {
                mesh_edge_search stated = search;
                mesh_lines* made = null;
                mesh_lines** lines = &made;
-               return Checked(NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancellation, lines), search).Map(_ => new MeshLines((nint)(*lines)));
+               return Checked(NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, lines), search).Map(_ => new MeshLines((nint)(*lines)));
            })))
            select found;
 

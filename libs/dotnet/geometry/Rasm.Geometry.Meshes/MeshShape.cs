@@ -3,13 +3,15 @@ namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class MeshShape : MeshHandle {
+    private readonly int _corners;
+
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshShape(nint shape, (double X, double Y, double Z) origin) : base(shape) => Origin = origin;
+    private MeshShape(nint shape, MeshBody body) : base(shape) => (_corners, Origin) = (body.Triangles.Length, body.Origin);
 
     private protected override void Destroy(nint value) => NativeMethods.mesh_shape_destroy((mesh_shape*)value);
 
-    public static IO<Seq<MeshShape>> Prepared(params Seq<MeshBody> bodies)
+    public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
             from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).TraverseM(static row => use(IO.lift(row.Body.Pin()
                 .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index))))).As()
@@ -19,11 +21,21 @@ public sealed unsafe class MeshShape : MeshHandle {
                 nint[] made = Rows<nint>(stated.Length);
                 nuint refused = 0;
                 nuint* at = &refused;
-                return Cancelable(token, cancellation => Checked(
-                        NativeMethods.mesh_shapes_create(First(stated), (nuint)stated.Length, cancellation, at, (mesh_shape**)First(made)), nameof(MeshBody), (int)*at))
-                    .Map(_ => bodies.Map((body, index) => new MeshShape(made[index], body.Origin)).Strict());
+                return Watched(token, progress, (cancelled, share) => Checked(
+                        NativeMethods.mesh_shapes_create(First(stated), (nuint)stated.Length, cancelled, share, at, (mesh_shape**)First(made)), nameof(MeshBody), (int)*at))
+                    .Map(_ => bodies.Map((body, index) => new MeshShape(made[index], body)).Strict());
             }).MapFail(Absent)
             select shapes).Bracket();
+
+    public Fin<(ReadOnlyMemory<mesh_edge> Edges, ReadOnlyMemory<uint> Sides)> Edges
+        => Retained(shape => {
+            mesh_edge* first = null;
+            nuint count = 0;
+            uint* sides = null;
+            Fin<Unit> read = Checked(NativeMethods.mesh_shape_edges_read((mesh_shape*)shape, &first, &count, &sides), nameof(Edges));
+            (mesh_edge[] edges, uint[] turns) = (new ReadOnlySpan<mesh_edge>(first, checked((int)count)).ToArray(), new ReadOnlySpan<uint>(sides, sides is null ? 0 : _corners).ToArray());
+            return read.Map(_ => ((ReadOnlyMemory<mesh_edge>)edges, (ReadOnlyMemory<uint>)turns));
+        });
 
     public IO<MeshAtlas> Atlas(mesh_raster raster)
         => IO.lift(() => Retained(shape => {

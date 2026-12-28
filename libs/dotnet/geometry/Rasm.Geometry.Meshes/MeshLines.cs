@@ -23,7 +23,9 @@ public sealed unsafe class MeshLines : MeshHandle {
                 }).AsSpan().CopyTo(stated);
                 mesh_lines* made = null;
                 mesh_lines** lines = &made;
-                return Checked(NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, lines), nameof(MeshStroke)).Map(_ => new MeshLines((nint)(*lines)));
+                Fin<Unit> created = Checked(NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, lines), nameof(MeshStroke));
+                GC.KeepAlive(stated);
+                return created.Map(_ => new MeshLines((nint)(*lines)));
             }).MapFail(Absent)
             select made).Bracket();
 
