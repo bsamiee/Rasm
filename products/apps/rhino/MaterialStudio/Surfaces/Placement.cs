@@ -56,11 +56,10 @@ internal static class Placement {
         Help = "Half a brick lets the end of each corner brick show as a header on the next wall.",
     };
 
-    private static readonly Field<StudioState, double> s_bed = Row.Of<StudioState, double>("Bed joint", static state => Beds(state).Map(static bed => bed.Lanes[1]),
+    private static readonly Field<StudioState, double> s_bed = Row.Of<StudioState, double>("Bed joint", static state => Beds(state).Map(static bed => bed.Width),
         static (state, width) => Beds(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units.joint)))
-            .Bind(bed => bed.Parameter.Encode(bed.Lanes.SetItem(1, width)).Bind(value => bed.Finish.Design.Edit(bed.Place, value)).Map(design => state.With(bed.Finish with { Design = design }))),
-        static state => new Domain<double>.Measured(Beds(state).Map(bed => Scale.Length.Within(bed.Parameter.Least.IfNone(0d), bed.Parameter.Most.IfNone(double.PositiveInfinity)) with {
-            Usual = from least in bed.Parameter.UsualLeast from most in bed.Parameter.UsualMost select (least, most),
+            .Bind(bed => StudioState.Designed.Changed(state, design => design.Edit(MaterialEdit.Set(bed.Place, width)))),
+        static state => new Domain<double>.Measured(Beds(state).Map(bed => bed.Finish.Design.Field(bed.Place).Bind(field => field.Property.Measure(bed.Finish.Design)).IfNone(Scale.Length) with {
             Landmarks = bed.Held.Ledges.Choose(ledge => bed.Held.Fitted(bed.Bond, ledge).Map(fit => new Landmark(Meters(bed.Held, fit.Joint) / bed.Finish.Scale,
                 $"{fit.Count} courses {(ledge.Below ? "to" : "under")} {state.Units.Format(ledge.At)}"))).Strict(),
         }).IfNone(Scale.Length))) with {
@@ -89,29 +88,24 @@ internal static class Placement {
 
     private static Option<LaidRepeat> Numbers(StudioState state, SettingOut held) => Finished(state.Shown).Bind(held.Nearest);
 
-    private static Seq<(MaterialStep Step, string Place)> Layouts(MaterialFinish finish)
-        => finish.Design.Steps.Bind(static step => toSeq(step.Stage.Parts).Filter(static part => string.Equals(part.Part, nameof(material_units), StringComparison.Ordinal))
-            .Map(part => (Step: step, Place: part.Path))).Strict();
+    private static Seq<(string Place, double Bed, double Turn)> Layouts(MaterialFinish finish)
+        => finish.Design.Steps.Bind(static step => ((string.Equals(step.Stage.Name, nameof(material_units), StringComparison.Ordinal) ? Seq("") : []) + step.Parts<material_units>().Map(static part => $"{part}."))
+            .Choose(part => from bed in step.Lanes($"{part}{nameof(material_units.joint)}[1]").Bind(static lanes => lanes.Head)
+                            from turn in step.Lanes($"{part}{nameof(material_units.angle)}").Bind(static lanes => lanes.Head)
+                            select (Place: $"{step.Key}.{part}{nameof(material_units.joint)}[1]", Bed: bed, Turn: turn))).Strict();
 
-    private static Option<(MaterialParameter Parameter, Arr<double> Lanes)> Lanes(MaterialStep step, string place, string name)
-        => from parameter in toSeq(step.Stage.Parameters).Find(row => string.Equals(row.Path, $"{place}.{name}", StringComparison.Ordinal))
-           from lanes in step.Lanes(parameter)
-           select (parameter, lanes);
+    private static bool Repeats(StudioState state) => Finished(state.Shown).ToSeq().Bind(Layouts).ForAll(static layout => layout.Turn is 0d);
 
-    private static bool Repeats(StudioState state)
-        => Finished(state.Shown).ToSeq().Bind(Layouts).ForAll(static row => Lanes(row.Step, row.Place, nameof(material_units.angle)).ForAll(static turn => turn.Lanes[0] is 0d));
-
-    private static Option<(SettingOut Held, LaidRepeat Bond, MaterialFinish Finish, string Place, MaterialParameter Parameter, Arr<double> Lanes)> Beds(StudioState state)
+    private static Option<(SettingOut Held, LaidRepeat Bond, MaterialFinish Finish, string Place, double Width)> Beds(StudioState state)
         => from held in state.Bench.SettingOut
            from finish in state.Finish
            from bond in held.Nearest(finish)
-           from row in Layouts(finish).Last
-           from joint in Lanes(row.Step, row.Place, nameof(material_units.joint))
-           select (held, bond, finish, $"{row.Step.Place}.{joint.Parameter.Path}", joint.Parameter, joint.Lanes);
+           from layout in Layouts(finish).Last
+           select (held, bond, finish, layout.Place, layout.Bed);
 
     private static IO<LaidUnits> Traced(RhinoDoc doc, MaterialFinish finish)
         => +(LaidUnits.Read(doc, finish, UnitsNet.Length.FromMillimeters(1d)).Map(static read => read.Laid)
-            | @catch(static error => error.Only(RhinoReason.Missing), _ => IO.pure(new LaidUnits(finish.Width, [], []))));
+            | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unavailable), _ => IO.pure(new LaidUnits(finish.Width, [], []))));
 
     private static Option<MaterialFinish> Worn(StudioState state)
         => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
@@ -124,12 +118,21 @@ internal static class Placement {
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
+    internal static IO<Option<MaterialOrder>> Ordered(StudioState state)
+        => from held in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)),
+               None: () => SettingOut.Read(state.Document, state.Units, state.Selected.Map(static row => row.Target).Strict()).OnMainThread)
+           from order in held.Bind(setting => state.Finish.Map(finish => (Setting: setting, Finish: finish))).Traverse(row => MaterialOrder.Of(row.Finish.Design, row.Setting.Request(row.Finish))).As()
+           select order;
+
     private static Seq<CutUnit> Sawn(Seq<CutUnit> cuts) => cuts.Filter(static unit => !unit.Whole && !unit.Turns).Strict();
 
     private static string Counted(StudioState state, SettingOut held)
         => (Repeats(state), Bond(state, held)) switch {
             (false, _) => "This bond does not repeat, so the cuts on the wall are approximate.",
-            (true, { IsNone: true }) => Finished(state.Shown).Exists(held.Awaits) ? "Reading the bricks from the material." : "This material has no units to cut.",
+            (true, { IsNone: true }) => DesignMaterial.Forming.Match(
+                Succ: _ => Finished(state.Shown).Exists(held.Awaits) ? "Reading the bricks from the material." : "This material has no units to cut.",
+                Fail: refusal => state.Shown.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Exists(static stored => stored.IsFormed)
+                    ? refusal.Message : "Saved. The wall shows it once a Mac opens this model."),
             (true, var read) => read.Map(bond => {
                 Seq<CutUnit> cuts = held.Cuts(bond);
                 Seq<CutUnit> sawn = Sawn(cuts);

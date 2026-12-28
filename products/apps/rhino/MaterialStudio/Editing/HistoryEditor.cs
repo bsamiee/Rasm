@@ -2,6 +2,9 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Shading;
+using Rasm.Materials.Metal;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
@@ -50,6 +53,10 @@ internal sealed record AgedHistory(double Years, double Most, Seq<AgedEvent> Eve
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class HistoryEditor {
+    private const string Years = "years";
+
+    // --- [TIMELINE]
+
     internal static Field<AgedHistory, AgedHistory> Timeline { get; } = (Row.Of<AgedHistory, AgedHistory>(
         "Years", static history => Some(history), static (_, next) => next) with {
         Help = "Drag the year to see the wall at that age. Drag an event to move it, or its ends to make it start later or finish sooner.",
@@ -69,4 +76,28 @@ internal static class HistoryEditor {
             SnapToCues = true,
         };
     }
+
+    // --- [DESIGNS]
+
+    internal static Group<StudioState> Age { get; } = new Group<AgedHistory>(Timeline) { Name = nameof(Age) }
+        .Under(new StateScope<MaterialDesign, AgedHistory>(Read) { Write = Some<Func<MaterialDesign, AgedHistory, Fin<MaterialDesign>>>(Written) })
+        .Under(StudioState.Designed) with {
+        Shown = static state => state.Finish.Bind(static finish => Read(finish.Design)).IsSome,
+    };
+
+    private static Option<AgedHistory> Read(MaterialDesign design)
+        => design.Step(Years).Bind(static step => step.Record<field_value>())
+            .Map(value => new AgedHistory(value.value.X, value.most, Amounts(design).Choose(member => member.Read(design)
+                .Filter(static amount => amount.Following.Exists(static held => !held.Response.Knots.IsEmpty))
+                .Map(amount => new AgedEvent(member.Key, member.Section.Head.IfNone(member.Name), amount))).Strict()));
+
+    private static Seq<Property<MaterialDesign, Driven<double>>> Amounts(MaterialDesign design)
+        => design.Followers(Years).Choose(static field => Optional(field as Field<MaterialDesign, Driven<double>>)).Map(static field => field.Member);
+
+    private static Fin<MaterialDesign> Written(MaterialDesign design, AgedHistory next)
+        => from held in Read(design).ToFin(Fault.Of(RhinoReason.Missing, Years))
+           from dated in next.Years.Equals(held.Years) ? design : design.Edit(MaterialEdit.Set($"{Years}.{nameof(field_value.value)}", Seq(next.Years, next.Years, next.Years, next.Years)))
+           from changed in next.Events.Filter(aged => !held.Events.Exists(earlier => earlier == aged)).FoldM(dated, static (made, aged) =>
+               Amounts(made).Find(member => member.Key == aged.Control).ToFin(Fault.Of(RhinoReason.Missing, aged.Name)).Bind(member => member.Written(made, aged.Amount))).As()
+           select changed;
 }

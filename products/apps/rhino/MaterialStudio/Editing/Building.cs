@@ -3,6 +3,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
+using Rasm.Materials.Metal;
 using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents.Events;
@@ -50,6 +51,13 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMe
         => new(walls, toHashMap(WallMeasure.All.Choose(measure => walls
             .Traverse(wall => wall.Surface.Plane(measure.Property).Map(plane => (wall.Surface, Plane: plane))).As()
             .Bind(rows => AreaDistribution.Of(rows, measure.Lane).ToOption()).Map(spread => (measure, spread)))));
+
+    internal Option<IDistribution> Behind(MaterialDesign design, string field)
+        => from step in design.Step(field)
+           from reading in step.Record<material_reading>()
+           from measure in WallMeasure.All.Find(measure => measure.Property == reading.property && measure.Lane is 0)
+           from spread in Spreads.Find(measure)
+           select (IDistribution)spread;
 
     internal bool Covers(Seq<ReachedSurface> reached)
         => Walls.Map(static wall => (wall.Path, wall.Faces)) == reached.Map(static row => (row.Placed.Path, row.Faces));

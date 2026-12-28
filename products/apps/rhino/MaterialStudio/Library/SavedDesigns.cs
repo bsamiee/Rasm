@@ -1,12 +1,10 @@
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Storage.Files;
 using Rhino;
@@ -75,7 +73,7 @@ internal static class SavedDesigns {
            select unit;
 
     private static IO<SavedDesign> Gathered(MaterialDesign design, PresetName name, FolderPath folder)
-        => from pictures in IO.lift(design.ImageBindings.Map(static image => image.Path).Distinct().Map(static (path, index) => (Path: path, Index: index)).Traverse(row =>
+        => from pictures in IO.lift(design.Images.Map(static image => image.Path).Filter(static path => path.Length > 0).Distinct().Map(static (path, index) => (Path: path, Index: index)).Traverse(row =>
                from source in FilePath.From(row.Path)
                from owner in NamePart.From((string)name)
                from file in NamePart.From(Path.GetFileName(row.Path))

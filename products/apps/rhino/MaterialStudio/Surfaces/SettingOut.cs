@@ -1,4 +1,5 @@
 using NetTopologySuite.Geometries;
+using Rasm.Materials;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -59,12 +60,14 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, Seq<Seq<Point
             .Map(edge => double.Lerp(edge.From.X, edge.To.X, (level - edge.From.Y) / (edge.To.Y - edge.From.Y))).Order().Chunk(2))
             .Filter(static pair => pair.Length is 2).Map(static pair => new Interval(pair[0], pair[1])).Strict();
 
-    internal Seq<Interval> Piers {
+    internal Seq<(Interval Across, Interval Up)> Parts {
         get {
             Seq<double> levels = toSeq(Loops.Flatten().Map(static corner => corner.Y).Distinct().Order()).Strict();
-            return levels.Zip(levels.Tail, (low, high) => Solid((low + high) / 2d)).Flatten().Distinct().Strict();
+            return levels.Zip(levels.Tail, (low, high) => Solid((low + high) / 2d).Map(span => (Across: span, Up: new Interval(low, high)))).Flatten().Strict();
         }
     }
+
+    internal Seq<Interval> Piers => Parts.Map(static part => part.Across).Distinct().Strict();
 
     internal Seq<(double At, bool Below)> Ledges(double tolerance)
         => _edges.Filter(edge => double.Abs(edge.From.Y - edge.To.Y) <= tolerance && double.Abs(edge.From.X - edge.To.X) > tolerance)
@@ -209,13 +212,14 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
             from found in mappings.Find(row => row.Channel == finish.MappingChannel).Traverse(row => row.Evaluate(Faces.Map(static face =>
                 (face.Frame.PointAt(face.Across.Mid, face.Up.Mid), face.Frame.ZAxis)).Strict())).As()
             select from middles in found
-                   from bond in Bond(finish)
-                   let starts = middles.Zip(Faces, (middle, face) => new Vector2d(face.Across.Mid, face.Up.Mid) - bond.Side * new Vector2d(middle.Texture.X, middle.Texture.Y)).Strict()
+                   let side = Quantities.As(finish.Width, Units)
+                   let lead = Bond(finish).Map(static bond => bond.Lead).IfNone(Vector2d.Zero)
+                   let starts = middles.Zip(Faces, (middle, face) => new Vector2d(face.Across.Mid, face.Up.Mid) - side * new Vector2d(middle.Texture.X, middle.Texture.Y)).Strict()
                    from start in starts.Head
                    select this with {
-                       Along = Wrapped(start.X + bond.Lead.X, bond.Side),
-                       Up = Wrapped(start.Y + bond.Lead.Y, bond.Side),
-                       Return = starts.At(1).Map(next => Wrapped(next.X - start.X, bond.Side)).IfNone(0d),
+                       Along = Wrapped(start.X + lead.X, side),
+                       Up = Wrapped(start.Y + lead.Y, side),
+                       Return = starts.At(1).Map(next => Wrapped(next.X - start.X, side)).IfNone(0d),
                    }).Bracket();
 
     private double Wrapped(double value, double period) => value - period * double.Floor((value + Tolerance) / period);
@@ -243,6 +247,21 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
         static PlacedFace Papered(WallFace face, Vector2d start)
             => new(face.Frame with { Origin = face.Frame.PointAt(start.X, start.Y) }, new Interval(face.Across.T0 - start.X, face.Across.T1 - start.X),
                 new Interval(face.Up.T0 - start.Y, face.Up.T1 - start.Y));
+    }
+
+    internal LayoutRequest Request(MaterialFinish finish) {
+        double meters = Quantities.From(1d, Units).Meters.ToDouble() / finish.Scale;
+        double half = Nearest(finish).Map(static bond => bond.Joint / 2d).IfNone(0d);
+        Seq<WallFace> row = (Faces + Apart.Zip(Apart.Scan(Reach, static (at, face) => at + face.Across.Length), static (face, at) => face.Moved(at, 0d))).Strict();
+        return new LayoutRequest(row.Bind(static face => face.Parts).Map(part => new LayoutFace(At(part.Across.T0, part.Up.T0), At(part.Across.T1, part.Up.T1))).Strict()) {
+            Instance = MaterialInstance.Of(new LayoutWall {
+                Origin = At(Along - half, Up - half), Along = material_landing.joint, Up = material_landing.joint,
+                Low = At(row.Map(static face => face.Across.T0).Min(0d), row.Map(static face => face.Up.T0).Min(0d)),
+                High = At(row.Map(static face => face.Across.T1).Max(0d), row.Map(static face => face.Up.T1).Max(0d)),
+            }),
+        };
+
+        System.Numerics.Vector3 At(double across, double up) => new((float)(across * meters), (float)(up * meters), 0f);
     }
 
     // --- [LINES]

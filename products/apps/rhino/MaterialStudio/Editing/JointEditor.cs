@@ -1,8 +1,10 @@
 using System.Numerics;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Materials;
+using Rasm.Materials.Metal;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
@@ -20,6 +22,7 @@ internal static class JointEditor {
     private const float Enlarged = 5f * 72f / 0.0254f;
     private const float Behind = 0.014f;
     private const float Proud = 0.004f;
+    private const double Usual = 0.01;
     private const int Steps = 32;
     private static readonly ElementStyle s_unit = Filled(0.3f);
     private static readonly ElementStyle s_mortar = Filled(0.12f);
@@ -51,6 +54,39 @@ internal static class JointEditor {
         Lens<material_joint, Vector2> Point(float at, Func<material_joint, float, material_joint> moved)
             => Lens<material_joint, Vector2>.New(joint => new Vector2(-joint.Depth(at), at * width / 2f), to => joint => moved(joint, -to.X));
     }
+
+    // --- [DESIGNS]
+
+    internal static Group<StudioState> Joints { get; } = new() {
+        Name = nameof(Joints),
+        Shown = static state => state.Finish.Exists(static finish => !Pointed(finish.Design).IsEmpty),
+        Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Finish).ToSeq()
+            .Bind(static finish => Pointed(finish.Design).Bind(step => Edited(finish.Design, step)).Map(static Row<StudioState> (row) => row.Under(StudioState.Designed))),
+    };
+
+    private static Seq<Step> Pointed(MaterialDesign design) => design.Steps.Filter(static step => step.Record<material_pointing>().IsSome).Strict();
+
+    private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, Step step) {
+        MaterialPart<material_joint> joint = design.Part(step.Key, static (ref material_pointing pointing) => ref pointing.joint);
+        return [
+            Row.Of<MaterialDesign, MaterialPreset>("Shape", held => from now in held.Step(step.Key)
+                                                                     from entry in now.Entry(nameof(material_pointing.joint))
+                                                                     from preset in entry.Base
+                                                                     from found in Shapes.Find(shape => string.Equals(shape.Name, preset, StringComparison.Ordinal))
+                                                                     select found,
+                (held, shape) => joint.Place.Bind(place => held.Edit(MaterialEdit.Preset(place, shape.Name))), static _ => new Domain<MaterialPreset>.Offered(Shapes),
+                Some(new Key.Named(nameof(Shapes)).Under(joint.Property.Key))) with {
+                Face = static (_, shape) => new Item<MaterialPreset>(shape.Title) { Terms = shape.Synonyms, Note = shape.Source },
+            },
+            Section(Width(design)).Under(StateScope.Of(joint.Property)),
+        ];
+    }
+
+    private static Seq<MaterialPreset> Shapes => MaterialListing.Current.Record(nameof(material_joint)).ToSeq().Bind(static record => record.Presets);
+
+    private static float Width(MaterialDesign design)
+        => (float)design.Steps.Bind(static step => step.Parts<material_joint_width>().Choose(path => step.Lanes($"{path}.{nameof(material_joint_width.width)}")))
+            .Choose(static lanes => lanes.Head).Filter(static width => width > 0d).Head.IfNone(Usual);
 
     // --- [DRAWING]
 

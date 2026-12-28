@@ -1,4 +1,3 @@
-using System.Globalization;
 using MaterialStudio.Delivery;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -8,7 +7,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Materials.Metal;
+using Rasm.Materials;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -46,8 +45,15 @@ internal sealed record GalleryContents {
     internal Seq<MaterialTile> Saved { get; init; }
     internal Option<(FilePath File, Option<Fin<Photo>> Opened)> Opening { get; init; }
     internal MaterialLooks Looks { get; init; } = new([]);
+    internal Option<Seq<MaterialTile>> Own { get; init; }
+    internal Option<Fin<TileCatalog>> Catalog { get; init; }
 
     internal Option<Photo> Photo => Opening.Bind(static held => held.Opened).Bind(static opened => opened.ToOption());
+}
+
+internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
+    internal HashMap<Key, MaterialMatch> Matches { get; init; }
+    internal Option<string> Note { get; init; }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -156,13 +162,13 @@ internal static class MaterialGallery {
 
     private static readonly Group<StudioState> s_controls = new() {
         Name = "Change in this material",
-        Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(MaterialForm.Steps.Under(StudioTools.Finish).Under(StudioTools.Finished)),
+        Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(StudioTools.Controls),
         Shown = static state => state.Finish.IsSome,
     };
 
     private static readonly Group<StudioState> s_found = new() {
         Key = new Key.Named(nameof(Found)),
-        Content = static (snapshot, words) => snapshot.Targets.Head.Map(state => Kept(Results(Found(state, words, snapshot.Format.Culture)), words)).ToSeq(),
+        Content = static (snapshot, words) => snapshot.Targets.Head.ToSeq().Bind(state => Listed(Found(state, words.Value.IfNone("").Trim()), words)),
     };
 
     private static readonly Group<StudioState> s_folders = new(
@@ -220,20 +226,32 @@ internal static class MaterialGallery {
 
     // --- [RESULTS]
 
-    private static (Seq<MaterialTile> Tiles, Option<HashMap<object, (int Place, AppearanceDifference Difference)>> Ranked) Found(StudioState state, Bound<string> words, CultureInfo culture) {
-        GalleryPosition place = state.Bench.Gallery;
-        Search asked = words.Value.Map(Search.Of).IfNone(Search.Everything);
-        Seq<MaterialTile> named = Offered(state).Filter(tile => asked.Matches(tile.Terms, culture)).Strict();
-        Option<HashMap<object, (int Place, AppearanceDifference Difference)>> ranked = place.Query.Look(state.Gallery.Photo).ToOption().Bind(identity)
-            .Map(look => state.Gallery.Looks.Ranked(look, place.Query.Likeness));
-        return (ranked.Map(rows => toSeq(named.OrderBy(tile => rows.Find(tile.Content).Map(static row => row.Place).IfNone(int.MaxValue))).Strict()).IfNone(named), ranked);
+    private static FoundTiles Found(StudioState state, string words) {
+        MaterialQuery query = state.Bench.Gallery.Query;
+        MaterialSearch asked = new() { Words = words, Look = query.Look(state.Gallery.Photo).ToOption().Bind(identity), Likeness = query.Likeness };
+        FoundTiles offered = new(Offered(state));
+        return state.Gallery.Catalog.Filter(_ => asked.Words.Length > 0 || asked.Look.IsSome)
+            .Map(made => made.Bind(catalog => catalog.Find(asked, offered.Tiles, state.Gallery.Looks)).Match(
+                Succ: static found => new FoundTiles(found.Map(static row => row.Tile).Strict()) {
+                    Matches = toHashMap(found.Map(static row => (row.Tile.Key, row.Match))),
+                    Note = found.Head.Map(static row => row.Match.Missed).Filter(static missed => !missed.IsEmpty)
+                        .Map(static missed => $"Nothing answers {string.Join(", ", missed)}. These come closest."),
+                },
+                Fail: error => offered with { Note = Some(error.Message) }))
+            .IfNone(offered);
     }
 
-    private static Seq<MaterialTile> Offered(StudioState state)
-        => state.Materials.Filter(entry => !state.Bench.Gallery.SelectionOnly || state.Wearing.IsEmpty || state.Wearing.Contains(entry.Id)).Map(MaterialTile (entry) => new MaterialTile.Stored(entry))
-            + state.Gallery.Saved + MaterialTile.Stock.All;
+    private static Seq<Row<StudioState>> Listed(FoundTiles found, Bound<string> words)
+        => found.Note.Map(note => Kept(Row.Show<StudioState>(nameof(FoundTiles.Note), _ => new View.Text(note) { Role = TypeRole.Note }), words)).ToSeq()
+            + Seq<Row<StudioState>>(Results(found, words.Value.Exists(static typed => !string.IsNullOrWhiteSpace(typed))));
 
-    private static Items<StudioState, MaterialTile> Results((Seq<MaterialTile> Tiles, Option<HashMap<object, (int Place, AppearanceDifference Difference)>> Ranked) found)
+    private static Seq<MaterialTile> Offered(StudioState state)
+        => Own(state).Filter(tile => !state.Bench.Gallery.SelectionOnly || state.Wearing.IsEmpty || tile is not MaterialTile.Stored { Entry.Id: var id } || state.Wearing.Contains(id))
+            + MaterialTile.Stock.All;
+
+    private static Seq<MaterialTile> Own(StudioState state) => (state.Materials.Map(static MaterialTile (entry) => new MaterialTile.Stored(entry)) + state.Gallery.Saved).Strict();
+
+    private static Items<StudioState, MaterialTile> Results(FoundTiles found, bool worded)
         => (Row.Each<StudioState, MaterialTile>("Materials", _ => Some(found.Tiles)) with {
             Ordered = false,
             Removable = false,
@@ -241,23 +259,23 @@ internal static class MaterialGallery {
             Selected = Some<Field<StudioState>>(Row.Of<StudioState, Option<Key>>("Tile on the wall", static state => Some(state.Bench.Gallery.Tile),
                 (state, key) => key.Traverse(id => found.Tiles.Find(tile => tile.Key == id).ToFin(Fault.Of(RhinoReason.Missing, id)).Bind(static tile => tile.Offered)).As()
                     .Map(subject => state with { Bench = state.Bench with { Gallery = state.Bench.Gallery with { Tile = key }, Tried = subject, Hovered = None } }))),
-            Face = (state, tile) => Faced(state, tile, found.Ranked),
+            Face = Faced,
+            Indexed = Some<Func<StudioState, MaterialTile, IndexEntry>>(static (_, tile) => new IndexEntry(tile.Name.Cons(tile.Terms)) { Section = tile.Source }),
+            Matched = Some<Func<StudioState, MaterialTile, Option<SearchMatch>>>((state, tile) => found.Matches.Find(tile.Key).Map(match => Answered(state, tile, match))),
+            Followed = Some<Func<StudioState, MaterialTile, SearchFact, IO<Unit>>>(static (state, tile, _) => Taken(state, tile)),
             Hovered = Some<Func<StudioState, Option<MaterialTile>, IO<Unit>>>(static (state, tile) => IO.lift(tile.Traverse(static held => held.Offered).As())
                 .Bind(subject => state.Bring(bench => bench with { Hovered = subject }))),
             Activated = Some<Func<StudioState, MaterialTile, IO<Unit>>>(Activated),
-            Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>(static (state, _) =>
-                when(state.Bench.Gallery.Query.IsVisual, MaterialLooks.Measure(state.Document, Offered(state))).As()),
+            Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Cataloged(state) >> Measured(state, worded)),
             Renamed = Some<Func<StudioState, MaterialTile, Edit<string>, IO<Unit>>>(static (state, tile, edit) => when(edit.Phase == EditPhase.Commit,
                 IO.lift(edit.From(Some(tile.Name))).Bind(name => Renamed(state, tile, name))).As()),
         }).Styled(arrangement: Some<Arrangement>(Tiles));
 
-    private static Item<MaterialTile> Faced(StudioState state, MaterialTile tile, Option<HashMap<object, (int Place, AppearanceDifference Difference)>> ranked)
+    private static Item<MaterialTile> Faced(StudioState state, MaterialTile tile)
         => new Item<MaterialTile>(tile.Name) {
-            Section = Conversions.Present(ranked.IsNone, tile.Source),
-            Note = ranked.Match(
-                Some: rows => rows.Find(tile.Content).Map(row => Told(state, tile, row.Difference)),
-                None: () => tile is MaterialTile.Stored { Entry.Finish: var finish } ? finish.Map(held => state.Units.Format(held.Width)) : None),
-            Progress = ranked.Bind(_ => state.Gallery.Looks.Find(tile).Match(
+            Section = tile.Source,
+            Note = tile is MaterialTile.Stored { Entry.Finish: var finish } ? finish.Map(held => state.Units.Format(held.Width)) : None,
+            Progress = Conversions.Present(state.Bench.Gallery.Query.IsVisual && tile.Given.IsNone, tile).Bind(held => state.Gallery.Looks.Find(held).Match(
                 Some: static look => look.Match(Succ: static _ => Option<Progress>.None, Fail: static error => Some<Progress>(new Progress.Failed(error))),
                 None: static () => Some<Progress>(new Progress.Waiting()))),
             Actions = [
@@ -279,23 +297,34 @@ internal static class MaterialGallery {
             ],
         }.Styled(picture: Some<ItemPicture>(tile.Picture(state)));
 
-    private static string Told(StudioState state, MaterialTile tile, AppearanceDifference difference) {
-        Option<TextureDifference> texture = difference.Texture;
-        Seq<string> reasons = [
-            $"color {Alike(difference.Color.Distance)}",
-            .. texture.Map(static held => $"texture {Alike(held.Distance)}").ToSeq(),
-            .. texture.Bind(static held => held.Coarseness).Bind(static times => times switch {
-                >= 1.3f => Some(string.Create(LocalText.Culture, $"about {times:0.#} times coarser")),
-                <= 1f / 1.3f => Some(string.Create(LocalText.Culture, $"about {1f / times:0.#} times finer")),
-                _ => Option<string>.None,
-            }).ToSeq(),
-            .. texture.Bind(static held => held.ImpliedWidth).Map(width => $"if the photo is {state.Units.Format(width)} wide").ToSeq(),
-            .. tile is MaterialTile.Stock ? [] : Seq(tile.Source),
-        ];
-        return string.Join(", ", reasons);
+    // --- [REASONS]
 
-        static string Alike(float distance) => (1f - float.Clamp(distance, 0f, 1f)).ToString("P0", LocalText.Culture);
-    }
+    private static SearchMatch Answered(StudioState state, MaterialTile tile, MaterialMatch match)
+        => new(Fraction.Clamped((float)match.Score)) {
+            Facts = match.Why.Bind(clue => Reasons(state, tile, clue)) + (tile is MaterialTile.Stock ? [] : Seq(new SearchFact(tile.Source))),
+        };
+
+    private static Seq<SearchFact> Reasons(StudioState state, MaterialTile tile, MaterialClue clue)
+        => clue switch {
+            MaterialClue.Told { Fact: MaterialFact.Layer } => [],
+            MaterialClue.Told { Text: var text, Place: var place } => tile.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ? []
+                : [new SearchFact(text) { Place = Conversions.Present(place.Length > 0, place) }],
+            MaterialClue.Colored { Words: var words, Difference: var difference } => [new SearchFact(string.Join(' ', words)) {
+                Share = Alike(difference.Distance), Color = difference.Matches.Head.Map(static pair => pair.Second.Color),
+            }],
+            MaterialClue.Alike { Difference: { Color: var color, Texture: var texture } } => [
+                new SearchFact("color") { Share = Alike(color.Distance) },
+                .. texture.Map(static held => new SearchFact("texture") { Share = Alike(held.Distance) }).ToSeq(),
+                .. texture.Bind(static held => held.Coarseness).Bind(static times => times switch {
+                    >= 1.3f => Some(string.Create(LocalText.Culture, $"about {times:0.#} times coarser")),
+                    <= 1f / 1.3f => Some(string.Create(LocalText.Culture, $"about {1f / times:0.#} times finer")),
+                    _ => Option<string>.None,
+                }).Map(static size => new SearchFact(size)).ToSeq(),
+                .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact($"if the photo is {state.Units.Format(width)} wide")).ToSeq(),
+            ],
+        };
+
+    private static Option<Fraction> Alike(float distance) => Some(Fraction.Clamped(1f - distance));
 
     // --- [TILES]
 
@@ -340,7 +369,7 @@ internal static class MaterialGallery {
             MaterialTile.Stored { Entry: var entry } => entry.Content(state.Document).Bind(content => StudioState.Renamed(content, name)),
             MaterialTile.Saved { Preset: var preset } => IO.lift(PresetName.Validated(name))
                 .Bind(named => SavedDesigns.Library.Save(Some(state.Document), preset with { Name = named }, Some($"Rename {tile.Name}"))).Map(static _ => unit),
-            MaterialTile.Stock => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, tile.Name)),
+            MaterialTile.Stock or MaterialTile.Layered => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, tile.Name)),
         };
 
     internal static Option<ItemPicture.Live> Picture(StudioState state, Candidate candidate) => MaterialTile.Picture(state, candidate);
@@ -414,7 +443,7 @@ internal static class MaterialGallery {
         return from place in Place.Read
                from restored in StudioState.Bring(doc, bench => bench with { Gallery = place })
                from first in listed >> looked
-               from relisted in HostEvent.Of(saved.Changed).PerTurn().Within(_ => listed, Rasm.RhinoCommon.Documents.Events.Delivery.Started)
+               from relisted in HostEvent.Of(saved.Changed).PerTurn().Within(_ => listed >> StudioState.Read(doc).Bind(Cataloged), Rasm.RhinoCommon.Documents.Events.Delivery.Started)
                from measured in MaterialLooks.Changed.PerTurn().Within(_ => looked)
                from settled in moved.PerTurn().Within(_ => Settled(doc, contents), Rasm.RhinoCommon.Documents.Events.Delivery.Started)
                from opened in Scopes.Forked(Settled(doc, contents))
@@ -428,8 +457,23 @@ internal static class MaterialGallery {
            from held in contents.ValueIO
            let seen = query.Photo.Bind(region => held.Photo.Filter(photo => photo.File == region.File).Bind(photo => photo.Whole(region).ToOption())) || query.Seen
            from kept in Place.Write(before.Bench.Gallery with { Query = query with { Seen = seen } })
-           from measured in when(query.IsVisual, MaterialLooks.Measure(doc, Offered(before))).As()
+           from cataloged in Cataloged(before)
+           from measured in Measured(before, worded: false)
            select unit;
+
+    private static IO<Unit> Measured(StudioState state, bool worded)
+        => state.Bench.Gallery.Query.IsVisual ? MaterialLooks.Measure(state.Document, Offered(state)) : when(worded, MaterialLooks.Measure(state.Document, Own(state))).As();
+
+    private static IO<Unit> Cataloged(StudioState state) {
+        Ref<GalleryContents> contents = Held(state.Document);
+        Seq<MaterialTile> own = Own(state);
+        IO<Fin<TileCatalog>> made = MaterialBake.InBackground(TileCatalog.Of(own)).Map(static catalog => Fin.Succ(catalog))
+            | @catch(static error => IO.pure(Fin.Fail<TileCatalog>(error)));
+        return from prior in contents.Exchange(held => held.Own == Some(own) ? held : held with { Own = Some(own) })
+               from started in when(prior.Own != Some(own), IO.lift(() => ignore(Session.StartAsync(made.Bind(catalog =>
+                   contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held)).Map(static _ => unit))))).As()
+               select unit;
+    }
 
     private static IO<Unit> Opened(Ref<GalleryContents> contents, Option<FilePath> file)
         => contents.Exchange(held => held.Opening.Map(static row => row.File) == file ? held
