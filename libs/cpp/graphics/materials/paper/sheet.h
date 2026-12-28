@@ -147,7 +147,9 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
     const Dual<2> spread_out = mold.bounded() && mold.deckle > 0.0F ? smoothstep(0.0F, 1.0F, rim * (-1.0F / mold.deckle)) : Dual<2>(1.0F);
     const Dual<2> mass = max(1.0F + gathered + (fibers * metal::abs(furnish.depth) - thinned) * (1.0F / caliper), 0.0F) * spread_out;
 
-    const float tone = metal::exp(pulp.mottle * clouds(1U).value + pulp.contrast * fibers.value);
+    const Dual<2> texture = tooth(at, branch(seed, 1U));
+    const float unevenness = safe_div(texture.value, tooth.amplitude) + gathered.value - thinned.value;
+    const float tone = metal::exp(pulp.contrast * fibers.value) / surface_tone(held, tooth.wavelength, unevenness, pulp.mottle, pulp.mottle > 0.0F ? clouds(1U).value : 0.0F);
     const Pigment whole = Pigment::from(float3(pulp.color), grade.scattering) * grade.weight;
     const Pigment body{whole.absorption * tone, whole.scattering * (1.0F - pulp.beating)};
     const float deviation = metal::sqrt(metal::max(mass.variance, 0.0F));
@@ -189,7 +191,7 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
-        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - grade.pressed) + lifted * pulp.lift + strewn.rise);
+        .raised(gathered * (0.5F * caliper) + texture - thinned * (1.0F - grade.pressed) + lifted * pulp.lift + strewn.rise);
 }
 
 // --- [COATING]

@@ -1144,7 +1144,9 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
             return cells * (wood.fiber / crests * metal::rsqrt(gradient_steepness));
         };
         const Dual<2> furrows = wood.fiber * wood.fiber_length > 0.0F && at.footprint() < wood.fiber ? furrowed() : Dual<2>();
-        const float shade = ringed * metal::exp(board.x * (1.0F + (1.0F - ripe) * safe_div(wood.living_variety, fibers.variety)) + cloud + fibers.contrast * bundle.value)
+        const float raised = safe_div(furrows.value - pore.depth.value, wood.fiber);
+        const float absorption = 1.0F / surface_tone(held, fibers.cloud, raised, fibers.clouding, safe_div(cloud, fibers.clouding));
+        const float shade = ringed * absorption * metal::exp(board.x * (1.0F + (1.0F - ripe) * safe_div(wood.living_variety, fibers.variety)) + fibers.contrast * bundle.value)
                             * (1.0F + wood.ray_tone * radiating.value) / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
         const float3 woody = metal::mix(wood.reflectance(clear * shade, metal::mix(tissue, wood.packed(wood.latewood), radiating.value)), toned(float3(wood.extractive), shade, board.w), taken);
         const float3 grown_color = metal::mix(woody, float3(wood.pith), core.value);

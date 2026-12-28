@@ -189,7 +189,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 
 [[gnu::always_inline]] inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
     const auto risen = [&]() __attribute__((always_inline)) {
-        const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
+        const float variation = patch * contrast > 0.0F ? rough(held.site, patch_wavelength * patch, brownian, seed).value : 0.0F;
+        const float retained = patch > 0.0F ? 1.0F / surface_tone(held, patch, -safe_div(held.recess.value, patch), contrast, variation) : 1.0F;
+        const float share = metal::saturate(cover * retained) * (1.0F - held.wear);
         const shading_surface_properties host = held.surface;
         const auto dull = with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(
             host, mixed_roughness(roughness, host.roughness, host.coat.a), metal::max(host.haze_roughness, roughness), roughness);

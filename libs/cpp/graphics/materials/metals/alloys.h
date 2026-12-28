@@ -81,8 +81,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float thickest = 10.0F;
             constexpr float green = 0.55F;
             const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
-            const Dual<2> patched = uneven(held.stock, size, M_LN2_F * spread, seed);
-            const float grown = thickness * growth.grown() * patched.value * metal::exp2(sheltered);
+            const Dual<2> patched = spread * size > 0.0F ? rough(held.stock, patch_wavelength * size, brownian, seed) : Dual<2>();
+            const float cover = 1.0F / surface_tone(held, size, -sheltered, M_LN2_F * spread, patched.value);
+            const float grown = thickness * growth.grown() * cover * metal::exp2(sheltered);
             const float mean = metal::clamp(grown - polish * (1.0F - sheltered), 0.0F, thickest);
             const float film = micrometer * mean;
             const bool parted = size > 0.0F && matter.separation > 0.0F;
@@ -97,7 +98,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
             const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
             const float phase = 2.0F * math_tau * matter.ior * mean / green;
-            const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + safe_div(patched.variance, patched.value * patched.value)));
+            const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + M_LN2_F * M_LN2_F * spread * spread * patched.variance));
             const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
                 oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
             const float gone = held.surroundings.bared(film);

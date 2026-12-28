@@ -57,7 +57,11 @@
                 "with": [
                     {
                         "stage": "material_mix",
-                        "base": "ochre_linoleum"
+                        "base": "ochre_linoleum",
+                        "matrix": {
+                            "patch": 0.007,
+                            "mottle": 0.07
+                        }
                     },
                     {
                         "stage": "material_marks",
@@ -127,6 +131,21 @@
                 "base": "hairlines"
             }
         ],
-        "fields": {}
+        "fields": {
+            "covered": {
+                "stage": "field_ramp",
+                "start": [
+                    0,
+                    0,
+                    0
+                ],
+                "end": [
+                    1.99,
+                    0,
+                    0
+                ],
+                "past": "held"
+            }
+        }
     }
 ]
