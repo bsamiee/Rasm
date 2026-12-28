@@ -151,13 +151,12 @@ struct Outline_pen {
         sound = sound && (placed || moves) && needs.points <= points.size() && needs.weights <= weights.size()
                 && std::ranges::all_of(weights.first(std::min(needs.weights, weights.size())), [](float weight) static { return std::isfinite(weight) && weight > 0.0F; });
         const auto drawn = sound ? curve(verb) : std::nullopt;
-        const auto restarted = [&] {
-            start = at = simd_float2(points[0]);
+        std::ranges::for_each(std::views::repeat(drawn.value_or(vector_curve{}), drawn ? 1 : 0), [&](const vector_curve& next) { draw(next); });
+        std::ranges::for_each(std::views::repeat(!moves, sound && needs.lifts ? 1 : 0), [&](bool closed) { lift(closed); });
+        std::ranges::for_each(points.first(sound && moves ? 1U : 0U), [&](const packed_float2& place) {
+            start = at = simd_float2(place);
             placed = resting = true;
-        };
-        drawn ? draw(*drawn) : void();
-        (sound && needs.lifts) ? lift(!moves) : void();
-        (sound && moves) ? restarted() : void();
+        });
         points = points.subspan(sound ? needs.points : 0U);
         weights = weights.subspan(sound ? needs.weights : 0U);
     }
