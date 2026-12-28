@@ -49,7 +49,7 @@ struct Frame_pass {
     int level;
     int eye;
     std::optional<unsigned> stage;
-    CRhinoDisplayEngine* engine;
+    CRhinoDisplayEngine* _Nullable engine;
 
     explicit Frame_pass(CRhinoDisplayPipeline& pipeline)
         : serial{pipeline.RuntimeSerialNumber()},
