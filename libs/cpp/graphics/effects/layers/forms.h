@@ -122,16 +122,7 @@ static_assert(sizeof(effect_layer_outline) == 80U && alignof(effect_layer_outlin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
-static inline float effect_layer_face_height(const effect_layer_face face) {
-    const float pressed = face.pressing.pitch.x > 0.0F ? __builtin_fabsf(face.pressing.depth) : 0.0F;
-    const float swollen = face.swell.pitch.x > 0.0F ? __builtin_fabsf(face.swell.depth) : 0.0F;
-    const float brushed = face.brushing.pitch.x > 0.0F && face.brushing.pitch.y > 0.0F ? __builtin_fabsf(face.brushing.depth) : 0.0F;
-    const float embossed = face.relief.source != effect_layer_relief_source_none ? __builtin_fabsf(face.relief.depth) : 0.0F;
-    const float beaded = face.beading.size > 0.0F && face.beading.share > 0.0F ? 0.5F * face.beading.size * __builtin_tanf(0.5F * face.beading.contact) + 0.25F * face.beading.flow : 0.0F;
-    return pressed + swollen + brushed + embossed + beaded;
-}
-#else
+#ifdef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -127,6 +127,9 @@ static inline float effect_layer_opening(const float corner, const float depth) 
     return depth > curved ? depth : curved;
 }
 
+MEANING("Farthest a body reads its picture from its own place, in points. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] float effect_layer_body_reach(
+    const effect_layer_body* body);
+
 MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(
     const effect_layer_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

@@ -100,25 +100,6 @@ static inline float effect_layer_roughness(const float radius, const float dista
 MEANING("Whether what lies under a body is seen through it") static inline bool effect_layer_passes(const metal_surface_properties material, const effect_layer_content content) {
     return content == effect_layer_content_beneath && material.transmission.w * (1.0F - material.conductor.w) + material.subsurface.w > 0.0F;
 }
-
-static inline float effect_layer_body_reach(const effect_layer_body* const body) {
-    const metal_surface_properties* const material = &body->material;
-    const effect_layer_backing* const backing = &body->backing;
-    const float index = __builtin_fmaxf(material->ior, 1.0F);
-    const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
-    const float depth = backing->thickness + __builtin_fabsf(body->outline.dome) + __builtin_fmaxf(-body->outline.rise, 0.0F) + figures;
-    const float way = depth / index + backing->distance;
-    const bool bends = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F || body->lean.x != 0.0F || body->lean.y != 0.0F;
-    const float shift = bends ? depth * __builtin_sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
-    const float front = material->roughness * material->roughness;
-    const float back = backing->roughness * backing->roughness;
-    const float rough = effect_layer_face_spread * (index - 1.0F) * __builtin_sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
-    const float clouded = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z;
-    const float passed = effect_layer_passes(*material, body->content) ? shift + 3.0F * __builtin_fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
-    const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
-    return __builtin_fmaxf(__builtin_fmaxf(passed, beside), __builtin_fmaxf(body->front.relief.softness, body->back.relief.softness));
-}
-
 #else
 
 // --- [PATHS]
