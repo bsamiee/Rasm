@@ -177,14 +177,6 @@ static inline auto overlaid(const Site at, const float4 overlay) -> float4 { ret
 
 // --- [OUTLINES]
 
-static inline auto mark_contour(const Site at, const effect_layer_outline_source source, const float flow, const device effect_layer_region* const regions, const uint count) -> Shape_contour {
-    const float2 point = at.position - at.bounds.xy;
-    const auto joined = [&] {
-        return regions_joined(point, [=](const uint index) { return regions[index]; }, count, Shape_join<float>{flow, 0.0F}, [](const uint, const Shape_contour) { return 0.0F; }).contour();
-    };
-    return source == effect_layer_outline_source_bounds ? region_contour(point, {.rectangle = float4(float2(0.0F), at.bounds.zw)}) : count == 1U ? region_contour(at, regions[0]) : joined();
-}
-
 static inline auto mark_coverage(const Site at, const effect_layer_outline_source source, const Shape_contour contour) -> float {
     return source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel));
 }
@@ -230,7 +222,7 @@ static inline auto scrim_measured(const thread effect_scrim& record, const Site 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_scrim& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at.site;
-    const Shape_contour outline = mark_contour(site, record.source, record.flow, site.items<effect_layer_region>(), record.regions);
+    const Shape_contour outline = outline_contour(site, record.source, record.flow, site.items<effect_layer_region>(), record.regions);
     const float cover =
         record.feather > 0.0F && record.source != effect_layer_outline_source_alpha ? 1.0F - metal::smoothstep(0.0F, record.feather, outline.distance) : mark_coverage(site, record.source, outline);
     const auto veiled = [&] {
@@ -316,7 +308,7 @@ template <typename Layer>
     const device auto* const regions = reinterpret_cast<const device effect_layer_region*>(lenses + record.lenses);
     const auto over = [&](const uint index, const Shown held) {
         const effect_loupe_lens lens = lenses[record.lenses - 1U - index];
-        const Shape_contour outline = mark_contour(site, lens.source, lens.flow, regions + lens.first_region, lens.regions);
+        const Shape_contour outline = outline_contour(site, lens.source, lens.flow, regions + lens.first_region, lens.regions);
         const float cover = held.open * mark_coverage(site, lens.source, outline);
         return cover > 0.0F ? Shown{held.light + cover * magnified(record, lens, outline, at), held.open - cover} : held;
     };
@@ -342,7 +334,7 @@ static inline auto drawn(const thread effect_level& record, const Site at) -> fl
     const float below = surface.foot - surface.height;
     const device effect_layer_region* const regions = at.items<effect_layer_region>();
     const auto pathed = [&] { return sides_contour(local, reinterpret_cast<const device packed_float4*>(regions + record.regions), record.sides); };
-    const Shape_contour wall = record.sides > 0U ? pathed() : mark_contour(at, record.source, record.flow, regions, record.regions);
+    const Shape_contour wall = record.sides > 0U ? pathed() : outline_contour(at, record.source, record.flow, regions, record.regions);
     const float inside = below > 0.0F ? mark_coverage(at, record.sides > 0U ? effect_layer_outline_source_regions : record.source, wall) : 0.0F;
     const auto body = [&](const float depth) {
         const float place = metal::saturate(depth) * float(record.colors - 1U);

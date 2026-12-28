@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/pressing.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "regions.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/warping/maps.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -66,16 +67,9 @@ typedef struct effect_layer_face {
 static_assert(sizeof(effect_layer_swell) == 52U && alignof(effect_layer_swell) == 4U);
 static_assert(sizeof(effect_layer_brushing) == 44U && alignof(effect_layer_brushing) == 4U);
 static_assert(sizeof(effect_layer_relief) == 12U && alignof(effect_layer_relief) == 4U);
-static_assert(sizeof(effect_layer_face) == 168U && alignof(effect_layer_face) == 8U);
+static_assert(sizeof(effect_layer_face) == 176U && alignof(effect_layer_face) == 8U);
 
 // --- [OUTLINES]
-
-typedef enum __attribute__((enum_extensibility(closed))) effect_layer_outline_source : uint32_t {
-    effect_layer_outline_source_bounds,
-    effect_layer_outline_source_regions,
-    effect_layer_outline_source_alpha,
-    effect_layer_outline_source_shape
-} effect_layer_outline_source;
 
 typedef struct effect_layer_section {
     float edge PARAMETER(parameter_unit_one, 0.6F, 32.0F, "Power by which the face falls to its rim. 1 for a straight chamfer, 2 for an arc, more for a face that stays level longer")
@@ -192,14 +186,8 @@ static inline auto rounded(const Dual<2> height, const float roundness) -> Dual<
 // --- [FIGURES]
 
 static inline auto raised(const field_pressing pressing, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
-    const auto pressed = [&] {
-        const auto axes = turned_axes(at, pressing.turn).at;
-        const float2 origin = float2(pressing.origin) * rotation(pressing.turn);
-        const auto stepped = [&](const int axis) { return (axes[axis] - origin[axis]).pulled_back(at.pixel); };
-        const device auto* const drawn = reinterpret_cast<const device field_section_corner*>(rows + pressing.corners.offset);
-        return pressing(stepped(0), stepped(1), drawn).pulled_back(metal::float2x2(1.0F / at.pixel[0].x));
-    };
-    return pressing.pitch.x > 0.0F && pressing.depth != 0.0F ? pressed() : Dual<2>();
+    const device auto* const drawn = reinterpret_cast<const device field_section_corner*>(rows + pressing.corners.offset);
+    return pressing(at.at[0].pulled_back(at.pixel), at.at[1].pulled_back(at.pixel), drawn).pulled_back(metal::float2x2(1.0F / at.pixel[0].x));
 }
 
 static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true>& at) -> Dual<2> {

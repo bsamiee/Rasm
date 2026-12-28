@@ -236,9 +236,7 @@ template <typename Content>
     const Content content) -> Lit_layer {
     using namespace shading;
     constexpr float faint = 0x1p-5F;
-    constexpr float likeliest_backdrop = 0.5F;
     const float3 toward(0.0F, 0.0F, 1.0F);
-    const float4 upright(M_SQRT1_2_F, 0.0F, 0.0F, M_SQRT1_2_F);
     const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
     const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
     const float smoothed = metal::sqrt(plain);
@@ -277,7 +275,7 @@ template <typename Content>
     const auto beside = [&](const Mirror_lobe lobe) -> Foreground { return lobe.diffuse ? Foreground{lobe} : Foreground{lobe, float3(1.0F - border.a), border.rgb}; };
     const float2 corner = float2(body.light.origin) + point;
     const Surroundings lit{
-        Occluded_surroundings{Studio{body.light.room, upright}, beside},
+        Occluded_surroundings{Studio{body.light.room, layer_upright}, beside},
         Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
         float3(corner.x, -corner.y, form.depth() + backing.distance)
     };
@@ -373,7 +371,7 @@ template <bool Bodied, typename Layer>
             const float2 corner = float2(body.light.origin) + point;
             const float2 inverse = 1.0F / metal::max(float2(body.outline.stretch), FLT_EPSILON);
             const Styled_shape shape{at, body.outline.source, rows.regions, body.regions, body.outline.flow, float2(body.outline.center) * site.extent(), inverse};
-            return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F)}, cover, start).finished();
+            return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F), body.light.room}, cover, start).finished();
         };
         return body.styles > 0U ? adorned() : start.finished();
     };
