@@ -470,7 +470,7 @@ extension MaterialDesign {
 
         // --- [RECORDS]
 
-        private static func stated(_ place: String, _ edits: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [Self]) -> Self {
+        static func stated(_ place: String, _ edits: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [Self]) -> Self {
             Self(place: place, kind: .text, content: .stated(edits))
         }
 

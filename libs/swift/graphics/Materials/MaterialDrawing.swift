@@ -11,6 +11,7 @@ extension MaterialDesign {
             public let numbers: [Int]
             public let limit: Int
             public let isWarp: Bool
+            public let isStated: Bool
             fileprivate let member: String
 
             public var id: String { parameter.name }
@@ -32,6 +33,7 @@ extension MaterialDesign {
         public let threading: Line?
         public let treadling: Line?
         public let raised: Set<Int>
+        public let isStated: Bool
         fileprivate let member: String
 
         public var rows: Int { squares.count / columns }
@@ -39,7 +41,7 @@ extension MaterialDesign {
 
         public func holds(_ control: Control) -> Bool { ([parameter, across] + lines.map(\.parameter)).contains { held in "\(place).\(held.name)" == control.place } }
 
-        public func letter(column: Int, row: Int) -> Int { column < columns && row < rows ? squares[row * columns + column] : 0 }
+        public func letter(column: Int, row: Int) -> Int { (0..<columns).contains(column) && (0..<rows).contains(row) ? squares[row * columns + column] : 0 }
 
         public var cloth: Cloth? {
             switch (threading?.stated, treadling?.stated) {
@@ -65,6 +67,10 @@ extension MaterialDesign {
             let straight = line.numbers.isEmpty && count > 0 ? max(count, line.limit) : count
             return numbered(line, (0..<max(0, straight)).map { index in index < line.numbers.count ? line.numbers[index] : index % max(line.limit, 1) + 1 })
         }
+
+        public var restored: Edit { .stated(place) { [names = [across.name, parameter.name]] _, place in names.map { name in .restore("\(place).\(name)") } } }
+
+        public func restored(_ line: Line) -> Edit { .restore("\(place).\(line.parameter.name)") }
 
         private func stated(_ squares: [Int], across columns: Int) -> Edit {
             let entries = squares.map { square -> JSONValue in
@@ -103,7 +109,8 @@ extension MaterialDesign.Step {
             func member(_ control: MaterialDesign.Control) -> String { control.parameter.part.flatMap { part in design.library.stages[part]?.parameters.keys.first } ?? "" }
             func line(_ limit: Int, _ isWarp: Bool) -> MaterialDesign.Drawing.Line? {
                 control(isWarp ? members.threading : members.treadling).map { control in
-                    .init(parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, member: member(control))
+                    .init(parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, isStated: control.isStated,
+                        member: member(control))
                 }
             }
             return switch (control(members.letters), control(members.squares), control(members.columns)) {
@@ -125,7 +132,7 @@ extension MaterialDesign.Step {
         let raised = letters.value.rows.enumerated().filter { _, row in threading != nil && (row.first?.value.whole ?? 0) > 0 }.map { index, _ in index + 1 }
         return MaterialDesign.Drawing(
             place: place, parameter: squares.parameter, across: columns.parameter, letters: names, columns: wide, squares: marks + repeatElement(0, count: high * wide - marks.count),
-            threading: threading, treadling: treadling, raised: Set(raised), member: member)
+            threading: threading, treadling: treadling, raised: Set(raised), isStated: squares.isStated || columns.isStated, member: member)
     }
 }
 

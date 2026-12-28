@@ -151,17 +151,21 @@ private struct MaterialDrawingRows: View {
             Text(verbatim: "–").tag(0)
             ForEach(drawing.letters.enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
         }
-        Stepper(value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: drawing.rows) }, in: 1...Self.most) {
-            Text(verbatim: "\(drawing.across.title) \(drawing.columns)")
-        }.help(Text(verbatim: drawing.across.meaning))
-        Stepper(value: count(drawing.rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...Self.most) { Text("Rows \(drawing.rows)", bundle: .module) }
-        CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: drawing.squares.map(mark), onEditingChanged: settle) { cells in
-            editing.change(drawing.painted(letter, at: cells), drawing.place)
-        }.help(Text(verbatim: drawing.parameter.meaning))
+        Group {
+            Stepper(value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: drawing.rows) }, in: 1...Self.most) {
+                Text(verbatim: "\(drawing.across.title) \(drawing.columns)")
+            }.help(Text(verbatim: drawing.across.meaning))
+            Stepper(value: count(drawing.rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...Self.most) { Text("Rows \(drawing.rows)", bundle: .module) }
+            CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: drawing.squares.map(mark), onEditingChanged: settle) { cells in
+                editing.change(drawing.painted(letter, at: cells), drawing.place)
+            }.help(Text(verbatim: drawing.parameter.meaning))
+        }.contextMenu { drawing.isStated ? restoring(drawing.restored) : nil }
         ForEach(drawing.lines) { line in
-            Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }
-                .help(Text(verbatim: line.parameter.meaning))
-            line.numbers.isEmpty ? nil : lane(line)
+            Group {
+                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }
+                    .help(Text(verbatim: line.parameter.meaning))
+                line.numbers.isEmpty ? nil : lane(line)
+            }.contextMenu { line.isStated ? restoring(drawing.restored(line)) : nil }
         }
         drawing.cloth.map { cloth in CellEditor(Text("Cloth", bundle: .module), columns: cloth.ends, marks: cloth.isWarpUp.map { isUp in CellEditor.Mark(isFilled: isUp) }, side: 8) }
     }
@@ -183,6 +187,8 @@ private struct MaterialDrawingRows: View {
             editing.change(drawing.numbered(line, numbers), drawing.place)
         }
     }
+
+    private func restoring(_ edit: MaterialDesign.Edit) -> some View { Button(LocalizedStringResource("Back to preset", bundle: .module)) { editing.commit(drawing.place, edit) } }
 
     private func count(_ value: Int, _ edit: @escaping (Int) -> MaterialDesign.Edit) -> Binding<Int> { Binding(get: { value }, set: { value in editing.commit(drawing.place, edit(value)) }) }
 
