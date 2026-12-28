@@ -6,7 +6,7 @@ file(GLOB_RECURSE listing_documents CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}
 function(material_stages units)
     set(found "")
     foreach(unit IN LISTS ARGN)
-        file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN|LOSS)\\(" LIMIT_COUNT 1)
+        file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(STAGE|LOSS)\\(" LIMIT_COUNT 1)
         if(declarations)
             list(APPEND found "${unit}")
         endif()

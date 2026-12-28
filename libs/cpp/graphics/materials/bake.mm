@@ -87,10 +87,9 @@ auto holds_guide(const Definition& definition) -> bool {
 
 auto validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, Failure> {
     const auto& library = *program.library;
-    const bool follows = std::ranges::any_of(program.surfaces.nodes, [](const Node& node) static { return !node.made.controls.empty(); });
     const bool measures = program.measures("material_weathering") || (!(footprint > 0.0F) && program.measures("material_shelter", "material_curvature", "material_edge"));
     return graphics::scheduling::valid(
-        {{.holds = library.state_size > 0U && (library.share_size > 0U || !follows), .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
+        {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
             {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
                 .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
 }

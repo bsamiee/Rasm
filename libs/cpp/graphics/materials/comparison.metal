@@ -3,7 +3,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "program.h"
 #include "stage.h"
 #include "texel.h"
 

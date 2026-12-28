@@ -113,7 +113,7 @@ Transform height derivatives and slope covariance into one metric tangent frame 
 
 For normalized footprint weights, the mean slope is `m = Σ wᵢ mᵢ`. The unresolved variance is `v = Σ wᵢ (vᵢ + ‖mᵢ − m‖²)`. Combining fields at the same position instead requires their cross-covariance. Subtracting a field from itself cancels its variance too.
 
-The [resolved roughness channel](../../libs/cpp/graphics/materials/program.h) uses `r_eff = saturate(r⁴ + v)^(1/4)` separately for body and coat. This approximation adds only the slope spread lost to filtering. A local derivative alone cannot determine it.
+The [resolved roughness channel](../../libs/cpp/graphics/materials/texel.h) uses `r_eff = saturate(r⁴ + v)^(1/4)` separately for body and coat. This approximation adds only the slope spread lost to filtering. A local derivative alone cannot determine it.
 
 ## [06]-[FIDELITY]
 

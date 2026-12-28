@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_controls = 64, material_cut_columns = 1024, material_cut_rows = 64 };
+enum { material_cut_columns = 1024, material_cut_rows = 64, material_reduction_texels = 1024 };
 
 enum { material_surrounding_sky = 0, material_surrounding_heights = 5, material_surrounding_washed = 6 };
 
@@ -51,6 +51,15 @@ typedef struct Material_region {
 static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
 
 #ifdef __METAL_VERSION__
+
+struct Bake_pixel {
+    uint2 pixel;
+    uint index;
+    uint2 stored;
+
+    explicit Bake_pixel(const constant Material_region& region)
+        : pixel{grid_position()}, index{(pixel.y - region.first.y) * region.stride + pixel.x - region.first.x}, stored{region.whole != 0U ? pixel : pixel - uint2(region.first.x, region.first.y)} {}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

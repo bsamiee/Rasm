@@ -1,8 +1,8 @@
 #include "graphics/materials/composition.h"
-#include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "region.h"
 #include "seams.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

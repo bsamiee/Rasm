@@ -1,5 +1,5 @@
 #include "cutwork.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "laid_work.h"
 #include "netting.h"
@@ -9,7 +9,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_JOIN(material_applique);
+MATERIAL_STAGE(material_applique);
 MATERIAL_STAGE(material_beadwork);
 MATERIAL_STAGE(material_cutwork);
 MATERIAL_STAGE(material_drawn_cloth);

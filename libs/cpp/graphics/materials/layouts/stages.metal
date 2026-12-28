@@ -1,4 +1,4 @@
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/kernel.h"
@@ -248,7 +248,7 @@ static inline auto listing_of(const material_units laid, const material_unit_obj
 MATERIAL_STAGE(material_units);
 MATERIAL_SPACINGS(material_units);
 MATERIAL_STAGE(material_pointing);
-MATERIAL_JOIN(material_joint_filler);
+MATERIAL_STAGE(material_joint_filler);
 MATERIAL_STAGE(material_bevel);
 MATERIAL_STAGE(material_shade_variation);
 
