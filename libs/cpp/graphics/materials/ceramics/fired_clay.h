@@ -124,7 +124,10 @@ typedef struct SUBJECT(color) material_flame {
     material_roughness peel MEANING("Rise and fall of that glass, as the orange peel of salt");
     packed_float3 glass COLOR("Color light keeps after crossing that glass and back, linear Rec.709");
     material_patches shed MEANING("Places its glass has come away from since, their share that of the glass it left");
-    float scale PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of the skin that left with that glass. Within the depth the flame reached it bares the pale band around it, and past that the clay as the rest of the kiln left it")
+    float scale PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.02F,
+        "Depth of the skin that left with that glass. Within the depth the flame reached it bares the pale band around it, and past that the clay as the rest of the kiln left it")
         USUAL(0.0003F, 0.003F);
 } material_flame;
 
