@@ -17,18 +17,20 @@ private let shape = Raster<Bool>(width: 41, height: 27) { x, y in
     return body && !notch && !hole
 }
 
-private func styled(_ styles: LightingEffect.LayerStyles) async throws -> Raster<SIMD4<Float>> {
+private func styled(_ styles: [LayerStyle]) async throws -> Raster<SIMD4<Float>> {
     let source = try GPU.current.device.texture(.rgba32, shape.width, shape.height) { x, y in shape[x, y] ? SIMD4<Float>(0, 0, 1, 1) : .zero }
-    return try await styles.drawn(over: source, as: .rgba32, context: EffectContext(destination: .extendedLinearSRGB))
+    return try await LayerBody(outline: .content, surface: nil, styles: styles).drawn(over: source, as: .rgba32, context: EffectContext(destination: .extendedLinearSRGB))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.gpu) struct LayerStylesTests {
-    @Test(arguments: [(.inside, -3...0), (.center, -1.5...1.5), (.outside, 0...3)] as [(shader_stroke_position, ClosedRange<Float>)]) func aStrokeCoversItsWidthFromTheOutline(
-        _ position: shader_stroke_position, _ band: ClosedRange<Float>
+@Suite(.gpu) struct LayerStyleTests {
+    @Test(arguments: [(-1, -3...0), (0, -1.5...1.5), (1, 0...3)] as [(Float, ClosedRange<Float>)]) func aStrokeCoversItsWidthFromTheOutline(
+        _ side: Float, _ band: ClosedRange<Float>
     ) async throws {
-        let drawn = try await styled(.init(stroke: .init(width: 3, position: position, color: Color(.sRGBLinear, red: 1, green: 0, blue: 0))))
+        var line = RegionLine(thickness: 3)
+        line.line.side = side
+        let drawn = try await styled([.stroke(line, color: Color(.sRGBLinear, red: 1, green: 0, blue: 0))])
         let expected = shape.signedDistances.map { distance in
             let edge = distance < 0 ? distance + 0.5 : distance - 0.5
             let covered = max(0, min(edge + 0.5, band.upperBound) - max(edge - 0.5, band.lowerBound))
@@ -38,9 +40,9 @@ private func styled(_ styles: LightingEffect.LayerStyles) async throws -> Raster
         expectNoDifference(drawn.snapped(to: expected, within: 0.002), expected)
     }
 
-    @Test func aBevelLightsTheEdgesThatFaceItsLightAndShadesTheOthers() async throws {
-        let bevel = LightingEffect.LayerStyles.Bevel(depth: 4, highlight: Color(.sRGBLinear, red: 1, green: 0, blue: 0), shade: Color(.sRGBLinear, red: 0, green: 1, blue: 0))
-        let drawn = try await styled(.init(bevel: bevel, lighting: MaterialLighting(lights: [.init(direction: SIMD3(-1, 0, 0), intensity: 1)])))
+    @Test func aRimLightsTheEdgesThatFaceIt() async throws {
+        let (left, right) = (Color(.sRGBLinear, red: 1, green: 0, blue: 0), Color(.sRGBLinear, red: 0, green: 1, blue: 0))
+        let drawn = try await styled([.rim(left, width: 4, facing: .degrees(180)), .rim(right, width: 4, facing: .zero)])
         let edges = [(6, 17), (20, 18), (11, 11), (16, 11), (18, 4)].map { x, y in [drawn[x, y].x > 0.1, drawn[x, y].y > 0.1] }
         expectNoDifference(edges, [[true, false], [false, true], [false, true], [true, false], [false, false]])
     }

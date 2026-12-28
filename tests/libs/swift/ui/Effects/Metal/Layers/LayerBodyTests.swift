@@ -2,7 +2,6 @@ import EffectsLayout
 import Fixtures
 import Foundation
 @unsafe @preconcurrency import Metal
-import Rendering
 import ShadingLayout
 import SwiftUI
 import TestSupport
@@ -120,59 +119,5 @@ import simd
         #expect(painted.x > 4 * painted.z)
         #expect(bare.z > 4 * bare.x)
         #expect(bare.w > 0.99)
-    }
-}
-
-@Suite(.gpu) struct RippleTests {
-    private static let size = (width: 128, height: 32)
-    private static let wave = Ripple.Wave(style: .init(highlight: 0), origin: CGPoint(x: size.width / 2, y: size.height / 2))
-
-    @Test func aRippleMovesNothingAheadOfItsFront() async throws {
-        let time = 0.1
-        let positions = try await Ripple(waves: [Self.wave]).sampledPositions(width: Self.size.width, height: Self.size.height, time: time)
-        let origin = SIMD2(Float(Self.wave.origin.x), Float(Self.wave.origin.y))
-        let front = Float(Self.wave.style.speed) * Float(time - Self.wave.startTime)
-        #expect(try positions.farthest { simd_distance($0, origin) > front + 1 } < 0.5)
-        #expect(try positions.farthest { simd_distance($0, origin) < front - 1 } > 1)
-    }
-
-    @Test(arguments: [true, false]) func aRippleDentsTheEdgeWhenItMovesTheOutline(_ movesOutline: Bool) async throws {
-        let positions = try await Ripple(waves: [Self.wave], movesOutline: movesOutline).sampledPositions(width: Self.size.width, height: Self.size.height, time: 0.15)
-        #expect((0..<positions.width).contains { x in positions[x, 0] == .zero } == movesOutline)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ComputeEffect {
-    fileprivate func drawn<Texel: BitwiseCopyable & Sendable>(over source: any MTLTexture, as texels: Texels<Texel>, time: Double = 0) async throws -> Raster<Texel> {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
-        let destination = try device.output(texels, source.width, source.height)
-        let context = EffectContext(time: time, destination: .extendedLinearSRGB)
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            try encode(EffectTextures(source: source, destination: destination, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: destination, context: context), into: &graph)
-        }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
-        return try destination.raster(texels)
-    }
-
-    fileprivate func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
-        let source = try GPU.current.device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 1, 1) }
-        let extent = SIMD2(Float(width), Float(height))
-        let positions = try await drawn(over: source, as: .rgba16, time: time).map { texel in texel.z > 0 ? SIMD2<Float>(texel.lowHalf) / Float(texel.z) * extent : .zero }
-        try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
-        return positions
-    }
-}
-
-extension Raster<SIMD2<Float>> {
-    fileprivate func farthest(where isRead: @escaping (SIMD2<Float>) -> Bool = { _ in true }) throws -> Float {
-        let distances = values.indices.lazy.compactMap { index -> Float? in
-            let (y, x) = index.quotientAndRemainder(dividingBy: width)
-            let here = SIMD2(Float(x) + 0.5, Float(y) + 0.5)
-            return isRead(here) ? simd_distance(values[index], here) : nil
-        }
-        return try #require(distances.max())
     }
 }
