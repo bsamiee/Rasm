@@ -320,12 +320,19 @@ struct Fractured {
 
     auto lift(const material_fracture_motion motion, const Dual<2> share) const -> Dual<2> { return curled(motion, influence(motion.curl_reach)) * presence * share; }
 
+    MEANING("The variance of a covered fraction, including the linear change across a pixel, cannot exceed that of open and shut areas at that fraction")
     static auto contact_share(const Dual<2>& part) -> Dual<2> {
         const float spread = metal::fdim(part.value, part.value * part.value);
-        return part.variance > spread ? with<&Dual<2>::variance, &Dual<2>::slope_covariance>(part, spread, part.slope_covariance * (spread / part.variance)) : part;
+        const float power = part.variance + metal::length_squared(part.slope) / 12.0F;
+        return power > spread ? part.mapped(part.value, metal::sqrt(spread / power)) : part;
     }
 
-    auto within(const Dual<2>& half_width, const Dual<2>& blend = 0.0F) const -> Dual<2> { return contact_share(outline_coverage(edge + opening, 2.0F * half_width, blend)); }
+    auto within(const Dual<2>& half_width, const Dual<2>& blend = 0.0F) const -> Dual<2> {
+        const Dual<2> middle = edge + opening;
+        const float hidden = 12.0F * (middle.variance + half_width.variance);
+        const Dual<2> band = hidden > 0.0F ? sqrt(squared(blend) + hidden) : blend;
+        return contact_share(outline_coverage(middle, 2.0F * half_width, band));
+    }
 
     [[gnu::always_inline]] auto joined(const Fractured& next, const float radius) const -> Fractured {
         return by_reference([&]() __attribute__((always_inline)) -> Fractured {
@@ -1592,7 +1599,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const Dual<2> bare = found.presence.value > 0.0F ? shape_coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
         const Dual<2> batter = filling.batter * (1.0F - filling.asymmetry + bare);
         const Dual<2> residue = 0.5F * (1.0F - bare) * (1.0F - found.gap) * min(found.presence * filling.margin_width * uneven(found.gathering, filling.margin_spread), filling.widest_margin());
-        const bool near = found.presence.value > 0.0F && found.edge.value < residue.value + split.value + blur.value;
+        const float reach_of_wall = metal::sqrt(metal::length_squared(found.edge.slope) + 12.0F * (found.edge.variance + found.opening.variance));
+        const bool near = found.presence.value > 0.0F && found.edge.value < residue.value + split.value + metal::max(blur.value, reach_of_wall);
         const float reach = filling.clarity > 0.0F && found.edge.value > 0.0F ? filling.clarity * metal::dot(found.normal, found.stock.normal()) : 0.0F;
         const auto visible = [&]() __attribute__((always_inline)) {
             const Dual<2> fraction = found.opening.value >= blur.value ? 1.0F : found.opening / blur;
@@ -1626,8 +1634,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const Dual<2> core = filling.core_share > 0.0F ? saturate(filling.core_share + depth - 1.0F + layered[1] + granular * (filling.beading - 2.0F * found.gap)) : 0.0F;
         const auto seam = [&] { return max(torn.within(seat + residue) - torn.within(max(seat - residue, 0.0F)), 0.0F); };
         const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * seat, batter * seat) : 0.0F, beyond);
-        const Dual<2> share = mix(drawn_share, slot.fine, found.unseen);
-        const Dual<2> margin = near && residue.value > 0.0F && residual.stated() ? seam() : 0.0F;
+        const Dual<2> share = Fractured::contact_share(mix(drawn_share, slot.fine, found.unseen));
+        const Dual<2> margin = near && residue.value > 0.0F && residual.stated() ? Fractured::contact_share(seam()) : 0.0F;
         const Dual<2> lift = found.lift(set.motion, scale);
         const Dual<2> band = saturate(filling.banding * layered[2]);
         const material_constituent body = share.value > 0.0F ? mixed(mixed(mineral, residual, band.value), interior, core.value) : mineral;
