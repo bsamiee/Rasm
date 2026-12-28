@@ -79,8 +79,8 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
             static Seq<ArcVertex> Profiled(Seq<(Complex At, double Radius)> stated, bool mirrored) {
                 Seq<(Complex At, double Radius)> corners = mirrored
-                    ? (stated.Filter(static corner => corner.At.Real != 0d).Rev().Map(static corner => (-Complex.Conjugate(corner.At), corner.Radius)) + stated).Strict() : stated;
-                return corners.Count < 2 ? [] : Rounded(((corners[0].At - 1d, 0d).Cons(corners) + Seq((corners[^1].At + 1d, 0d))).Strict());
+                    ? [.. stated.Filter(static corner => corner.At.Real != 0d).Rev().Map(static corner => (-Complex.Conjugate(corner.At), corner.Radius)), .. stated] : stated;
+                return corners.Count < 2 ? [] : Rounded([(corners[0].At - 1d, 0d), .. corners, (corners[^1].At + 1d, 0d)]);
             }
 
             static Seq<ArcVertex> Rounded(Seq<(Complex At, double Radius)> path) {
