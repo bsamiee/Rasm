@@ -50,7 +50,7 @@ internal abstract class WidgetInstances(Component owner) {
 
     internal abstract Unit Drawn(SolutionData result, DisplayBag bag, CancellationToken token);
 
-    internal virtual Fin<object?> ReadArgument(Solving solving, object? value) => Fin.Succ(value);
+    internal virtual Fin<object?> ReadArgument(Solving solving, object? value) => value;
 
     public virtual bool Animates => false;
 
@@ -397,17 +397,18 @@ internal sealed class WidgetInstances<TState>(
 
     private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, Commit<TState> commit) {
         HashSet<Key> requested = commit.Selection.IfNone(() => toHashSet(scopes.Bind(static scope => scope.Rows.Map(static row => row.Selection))));
-        return (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                from edited in document.Edit((commit.Name, owner.Nomen.Name), IO.lift(() => {
-                    Seq<(EditScope Scope, Seq<Instance<TState>> Rows)> current = scopes.Map(scope =>
-                        (Scope: scope, Rows: scope.Rows.Filter(row => requested.Contains(row.Selection)).Strict())).Strict();
-                    Guid gesture = Guid.NewGuid();
-                    return from selected in Fault.Unless(requested.IsSubsetOf(toHashSet(current.Bind(static held =>
-                               held.Rows.Map(static row => row.Selection)))), RhinoReason.Declined, owner.InstanceId)
-                           from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture)).As()
-                           select edits.Flatten().Strict();
-                }))
-                select unit).OnMainThread;
+        return IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
+            .Bind(document => document.Edit((commit.Name, owner.Nomen.Name), IO.lift(Plan))).Map(unit).OnMainThread;
+
+        Fin<Seq<DocumentEdit>> Plan() {
+            Seq<(EditScope Scope, Seq<Instance<TState>> Rows)> current = scopes.Map(scope =>
+                (Scope: scope, Rows: scope.Rows.Filter(row => requested.Contains(row.Selection)).Strict())).Strict();
+            Guid gesture = Guid.NewGuid();
+            return from selected in Fault.Unless(requested.IsSubsetOf(toHashSet(current.Bind(static held =>
+                       held.Rows.Map(static row => row.Selection)))), RhinoReason.Declined, owner.InstanceId)
+                   from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture)).As()
+                   select edits.Flatten().Strict();
+        }
     }
 
     private Fin<Seq<DocumentEdit>> Planned(

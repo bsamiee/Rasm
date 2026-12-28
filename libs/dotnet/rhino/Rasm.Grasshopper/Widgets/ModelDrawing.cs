@@ -73,7 +73,7 @@ internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Rais
 }
 
 internal sealed class ModelDrawing {
-    private readonly Atom<Seq<MaterialSurfaces>> _surfaces = Atom(Seq<MaterialSurfaces>());
+    private readonly Ref<Seq<MaterialSurfaces>> _surfaces = Ref(Seq<MaterialSurfaces>());
     private readonly Atom<Seq<Graphic>> _graphics = Atom(Seq<Graphic>());
     private readonly Ref<Option<Owned<uint>>> _conduit = Ref(Option<Owned<uint>>.None);
     private readonly Ref<HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>> _materials =
@@ -101,8 +101,8 @@ internal sealed class ModelDrawing {
     private IO<Unit> Settled(Seq<MaterialSurfaces> surfaces) {
         HashSet<MaterialAppearance> worn = toHashSet(surfaces.Map(static shown => shown.Appearance));
         HashSet<TextureLayout> laid = toHashSet(surfaces.Bind(static shown => shown.Layouts));
-        return from prior in _surfaces.ValueIO
-               from drawn in when(prior != surfaces, (_surfaces.SwapIO(_ => surfaces) >> IO.lift(Drawn)).OnMainThread).As()
+        return from prior in _surfaces.Exchange(_ => surfaces).OnMainThread
+               from drawn in when(prior != surfaces, IO.lift(Drawn).OnMainThread).As()
                from undressed in SolvedPreview.Cleared(_materials, appearance => !worn.Contains(appearance))
                from unmeshed in SolvedPreview.Cleared(_meshes, layout => !laid.Contains(layout))
                select unit;
@@ -134,13 +134,12 @@ internal sealed class ModelDrawing {
     }
 
     private IO<Unit> Worn(Ref<Option<Owned<DisplayMaterial>>> slot, IO<Material> stage)
-        => from next in Scopes.Owned(Surfaced(stage))
+        => from next in Scopes.Owned(stage.Bind(static material => use(() => new DisplayMaterial(material)).OnMainThread))
            from prior in slot.Exchange(_ => Some(next))
            from drawn in when(prior.IsSome, IO.lift(Drawn).OnMainThread).As()
            from released in prior.Traverse(static held => held.Release).As()
            select unit;
 
-    private static IO<DisplayMaterial> Surfaced(IO<Material> stage) => stage.Bind(static material => use(() => new DisplayMaterial(material)).OnMainThread);
 
     private static IO<Unit> Opened<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, Seq<TKey> wanted, Func<TKey, IO<T>> open)
         => slots.ValueIO.Bind(held => wanted.Distinct().Filter(key => !held.ContainsKey(key)).Strict().MapM(key => Scopes.Replace(slots, key, open(key)).Map(unit)

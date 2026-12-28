@@ -140,7 +140,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
         => _mounts.Value.Find(model.RuntimeSerialNumber).Match(
             Some: static mount => mount.Value.Refreshed,
             None: () => Scopes.Replace(_mounts, model.RuntimeSerialNumber, s_definition.Show(new WidgetSource<Drawing>.State(
-                StateSource.Of(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
+                StateSource.Of<Drawing>(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
                 new WidgetHost.Overlay { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                 Presence = _drawing.ValueIO.Map(static held => WidgetPresence.Shown with { Project = widget => held.Map(drawing => drawing.Projected(widget)).IfNone(widget) }),
                 Playback = _drawing.ValueIO.Map(static held => held.Bind(static drawing => drawing.Rows.Choose(static row => row.Solve.Playback).Head)),

@@ -40,8 +40,8 @@ public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime
 }
 
 public sealed record SolvedComponent(Component Component, SolutionReport Report) {
-    public Fin<Tree<T>> Output<T>(int index = 0) where T : notnull
-        => Conversions.Within(index, Component.Parameters.OutputCount).Bind(_ => Component.Parameters.Output(index).Solved<T>());
+    public Fin<Tree<T>> Output<T>(int index = 0, CancellationToken cancellationToken = default) where T : notnull
+        => Conversions.Within(index, Component.Parameters.OutputCount).Bind(_ => Component.Parameters.Output(index).Solved<T>(cancellationToken));
 }
 
 public sealed class DocumentEvaluation {
@@ -251,12 +251,12 @@ public static class DocumentSolutions {
         public IO<Seq<Guid>> FramePreview(RhinoDoc model, ViewportSet targets, bool selectedOnly = false)
             => IO.lift(() => Fault.Unless(ViewportPreview.Visible(document, model), RhinoReason.Unavailable, document.Identity)).OnMainThread
                 >> Viewports.Edit(model, targets, viewport =>
-                    from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
+                    from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport.Viewport)).Equals(Space.Model), RhinoReason.Unsupported, viewport.Id))
                     from box in ViewportPreview.BoundsOf(document, model, viewport.Id, selectedOnly)
                     from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
                     from framed in box.Diagonal.IsTiny()
-                        ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
-                        : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
+                        ? IO.lift(() => viewport.Viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
+                        : Calls.Accepted(() => viewport.Viewport.ZoomBoundingBox(box))
                     select unit, new Redraw.AllViews(Deferred: true));
 
         public IO<ViewportRef> Present(SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeProvider clock, NodaTime.Duration timeout)
@@ -284,20 +284,23 @@ public static class DocumentSolutions {
 
     // --- [SOLVING]
 
-    public static IO<SolvedComponent> Solve<TMarker>(Seq<ITree> inputs, RhinoDoc? model = null) where TMarker : IDefined<ObjectDefinition>
-        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DefinitionFiles.Close)
-           from component in IO.lift(static () => Hosting.Create<TMarker, Component>()).OnMainThread
-           from placed in IO.lift(() =>
-               from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
+    public static IO<SolvedComponent> Solve<TMarker>(Seq<ITree> inputs, RhinoDoc? model = null) where TMarker : IDefined<ObjectDefinition> {
+        return from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DefinitionFiles.Close)
+               from component in IO.lift(static () => Hosting.Create<TMarker, Component>()).OnMainThread
+               from placed in IO.lift(() => Place(document, component)).OnMainThread
+               from report in Solve(document, SolutionMode.Headless, model, frame: null)
+               select new SolvedComponent(component, report);
+
+        Fin<Unit> Place(Document document, Component component)
+            => from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
                from fitted in Fault.Unless(inputs.Count <= component.Parameters.InputCount, RhinoReason.OutOfRange, (typeof(TMarker), inputs.Count))
                from plugged in toSeq(inputs.Index()).Filter(static row => row.Item.PathCount > 0).Traverse(row => {
                    GenericParameter source = new() { PersistentDataWeak = row.Item };
                    return Fault.Unless(document.Objects.Add(source) && Connections.Connect(source, component.Parameters.Input(row.Index)),
                        RhinoReason.Declined, (typeof(TMarker), row.Index));
                }).As()
-               select unit).OnMainThread
-           from report in Solve(document, SolutionMode.Headless, model, frame: null)
-           select new SolvedComponent(component, report);
+               select unit;
+    }
 
     internal static bool TryContext(Solution solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
         => s_context.TryGetValue(solution.Token, out context);

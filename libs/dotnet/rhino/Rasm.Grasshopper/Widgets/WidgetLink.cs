@@ -141,7 +141,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            select stored;
 
     private static Fin<object?> Carried(Port port, T value)
-        => port.ValueType == typeof(T) || Outlet.Projection(s_shape) is not { } project ? Fin.Succ<object?>(value) : project(value);
+        => port.ValueType == typeof(T) || Outlet.Projection(s_shape) is not { } project ? value : project(value);
 
     // --- [POSES]
 
