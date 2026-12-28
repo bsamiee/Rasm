@@ -78,7 +78,7 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     - `axes`: Stretch of the `specular`, `coat` and `haze` highlights as a vector at twice its angle, x right and y up, its length the anisotropy
     - `haze`: Share of the reflection in each band that a second highlight takes, and its roughness, which OpenPBR has no input for
     - `flash`: Color of the light that fibers or layers inside the body send back along themselves, the share of the body's light that leaves so, and the way out of them x right and y up,
-        bent as light leaves the body. `base_color` holds its mean. Its highlight is that of the haze, and one value of no share stands for a body without it
+        bent as light leaves the body, then the fraction that left through a coat. `base_color` holds its mean. Its highlight is that of the haze, and one value of no share stands for a body without it
     - `omitted`: Properties the bake holds that no term carries
     """
 
@@ -298,7 +298,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
             haze=beside(share, wide) if share.any() or flashes else numpy.zeros((1, 1, 4), numpy.float32),
-            flash=_flash(self) if flashes else numpy.zeros((1, 1, 7), numpy.float32),
+            flash=_flash(self) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
@@ -554,16 +554,18 @@ def _flash(maps: MaterialMaps, /) -> Plane:
     the index of the body as much as they do.
 
     Returns:
-        Its color, its share of what the body returns and the way it faces.
+        Its color, its share of what the body returns, the way it faces and how much of it comes through a coat.
     """
     body, haze, index, coated = maps["base_color"], maps["haze"], maps["specular_ior"], maps["coat_color"][..., 3:]
     width, moment = _HIGHLIGHTS["haze_resolved_"](maps)
     spread = 2.0 * index**3 * width**4
     leaving = 1.0 / numpy.sqrt((1.0 + spread) ** 2 - (numpy.linalg.norm(moment, axis=-1, keepdims=True) * spread) ** 2)
     bare, covered = (numpy.exp(-7.5 * maps["specular_roughness"] ** 2 * numpy.abs(index / outside - 1.0)) for outside in (1.0, maps["coat_ior"]))
-    share = haze[..., 3:] * maps["haze_within"] * leaving * (bare + coated * (covered - bare))
+    through = coated * covered
+    total = (1.0 - coated) * bare + through
+    share = haze[..., 3:] * maps["haze_within"] * leaving * total
     leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * index * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
-    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True))
+    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True), through / numpy.where(total > 0.0, total, 1.0))
 
 
 def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
