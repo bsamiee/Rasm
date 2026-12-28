@@ -59,7 +59,7 @@
             { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.33, "length": 0.3, "aperture": 0.0006, "share": 0.24, "turn": 0.65, "division": 0.65, "finest": 0.035 }, "filling": { "margin_width": 0.002, "open": 0.35 } }
         ]
     },
-    {"name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{"chain": "flaking_limewash"}]},
+    {"name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{"chain": "flaking_emulsion"}]},
     {
         "name": "ambientcg-painted-plaster-017",
         "reference": "Painted Plaster 017_ambientCG#scan",
