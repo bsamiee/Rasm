@@ -452,7 +452,7 @@ Release projects state `Version` in their project file and are packable or publi
 - Packed `.targets` files read their own folder and what the consumer's project states, as `RepositoryRoot` and folder props exist here alone
 - NuGet imports packages by dependency, then ID, so a packed file reads properties of an unrelated package in items and targets alone
 - `Rasm.Metal` packs the ClangSharp and consumer item targets, resolver, digest script, and `metal.cfg` its build files read
-- Projects compiling shaders with C headers of their own need `cmake`, `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`
+- Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
 - `defaultPushSource` selects `nuget.org` in `NuGet.config`. NuGet reads `NUGET_API_KEY` from [Trusted Publishing](Workflows.md#021-publishers)
 - Restores outside this workspace need the Forge feed beside nuget.org, as every library depends on the patched `LanguageExt.Core` it holds

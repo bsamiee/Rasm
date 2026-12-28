@@ -97,11 +97,8 @@
         <Using Include="System;System.IO;System.Threading" />
     </ItemGroup>
 
-    <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader)' != '' or '@(MetalSource)' != ''">
-        <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
-    </ItemGroup>
-
     <ItemGroup Label="Interface Headers" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != ''">
+        <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
         <_InterfaceHeader Include="@(InterfaceHeader)" />
         <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
     </ItemGroup>
@@ -109,6 +106,7 @@
     <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
         <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
+        <NxOutput Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(IntermediateOutputPath)layout.digest'->Distinct())" /> <!-- Shader projects read the digest of each reference -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -304,32 +302,56 @@
 
     <!-- [LAYOUT] -->
 
-    <Target Name="GetLayoutHeaders" Returns="@(_LayoutHeader)">
-        <ItemGroup>
-            <_LayoutHeader Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(FullPath)')" KeepMetadata="Layout" KeepDuplicates="false" StatedBy="$(AssemblyName)" />
-        </ItemGroup>
-    </Target>
+    <UsingTask TaskName="DigestHeaders" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Lists ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+            <Root Required="true" />
+            <Digest Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Security.Cryptography" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                using var hash = SHA256.Create();
+                string Hashed(byte[] bytes) => BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty).ToLowerInvariant();
+                var rows = Lists
+                    .SelectMany(list => File.ReadLines(list.GetMetadata("FullPath")))
+                    .Select(header => Path.GetFullPath(header).Replace('\\', '/'))
+                    .Where(header => header.StartsWith(Root, StringComparison.Ordinal))
+                    .Distinct()
+                    .Select(header => $"{header.Substring(Root.Length)} {Hashed(File.ReadAllBytes(header))}")
+                    .OrderBy(row => row, StringComparer.Ordinal);
+                Digest = Hashed(Encoding.UTF8.GetBytes(string.Join("\n", rows))).Substring(0, 16);
+            ]]></Code>
+        </Task>
+    </UsingTask>
 
-    <Target Name="ListLayoutInputs" DependsOnTargets="GetLayoutHeaders">
+    <Target Name="DigestLayout" DependsOnTargets="GenerateBindings" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'"
+            Inputs="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct());$(MSBuildAllProjects)" Outputs="$(IntermediateOutputPath)layout.digest">
         <PropertyGroup>
             <_LayoutRoot>@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
         </PropertyGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)layout.inputs" Lines="$(_LayoutRoot);$(MACOSX_DEPLOYMENT_TARGET);@(_LayoutHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.headers">
-            <Output TaskParameter="Lines" ItemName="_LayoutInput" />
-        </ReadLinesFromFile>
+        <DigestHeaders Lists="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct())" Root="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)').Replace('\', '/'))">
+            <Output TaskParameter="Digest" PropertyName="_LayoutDigest" />
+        </DigestHeaders>
+        <WriteLinesToFile File="$(IntermediateOutputPath)layout.digest" Lines="$(_LayoutDigest)" Overwrite="true" />
         <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)layout.inputs" />
+            <FileWrites Include="$(IntermediateOutputPath)layout.digest" />
         </ItemGroup>
     </Target>
 
-    <Target Name="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListLayoutInputs" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'"
-            Inputs="@(_LayoutHeader);@(_LayoutInput);@(_InterfaceDigestScript);$(MSBuildThisFileFullPath);$(IntermediateOutputPath)layout.inputs;$(IntermediateOutputPath)layout.g.cs" Outputs="$(IntermediateOutputPath)layout.headers">
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_LayoutRoot)&quot; &quot;-Dinterface_output:STRING=layout.g.cs;layout.headers&quot; &quot;-Dinterface_content:STRING=[assembly: System.Reflection.AssemblyMetadata(\&quot;layout\&quot;, \&quot;@digest@\&quot;)];@header_lines@&quot; -P &quot;@(_InterfaceDigestScript)&quot;" WorkingDirectory="$(IntermediateOutputPath)" StandardOutputImportance="low" />
-        <Touch Files="$(IntermediateOutputPath)layout.headers" />
+    <Target Name="GetLayoutDigest" Returns="@(LayoutDigest)" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != ''">
+        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.digest">
+            <Output TaskParameter="Lines" PropertyName="_LayoutDigest" />
+        </ReadLinesFromFile>
+        <Error Condition="'$(_LayoutDigest)' == ''" Text="$(MSBuildProjectName) shares C records with shaders, and its build writes their digest to $([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'layout.digest')). Build $(MSBuildProjectName) before a project that compiles those shaders" />
         <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)layout.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)layout.g.cs;$(IntermediateOutputPath)layout.headers" />
+            <LayoutDigest Include="$(AssemblyName)" Digest="$(_LayoutDigest)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="StampLayout" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="DigestLayout;GetLayoutDigest" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <AssemblyMetadata Include="layout" Value="$(_LayoutDigest)" />
         </ItemGroup>
     </Target>
 
