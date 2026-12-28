@@ -37,6 +37,6 @@
         const float coverage = ratio < resolved_radius ? metal::mix(integrated(), resolved, metal::smoothstep(0.5F * resolved_radius, resolved_radius, ratio)) : resolved;
         return metal::fma(1.0F - held, metal::saturate(coverage * site.gain * site.share), held);
     };
-    const float alpha = scatter_fold(parameters.scatter, pixel_offset(position, extent) * pixel, reach, 0.0F, varied_across(extent), 0.0F, paint);
+    const float alpha = scatter_fold(parameters.scatter, pixel_offset(position, extent) * pixel, reach, 0.0F, Scatter_frame::across(extent), 0.0F, paint);
     output.write(float4(float3(alpha), 1.0F), position);
 }
