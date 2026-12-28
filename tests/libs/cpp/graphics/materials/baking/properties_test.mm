@@ -191,6 +191,20 @@ auto specimens() {
                 {},
                 "material_sawing/quarter"),
             observe(
+                @{@"stage" : @"material_panel",
+                    @"base" : @"oak_veneered",
+                    @"sanding" : @{
+                        @"depth" : @0.0004,
+                        @"unevenness" : @{@"amplitude" : @0.0002, @"wavelength" : @0.003, @"finest" : @0.001, @"hurst" : @0.9},
+                        @"edge" : @0.0005,
+                        @"reach" : @0.003
+                    },
+                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}},
+                0x1p-12F,
+                {},
+                "material_units/wall_tile"),
+            observe(@{@"stage" : @"material_panel", @"base" : @"oriented_swollen"}, 0x1p-9F, {}, "material_units/wall_tile"),
+            observe(
                 @{@"stage" : @"material_culm",
                     @"base" : @"weathered",
                     @"splitting" : @1,
@@ -811,7 +825,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             const auto tried = cases_of(stage);
             REQUIRE_FALSE(tried.empty());
             const std::string_view name{stage.name};
-            const bool panel = name == "material_plywood" || name == "material_strand_board" || name == "material_composite";
+            const bool panel = name == "material_panel" || name == "material_composite";
             const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
             const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
