@@ -30,13 +30,7 @@ constexpr std::array paint{0.6F, 0.4F, 0.2F};
 auto shaded(float share) -> std::array<float, 4> { return {paint[0] * share, paint[1] * share, paint[2] * share, 1.0F}; }
 
 auto even_depth(const Operation_stage& stage, MTLPixelFormat format) -> id<MTLTexture> _Nonnull {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:stage.size.width height:stage.size.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
-    const id<MTLTexture> made = [stage.device newTextureWithDescriptor:descriptor];
-    REQUIRE(made != nil);
-    const std::vector coded(made.width * made.height, 0.5F);
-    [made replaceRegion:MTLRegionMake2D(0U, 0U, made.width, made.height) mipmapLevel:0U withBytes:coded.data() bytesPerRow:made.width * sizeof(coded.front())];
-    return made;
+    return stage.filled(stage.size, format, [](std::uint32_t, std::uint32_t) static { return 0.5F; });
 }
 
 auto relighting(const Operation_stage& stage, float retained) -> Relighting {

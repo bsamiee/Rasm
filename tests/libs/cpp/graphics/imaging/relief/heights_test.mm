@@ -13,7 +13,7 @@
 #include <span>
 
 #include "metal/image.hpp"
-#include "stage.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -32,7 +32,7 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile with 
     constexpr double turn = 2.0 * std::numbers::pi;
     constexpr double amplitude = 0.003;
     constexpr std::array pitch{0.002, 0.003};
-    const Relief_stage stage{width, height};
+    const test::metal::Operation_stage stage{width, height};
     const auto normals = stage.plane([&](std::uint32_t x, std::uint32_t y) {
         const double u = turn * x / width;
         const double v = turn * y / height;
@@ -57,7 +57,7 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile with 
 
 TEST_CASE("A mip level of normals keeps the mean slope, and states how the slopes it hides vary on each axis and together", "[gpu][relief]") {
     constexpr auto side = 16U;
-    const Relief_stage stage{side, side};
+    const test::metal::Operation_stage stage{side, side};
     const auto ridged = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{0.0F, ((x + y) % 4U == 0U ? 0.5F : 0.0F) + 0.125F * static_cast<float>(y), 0.0F, 1.0F}; });
     const auto normals = stage.target(MTLPixelFormatRGBA32Float, true);
     const auto spreads = stage.target(MTLPixelFormatRGBA32Float, true);
@@ -76,7 +76,7 @@ TEST_CASE("A mip level of normals keeps the mean slope, and states how the slope
 TEST_CASE("A hole in a slope counts for nothing far off, and beside it normals and the way downhill stay those of the slope", "[gpu][relief]") {
     constexpr auto side = 16U;
     constexpr double rise = 0.3;
-    const Relief_stage stage{side, side};
+    const test::metal::Operation_stage stage{side, side};
     const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}};
     const auto missing = [](std::uint32_t x, std::uint32_t y) static { return x > 5U && x < 10U && y > 5U && y < 10U; };
     const auto sloped =
@@ -123,7 +123,7 @@ TEST_CASE("Principal curvatures of a quadric come back in order and point along 
     constexpr auto side = 17U;
     constexpr double angle = 0.6;
     const auto [most, least] = GENERATE(table<double, double>({{0.02, -0.01}, {0.0, -0.02}, {0.02, 0.02}}));
-    const Relief_stage stage{side, side};
+    const test::metal::Operation_stage stage{side, side};
     const auto quadric = stage.plane([&](std::uint32_t x, std::uint32_t y) {
         const double u = x - 8.0;
         const double v = y - 8.0;

@@ -12,7 +12,6 @@
 #include <map>
 #include <ranges>
 #include <set>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -35,27 +34,10 @@ using test::metal::Supplied;
 
 constexpr imaging_mosaic_setting flat{.grout = {.x = 0.1F, .y = 0.2F, .z = 0.3F}, .covering = 1.0F, .metal = 1.0F, .lamp = {.toward = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .ambient = 1.0F}};
 
-auto integers(const Operation_stage& stage, Picture_size size, MTLPixelFormat format = MTLPixelFormatR32Uint) -> id<MTLTexture> _Nonnull {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:size.width height:size.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
-    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    const id<MTLTexture> made = [stage.device newTextureWithDescriptor:descriptor];
-    REQUIRE(made != nil);
-    return made;
-}
-
-auto numbered(const Operation_stage& stage, std::span<const std::uint32_t> values) -> id<MTLTexture> _Nonnull {
-    const auto made = integers(stage, stage.size);
-    [made replaceRegion:MTLRegionMake2D(0U, 0U, made.width, made.height) mipmapLevel:0U withBytes:values.data() bytesPerRow:made.width * sizeof(std::uint32_t)];
-    return made;
-}
-
 auto pieces_of(const Operation_stage& stage, const imaging_mosaic& work, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
-    const auto drawn = integers(stage, stage.size);
+    const auto drawn = stage.target(MTLPixelFormatR32Uint);
     stage.run(imaging_mosaic_plan, work, {.role = imaging_mosaic_role_pieces, .object = drawn}, supplied);
-    std::vector<std::uint32_t> numbers(drawn.width * drawn.height);
-    [drawn getBytes:numbers.data() bytesPerRow:drawn.width * sizeof(std::uint32_t) fromRegion:MTLRegionMake2D(0U, 0U, drawn.width, drawn.height) mipmapLevel:0U];
-    return numbers;
+    return stage.texels<std::uint32_t>(drawn);
 }
 
 }
@@ -109,7 +91,7 @@ TEST_CASE("A piece on both sides of a seam takes one color, or one of the glasse
     @autoreleasepool {
         const Operation_stage stage{row.size(), 1U};
         const Supplied picture{.role = imaging_mosaic_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return light[x]; })};
-        const Supplied pieces{.role = imaging_mosaic_role_pieces, .object = numbered(stage, row)};
+        const Supplied pieces{.role = imaging_mosaic_role_pieces, .object = stage.numbered([&](std::uint32_t x, std::uint32_t) { return row[x]; })};
         const Supplied edges{.role = imaging_mosaic_role_edges, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 0.0F, 0.0F}; })};
         const Supplied hand{.role = imaging_mosaic_role_glasses, .object = stage.plane({.width = glasses.size(), .height = 1U}, [&](std::uint32_t x, std::uint32_t) { return glasses[x]; })};
         const imaging_mosaic work{.numbers = 3U, .setting = flat};
@@ -152,9 +134,8 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
             .arrangement = imaging_mosaic_arrangement_rows,
             .size = 0.125F,
             .proportion = 1.0F,
-            .rows = {.following = 1.0F, .finest = 1.0F},
-            .smoothing = 2.0F / side,
-            .contrast = 0.1F,
+            .rows = {.finest = 1.0F},
+            .course = {.following = 1.0F, .smoothing = 2.0F / side, .faint = 0.01F, .contrast = 0.1F},
             .rounds = 1U,
             .fitting = {.settled = 1.0F, .slack = 0.1F},
             .texels = {.x = 32U, .y = 32U},
@@ -162,7 +143,7 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         };
         work.setting.joint = 2.0F / side;
         const std::initializer_list<Supplied> given{
-            {imaging_mosaic_role_picture, stage.plane(lit)}, {imaging_mosaic_role_form, stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.61F, -0.49F, 0.39F, 1.0F}; })}
+            {imaging_mosaic_role_picture, stage.plane(lit)}, {std::uint32_t{imaging_mosaic_role_guides} + imaging_guide_form, stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.61F, -0.49F, 0.39F, 1.0F}; })}
         };
         std::set<std::pair<std::uint32_t, bool>> sides;
         std::ranges::for_each(std::views::enumerate(pieces_of(stage, work, given)), [&](const auto& row) {
@@ -173,7 +154,7 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         CHECK(std::ranges::none_of(sides, [&](const auto& held) { return sides.contains({held.first, !held.second}); }));
 
         const std::array laid{
-            Supplied{.role = imaging_mosaic_role_tesserae, .object = integers(stage, {.width = 32U, .height = 32U}, MTLPixelFormatRGBA32Uint)},
+            Supplied{.role = imaging_mosaic_role_tesserae, .object = stage.target({.width = 32U, .height = 32U}, MTLPixelFormatRGBA32Uint)},
             Supplied{.role = imaging_mosaic_role_contours, .object = stage.plane(stage.size)},
             Supplied{.role = imaging_mosaic_role_colors, .object = stage.plane(Picture_size{.width = 32U, .height = 32U})}
         };
@@ -199,7 +180,7 @@ TEST_CASE("A drawing gives glass its distance to the lead or to the glass it tou
         const Operation_stage stage{row.size(), 1U};
         const imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_drawing, .leading = {.line = 2.0F}, .numbers = 3U, .setting = flat};
         const auto picture = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
-        const std::initializer_list<Supplied> given{{imaging_mosaic_role_picture, picture}, {imaging_mosaic_role_drawing, numbered(stage, row)}};
+        const std::initializer_list<Supplied> given{{imaging_mosaic_role_picture, picture}, {imaging_mosaic_role_drawing, stage.numbered([&](std::uint32_t x, std::uint32_t) { return row[x]; })}};
         const auto edges = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_edges, given) | std::views::transform([](const auto& edge) static { return edge[0]; });
         CHECK_THAT(pieces_of(stage, work, given), Catch::Matchers::RangeEquals(numbers));
         CHECK_THAT(edges, Catch::Matchers::RangeEquals(distances, test::Tolerance{1e-3}));

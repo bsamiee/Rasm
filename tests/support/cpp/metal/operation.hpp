@@ -60,27 +60,49 @@ struct Operation_stage {
 
     // --- [RESOURCES]
 
-    auto plane(Picture_size extent) const -> id<MTLTexture> _Nonnull {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:extent.width height:extent.height mipmapped:NO];
+    auto target(Picture_size extent, MTLPixelFormat format, bool mipmapped = false) const -> id<MTLTexture> _Nonnull {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:mipmapped];
         descriptor.storageMode = MTLStorageModeShared;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | (format == MTLPixelFormatDepth32Float ? MTLTextureUsageUnknown : MTLTextureUsageShaderWrite);
         const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
         REQUIRE(made != nil);
         return made;
     }
 
+    auto target(MTLPixelFormat format, bool mipmapped = false) const -> id<MTLTexture> _Nonnull { return target(size, format, mipmapped); }
+
+    template <std::regular_invocable<std::uint32_t, std::uint32_t> Sample>
+    auto filled(Picture_size extent, MTLPixelFormat format, Sample sample) const -> id<MTLTexture> _Nonnull {
+        const auto texel = [&](std::uint32_t at) { return std::invoke(sample, at % extent.width, at / extent.width); };
+        const auto held = std::views::indices(extent.width * extent.height) | std::views::transform(texel) | std::ranges::to<std::vector>();
+        const auto made = target(extent, format);
+        [made replaceRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height) mipmapLevel:0U withBytes:held.data() bytesPerRow:extent.width * sizeof(held.front())];
+        return made;
+    }
+
+    auto plane(Picture_size extent) const -> id<MTLTexture> _Nonnull { return target(extent, MTLPixelFormatRGBA32Float); }
+
     template <std::regular_invocable<std::uint32_t, std::uint32_t> Sample>
     auto plane(Picture_size extent, Sample sample) const -> id<MTLTexture> _Nonnull {
-        const auto texel = [&](std::uint32_t at) -> std::array<float, 4> { return std::invoke(sample, at % extent.width, at / extent.width); };
-        const auto texels = std::views::indices(extent.width * extent.height) | std::views::transform(texel) | std::ranges::to<std::vector>();
-        const auto made = plane(extent);
-        [made replaceRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:extent.width * sizeof(texels.front())];
-        return made;
+        return filled(extent, MTLPixelFormatRGBA32Float, [&](std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return std::invoke(sample, x, y); });
     }
 
     template <std::regular_invocable<std::uint32_t, std::uint32_t> Sample>
     auto plane(Sample sample) const -> id<MTLTexture> _Nonnull {
         return plane(size, std::move(sample));
+    }
+
+    template <std::regular_invocable<std::uint32_t, std::uint32_t> Number>
+    auto numbered(Number number) const -> id<MTLTexture> _Nonnull {
+        return filled(size, MTLPixelFormatR32Uint, [&](std::uint32_t x, std::uint32_t y) -> std::uint32_t { return std::invoke(number, x, y); });
+    }
+
+    template <typename Texel = std::array<float, 4>>
+    auto texels(id<MTLTexture> _Nonnull picture, NSUInteger level = 0U) const -> std::vector<Texel> {
+        const auto region = MTLRegionMake2D(0U, 0U, std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U));
+        std::vector<Texel> held(region.size.width * region.size.height);
+        [picture getBytes:held.data() bytesPerRow:region.size.width * sizeof(Texel) fromRegion:region mipmapLevel:level];
+        return held;
     }
 
     template <std::ranges::contiguous_range Items>
@@ -135,9 +157,7 @@ struct Operation_stage {
     auto picture(Plans<Record> auto planner, const Record& record, std::uint32_t role, std::initializer_list<Supplied> supplied, Picture_size extent) const -> std::vector<std::array<float, 4>> {
         const auto drawn = plane(extent);
         run(planner, record, {.role = role, .object = drawn}, supplied);
-        std::vector<std::array<float, 4>> texels(std::size_t{extent.width} * extent.height);
-        [drawn getBytes:texels.data() bytesPerRow:extent.width * sizeof(texels.front()) fromRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height) mipmapLevel:0U];
-        return texels;
+        return texels(drawn);
     }
 
     template <typename Record>

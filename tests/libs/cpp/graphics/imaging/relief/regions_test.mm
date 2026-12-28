@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-#include "stage.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -39,11 +39,11 @@ auto search(metal_wrap_mode_code wrap, bool diagonal, std::uint32_t capacity = 0
     };
 }
 
-auto painted(const Relief_stage& stage, std::regular_invocable<std::uint32_t, std::uint32_t> auto value) -> Supplied {
+auto painted(const test::metal::Operation_stage& stage, std::regular_invocable<std::uint32_t, std::uint32_t> auto value) -> Supplied {
     return {.role = imaging_region_role_values, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{7.0F, std::invoke(value, x, y), 7.0F, 1.0F}; })};
 }
 
-auto entries_of(const Relief_stage& stage, const imaging_region_search& asked, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
+auto entries_of(const test::metal::Operation_stage& stage, const imaging_region_search& asked, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
     const auto entries = stage.target(MTLPixelFormatR32Uint);
     stage.run(imaging_regions_plan, asked, {.role = imaging_region_role_entries, .object = entries}, supplied);
     return stage.texels<std::uint32_t>(entries);
@@ -84,7 +84,7 @@ TEST_CASE("Blocks of a tile part by value, element and edge, join over its seams
     constexpr test::Tolerance close{.absolute = 1e-5};
     const bool turned = GENERATE(false, true);
     const bool diagonal = GENERATE(false, true);
-    const Relief_stage stage{turned ? rows : columns, turned ? columns : rows};
+    const test::metal::Operation_stage stage{turned ? rows : columns, turned ? columns : rows};
     const auto [width, height] = stage.size;
     const auto letter = [&](std::uint32_t x, std::uint32_t y) { return turned ? drawing[x * columns + y] : drawing[y * columns + x]; };
     const auto values = painted(stage, [&](std::uint32_t x, std::uint32_t y) {
@@ -133,7 +133,7 @@ TEST_CASE("Blocks of a tile part by value, element and edge, join over its seams
 TEST_CASE("Stones that face each other across a gutter are two, measured on their charts alone, and the gutter is named after the closest", "[gpu][relief]") {
     constexpr auto width = 16U;
     constexpr auto height = 4U;
-    const Relief_stage stage{width, height};
+    const test::metal::Operation_stage stage{width, height};
     const auto chart = [](std::uint32_t at) static { return at % width < width / 2U ? 1U : 2U; };
     const auto painting = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{0.0F, 0.5F, 0.0F, x < 6U || x >= 10U ? 1.0F : x < 8U ? -1.0F : 0.0F}; });
     const Supplied values{.role = imaging_region_role_values, .object = painting};
@@ -151,7 +151,7 @@ TEST_CASE("Stones that face each other across a gutter are two, measured on thei
 
 TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu][relief]") {
     constexpr auto side = 512U;
-    const Relief_stage stage{side, side};
+    const test::metal::Operation_stage stage{side, side};
     const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x == y ? 0.5F : 0.0F; });
     const auto asked = search(metal_wrap_mode_code_clamp, true, 2U);
     const auto crack = stage.items<Region>(imaging_regions_plan, asked, imaging_region_role_regions, 2U, {values}).back();
@@ -166,7 +166,7 @@ TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu
 
 TEST_CASE("Teeth a thousand texels long that meet at one end are one region", "[gpu][relief]") {
     constexpr auto side = 1024U;
-    const Relief_stage stage{side, side};
+    const test::metal::Operation_stage stage{side, side};
     const auto drawn = [](std::uint32_t at) static { return at % side % 2U == 0U || at / side == side - 1U ? 1U : 0U; };
     const auto values = painted(stage, [&](std::uint32_t x, std::uint32_t y) { return 0.5F * static_cast<float>(drawn(y * side + x)); });
     CHECK(std::ranges::equal(entries_of(stage, search(metal_wrap_mode_code_clamp, false), {values}), std::views::indices(side * side) | std::views::transform(drawn)));
@@ -176,7 +176,7 @@ TEST_CASE("Regions past the capacity are counted, leave their texels empty and w
     constexpr auto width = 16U;
     constexpr auto height = 4U;
     constexpr auto capacity = 9U;
-    const Relief_stage stage{width, height};
+    const test::metal::Operation_stage stage{width, height};
     const auto values = painted(stage, [](std::uint32_t x, std::uint32_t y) static { return x % 2U == 0U && y % 2U == 0U ? 0.5F : 0.0F; });
     const auto asked = search(metal_wrap_mode_code_clamp, false, capacity);
     const auto regions = stage.items<Region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity + 1U, {values});
