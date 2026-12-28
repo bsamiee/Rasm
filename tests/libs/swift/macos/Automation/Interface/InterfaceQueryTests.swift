@@ -28,8 +28,16 @@ struct InterfaceQueryTests {
         #expect(requested.contains(.anyTypeSearchKey) || !keys.isDisjoint(with: requested), "\(reported)")
     }
 
-    @Test func decodesTextQueriesIndependentlyOfCandidateSelection() throws {
+    @Test func decodesParameterizedReadsIndependentlyOfCandidateSelection() throws {
         func query(_ text: String) throws -> InterfaceQuery { try JSONDecoder().decode(InterfaceQuery.self, from: Data(text.utf8)) }
+        switch try query(#"{"root":{"_tag":"focused"},"parameterized":{"_tag":"styleRangeForIndex","index":3}}"#) {
+        case .parameterized(.focused, .styleRangeForIndex(index: 3)): break
+        default: Issue.record("Expected the style run containing the requested UTF-16 index")
+        }
+        switch try query(#"{"parameterized":{"_tag":"screenSizeForLayoutSize","size":[8.5,13]}}"#) {
+        case .parameterized(.application, .screenSizeForLayoutSize(let size)): #expect(size == CGSize(width: 8.5, height: 13))
+        default: Issue.record("Expected a layout size in native units")
+        }
         let position = #""parameterized":{"_tag":"rangeForPosition","at":[-123.5,324]}"#
         let root = #""root":{"_tag":"point","at":[-150,245],"window":7}"#
         switch try query("{\(root),\(position)}") {

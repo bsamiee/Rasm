@@ -15,6 +15,8 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
         public static let rowCount = Self(rawValue: 1 << 2)
         public static let window = Self(rawValue: 1 << 3)
         public static let actionDescriptions = Self(rawValue: 1 << 4)
+        public static let attributeNames = Self(rawValue: 1 << 5)
+        public static let parameterizedAttributes = Self(rawValue: 1 << 6)
 
         public let rawValue: UInt8
 
@@ -60,11 +62,19 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
 @MemberwiseInit(.public) public struct ElementMetadata: Equatable, Sendable {
     public var actions: Result<[NSAccessibility.Action], AccessibilityError>? = nil
     public var descriptions: [NSAccessibility.Action: Result<String?, AccessibilityError>]? = nil
+    public var attributeNames: Result<[NSAccessibility.Attribute], AccessibilityError>? = nil
+    public var parameterizedAttributeNames: Result<[NSAccessibility.ParameterizedAttribute], AccessibilityError>? = nil
     public var window: Result<CGWindowID?, AccessibilityError>? = nil
     public var writability: [NSAccessibility.Attribute: Result<Bool, AccessibilityError>] = [:]
     public var counts: [NSAccessibility.Attribute: Result<Int, AccessibilityError>] = [:]
     public var rowCount: Result<Int, AccessibilityError>? = nil
     public var settable: Result<Bool, AccessibilityError>? { writability[.value] }
+
+    package var failures: [AccessibilityError] {
+        let fields = [actions?[case: \.failure], attributeNames?[case: \.failure], parameterizedAttributeNames?[case: \.failure], window?[case: \.failure], rowCount?[case: \.failure]]
+        return fields.compactMap(\.self) + (descriptions?.values.compactMap { $0[case: \.failure] } ?? []) + writability.values.compactMap { $0[case: \.failure] }
+            + counts.values.compactMap { $0[case: \.failure] }
+    }
 }
 
 public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Hashable, Sendable {
@@ -358,7 +368,7 @@ extension AXUIElement {
         let metadata: ElementMetadata =
             switch withheld {
             case true: .init()
-            case false: snapshotMetadata(for: request, from: batch, until: deadline)
+            case false: snapshotMetadata(for: request, from: batch, until: deadline).metadata
             }
         let final: (batch: Attributes, withheld: Bool)? =
             switch request.excludingProtectedContent && !withheld {
@@ -372,7 +382,10 @@ extension AXUIElement {
         }
     }
 
-    private func snapshotMetadata(for request: ElementSnapshotRequest, from batch: Attributes, until deadline: ContinuousClock.Instant?) -> ElementMetadata {
+    package func snapshotMetadata(
+        for request: ElementSnapshotRequest, from batch: Attributes, until deadline: ContinuousClock.Instant?, limit: Int = .max, advertised: [NSAccessibility.Attribute]? = nil,
+        excluding: Set<NSAccessibility.Attribute> = []
+    ) -> (metadata: ElementMetadata, truncated: Bool) {
         let role = batch.snapshotRole
         let details = request.details(for: role)
         func sample<Value>(_ read: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError> {
@@ -384,7 +397,19 @@ extension AXUIElement {
             case false: sample(read)
             }
         }
-        let names = requested([.actions, .actionDescriptions]) { () throws(AccessibilityError) in try actions(until: deadline) }
+        func page<Value>(_ result: Result<[Value], AccessibilityError>?) -> Result<[Value], AccessibilityError>? { result?.map { Array($0.prefix(limit)) } }
+        let attributes = requested(.attributeNames) { () throws(AccessibilityError) in
+            let available =
+                switch advertised {
+                case let names?: names
+                case nil: try attributeNames(until: deadline)
+                }
+            return OrderedSet(available).subtracting(excluding).sorted { left, right in left.rawValue < right.rawValue }
+        }
+        let parameters = requested(.parameterizedAttributes) { () throws(AccessibilityError) in try parameterizedAttributes(until: deadline).sorted { left, right in left.rawValue < right.rawValue } }
+        let offered = requested([.actions, .actionDescriptions]) { () throws(AccessibilityError) in try OrderedSet(actions(until: deadline)).elements }
+        let names = page(offered)
+        let lengths = [attributes?[case: \.success]?.count, parameters?[case: \.success]?.count, offered?[case: \.success]?.count]
         let descriptions: [NSAccessibility.Action: Result<String?, AccessibilityError>]? =
             switch (details.contains(.actionDescriptions), names) {
             case (true, .success(let actions)?): actionDescriptions(for: actions, excluding: request.excludingActionDescriptions, until: deadline)
@@ -401,12 +426,13 @@ extension AXUIElement {
             case (true, _, _, let count?): count
             case (true, _, _, nil): sample { () throws(AccessibilityError) in try attributeCount(collection, until: deadline) }
             }
-        return ElementMetadata(
-            actions: names, descriptions: descriptions,
+        let metadata = ElementMetadata(
+            actions: names, descriptions: descriptions, attributeNames: page(attributes), parameterizedAttributeNames: page(parameters),
             window: requested(.window) { () throws(AccessibilityError) in
                 let drawing = try drawingWindow(until: deadline)
                 try drawing.answer.check(process: process)
                 return drawing.window
             }, writability: writability, counts: counts, rowCount: rowCount)
+        return (metadata, lengths.contains { ($0 ?? 0) > limit })
     }
 }

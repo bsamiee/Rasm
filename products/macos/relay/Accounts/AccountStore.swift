@@ -589,7 +589,7 @@ internal import Tracing
     private func refresh(_ candidates: some Sequence<AccountModel>) {
         let now = now()
         let spacing = schedule.usageSpacing(at: now)
-        candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) }.forEach { checkUsage($0) }
+        checkUsage(in: candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) })
     }
 
     @discardableResult func checkUsage(_ model: AccountModel) -> Task<Result<AccountUsage, AccountError>, Never>? {
@@ -602,12 +602,17 @@ internal import Tracing
         }
     }
 
-    func checkUsage() { accounts.filter(canCheckUsage(_:)).forEach { checkUsage($0) } }
+    private func checkUsage(in candidates: some Sequence<AccountModel>) {
+        let (current, stale) = candidates.filter(canCheckUsage(_:)).partitioned(by: \.usageIsStale)
+        chain(stale, current).forEach { checkUsage($0) }
+    }
+
+    func checkUsage() { checkUsage(in: accounts) }
 
     func checkUsage(of provider: Provider) async {
         switch await withTurn(provider, readActiveLocked) {
         case .success? where !Task.isCancelled:
-            models(provider).filter(canCheckUsage(_:)).forEach { checkUsage($0) }
+            checkUsage(in: models(provider))
             await models(provider).compactMap(\.running).filter { $0.kind == .refresh }.async.forEach { await $0.wait() }
         default: break
         }
