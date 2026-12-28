@@ -1758,11 +1758,15 @@
         },
         "rusticated_arch_wall": {
             "width": 3.6,
-            "source": "Dressed stones among pitched ones, as the bridge of HAER AR-36, public domain, studies/evidence/references/stone-and-tile.md [09], which dresses its keystones and springers smooth. Here the whole ring is, as a ring names all of its stones alike. Stone, span and ring are designed",
+            "source": "Dressed stones among pitched ones, as the bridge of HAER AR-36, public domain, studies/evidence/references/stone-and-tile.md [09], which dresses its keystones and springers smooth. Its arch stones are pitched like the wall. Stone, span and ring are designed",
             "synonyms": ["rock-faced arch", "rusticated voussoirs", "stone arch bridge"],
-            "fields": { "ring": { "stage": "material_identity", "source": "kind", "named": "voussoir" } },
+            "fields": {
+                "key": { "stage": "material_identity", "source": "kind", "named": "keystone" },
+                "feet": { "stage": "material_identity", "source": "kind", "named": "springer" },
+                "dressed": { "stage": "field_combination", "operation": "greatest", "first": "key", "second": "feet", "share": 1.0 }
+            },
             "stages": [
-                { "stage": "material_units", "base": "ashlar", "zones": [{ "base": "segmental", "place": [1.8, -2.4], "span": 2.4, "jamb": 1.2, "rings": [{ "kind": "voussoir", "crown": 0.6, "unit": 0.4 }] }] },
+                { "stage": "material_units", "base": "ashlar", "zones": [{ "base": "segmental", "place": [1.8, -2.4], "span": 2.4, "jamb": 1.2, "rings": [{ "kind": "voussoir", "key": "keystone", "springers": "springer", "crown": 0.6, "unit": 0.4 }] }] },
                 { "stage": "material_rock", "base": "sandstone" },
                 {
                     "stage": "material_dressing",
@@ -1771,7 +1775,7 @@
                     "margin": {
                         "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }],
                         "width": {
-                            "field": "ring",
+                            "field": "dressed",
                             "knots": [
                                 [0.0, 0.025],
                                 [1.0, 1.0]
