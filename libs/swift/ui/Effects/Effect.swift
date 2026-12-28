@@ -107,6 +107,8 @@ public protocol Effect: Editable, Sendable {
     var degradesOnReduceTransparency: Bool { get }
     var withoutFlashes: Self { get }
     var withoutTransparency: Self { get }
+
+    func refusals(in frame: EffectFrame) -> [RenderingError.Refusal]
 }
 
 public protocol SurfaceEffect: Effect, Equatable {
@@ -131,6 +133,8 @@ extension Effect {
     public var degradesOnReduceTransparency: Bool { false }
     public var withoutFlashes: Self { self }
     public var withoutTransparency: Self { self }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
 
     internal func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
@@ -174,6 +178,8 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
 
     public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { entries.flatMap { entry in entry.effect.refusals(in: frame) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -238,6 +244,8 @@ public struct ImageEffectChain: ComputeEffect {
     public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
     public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { effects.flatMap { effect in effect.refusals(in: frame) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
@@ -452,6 +460,8 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { shown(at: context.time).passes(context: context, budget: budget) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect {

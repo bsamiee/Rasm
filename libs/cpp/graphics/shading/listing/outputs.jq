@@ -127,9 +127,14 @@ def swift_lines($book; $record; $at): ($record | marked($book)) as $mark | assig
       else .part as $part | .looks as $looks | ($place | gsub("\\W+"; "_")) as $rows | [$looks | to_entries[] | .key as $entry | .value | swift_lines($book; $part; "\($rows)[\($entry)]")] as $lines
           | "\($lines | filling) \($rows) = \($part | marked($book))[\($part)](repeating: \($part)(), count: \($looks | length))", $lines[], "unsafe \($place) = .init(first: kept(\($rows)), count: \($looks | length), offset: 0)" end;
 
-def swift: ($ARGS.named.modules | split(" ") | "public import \(.[0])", "internal import \(.[1:][])"),
+def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $listed] | $book.records | keys[] as $record | $record | select($listed != null and ($book.homes[.] | owned($book.own) and (IN($ARGS.named.hidden | paths[]) | not))) | $book.records[.].fields as $fields
+    | select(any($fields[]?; .notes != {})) | [$fields[] | {path: .name} + (try member($book; $fields; false) catch empty) | del(.refused, .counts) | (.cases | values) |= stated_cases]
+    | "\nextension \($record): \(if $record | marked($book) == "" then $stored else $listed end) { public static var listing: String { ##\"\(tojson)\"## } }";
+
+def swift: $ARGS.named.imports,
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
     "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
+    controls,
     ([shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name | {record, title, source, $name, mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
         | .[0].record as $record | .[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access
         | "\nextension \($record) {", "    private enum Looks {", (.[] | "        static func `\(.name)`() -> \($record) {", "            \(.lines | filling) value = \($mark)\($record)()", "            \(.lines[])", "            return \($mark)value", "        }"), "    }", (.[] | "    \($access) static let `\(.name)`: \($record) = \($mark)Looks.`\(.name)`()"),

@@ -27,7 +27,7 @@ Files of the Swift workspace and the change each owns:
 |  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [19]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [20]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks of native folders as Swift constants    |
+|  [20]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks and controls of native records as Swift |
 |  [21]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
 |  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [23]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
@@ -105,6 +105,8 @@ Declaration rules:
 - Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
 - `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
 - `PresetsPlugin` gives a target the looks its C modules state in JSON, as `<record>.<look>` and the list `<record>.presets`. A module comes from the lowest target that depends on it
+- It also gives each annotated C record without a pointer `NativeRecord` of `Rendering`, and one with a pointer `ListedRecord`. `<record>.parameter(\.<member>)` holds the range, unit and meaning its header states
+- Lowering a record holds its numbers to those ranges, and `refusals` of a record, an effect or a chain names each one that was outside. A native plan refuses them, so an effect hands it `record.held`
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it

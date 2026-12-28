@@ -4,7 +4,7 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_kuwahara: NativeRecord {
+extension imaging_kuwahara {
     public func plan(
         of picture: any MTLTexture, radii: (any MTLTexture)? = nil, regions: (any MTLTexture)? = nil, along form: (any MTLTexture)? = nil, into target: any MTLTexture
     ) -> Pass.Plan {

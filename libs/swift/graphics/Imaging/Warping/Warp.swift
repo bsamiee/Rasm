@@ -119,7 +119,6 @@ extension ImageWarp.Map {
     }
 }
 
-extension motion_field: NativeRecord {}
 extension Warp_homography: WarpRecord { public static var kind: warp_map_code { .homography } }
 extension Warp_lens: WarpRecord { public static var kind: warp_map_code { .lens } }
 extension Warp_polar: WarpRecord { public static var kind: warp_map_code { .polar } }

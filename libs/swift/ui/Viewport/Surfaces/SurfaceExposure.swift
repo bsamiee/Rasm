@@ -33,8 +33,6 @@ internal import simd
     public var includesCurves: Bool = false
 }
 
-extension viewport_exposure: NativeRecord {}
-
 // --- [ROUNDS] --------------------------------------------------------------------------
 
 extension SurfaceExposure {

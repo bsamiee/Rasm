@@ -87,8 +87,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension shading_ornament_strap: NativeRecord {}
-
 extension SurfaceEffect where Self == Ornament {
     public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
     public static var hexPulse: Self {

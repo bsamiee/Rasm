@@ -69,15 +69,13 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_foil_relief: NativeRecord {
+extension effect_foil_relief {
     fileprivate func deepened(_ depth: Float) -> Self {
         var relief = self
         (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
         return relief
     }
 }
-
-extension metal_grating: NativeRecord {}
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)

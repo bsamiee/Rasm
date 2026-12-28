@@ -32,21 +32,19 @@ public import VectorLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension vector_sketch: NativeRecord {
+extension vector_sketch {
     public static let once = Self(passes: 1, overshoot: 0, wobble: 0, wavelength: 0, end_pressure: 1, pressing: 1, fading: 0, fading_reach: 0, seed: 0)
 
     public static let pencil = Self(passes: 2, overshoot: 4, wobble: 0.6, wavelength: 1, end_pressure: 0.6, pressing: 1, fading: 0, fading_reach: 0, seed: 83)
 }
 
-extension vector_medium: NativeRecord {
+extension vector_medium {
     fileprivate static let even = {
         var medium = Self()
         (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1)
         return medium
     }()
 }
-
-extension vector_page: NativeRecord {}
 
 extension VectorStrokeStyle {
     package func scaled(by factor: Float) -> Self {

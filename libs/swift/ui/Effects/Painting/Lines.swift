@@ -139,7 +139,7 @@ extension HatchedLines {
     }
 }
 
-extension Hatch_layer: NativeRecord {
+extension Hatch_layer {
     fileprivate func spaced(_ spacing: Float) -> Self {
         var layer = self
         layer.spacing = spacing

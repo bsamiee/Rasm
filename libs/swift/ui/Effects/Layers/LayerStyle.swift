@@ -90,7 +90,7 @@ extension LayerStyle {
     }
 }
 
-extension effect_layer_style: NativeRecord {
+extension effect_layer_style {
     fileprivate static let over: Self = {
         var style = Self()
         (style.falloff, style.side) = (1, effect_layer_style_side_over)

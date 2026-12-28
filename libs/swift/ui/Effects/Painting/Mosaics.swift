@@ -249,5 +249,3 @@ extension GlyphMosaic.Sheet {
             bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big))
     }
 }
-
-extension imaging_glyph_page: NativeRecord {}

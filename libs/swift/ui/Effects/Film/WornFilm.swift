@@ -210,21 +210,3 @@ extension Film_frame {
 }
 
 // --- [EQUALITY]
-
-extension Film_damage: NativeRecord {}
-
-extension Film_event: NativeRecord {}
-
-extension Film_gate: NativeRecord {}
-
-extension Film_gauge: NativeRecord {}
-
-extension Film_marks: NativeRecord {}
-
-extension Film_point: NativeRecord {}
-
-extension Film_stage: NativeRecord {}
-
-extension Light_leak: NativeRecord {}
-
-extension imaging_film_stop: NativeRecord {}

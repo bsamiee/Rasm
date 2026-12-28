@@ -39,6 +39,4 @@ extension BackgroundEffect {
     }
 }
 
-extension effect_background_grain: NativeRecord {}
-
 extension Float { internal var positive: Self { Swift.max(self, 0.0001) } }

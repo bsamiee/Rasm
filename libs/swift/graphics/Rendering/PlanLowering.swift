@@ -144,7 +144,7 @@ extension RenderingError {
         let (limits, value, row) = unsafe (refusal.least...refusal.most, refusal.value, refusal.row)
         self =
             switch unsafe refusal.control.map({ unsafe String(cString: $0) }) {
-            case let control?: .refused(Refusal(.outside(limits), at: row == 0 ? control : "\(control)[\(row - 1)]", stating: "\(value) lies outside \(limits.lowerBound) to \(limits.upperBound)"))
+            case let control?: .refused(Refusal(value, outside: limits, at: row == 0 ? control : "\(control)[\(row - 1)]", titled: control))
             case nil: .unavailable(.plan)
             }
     }

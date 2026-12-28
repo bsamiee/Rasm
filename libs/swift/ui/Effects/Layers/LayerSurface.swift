@@ -96,5 +96,3 @@ extension LayerBacking {
         return (record, frosted)
     }
 }
-
-extension effect_layer_section: NativeRecord {}

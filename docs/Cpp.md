@@ -452,7 +452,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package>[:<package>...] [<package it draws from>...]` needs only `clang` and `jq`
 - `target_listing(<target> PACKAGES <targets>... EXPORTS <prefixes>...)` writes `<target>.json` beside a library, with the records of its packages and its C interface
 - `target_presets(<target> <folder>...)` gives C and C++ the looks a folder states in JSON as constants, included as `<folder>/presets.h` and named `<record>_<look>`
-- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, importing the modules in `LISTING_MODULES`
+- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, and the controls of each annotated record as text of its extension
 - Looks that follow a field or hold a picture stay out of both, with a line in the build output
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
 - Other hosts read a look by its name from the listing
