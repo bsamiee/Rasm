@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -19,7 +18,6 @@
 #include <filesystem>
 #include <format>
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -68,7 +66,7 @@ inline constexpr auto scalar_type<Enum> = scalar_type<std::underlying_type_t<Enu
 template <typename T>
 concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>) && (!std::is_array_v<T>);
 
-enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature };
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, readback, feature };
 
 struct Compute_error {
     Compute_failure kind;
@@ -143,8 +141,6 @@ struct Dispatch {
     std::vector<Function_constant> constants{};
     std::optional<Stitched_graph> stitched{};
     std::optional<MTLSize> threadgroups{};
-    bool simd_rows{};
-    std::string pass_label{};
 };
 
 // --- [RENDERING]
@@ -202,116 +198,13 @@ struct Render_draw {
 };
 
 struct Render_pass {
-    std::string label{};
     std::vector<Render_attachment> colors{};
     std::vector<Render_draw> draws{};
     std::optional<Depth_attachment> depth{};
 };
 
-// --- [COMMANDS]
-
-struct Kernel {
-    id<MTLComputePipelineState> _Nonnull pipeline;
-    MTL4ComputePipelineDescriptor* _Nonnull descriptor;
-    MTLSize group{};
-    std::optional<MTLSize> threadgroups{};
-    Dispatch dispatch;
-};
-
-struct Compiled_draw {
-    id<MTLRenderPipelineState> _Nonnull pipeline;
-    MTL4RenderPipelineDescriptor* _Nonnull descriptor;
-    Render_draw draw;
-};
-
-struct Compiled_render {
-    std::string label;
-    std::vector<Render_attachment> colors;
-    std::vector<Compiled_draw> draws;
-    std::optional<Depth_attachment> depth{};
-};
-
-struct Fill {
-    id<MTLBuffer> _Nonnull buffer;
-    std::uint8_t value{};
-};
-
-struct Compiled_command : std::variant<Kernel, Fill, Compiled_render> {
+struct Step : std::variant<Dispatch, Render_pass> {
     using variant::variant;
-
-    auto stages() const -> MTLStages;
-    auto label() const [[clang::lifetimebound]] -> std::string_view;
-};
-
-struct Step : std::variant<Dispatch, Fill, Render_pass> {
-    using variant::variant;
-};
-
-// --- [COMMITS]
-
-enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps };
-
-struct Gpu_interval {
-    double start;
-    double end;
-
-    constexpr auto seconds() const noexcept -> double { return end - start; }
-};
-
-struct Pass_timing {
-    std::string label;
-    double ns;
-};
-
-struct Commit_timing {
-    Gpu_interval gpu;
-    double encode_ns;
-    double cpu_wait_ns;
-    std::vector<Pass_timing> spans{};
-};
-
-class Residency_scope {
-    friend class Compute_harness;
-
-    struct Membership {
-        id<MTL4CommandQueue> _Nonnull queue;
-        id<MTLResidencySet> _Nonnull set;
-        NSArray<id<MTLAllocation>>* _Nonnull allocations;
-
-        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources, NSArray<id<MTLAllocation>>* _Nonnull members) noexcept
-            : queue{owner}, set{resources}, allocations{members} {
-            [set requestResidency];
-        }
-
-        Membership(Membership&&) = delete;
-        auto operator=(Membership&&) -> Membership& = delete;
-
-        ~Membership() {
-            [set endResidency];
-            [set removeAllAllocations];
-            [set commit];
-        }
-    };
-
-    explicit Residency_scope(std::shared_ptr<Membership> membership) noexcept
-        : membership_{std::move(membership)} {}
-
-    std::shared_ptr<Membership> membership_;
-};
-
-class Gpu_commit {
-public:
-    auto wait() const -> std::expected<Commit_timing, Compute_error>;
-
-private:
-    friend class Compute_harness;
-
-    Gpu_commit(std::shared_future<std::expected<Commit_timing, Compute_error>> landed, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
-        : landed_{std::move(landed)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
-
-    std::shared_future<std::expected<Commit_timing, Compute_error>> landed_;
-    double encode_ns_;
-    std::function<std::chrono::steady_clock::time_point()> clock_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -351,22 +244,15 @@ auto contain(std::invocable auto work, std::string_view context) noexcept -> std
     return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = "Out of memory"}};
 }
 
-auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLComputePipelineState>, Compute_error>;
-
-auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLRenderPipelineState>, Compute_error>;
-
 auto companion_library() -> std::filesystem::path;
 
 auto companion_layout() -> std::string;
 
 class Compute_harness {
 public:
-    static auto open(const std::filesystem::path& library_path = companion_library(),
-        id<MTLDevice> _Nullable owner = nil,
-        std::function<std::chrono::steady_clock::time_point()> clock = std::chrono::steady_clock::now) -> std::expected<Compute_harness, Compute_error>;
+    static auto open(const std::filesystem::path& library_path = companion_library()) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
-    auto now() const -> std::chrono::steady_clock::time_point;
 
     // --- [RESOURCES]
 
@@ -389,18 +275,10 @@ public:
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
     auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
         -> std::expected<id<MTLTexture>, Compute_error>;
-    auto residency_scope(std::span<const std::vector<Compiled_command>> frames) const -> std::expected<Residency_scope, Compute_error>;
 
     // --- [SUBMISSION]
 
-    auto compile(std::span<const Step> steps) const -> std::expected<std::vector<Compiled_command>, Compute_error>;
-    auto commit(std::span<const Compiled_command> commands, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Gpu_commit, Compute_error>;
-    auto commit(std::span<const Compiled_command> cycle, std::size_t start, std::size_t count, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const
-        -> std::expected<Gpu_commit, Compute_error>;
-    auto run(std::span<const Compiled_command> commands, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Commit_timing, Compute_error>;
-    auto run(std::span<const Step> steps, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Commit_timing, Compute_error>;
-    auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
-        -> std::expected<void, Compute_error>;
+    auto run(std::span<const Step> steps) const -> std::expected<void, Compute_error>;
 
     // --- [READBACK]
 

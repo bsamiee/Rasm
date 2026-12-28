@@ -50,7 +50,7 @@ auto reduced(const Image& image, Imaging_pyramid settings, id<MTLTexture> source
     };
     std::ranges::for_each(
         std::views::enumerate(targets), [&](const auto& target) { dispatch.textures.push_back({.index = static_cast<NSUInteger>(std::get<0>(target)), .texture = std::get<1>(target)}); });
-    checked(image.gpu.run(std::vector<Step>{dispatch}).transform([](const auto&) static {}));
+    checked(image.gpu.run(std::vector<Step>{dispatch}));
     return targets | std::views::transform([&](id<MTLTexture> target) { return checked(image.gpu.read_texture<std::array<float, 4>>(target)); }) | std::ranges::to<std::vector>();
 }
 
