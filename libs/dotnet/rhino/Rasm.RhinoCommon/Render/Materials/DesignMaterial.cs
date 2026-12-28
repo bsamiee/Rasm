@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -50,7 +49,7 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
     public Option<object> Subject { get; init; }
 }
 
-[Description("What a graphics processor adds to designs: their maps, pictures and a preview. Everything else about a design works without it")]
+[Description("What forms designs on this machine: the library that forms their maps, and what a graphics processor adds, pictures and a preview. Everything else about a design works without it")]
 public interface IDesignForming {
     [Description("Files of the shader libraries a design was made with, beside the stages every design can use")]
     Seq<string> Shaders(MaterialDesign design);
@@ -58,17 +57,11 @@ public interface IDesignForming {
     [Description("Reads a design whose stages come from these shader libraries too. Images it names are looked up from the origin")]
     IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin);
 
-    IO<FinishMaps> Maps(MaterialFinish finish);
-
-    [Description("The finish on one object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
-    [SupportedOSPlatform("macos")]
-    IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface);
+    [Description("The library that forms this design here. DesignMaps forms by any")]
+    IO<MaterialLibrary> Library(MaterialDesign design);
 
     [Description("Linear light with coverage in alpha")]
     IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked);
-
-    [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
-    IO<Unit> Write(MaterialFinish finish, int texels, Stream stream);
 
     [Description("What a preview hands surfaces to. It draws a design from the pixels each view shows")]
     IO<ISurfacePainter> Painter(RhinoDoc document);

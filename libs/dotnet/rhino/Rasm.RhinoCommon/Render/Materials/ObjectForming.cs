@@ -118,7 +118,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private IO<Ready> Readied(RhinoDoc doc, Worn worn)
         => from laid in LaidObject.Of(doc, worn.Finish, worn.Measured, Measuring.Measures)
-           from maps in worn.Finish.Maps(laid, Some(doc))
+           from maps in laid.Maps()
            let texel = Texel.IfNone(() => worn.Finish.Width / worn.Finish.Texels)
            from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(Side, Some(width))).As())
            let finest = stages[^1]
@@ -201,7 +201,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
         => (from measured in Scopes.Acquired(Measuring.Measure(doc, [surface]))
             from laid in LaidObject.Of(doc, finish, measured[0], Measuring.Measures)
-            from source in finish.Maps(laid, Some(doc))
+            from source in laid.Maps()
             from extent in IO.lift(laid.Extent(side))
             from maps in MaterialBake.InBackground(source.Read(extent, properties))
             from sized in IO.lift(maps.At(measured[0].Surface.Texel * measured[0].Surface.Coverage.Extent.Width))

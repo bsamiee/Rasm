@@ -178,10 +178,8 @@ internal static class MaterialFiles {
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
-        => from forming in IO.lift(static () => DesignMaterial.Forming)
-           from design in DesignMaterial.Resolve(finish.Design, doc)
-           from saved in MaterialBake.InBackground(FilePublication.Write(file, stream => forming.Write(finish with { Design = design }, texels, stream), durability: Durability.Atomic))
-           select saved;
+        => DesignMaterial.Resolve(finish.Design, doc).Bind(design => MaterialBake.InBackground(
+            FilePublication.Write(file, stream => (finish with { Design = design }).Write(stream, texels), durability: Durability.Atomic)));
 
     // --- [OBJECTS]
 

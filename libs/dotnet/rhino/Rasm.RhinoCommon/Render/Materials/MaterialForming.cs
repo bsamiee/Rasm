@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.Versioning;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -14,8 +13,6 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
-    private static readonly DesignMaps s_maps = new(static design => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library));
-
     // --- [DESIGNS]
 
     public Seq<string> Shaders(MaterialDesign design)
@@ -24,14 +21,7 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
     public IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin)
         => MetalMaterials.Default.Bind(standard => Scopes.Transfer(MetalMaterials.Open(standard.Device, shaderLibraries: shaders), library => IO.lift(() => library.Design(text, origin))));
 
-    // --- [MAPS]
-
-    public IO<FinishMaps> Maps(MaterialFinish finish) => s_maps.Maps(finish);
-
-    [SupportedOSPlatform("macos")]
-    public IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface) => s_maps.Maps(finish, surface);
-
-    public IO<Unit> Write(MaterialFinish finish, int texels, Stream stream) => s_maps.Write(finish, texels, stream);
+    public IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
 
     // --- [PREVIEW]
 

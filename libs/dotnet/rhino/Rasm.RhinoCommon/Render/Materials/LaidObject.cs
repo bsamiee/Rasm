@@ -101,6 +101,12 @@ public sealed record LaidObject {
         return facing.Unitize() ? new Vector3((float)facing.X, (float)facing.Y, (float)facing.Z) : Vector3.Zero;
     }
 
+    [Description("Maps of the finish on this object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
+    public IO<FinishMaps> Maps()
+        => from forming in IO.lift(static () => FormedMaterial.Forming)
+           from maps in new DesignMaps(forming.Library).Maps(this)
+           select maps;
+
     // --- [CHARTS]
 
     [Description("Largest picture with no side longer than this, at the size it was measured or larger. A texel keeps it from getting finer than that width on the object")]
