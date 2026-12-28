@@ -305,7 +305,7 @@ static inline auto paint_ground(const metal::texture2d_array<float, metal::acces
 // --- [COLOR]
 
 static inline auto paint_color(const Paints paints, const Paint_film amounts, const Band_spectrum ground, const float binder) -> float3 {
-    return paints.film(amounts).over(ground).mapped([&](const float4 within) { return emerging(within, binder); }).color();
+    return paints.film(amounts).over(ground).mapped([&](const float4 within) { return saunderson_external(within, binder); }).color();
 }
 
 template <typename Mixtures>

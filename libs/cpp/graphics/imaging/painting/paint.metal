@@ -104,7 +104,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const Paint_film unit = paints.unit();
     const float body = palette.body;
     const float binder = palette.binder;
-    const Band_spectrum ground = Band_spectrum::reflecting(float3(sheet.color)).mapped([&](const float4 seen) { return beneath(seen, binder); });
+    const Band_spectrum ground = Band_spectrum::reflecting(float3(sheet.color)).mapped([&](const float4 seen) { return saunderson_internal(seen, binder); });
     const auto poured = [&](const Paint_film parts) { return body > 0.0F ? parts * safe_div(body, parts.total()) : parts * unit; };
     const auto seen = [&](const Paint_film parts) { return rgb_to_oklab(paint_color(paints, poured(parts), ground, binder)); };
     const float3 coded = float3(uint3(at.x % imaging_paint_table_side, at.x / imaging_paint_table_side, at.y)) / float(imaging_paint_table_side - 1U);
@@ -154,7 +154,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float2 texels = float2(texture_extent(relief)) * sheet.pixel / size;
         return micrometers * sheet.tooth * relief.sample(tiled, 0.5F + place, metal::level(metal::log2(metal::max(metal::max(texels.x, texels.y), 1.0F)))).r;
     };
-    const Band_spectrum bare = Band_spectrum::reflecting(float3(sheet.color)).mapped([&](const float4 seen) { return beneath(seen, palette.binder); });
+    const Band_spectrum bare = Band_spectrum::reflecting(float3(sheet.color)).mapped([&](const float4 seen) { return saunderson_internal(seen, palette.binder); });
     write_painted(painting, Painted{{}, {}, metal::is_null_texture(relief) ? 0.0F : risen(), 0.0F, 0.0F}, at);
     ground.write(bare.shorter, at, 0U);
     ground.write(bare.longer, at, 1U);
