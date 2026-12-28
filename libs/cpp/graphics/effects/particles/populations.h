@@ -629,7 +629,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_r
 } effect_population_layer_role;
 
 typedef struct effect_population_layer_scene {
-    effect_population_layer layer MEANING("Its tables stay empty, as their roles bind them");
+    effect_population_layer layer MEANING("Its tables are bound by their roles, or hold textures the caller keeps resident");
     const void* _Nullable outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
     effect_canvas canvas MEANING("Colors of the ramp, then that of the outline");
 } effect_population_layer_scene;

@@ -533,7 +533,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_star_field_role : 
 } effect_star_field_role;
 
 typedef struct effect_star_field_scene {
-    effect_star_field field MEANING("Its tables stay empty, as their roles bind them");
+    effect_star_field field MEANING("Its tables are bound by their roles, or hold textures the caller keeps resident");
     effect_canvas canvas MEANING("Colors of the stars, then those of the gas");
 } effect_star_field_scene;
 
