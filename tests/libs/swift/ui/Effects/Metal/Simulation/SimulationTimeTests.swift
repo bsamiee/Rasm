@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
@@ -66,9 +67,15 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         sources: [.burst(.init(burst: 200, start: 0.1, length: 0.01), of: .init(life: 1...2, radius: 0.02...0.04, speed: 0.2...0.6))], forces: .flight(gravity: SIMD2(0, 1.5), swirls: 0.5),
         looks: [.glowing(covers: true)])
 
+    private static let plume: Fluid = {
+        var vent = simulation_fluid_source.plain
+        (vent.matter.smoke, vent.matter.temperature, vent.rates.smoke, vent.rates.temperature) = (0.05, 340, 20, 20)
+        return Fluid(sources: [Shaped(in: CGRect(x: 0.35, y: 0.6, width: 0.3, height: 0.3), vent)], space: SimulationSpace(cells: 32, across: .open, down: .open))
+    }()
+
     // --- [FRAMES]
 
-    @Test(arguments: [24, 60, 120], [Self.pattern, Self.sparks] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(_ rate: Int, _ effect: any ComputeEffect) async throws {
+    @Test(arguments: [24, 60, 120], [Self.pattern, Self.sparks, Self.plume] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(_ rate: Int, _ effect: any ComputeEffect) async throws {
         let preview = try Film()
         try await preview.play(effect, through: frames(rate, to: 0.5))
         let shown = try await preview.show(effect, at: 0.5)
@@ -134,6 +141,26 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
     }
 
     // --- [READERS]
+
+    @Test func aReaderOfColorJoinsWhileTheSmokeRuns() async throws {
+        func smoke(from film: Film, watching tracked: Set<Fluid.Reading>, _ reading: Fluid.Reading, at time: Double) async throws -> Raster<SIMD4<Float>> {
+            let level = try film.source.device.output(.rgba32, 48, 32)
+            let plume = Self.plume.with { plume in plume.tracked = tracked }
+            _ = try await film.ring.submit { graph throws(RenderingError) in
+                let frame = EffectFrame(covering: level, context: EffectContext(time: time))
+                let field = try plume.field(reading, of: EffectTextures(destination: level, session: film.session), in: frame, into: &graph)
+                try graph.encode(Pass.fields([FieldTarget(field, into: level)], over: FieldBox(SIMD2(48, 32))).passes)
+            }.completion()
+            return try level.raster(.rgba32)
+        }
+        let (alone, watched) = (try Film(), try Film())
+        do throws(any Error) { for time in frames(60, to: 0.3) { _ = (try await smoke(from: alone, watching: [], .smoke, at: time), try await smoke(from: watched, watching: [], .smoke, at: time)) } }
+        let expected = try await smoke(from: alone, watching: [], .smoke, at: 0.35)
+        let color = try await smoke(from: watched, watching: [.color], .color, at: 0.35)
+        #expect((expected.values.map(\.x).max() ?? 0) > 1e-3)
+        expectNoDifference(try await smoke(from: watched, watching: [.color], .smoke, at: 0.35).values, expected.values)
+        #expect(zip(color.values, expected.values).allSatisfy { color, smoke in smoke.x < 1e-3 || abs(color.x - 1) < 0.02 && abs(color.y - 1) < 0.02 && abs(color.z - 1) < 0.02 })
+    }
 
     @Test func twoReadersOfOneSimulationTakeItsStepsOnce() async throws {
         let film = try Film()

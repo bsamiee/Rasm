@@ -222,7 +222,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Print` `HatchedLines.encode`, by `relief`: `relief_shift` takes a gradient of many taps in place of one central difference (`gpu_ns`)
 - `Print` `PrintedSheet.encode`: `imaging_print_plan` solves its tables of inks, films and thresholds again for each frame (`gpu_ns`)
 - `Print` `HalftonePrint.encode`: `halftone_applied` separates the color again for each plate in place of once for four (`gpu_ns`)
-- `Simulation` `FieldSimulation.fluid`: pressure dispatches over the full grid per half sweep (`gpu_ns`)
+- `Simulation` `Fluid.encode`: `refinement` is taken for the velocity as well, which solves the pressure on the cells of the smoke (`gpu_ns`)
 - `Simulation` `Waves.field`: a lower `stable_crossing` in `simulation_waves_plan` divides a step into more passes (`gpu_ns`)
 - `Simulation` `Reaction.encode`: `simulation_reaction_advance` takes one step a pass in place of four (`gpu_ns`), or `Reaction` keys its state on time and allocates it again (`alloc_count`)
 - `Simulation` `LiquidParticles.encode`: `LiquidParticles.encode` adds density rounds per substep (`gpu_ns`)
