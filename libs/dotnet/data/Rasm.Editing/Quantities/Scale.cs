@@ -241,7 +241,6 @@ public sealed record Scale(Notation Notation) {
 
     [Description("Samples around a value at the given spacing, shifting the window at either limit and keeping the value in its nearest slot")]
     public Seq<double> Around(double value, double spacing, int count) {
-        (double low, double high) = Limits;
         return count switch {
             <= 0 => [],
             _ when !double.IsFinite(value) || Passed(value).IsSome || spacing is not (> 0d and < double.PositiveInfinity) => [],
@@ -250,13 +249,23 @@ public sealed record Scale(Notation Notation) {
         };
 
         Seq<double> Window(int intervals) {
-            double pitch = double.Min(spacing, (high - low) / intervals);
-            int before = int.CreateSaturating(double.Floor((value - low) / pitch));
-            int after = int.CreateSaturating(double.Floor((high - value) / pitch));
-            int first = int.Clamp(intervals / 2, int.Max(0, intervals - after), int.Max(intervals - after, before));
-            double step = first > before ? (value - low) / first : pitch;
-            return toSeq(Range(0, count)).Map(index => double.FusedMultiplyAdd(index - first, step, value))
+            double lower = Low.Excluded ? double.BitIncrement(Low) : Low;
+            double upper = High.Excluded ? double.BitDecrement(High) : High;
+            (double low, double high) = Signed switch {
+                false => (lower, upper),
+                true when lower <= 0d => (-upper, upper),
+                _ => value < 0d ? (-upper, -lower) : (lower, upper),
+            };
+            double left = double.Max(0d, value - double.Max(double.MinValue, low));
+            double right = double.Max(0d, double.Min(double.MaxValue, high) - value);
+            double PitchAt(int slot) => double.Min(spacing, double.Min(slot == 0 ? spacing : left / slot, slot == intervals ? spacing : right / (intervals - slot)));
+
+            int first = Turn.IsSome ? intervals / 2 : Enumerable.Range(0, count).MaxBy(slot => (PitchAt(slot), -int.Abs(slot - intervals / 2)));
+            double step = Turn.Map(period => double.Min(spacing, period / count)).IfNone(() => PitchAt(first));
+            return toSeq(Range(0, count)).Map(index => index == first ? value : Sample(double.FusedMultiplyAdd(index - first, step, value)))
                 .Filter(at => double.IsFinite(at) && Passed(at).IsNone).Distinct();
+
+            double Sample(double at) => Turn.IsSome ? Bounded(at) : double.Clamp(at, low, high);
         }
     }
 
