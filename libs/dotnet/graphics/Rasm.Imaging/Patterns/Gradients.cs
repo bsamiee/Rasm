@@ -1,0 +1,112 @@
+using System.ComponentModel;
+using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
+using Wacton.Unicolour;
+
+namespace Rasm.Imaging.Patterns;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record GradientFill(
+    GradientKind Kind,
+    FieldPlacement Placement,
+    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
+    [property: Description("Distance down from the center where a radial or box ramp ends")] ShortSideLength Height,
+    ColorRamp Colors) : IEffect<GradientFill> {
+    public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
+        Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
+           from colors in RampTable.Integral(Colors, context.Working)
+           select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, context.Frame(Placement), new Vector2(Width, Height))));
+}
+
+public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
+    public static CornerGradient Default { get; } = new(
+        new Unicolour(ColourSpace.Rgb, 0.86d, 0.57d, 0.39d, 0.28d), Ramps.Clear,
+        new Unicolour(ColourSpace.Rgb, 0.38d, 0.63d, 0.8d, 0.24d), Ramps.Clear);
+
+    [Description("Share of quintic easing in the blend between corners")]
+    public Fraction Ease { get; init; } = Fraction.MaxValue;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Some(context.Layer(new ProceduralField.CornerColors(TopLeft, TopRight, BottomRight, BottomLeft, (float)Ease, context.Encoding)));
+}
+
+public sealed record ColorPoint(UnitPoint Position, Unicolour Color) {
+    public Vector2 Drift { get; init; }
+
+    internal Vector4 At(double seconds) => new(Reflect(Position.Vector.X + Drift.X * seconds), Reflect(Position.Vector.Y + Drift.Y * seconds), 0f, 0f);
+
+    private static float Reflect(double phase) => (float)double.Abs(double.Ieee754Remainder(phase, 2d));
+}
+
+public sealed record ColorField(Seq<ColorPoint> Points,
+    [property: Description("Strength of the Gaussian falloff per squared short side")][property: Usual(0d, 20d)] float Falloff = 5f,
+    [property: Description("Dither amplitude in 8-bit code steps")] float Grain = 0.8f,
+    int Seed = 0) : IEffect<ColorField> {
+    public static ColorField Default { get; } = new([
+        new ColorPoint(new UnitPoint(Fraction.Clamped(0.2f), Fraction.Clamped(0.2f)), new Unicolour(ColourSpace.Rgb, 0.96d, 0.62d, 0.34d, 0.32d)),
+        new ColorPoint(new UnitPoint(Fraction.Clamped(0.8f), Fraction.Clamped(0.75f)), new Unicolour(ColourSpace.Rgb, 0.36d, 0.55d, 0.8d, 0.2d)),
+    ]);
+
+    public static ColorField AmbientWash { get; } = Default with {
+        Points = Default.Points.Map(static (point, index) => point with { Drift = new Vector2(0.04f, -0.025f) * (index is 0 ? 1f : -1f) }),
+    };
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
+                && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Points.Count, Falloff, Grain))
+           let time = Clock.At(context).Held.TotalSeconds
+           let hue = Points.OrderByDescending(static point => point.Color.Oklch.C * point.Color.Alpha.A).First().Color.Oklch.H is var lead && double.IsFinite(lead) ? lead : 0d
+           from points in Picture.Table([.. Points.Bind(point => {
+               Oklch color = point.Color.Oklch;
+               double angle = double.IsFinite(color.H) ? color.H : hue;
+               float turn = (float)double.DegreesToRadians(double.Ieee754Remainder(angle - hue, 360d));
+               return Seq(point.At(time), new Vector4((float)color.L, (float)color.C, turn, (float)point.Color.Alpha.A));
+           })])
+           let encoding = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()).To(context.Encoding)
+           select Some(context.Layer(
+               new ProceduralField.ColorFieldLayer(points, Falloff, Grain, (float)double.DegreesToRadians(hue), context.Seeded(Seed)),
+               layer => new Picture.Point(layer, encoding)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Ramps {
+    internal static Unicolour Clear { get; } = new(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
+
+    public static ColorRamp White { get; } = Solid(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d));
+
+    public static ColorRamp Grayscale { get; } =
+        Linear(new RampStop(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Fraction.MinValue),
+            new RampStop(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), Fraction.MaxValue));
+
+    public static ColorRamp Solid(Unicolour color) => Linear(new RampStop(color, Fraction.MinValue));
+
+    public static ColorRamp Threshold(Unicolour color, Fraction low, Fraction high, bool eased = false)
+        => Linear(new RampStop(color.WithAlpha(0d), low),
+            new RampStop(color, high)) with { Easing = eased ? Easing.Smoothstep : Easing.Linear };
+
+    public static ColorRamp Sampled(Func<Fraction, Unicolour> color, params ReadOnlySpan<float> at)
+        => Linear([.. at.ToArray().Select(Fraction.Clamped).Select(position => new RampStop(color(position), position))]);
+
+    internal static ColorRamp Between(Unicolour low, Unicolour high, params ReadOnlySpan<float> positions)
+        => Sampled(at => low.Mix(high, ColourSpace.RgbLinear, at), positions.IsEmpty ? [0f, 1f] : positions);
+
+    internal static ColorRamp Stops(params Seq<(float Position, Unicolour Color)> stops)
+        => Linear(stops.Map(static stop => new RampStop(stop.Color, Fraction.Clamped(stop.Position))));
+
+    public static float Share(float value, float low, float high) => float.Clamp((value - low) / (high - low), 0f, 1f);
+
+    private static ColorRamp.Smooth Linear(params Seq<RampStop> stops) => new(stops) { Space = ColourSpace.RgbLinear };
+}
