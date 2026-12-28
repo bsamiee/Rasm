@@ -145,7 +145,7 @@ def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types
     _, _, _, spots, forming, firing, breaks, pointing = nodes
 
     own = bpy.data.node_groups.new("Own", "ShaderNodeTree")
-    assert own is not None
+    assert isinstance(own, bpy.types.ShaderNodeTree)
     interface = own.interface
     assert interface is not None
     interface.new_socket("Surface", in_out="INPUT", socket_type="NodeSocketBundle")
