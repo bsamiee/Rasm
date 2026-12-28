@@ -368,13 +368,14 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"],
-            swift: resourceSwiftSettings), []
+            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit",
+                "OrderedCollections"], swift: resourceSwiftSettings), Suite([], metal: ["Effects", "Rendering"])
     )
 ]
 
 let layouts: [Target] = [
     .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
+    .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
