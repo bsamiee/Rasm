@@ -323,7 +323,7 @@ internal sealed class ModelScene {
     private Option<SceneShape> Floor(SceneGround ground, HashMap<uint, Cover> covers)
         => Conversions.Present(ground is { Enabled: true, IsShadowOnly: false }, ground.MaterialId.Bind(covers.Find).IfNone(Plain)).Map(cover => {
             UnitsNet.Length side = UnitsNet.Length.FromKilometers(2);
-            return new SceneShape(new SceneForm.Plane(), cover.Shown) { Size = Some((side, side)), Cells = Some(1u), CenterMeters = Near(new Point3d(_origin.X, _origin.Y, ground.Altitude)) };
+            return new SceneShape(new SceneForm.Plane(), cover.Shown) { Size = Some((side, side)), CenterMeters = Near(new Point3d(_origin.X, _origin.Y, ground.Altitude)) };
         });
 
     // --- [MATERIALS]
