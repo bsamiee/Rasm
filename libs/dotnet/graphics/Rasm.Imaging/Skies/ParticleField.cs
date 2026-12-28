@@ -165,6 +165,14 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     public EffectNeeds Needs
         => Visible ? Glinting.Needs + (Still ? Elements.Timed(Clock) : Clock.Needs) + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
 
+    [Description("None where particles twinkle or follow the picture, as each takes that light at its own place, however far it lies from the pixel it covers")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from alone in Some(new EffectReach(0)).Filter(_ => Glinting.Alone)
+           from gathered in context.Diffusing(Diffusion)
+           from exposed in Exposed(new Picture.Frame(), context, Way(distance: 1f), layer: 0u).ToOption()
+           from streaked in exposed.Traverse(blur => context.Reads.Bind(reads => reads(blur).ToOption())).As()
+           select alone | gathered | streaked.IfNone(alone);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None
             : from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity && Nearest.ForAll(static near => near > UnitsNet.Length.Zero),
@@ -188,18 +196,17 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     [Description("Particles so many times as far away as the nearest, over the finer ones around them, as far as the scene leaves them in sight")]
     private Fin<Picture> Motes(
         Picture input, EffectContext context, Scatter places, RampTable inks, Option<Picture> veil, Option<Picture> scene, float distance, uint layer) {
-        (float up, float along) = float.SinCos((float)Heading.Radians);
         float spread = float.Pow(Depth, DepthVariation / Layers);
-        float speed = ScreenSpeed / distance;
+        Vector2 way = Way(distance);
         float seconds = (float)Clock.At(context).Held.TotalSeconds;
         return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, draw: layer)
-               let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + speed * seconds * new Vector2(along, up) }), inks) {
+               let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
                    Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
                    Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
                        Defocus = (float)radius / distance, Focus = distance * float.Pow(Depth, -Focus), Spread = spread, Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
                    }),
                })
-               from streaked in Streaked(drawn, context, speed * new Vector2(along, -up), layer)
+               from streaked in Exposed(drawn, context, way, layer).Map(blur => blur.Map(context.Field).IfNone(drawn))
                let laid = veil.Fold(streaked, static (motes, even) => BlendingMode.Normal.Composite(even, motes, 1f, []))
                select (from plane in scene
                        from near in Nearest
@@ -207,12 +214,15 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                        select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
     }
 
-    [Description("A layer whose elements travel so many short sides a second, right and down, as the shutter exposes it")]
-    private Fin<Picture> Streaked(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
+    [Description("Short sides particles so far away travel each second, right and down")]
+    private Vector2 Way(float distance) => ScreenSpeed / distance * new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians));
+
+    [Description("A layer whose elements travel so many short sides a second, as the shutter exposes it. None where they stay within a pixel")]
+    private Fin<Option<Reprojection.Blur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
-        return crossed * context.Canvas.ShortSide <= 0.5f ? drawn
-            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => context.Field(new Reprojection.Blur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
-                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer),
+        return crossed * context.Canvas.ShortSide <= 0.5f ? Option<Reprojection.Blur>.None
+            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => Some(new Reprojection.Blur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
+                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer), Window = context.Window,
             }));
     }
 

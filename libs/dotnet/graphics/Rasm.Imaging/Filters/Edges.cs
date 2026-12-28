@@ -202,7 +202,15 @@ public sealed record EdgeAntialias(
 
     bool IEffect<EdgeAntialias>.Idle => Protection == Some(Coverage.Whole);
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from place in Protection.Traverse(coverage => coverage.Reach(context)).As()
+           from smoothed in reads(Smoothed(new Picture.Frame(), place.Map(static _ => (Picture)new Picture.Frame()), context)).ToOption()
+           select smoothed | place.IfNone(new EffectReach(0));
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some(context.Replacement(
-            new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search))));
+        => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some(context.Replacement(Smoothed(input, protection.Flatten(), context))));
+
+    private Finishing.Antialiasing Smoothed(Picture input, Option<Picture> kept, EffectContext context)
+        => new(input, kept, context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search);
 }

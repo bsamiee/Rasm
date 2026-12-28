@@ -32,6 +32,8 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
     [Description("Corner radius of the window, up to its shorter half")]
     public Option<ShortSideLength> Radius { get; init; }
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Vector2 frame = new Vector2(context.Canvas.Width, context.Canvas.Height) / context.Canvas.ShortSide;
         Vector2 half = Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share);

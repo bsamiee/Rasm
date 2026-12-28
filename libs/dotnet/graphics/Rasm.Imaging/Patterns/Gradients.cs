@@ -28,6 +28,8 @@ public sealed record GradientFill(
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
            let across = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y
@@ -49,6 +51,8 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
 
     [Description("Share of quintic easing in the blend between corners")]
     public Fraction Ease { get; init; } = Fraction.MaxValue;
+
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Field across = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitX });
@@ -85,6 +89,8 @@ public sealed record ColorField(Seq<ColorPoint> Points,
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
+
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
