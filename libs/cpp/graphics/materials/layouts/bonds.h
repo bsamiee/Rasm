@@ -652,7 +652,7 @@ public:
             const float cut_share = set.length / float(metal::max(set.pieces, 1));
             const auto cut = [&] {
                 const int piece = metal::min(int((reached - set.cut.start) / cut_share), set.pieces - 1);
-                return set.cut.moved(float(piece) * cut_share, piece, float(piece) * set.cut.change);
+                return set.cut.moved(float(piece) * cut_share, piece, 0.0F);
             };
             const Row_end end = late ? far : near;
             const float edge = end.own + set.spread + end.flare;
@@ -704,11 +704,16 @@ public:
             next.turned = shares ? 1U + uint(late) : held.turned;
             const auto splayed = [&] {
                 const float2 sides = lane == 0 ? held.splay.xy : held.splay.zw;
-                const float anchor = mirrored ? sides.y : sides.x;
-                const float beyond = repeated ? (mirrored ? closing.change : begun.change) : 0.0F;
-                const float advance = beyond + unit.shift * set.scale - anchor;
-                const float2 gain(-advance, advance + unit.change * set.scale);
-                const float2 outward = repeated && endless ? sides : mirrored ? gain.yx : gain;
+                const float2 room = repeated ? sides - float2(begun.change, closing.change) : sides;
+                const float anchor = mirrored ? room.y : room.x;
+                const auto shared_cut = [&] {
+                    const float change = (room.x + room.y - halves * set.cut.shift) / float(set.pieces);
+                    const float advance = set.cut.shift + float(unit.place - set.cut.place) * change - anchor;
+                    return float2(-advance, advance + change);
+                };
+                const float advance = unit.shift * set.scale - anchor;
+                const float2 gain = cuts ? shared_cut() : float2(-advance, advance + unit.change * set.scale);
+                const float2 outward = repeated && endless ? room : mirrored ? gain.yx : gain;
                 return lane == 0 ? float4(outward, held.splay.zw) : float4(held.splay.xy, outward);
             };
             next.splay = lane == 2 ? held.splay : splayed();

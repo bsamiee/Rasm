@@ -396,7 +396,9 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
         };
         return summed(std::ranges::fold_left(rows | of_unit, none_yet, counted_in));
     };
-    const auto gained = [](const material_set_unit& unit) static { return std::array{std::max(0.0F, unit.splay.x + unit.splay.y), std::max(0.0F, unit.splay.z + unit.splay.w)}; };
+    const auto gained = [](const material_set_unit& unit) static {
+        return std::array{std::max(0.0F, unit.splay.x) + std::max(0.0F, unit.splay.y), std::max(0.0F, unit.splay.z) + std::max(0.0F, unit.splay.w)};
+    };
     const auto widest = [&](const material_set_unit& unit) {
         const auto extra = gained(unit);
         return std::array{unit.size.x + extra[0U], unit.size.y + extra[1U], unit.depth};
