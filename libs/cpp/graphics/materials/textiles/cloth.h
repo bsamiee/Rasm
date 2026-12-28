@@ -121,12 +121,16 @@ struct Cloth_sample {
         return with<&Cloth_sample::edge, &Cloth_sample::grade>(mean, float2(0.0F), (grade - mean.height * edge) * inverse);
     }
 
-    auto lit(const metal_surface_properties beneath) const -> metal_surface_properties {
+    auto lean() const -> float2 { return normal_slope(normal); }
+
+    auto lit(const metal_surface_properties beneath) const -> metal_surface_properties { return lit(beneath, lean()); }
+
+    auto lit(const metal_surface_properties beneath, const float2 shared) const -> metal_surface_properties {
         const Cloth_sample mean = resolved();
-        const float2 lean = normal_slope(mean.normal);
+        const float2 own = lean();
         const float upright = safe_div(1.0F, mean.normal.z);
-        const float3 hidden = mean.power * upright * upright - float3(lean * lean, lean.x * lean.y);
-        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(lean) + 1.0F);
+        const float3 hidden = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
+        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
         const float total = metal::max(hidden.x + hidden.y, 0.0F);
         const float2 leaning(hidden.x - hidden.y, 2.0F * hidden.z);
         const auto fibered = [&] {
@@ -140,12 +144,12 @@ struct Cloth_sample {
                 &metal_surface_properties::ior,
                 &metal_surface_properties::opacity,
                 &metal_surface_properties::thin_wall,
-                &metal_surface_properties::subsurface>(beneath,
+                &metal_surface_properties::subsurface>(dielectric_surface(),
                 float4(body, 1.0F),
                 1.0F,
                 metal::sqrt(metal::sqrt(metal::saturate(total))),
                 total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F),
-                cover > 0.0F ? mean.ior * share : beneath.ior,
+                cover > 0.0F ? mean.ior * share : metal_surface_properties_dielectric.ior,
                 metal::saturate(cover),
                 float(mean.passing > 0.0F),
                 float4(body, mean.passing * share));
@@ -189,9 +193,8 @@ struct Crossed_sample {
         const Cloth_sample whole = first + second;
         const auto optics = whole.lit(held.surface);
         const auto crossed = [&] {
-            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface), 1.0F); };
-            return with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(
-                phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity, optics.roughness, optics.anisotropy);
+            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface, whole.lean()), 1.0F); };
+            return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (supported ? whole.resolved() : whole).over(held, depth, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
     }
