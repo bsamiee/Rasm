@@ -14,6 +14,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.catalog import EffectCatalog, Phase
 from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import Pinned, StackEnd
+from rasm.compositing.effects.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.panels.effects import EntryEditor
 from rasm.compositing.panels.layer_stack import LayerStackEditor
@@ -27,7 +28,6 @@ from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import Enabled
 from rasm.render.files.controls import FileOutputs
 from rasm.render.previews.scene import PreviewScene
-from rasm.render.sets.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

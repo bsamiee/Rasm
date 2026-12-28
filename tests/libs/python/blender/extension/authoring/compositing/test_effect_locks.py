@@ -4,7 +4,7 @@ import bpy
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import BlendFile
-from rasm.render.sets.locks import ENTRY_LOCKS
+from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

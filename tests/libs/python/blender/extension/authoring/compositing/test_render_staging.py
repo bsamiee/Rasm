@@ -21,6 +21,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, Prepared, Stage, StagedEffect
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.preparation.render import StagedRender
+from rasm.compositing.setups import EffectSetups
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import pixels
@@ -30,9 +31,7 @@ from rasm.render.execution.render import RenderCall
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import JobScope, Plan
 from rasm.render.queues.temporal import FollowUp, FollowUpSettings
-from rasm.render.sets.commands import render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync
 from rasm.render.sets.controls import RenderSet
-from rasm.render.sets.effects import EffectSetups
 from rasm.render.sets.members import Category
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, Marker
 from rasm.testing.outcomes import refused, settled
@@ -163,7 +162,7 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     members.sets.struct(bpy.context.window_manager).form = "COPIES"
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
-    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_add].key), {}))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.add.key), {}))
     copies = settled(members.copies(bpy.context))
     source_scene, member_scene = copies
     assert source_scene == scene
@@ -173,23 +172,23 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     settled(call_operator(active.name(bpy.types.Operator, sync_key), {}))
     assert member_scene.render.resolution_x == 1920
 
-    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_unsync].key), {}))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.unsync.key), {}))
     assert member_scene.render.resolution_x == 1280
 
     with bpy.context.temp_override(scene=member_scene):
-        settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_lock].key), {}))
+        settled(call_operator(active.name(bpy.types.Operator, render_set.lock.key), {}))
     assert members.membership(member_scene).locked
     scene.render.resolution_x = 2560
     refused(call_operator(active.name(bpy.types.Operator, sync_key), {}), Reason.FAILED)
     assert member_scene.render.resolution_x == 1280
 
-    convert_key = render_set.commands[render_set_convert].key
+    convert_key = render_set.convert.key
     settled(call_operator(active.name(bpy.types.Operator, convert_key), {"form": "LAYERS"}))
     assert tuple(layer.use for layer in scene.view_layers) == (True, True)
     settled(call_operator(active.name(bpy.types.Operator, convert_key), {"form": "COPIES"}))
     assert len(settled(members.copies(bpy.context))) == 3
 
-    settled(call_operator(active.name(bpy.types.Operator, render_set.commands[render_set_restore].key), {}))
+    settled(call_operator(active.name(bpy.types.Operator, render_set.restore.key), {}))
     assert settled(members.copies(bpy.context)) == (scene,)
 
 

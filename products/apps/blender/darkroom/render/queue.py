@@ -8,7 +8,7 @@ from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.space_topbar import TOPBAR_MT_render
 import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
-from expression import Option, option, Some
+from expression import Option, option
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -16,6 +16,7 @@ from rasm.addons.layout.items import Label, Layout
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.panels import EditorRegion, Panel
+from rasm.compositing.setups import EffectSetups
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.render.execution.preflight import Preflight
 from rasm.render.paths.templates import ScenePaths
@@ -23,7 +24,6 @@ from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.temporal import temporal_denoise
 from rasm.render.resolution.regions import Framing
 from rasm.render.sets.controls import RenderSet
-from rasm.render.sets.effects import EffectSetups
 from rasm.render.sets.members import Category
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 
@@ -80,7 +80,7 @@ def draw_run(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpySt
 
 _render_members: Final = bpy.types.RenderSettings.bl_rna.properties
 sets: Final = RenderSet(
-    capture=EffectSetups(catalog=effect_chain.catalog, tile=Some(effect_chain.tiles.icon)),
+    capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon),
     categories=(
         Category(
             key="sampling",

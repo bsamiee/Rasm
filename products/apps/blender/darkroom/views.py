@@ -29,7 +29,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.paths.templates import ScenePaths
-from rasm.render.sets.commands import camera_sets, render_set_remove, render_set_share_contents
+from rasm.render.sets.commands import camera_sets
 from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Members
 from rasm.render_jobs.outputs import Fields, NumberKey, TextKey
@@ -234,7 +234,7 @@ views: Final = Panel(
                 collection=DataPath(bpy.types.BlendData, "scenes"),
                 active=DataPath(bpy.types.Window, "scene"),
                 cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
-                side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
+                side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.remove, text=""), Button(queue.sets.share_contents, text="")),
                 where=lambda addon, context, _ui, scenes: listed(addon, context).map(lambda shown: map(frozenset(shown).__contains__, scenes)),
                 rows=4,
             ),

@@ -14,6 +14,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
+from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import filled, LayerStack, NodeSource, structure, TITLE, values
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
@@ -22,7 +23,6 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import Enabled
-from rasm.render.sets.locks import ENTRY_LOCKS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

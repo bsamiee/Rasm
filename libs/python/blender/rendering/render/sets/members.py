@@ -209,4 +209,4 @@ class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["KEY", "Category", "Form", "Members", "Membership", "Owner", "SceneMembership", "Sets"]
+__all__ = ["Category", "Members"]
