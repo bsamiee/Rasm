@@ -91,20 +91,20 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     // --- [READS]
 
-    internal Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
+    internal Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter filter)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
             from at in now
-            from rows in where.Id.Match(Some: id => Row(Located(folder, id)).Map(static row => row.ToSeq()), None: () => Rows(folder))
-            let ordered = toSeq(rows.Filter(row => Admitted(row, where, at)).OrderBy(static row => row.Id))
-            select where.Limit.Fold(ordered, static (kept, limit) => kept.Take(limit)).Map(static row => row.Described()).Strict())));
+            from rows in filter.Id.Match(Some: id => Row(Located(folder, id)).Map(static row => row.ToSeq()), None: () => Rows(folder))
+            let ordered = toSeq(rows.Filter(row => Admitted(row, filter, at)).OrderBy(static row => row.Id))
+            select filter.Limit.Fold(ordered, static (kept, limit) => kept.Take(limit)).Map(static row => row.Described()).Strict())));
 
-    private static bool Admitted(WorkRow row, WorkFilter where, Instant at)
-        => (where.Statuses.IsEmpty || where.Statuses.Exists(status => status == row.Status))
-            && where.Partition.ForAll(partition => string.Equals(row.Partition, partition, StringComparison.Ordinal))
-            && where.Status.ForAll(status => row.Status == status)
-            && where.StaleAfter.ForAll(span => row.HeartbeatAt <= at - span)
-            && where.After.ForAll(cursor => row.Id > cursor)
-            && where.UpdatedSince.ForAll(since => row.UpdatedAt >= since);
+    private static bool Admitted(WorkRow row, WorkFilter filter, Instant at)
+        => (filter.Statuses.IsEmpty || filter.Statuses.Exists(status => status == row.Status))
+            && filter.Partition.ForAll(partition => string.Equals(row.Partition, partition, StringComparison.Ordinal))
+            && filter.Status.ForAll(status => row.Status == status)
+            && filter.StaleAfter.ForAll(span => row.HeartbeatAt <= at - span)
+            && filter.After.ForAll(cursor => row.Id > cursor)
+            && filter.UpdatedSince.ForAll(since => row.UpdatedAt >= since);
 
     // --- [MAINTENANCE]
 

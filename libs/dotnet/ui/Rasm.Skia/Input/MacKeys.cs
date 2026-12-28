@@ -1,3 +1,5 @@
+using Rasm.Skia.Interfaces;
+
 namespace Rasm.Skia.Input;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

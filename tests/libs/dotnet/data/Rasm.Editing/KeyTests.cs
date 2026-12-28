@@ -10,8 +10,8 @@ public sealed class KeyTests {
         => new() {
             { new Key.Named("#1"), new Key.Ordinal(1) },
             { new Key.Named("#@1"), new Key.Position(1) },
-            { new Key.Named("#handle"), Key.Slot.Handle },
-            { new Key.Named("handle"), Key.Slot.Handle },
+            { new Key.Named("#handle"), new Key.Slot("handle") },
+            { new Key.Named("handle"), new Key.Slot("handle") },
             { new Key.Ordinal(1), new Key.Position(1) },
             { new Key.Path([new Key.Named("a/b")]), new Key.Path([new Key.Named("a"), new Key.Named("b")]) },
             { new Key.Path([new Key.Named(@"a\"), new Key.Named("b")]), new Key.Path([new Key.Named("a/b")]) },
@@ -20,7 +20,7 @@ public sealed class KeyTests {
 
     public static TheoryData<Key, Key> Synonyms
         => new() {
-            { new Key.Path([new Key.Path([new Key.Named("a"), new Key.Ordinal(2)]), Key.Slot.Handle]), new Key.Path([new Key.Named("a"), new Key.Ordinal(2), Key.Slot.Handle]) },
+            { new Key.Path([new Key.Path([new Key.Named("a"), new Key.Ordinal(2)]), new Key.Slot("handle")]), new Key.Path([new Key.Named("a"), new Key.Ordinal(2), new Key.Slot("handle")]) },
             { new Key.Named("b").Under(new Key.Named("a")), new Key.Path([new Key.Named("a"), new Key.Named("b")]) },
         };
 
@@ -40,7 +40,7 @@ public sealed class KeyTests {
 
     [Fact]
     public void APrintedPathKeepsOneEscapedIdentifierAcrossReads() {
-        Key path = new Key.Named("a/b").Under(new Key.Ordinal(3).Under(Key.Slot.Handle));
+        Key path = new Key.Named("a/b").Under(new Key.Ordinal(3).Under(new Key.Slot("handle")));
         string first = path.Identifier;
 
         Assert.Equal(@"#/#handle/#3/a\/b", first, StringComparer.Ordinal);

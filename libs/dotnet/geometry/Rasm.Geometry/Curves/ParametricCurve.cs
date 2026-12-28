@@ -540,10 +540,10 @@ public closed record ParametricCurve {
         return new(parameter, new(jet.X.Value, jet.Y.Value, jet.Z.Value), new(jet.X.G(0), jet.Y.G(0), jet.Z.G(0)), new(jet.X.H(0, 0), jet.Y.H(0, 0), jet.Z.H(0, 0)));
     }
 
-    private bool Turns(double join) {
+    private bool Turns(double corner) {
         double beside = Beside * Domain.Length;
-        return !(from before in Evaluate(join -beside).Tangent
-                 from after in Evaluate(join +beside).Tangent
+        return !(from before in Evaluate(corner - beside).Tangent
+                 from after in Evaluate(corner + beside).Tangent
                  select before.Dot(after)).Exists(static cosine => cosine >= 1d - Beside);
     }
 
