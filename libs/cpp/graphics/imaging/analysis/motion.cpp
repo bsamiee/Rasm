@@ -10,16 +10,16 @@
 #include <ranges>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/camera/motion_blur.h"
-#include "graphics/imaging/camera/motion_blur.hpp"
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/camera/motion_blur.hxx"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "pyramids.h"
-#include "pyramids.hpp"
+#include "pyramids.hxx"
 
 namespace graphics::imaging {
 

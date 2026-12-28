@@ -18,12 +18,12 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "morphology.hpp"
+#include "morphology.hxx"
 
 namespace graphics::imaging {
 

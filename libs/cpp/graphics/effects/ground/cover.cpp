@@ -12,12 +12,12 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/effects/ground/weather.h"
-#include "graphics/effects/seen_scene.hpp"
-#include "graphics/effects/storm.hpp"
+#include "graphics/effects/seen_scene.hxx"
+#include "graphics/effects/storm.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/weather.h"
 
 namespace graphics::effects {

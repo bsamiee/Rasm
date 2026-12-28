@@ -1,4 +1,4 @@
-#include "views.hpp"
+#include "views.hxx"
 
 #include <algorithm>
 #include <array>
@@ -6,11 +6,11 @@
 #include <limits>
 #include <optional>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/shading/color/spaces.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "styles.hpp"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "styles.hxx"
 
 using data::outcomes::borrowed;
 

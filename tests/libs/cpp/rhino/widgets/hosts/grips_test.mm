@@ -1,8 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "data/outcomes/borrowed.hpp"
-#include "rhino/widgets/hosts/grips.hpp"
-#include "rhino_host/headless_document.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "rhino/widgets/hosts/grips.hxx"
+#include "rhino_host/headless_document.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -14,10 +14,10 @@
 #include <span>
 #include <vector>
 
-#include "geometry.hpp"
+#include "geometry.hxx"
 #include "rhino/modeling/curves.h"
-#include "rhino_host/library_session.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/library_session.hxx"
+#include "testing/string_makers.hxx"
 
 namespace {
 

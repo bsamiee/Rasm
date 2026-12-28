@@ -1,4 +1,4 @@
-#include "library.hpp"
+#include "library.hxx"
 
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
@@ -22,13 +22,13 @@
 #include <vector>
 
 #include "composition.h"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "following.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "following.hxx"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/fields/control.h"
 #include "interface.h"
 #include "weathering/exposure.h"

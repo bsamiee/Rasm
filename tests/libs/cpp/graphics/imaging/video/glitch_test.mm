@@ -12,10 +12,10 @@
 #include <ranges>
 #include <span>
 
-#include "graphics/imaging/masks/chains.hpp"
-#include "metal/chains.hpp"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/imaging/masks/chains.hxx"
+#include "metal/chains.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/video/glitch.h"

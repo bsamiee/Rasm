@@ -18,8 +18,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/vectors.h"
-#include "metal/image.hpp"
-#include "metal/operation.hpp"
+#include "metal/image.hxx"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/effects/particles/populations.h"

@@ -10,13 +10,13 @@
 #include <ranges>
 #include <vector>
 
-#include "foreground.hpp"
+#include "foreground.hxx"
 #include "graphics/imaging/filters/downsampling.h"
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/filters/guided.h"
-#include "graphics/imaging/filters/guided.hpp"
+#include "graphics/imaging/filters/guided.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::imaging {
 

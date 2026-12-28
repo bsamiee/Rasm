@@ -7,18 +7,18 @@
 #include <span>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/fields.hpp"
+#include "graphics/simulation/fields.hxx"
 #include "solver.h"
-#include "solver.hpp"
+#include "solver.hxx"
 #include "state.h"
 
 namespace graphics::simulation {

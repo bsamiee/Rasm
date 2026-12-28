@@ -24,20 +24,20 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/emulation/formats.hpp"
-#include "graphics/emulation/kernel.hpp"
-#include "graphics/emulation/memory/bytes.hpp"
-#include "graphics/emulation/raster.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/kernel.hxx"
+#include "graphics/emulation/memory/bytes.hxx"
+#include "graphics/emulation/raster.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/pace.hpp"
+#include "graphics/scheduling/pace.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
 
 #pragma clang assume_nonnull begin

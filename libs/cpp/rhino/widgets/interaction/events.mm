@@ -1,4 +1,4 @@
-#include "events.hpp"
+#include "events.hxx"
 
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
@@ -17,19 +17,19 @@
 #include <span>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "drags.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "drags.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/threads.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/threads.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/rows.hxx"
 
 using data::outcomes::borrowed;
 

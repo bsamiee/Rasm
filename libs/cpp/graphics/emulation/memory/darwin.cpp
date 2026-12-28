@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <limits>
 
-#include "bytes.hpp"
+#include "bytes.hxx"
 
 namespace graphics::emulation {
 

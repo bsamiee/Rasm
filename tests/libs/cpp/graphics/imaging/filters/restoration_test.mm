@@ -11,8 +11,8 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/image.hpp"
-#include "metal/operation.hpp"
+#include "metal/image.hxx"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/restoration.h"

@@ -16,7 +16,7 @@
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace effects {
 

@@ -13,14 +13,14 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/widgets/lists/display_lists.h"
-#include "scene.hpp"
+#include "scene.hxx"
 
 namespace bench::widgets {
 

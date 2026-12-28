@@ -11,9 +11,9 @@
 #include <span>
 #include <string>
 
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/queue.hxx"
 #include "layouts/current/digest.h"
 #include "layouts/moved/digest.h"
 

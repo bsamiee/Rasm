@@ -1,13 +1,13 @@
-#include "changes.hpp"
+#include "changes.hxx"
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
 
-#include "rhino/errors.hpp"
-#include "rhino/registrations.hpp"
-#include "rhino/render/sessions.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/registrations.hxx"
+#include "rhino/render/sessions.hxx"
 
 namespace rhino::events {
 

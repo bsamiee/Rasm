@@ -26,22 +26,22 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/registrations.hpp"
-#include "rhino/render/sessions.hpp"
-#include "rhino/text.hpp"
-#include "rhino/threads.hpp"
-#include "watchers.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/registrations.hxx"
+#include "rhino/render/sessions.hxx"
+#include "rhino/text.hxx"
+#include "rhino/threads.hxx"
+#include "watchers.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

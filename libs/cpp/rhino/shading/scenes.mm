@@ -1,4 +1,4 @@
-#include "scenes.hpp"
+#include "scenes.hxx"
 
 #import <Metal/Metal.h>
 #include <simd/matrix_types.h>
@@ -23,25 +23,25 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/plan.hpp"
-#include "graphics/scheduling/transients.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/scheduling/plan.hxx"
+#include "graphics/scheduling/transients.hxx"
+#include "rhino/arguments.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
+#include "rhino/identities.hxx"
 #include "rhino/pixels.h"
-#include "rhino/threads.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/passes.hpp"
+#include "rhino/threads.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/viewport/passes.hxx"
 #include "surfaces.h"
-#include "surfaces.hpp"
+#include "surfaces.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

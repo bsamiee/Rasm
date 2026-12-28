@@ -1,4 +1,4 @@
-#include "stages.hpp"
+#include "stages.hxx"
 
 #import <Metal/MTLTexture.h>
 
@@ -16,11 +16,11 @@
 #include <tuple>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::Digest;

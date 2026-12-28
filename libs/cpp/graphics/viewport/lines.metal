@@ -6,7 +6,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/vector/chains.hpp"
+#include "graphics/vector/chains.hxx"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
 #include "lines.h"

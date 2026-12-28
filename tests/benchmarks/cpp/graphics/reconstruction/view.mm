@@ -16,13 +16,13 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "graphics/reconstruction/frames.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/camera.h"
-#include "metal/buffer.hpp"
-#include "metal/runner.hpp"
+#include "metal/buffer.hxx"
+#include "metal/runner.hxx"
 
 namespace bench {
 

@@ -18,12 +18,12 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/errors.hpp"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rhino/slot_map.hpp"
-#include "slot_map_fuzzer.hpp"
-#include "testing/corpus.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/slot_map.hxx"
+#include "slot_map_fuzzer.hxx"
+#include "testing/corpus.hxx"
+#include "testing/string_makers.hxx"
 
 namespace rhino::values {
 

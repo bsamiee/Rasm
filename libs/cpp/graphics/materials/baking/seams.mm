@@ -1,4 +1,4 @@
-#include "seams.hpp"
+#include "seams.hxx"
 
 #include <algorithm>
 #include <cmath>

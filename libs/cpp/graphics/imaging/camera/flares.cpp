@@ -10,14 +10,14 @@
 #include <span>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "glare.h"
 #include "graphics/imaging/filters/downsampling.h"
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "lens.h"
-#include "lens.hpp"
+#include "lens.hxx"
 
 namespace graphics::imaging {
 

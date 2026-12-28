@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "graphics/effects/water/surface.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace effects {
 

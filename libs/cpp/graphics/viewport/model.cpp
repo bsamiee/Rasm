@@ -11,10 +11,10 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/limits.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "plans.h"
 #include "view.h"

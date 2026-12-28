@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/shading/primitives.h"
 
 namespace {

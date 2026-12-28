@@ -1,4 +1,4 @@
-#include "sampler.hpp"
+#include "sampler.hxx"
 
 #include <simd/simd.h>
 
@@ -22,10 +22,10 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/transients.hpp"
-#include "sampling/pages.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/scheduling/transients.hxx"
+#include "sampling/pages.hxx"
 
 #pragma clang assume_nonnull begin
 

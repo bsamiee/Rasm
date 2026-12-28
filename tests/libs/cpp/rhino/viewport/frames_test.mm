@@ -22,8 +22,8 @@
 #include "rhino/pixels.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/frames.h"
-#include "rhino_host/top_view.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/top_view.hxx"
+#include "testing/string_makers.hxx"
 
 namespace {
 

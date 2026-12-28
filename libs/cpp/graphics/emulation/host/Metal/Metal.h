@@ -13,10 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/emulation/image.hpp"
-#include "graphics/emulation/kernel.hpp"
-#include "graphics/emulation/memory/bytes.hpp"
-#include "graphics/emulation/raster.hpp"
+#include "graphics/emulation/image.hxx"
+#include "graphics/emulation/kernel.hxx"
+#include "graphics/emulation/memory/bytes.hxx"
+#include "graphics/emulation/raster.hxx"
 #include "graphics/shading/textures.h"
 
 #undef __weak

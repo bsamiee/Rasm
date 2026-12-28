@@ -8,13 +8,13 @@
 #include <optional>
 #include <span>
 
-#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/primitives/picking.hpp"
-#include "rhino_host/evaluated_list.hpp"
-#include "rhino_host/top_view.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/primitives/picking.hxx"
+#include "rhino_host/evaluated_list.hxx"
+#include "rhino_host/top_view.hxx"
+#include "testing/string_makers.hxx"
 
 namespace rhino::widgets {
 

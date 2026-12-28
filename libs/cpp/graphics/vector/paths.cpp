@@ -8,9 +8,9 @@
 #include <ranges>
 #include <span>
 
-#include "drawings.hpp"
+#include "drawings.hxx"
 #include "graphics/shading/vectors.h"
-#include "paths.hpp"
+#include "paths.hxx"
 
 namespace {
 

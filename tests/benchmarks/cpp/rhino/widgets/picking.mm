@@ -1,4 +1,4 @@
-#include "rhino/widgets/primitives/picking.hpp"
+#include "rhino/widgets/primitives/picking.hxx"
 
 #include <benchmark/state.h>
 #include <benchmark/types.h>
@@ -14,15 +14,15 @@
 #include <ranges>
 #include <utility>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "scene.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "scene.hxx"
 
 namespace bench::widgets {
 

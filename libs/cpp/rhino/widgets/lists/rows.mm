@@ -1,4 +1,4 @@
-#include "rows.hpp"
+#include "rows.hxx"
 
 #import <Metal/Metal.h>
 #include <magic_enum/magic_enum.hpp>
@@ -25,22 +25,22 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "display_lists.h"
-#include "motions.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "motions.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/text.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "scalars.hpp"
+#include "rhino/text.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "scalars.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

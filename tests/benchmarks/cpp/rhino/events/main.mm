@@ -9,13 +9,13 @@
 #include <ranges>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
-#include "data/outcomes/borrowed.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
+#include "data/outcomes/borrowed.hxx"
 #include "rhino/events/watchers.h"
-#include "rhino/events/watchers.hpp"
+#include "rhino/events/watchers.hxx"
 #include "rhino/session.h"
-#include "rhino_host/runtime.hpp"
+#include "rhino_host/runtime.hxx"
 
 using data::outcomes::borrowed;
 

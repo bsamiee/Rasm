@@ -10,7 +10,7 @@
 #include <numbers>
 #include <ranges>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/morphology.h"

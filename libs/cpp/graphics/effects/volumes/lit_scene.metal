@@ -15,7 +15,7 @@
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 #include "lit_scene.h"
-#include "matter.hpp"
+#include "matter.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

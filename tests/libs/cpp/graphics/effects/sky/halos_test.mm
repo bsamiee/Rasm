@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/effects/sky/halos.h"

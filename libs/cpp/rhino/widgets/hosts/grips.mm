@@ -1,4 +1,4 @@
-#include "grips.hpp"
+#include "grips.hxx"
 
 #include <boost/scope/scope_exit.hpp>
 
@@ -26,30 +26,30 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "overlay.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "overlay.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/registrations.hpp"
-#include "rhino/threads.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/interaction/drags.hpp"
-#include "rhino/widgets/interaction/events.hpp"
-#include "rhino/widgets/interaction/guides.hpp"
-#include "rhino/widgets/interaction/holds.hpp"
-#include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/registrations.hxx"
+#include "rhino/threads.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/interaction/drags.hxx"
+#include "rhino/widgets/interaction/events.hxx"
+#include "rhino/widgets/interaction/guides.hxx"
+#include "rhino/widgets/interaction/holds.hxx"
+#include "rhino/widgets/interaction/pointers.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/picking.hpp"
-#include "scenes.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/picking.hxx"
+#include "scenes.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

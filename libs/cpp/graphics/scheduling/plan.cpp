@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <optional>
 
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 
 namespace graphics::scheduling {
 

@@ -11,7 +11,7 @@
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
-#include "surfaces.hpp"
+#include "surfaces.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

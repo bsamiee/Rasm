@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "graphics/materials/interface_digest.h"
-#include "materials/library.hpp"
-#include "metal/compute_harness.hpp"
+#include "materials/library.hxx"
+#include "metal/compute_harness.hxx"
 
 namespace material {
 

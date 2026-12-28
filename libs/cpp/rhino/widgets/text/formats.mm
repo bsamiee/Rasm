@@ -1,4 +1,4 @@
-#include "formats.hpp"
+#include "formats.hxx"
 
 #import <Foundation/NSCharacterSet.h>
 
@@ -21,17 +21,17 @@
 #include <string_view>
 #include <vector>
 
-#include "lettering.hpp"
+#include "lettering.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "rhino/widgets/primitives/rulers.hxx"
 
 namespace rhino::widgets {
 

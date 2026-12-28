@@ -28,15 +28,15 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "catalog.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/analysis/appearance.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/vectors.h"
 #include "library.h"
-#include "records.hpp"
+#include "records.hxx"
 #include "stage.h"
 
 using data::outcomes::borrowed;

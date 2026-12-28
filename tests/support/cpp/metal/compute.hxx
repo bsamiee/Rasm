@@ -1,0 +1,358 @@
+#pragma once
+
+#if !__has_feature(objc_arc)
+#error "Metal test support requires Objective-C ARC"
+#endif
+
+#import <Metal/Metal.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <compare>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "buffer.hxx"
+
+namespace test::metal {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+template <typename Scalar>
+inline constexpr auto scalar_type = [] consteval {
+    struct Scalar_row {
+        bool match;
+        MTLDataType type;
+    };
+
+    constexpr std::array scalars{
+        Scalar_row{.match = std::same_as<Scalar, bool>, .type = MTLDataTypeBool},
+        Scalar_row{.match = std::same_as<Scalar, std::int8_t>, .type = MTLDataTypeChar},
+        Scalar_row{.match = std::same_as<Scalar, std::uint8_t>, .type = MTLDataTypeUChar},
+        Scalar_row{.match = std::same_as<Scalar, std::int16_t>, .type = MTLDataTypeShort},
+        Scalar_row{.match = std::same_as<Scalar, std::uint16_t>, .type = MTLDataTypeUShort},
+        Scalar_row{.match = std::same_as<Scalar, std::int32_t>, .type = MTLDataTypeInt},
+        Scalar_row{.match = std::same_as<Scalar, std::uint32_t>, .type = MTLDataTypeUInt},
+        Scalar_row{.match = std::same_as<Scalar, _Float16>, .type = MTLDataTypeHalf},
+        Scalar_row{.match = std::same_as<Scalar, float>, .type = MTLDataTypeFloat}
+    };
+    const auto match = std::ranges::find(scalars, true, &Scalar_row::match);
+    return match != scalars.end() ? match->type : MTLDataTypeNone;
+}();
+
+template <typename Enum>
+    requires std::is_enum_v<Enum>
+inline constexpr auto scalar_type<Enum> = scalar_type<std::underlying_type_t<Enum>>;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename T>
+concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>) && (!std::is_array_v<T>);
+
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, readback, feature };
+
+struct Compute_error {
+    Compute_failure kind;
+    std::string detail;
+};
+
+// --- [DISPATCHES]
+
+struct Buffer_binding {
+    NSUInteger index{};
+    id<MTLBuffer> _Nullable buffer;
+    NSUInteger offset{};
+};
+
+struct Texture_binding {
+    NSUInteger index{};
+    id<MTLTexture> _Nullable texture;
+};
+
+struct Threadgroup_memory {
+    NSUInteger index{};
+    NSUInteger length{};
+
+    constexpr auto bytes() const noexcept -> NSUInteger {
+        constexpr NSUInteger alignment = 16U;
+        return (length + alignment - 1U) / alignment * alignment;
+    }
+};
+
+struct Texture_layout {
+    std::optional<NSUInteger> slices{};
+    bool volume{};
+};
+
+struct Function_constant {
+    struct Value {
+        MTLDataType type;
+        alignas(std::uint32_t) std::array<std::byte, sizeof(std::uint32_t)> bytes{};
+
+        template <typename Scalar>
+            requires(scalar_type<Scalar> != MTLDataTypeNone)
+        constexpr explicit(false) Value(Scalar scalar) noexcept
+            : type{scalar_type<Scalar>} {
+            std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof(Scalar)>>(scalar), bytes.begin());
+        }
+
+        auto operator<=>(const Value&) const = default;
+    };
+
+    NSUInteger index{};
+    Value value{false};
+
+    auto operator<=>(const Function_constant&) const = default;
+};
+
+struct Stitched_graph {
+    std::string function_name{};
+    std::vector<std::string> steps{};
+    std::string next_step{"imaging_next_step"};
+
+    auto operator<=>(const Stitched_graph&) const = default;
+};
+
+struct Dispatch {
+    std::string entry;
+    MTLSize grid{};
+    std::vector<Buffer_binding> buffers{};
+    std::vector<Texture_binding> textures{};
+    std::vector<Threadgroup_memory> threadgroup_memory{};
+    std::optional<MTLSize> threadgroup{};
+    std::vector<id<MTLAllocation>> indirect_resources{};
+    std::vector<Function_constant> constants{};
+    std::optional<Stitched_graph> stitched{};
+    std::optional<MTLSize> threadgroups{};
+};
+
+// --- [RENDERING]
+
+struct Render_attachment {
+    id<MTLTexture> _Nonnull texture;
+    MTLClearColor clear{};
+    MTLLoadAction load{MTLLoadActionClear};
+    MTLStoreAction store{MTLStoreActionStore};
+};
+
+struct Depth_attachment {
+    id<MTLTexture> _Nonnull texture;
+    double clear{1.0};
+    MTLLoadAction load{MTLLoadActionClear};
+    MTLStoreAction store{MTLStoreActionStore};
+};
+
+struct Blend_equation {
+    MTLBlendFactor source{MTLBlendFactorOne};
+    MTLBlendFactor destination{MTLBlendFactorZero};
+    MTLBlendOperation operation{MTLBlendOperationAdd};
+
+    auto operator<=>(const Blend_equation&) const = default;
+};
+
+struct Blending {
+    Blend_equation rgb;
+    Blend_equation alpha;
+
+    auto operator<=>(const Blending&) const = default;
+};
+
+struct Color_target {
+    MTLColorWriteMask write_mask{MTLColorWriteMaskAll};
+    std::optional<Blending> blending{};
+
+    auto operator<=>(const Color_target&) const = default;
+};
+
+struct Render_draw {
+    std::string vertex_entry;
+    std::string fragment_entry;
+    std::vector<Buffer_binding> vertex_buffers{};
+    std::vector<Buffer_binding> fragment_buffers{};
+    std::vector<Texture_binding> fragment_textures{};
+    std::vector<Color_target> targets{};
+    MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
+    NSUInteger vertex_count{3U};
+    NSUInteger instance_count{1U};
+    std::vector<Texture_binding> vertex_textures{};
+    std::vector<id<MTLAllocation>> indirect_resources{};
+    id<MTLDepthStencilState> _Nullable depth_stencil_state{};
+    std::vector<Function_constant> constants{};
+};
+
+struct Render_pass {
+    std::vector<Render_attachment> colors{};
+    std::vector<Render_draw> draws{};
+    std::optional<Depth_attachment> depth{};
+};
+
+struct Step : std::variant<Dispatch, Render_pass> {
+    using variant::variant;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto ns_string(std::string_view text) -> NSString* _Nonnull;
+
+auto report(std::string_view text) -> void;
+
+auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
+
+auto require(bool holds, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<void, Compute_error>;
+
+template <typename Handle>
+auto present(Handle value, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<Handle, Compute_error> {
+    return value != nil ? std::expected<Handle, Compute_error>{value} : failure(kind, detail, error);
+}
+
+auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
+
+auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
+
+auto contain(std::invocable auto work, std::string_view context) noexcept -> std::invoke_result_t<decltype(work)> try {
+    @autoreleasepool {
+        try {
+            return std::invoke(std::move(work));
+        } catch (NSException* __unsafe_unretained exception) {
+            NSString* const description = exception.reason.length == 0U ? exception.name : exception.reason;
+            const char* const detail = description.UTF8String;
+            return detail == nullptr ? failure(Compute_failure::command, context) : failure(Compute_failure::command, std::format("{}: {}", context, detail));
+        } catch (const std::exception& exception) {
+            return failure(Compute_failure::command, std::format("{}: {}", context, exception.what()));
+        } catch (...) {
+            return failure(Compute_failure::command, context);
+        }
+    }
+} catch (...) {
+    return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = "Out of memory"}};
+}
+
+auto companion_library() -> std::filesystem::path;
+
+auto companion_layout() -> std::string;
+
+class Compute_harness {
+public:
+    static auto open(const std::filesystem::path& library_path = companion_library()) -> std::expected<Compute_harness, Compute_error>;
+
+    auto device() const noexcept -> id<MTLDevice> _Nonnull;
+
+    // --- [RESOURCES]
+
+    template <typename Values>
+        requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<const Values>>
+                 && (!std::is_volatile_v<std::remove_reference_t<std::ranges::range_reference_t<const Values>>>)
+    auto upload(const Values& values) const -> std::expected<id<MTLBuffer>, Compute_error> {
+        @autoreleasepool {
+            const auto owner = device();
+            const auto count = std::ranges::size(values);
+            constexpr auto element_bytes = sizeof(std::ranges::range_value_t<const Values>);
+            return count > 0 && count <= owner.maxBufferLength / element_bytes
+                       ? present([owner newBufferWithBytes:std::ranges::data(values) length:count * element_bytes options:MTLResourceStorageModeShared],
+                             Compute_failure::buffer,
+                             "Cannot allocate shared buffer")
+                       : failure(Compute_failure::buffer, "Shared buffer size is outside device limits");
+        }
+    }
+
+    auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
+    auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
+        -> std::expected<id<MTLTexture>, Compute_error>;
+
+    // --- [SUBMISSION]
+
+    auto run(std::span<const Step> steps) const -> std::expected<void, Compute_error>;
+
+    // --- [READBACK]
+
+    template <Readback T>
+    auto read(id<MTLBuffer> _Nullable buffer) const -> std::expected<std::vector<T>, Compute_error> {
+        const auto bytes = buffer != nil && buffer.device == device() ? buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)) : std::span<const std::byte>{};
+        return bytes.empty() ? failure(Compute_failure::readback, "Expected a nonempty shared buffer on the harness device")
+                             : readback<T>(bytes.size(), [bytes](std::span<std::byte> destination) { std::ranges::copy(bytes, destination.begin()); });
+    }
+
+    template <Readback T>
+    auto read_texture(id<MTLTexture> _Nullable texture, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
+        const auto type = texture.textureType;
+        return type == (slice ? MTLTextureType2DArray : MTLTextureType2D) ? read_texture<T>(texture, MTLRegionMake2D(0U, 0U, texture.width, texture.height), 0U, slice)
+                                                                          : failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture");
+    }
+
+    template <Readback T>
+    auto read_texture(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
+        @autoreleasepool {
+            return texture_readback(texture, region, level, slice).and_then([](const Texture_readback& source) -> std::expected<std::vector<T>, Compute_error> {
+                return std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, source)
+                           ? readback<T>(source.required_bytes, [&source](std::span<std::byte> destination) { source.copy_to(destination); })
+                           : failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
+            });
+        }
+    }
+
+private:
+    struct State;
+
+    template <Readback T>
+    static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
+        const auto count = byte_count / sizeof(T);
+        const auto copy_elements = [&] -> std::expected<std::vector<T>, Compute_error> {
+            std::vector<T> output(count);
+            std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
+            return std::expected<std::vector<T>, Compute_error>{std::move(output)};
+        };
+        return byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size() ? copy_elements()
+                                                                                                   : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
+    }
+
+    struct Texture_readback {
+        id<MTLTexture> _Nonnull texture;
+        MTLRegion region;
+        NSUInteger level;
+        NSUInteger slice;
+        NSUInteger row_bytes;
+        NSUInteger image_stride;
+        NSUInteger required_bytes;
+        NSUInteger block_bytes;
+        NSUInteger channels;
+        MTLDataType component;
+
+        auto copy_to(std::span<std::byte> destination) const -> void;
+    };
+
+    template <typename T>
+    static constexpr auto pixel_matches(std::type_identity<T>, const Texture_readback& layout) -> bool {
+        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == 1 && layout.block_bytes == sizeof(T);
+    }
+
+    template <typename T, std::size_t N>
+    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const Texture_readback& layout) -> bool {
+        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
+    }
+
+    explicit Compute_harness(std::shared_ptr<State> state) noexcept
+        : state_{std::move(state)} {}
+
+    auto texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice) const -> std::expected<Texture_readback, Compute_error>;
+
+    std::shared_ptr<State> state_;
+};
+
+}

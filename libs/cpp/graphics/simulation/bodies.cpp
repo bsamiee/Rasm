@@ -1,15 +1,15 @@
-#include "bodies.hpp"
+#include "bodies.hxx"
 
 #include <algorithm>
 #include <cstddef>
 #include <utility>
 
 #include "domain.h"
-#include "domain.hpp"
+#include "domain.hxx"
 #include "fields.h"
-#include "fields.hpp"
+#include "fields.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::simulation {
 

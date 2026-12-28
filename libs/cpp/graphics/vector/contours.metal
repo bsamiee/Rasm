@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "chains.hpp"
+#include "chains.hxx"
 #include "contours.h"
-#include "contours.hpp"
+#include "contours.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"

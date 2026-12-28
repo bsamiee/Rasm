@@ -11,9 +11,9 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/dispatch.hpp"
+#include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/paths.h"
-#include "testing/tolerance.hpp"
+#include "testing/tolerance.hxx"
 
 namespace {
 

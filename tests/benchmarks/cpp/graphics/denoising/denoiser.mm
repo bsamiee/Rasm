@@ -13,10 +13,10 @@
 #include <string>
 #include <utility>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "graphics/denoising/denoising.h"
-#include "metal/runner.hpp"
+#include "metal/runner.hxx"
 
 namespace bench {
 

@@ -1,4 +1,4 @@
-#include "rulers.hpp"
+#include "rulers.hxx"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -19,20 +19,20 @@
 #include <vector>
 
 #include "graphics/shading/parameter.h"
-#include "paints.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "paints.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/viewport/passes.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "shapes.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "rhino/widgets/text/formats.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "shapes.hxx"
 
 namespace rhino::widgets {
 

@@ -1,4 +1,4 @@
-#include "rhino/widgets/interaction/drags.hpp"
+#include "rhino/widgets/interaction/drags.hxx"
 
 #include <benchmark/state.h>
 #include <benchmark/types.h>
@@ -13,15 +13,15 @@
 #include <ranges>
 #include <span>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "scene.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "scene.hxx"
 
 namespace bench::widgets {
 

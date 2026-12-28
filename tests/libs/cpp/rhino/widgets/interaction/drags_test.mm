@@ -8,12 +8,12 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/geometry.hpp"
-#include "rhino/widgets/interaction/drags.hpp"
+#include "rhino/geometry.hxx"
+#include "rhino/widgets/interaction/drags.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
 
 namespace rhino::widgets {
 

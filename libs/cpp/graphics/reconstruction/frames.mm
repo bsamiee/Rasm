@@ -26,11 +26,11 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
 

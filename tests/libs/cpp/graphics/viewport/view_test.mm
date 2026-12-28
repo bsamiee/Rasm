@@ -17,7 +17,7 @@ extern "C" {
 #include "graphics/viewport/visibility.h"
 }
 
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace viewport {
 

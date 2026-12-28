@@ -13,7 +13,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "measurement.h"
-#include "measurement.hpp"
+#include "measurement.hxx"
 
 struct Palette_sums {
     uint words[palette_lanes][2];

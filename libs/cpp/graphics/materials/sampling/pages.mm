@@ -1,4 +1,4 @@
-#include "pages.hpp"
+#include "pages.hxx"
 
 #import <Metal/MTLTypes.h>
 
@@ -8,10 +8,10 @@
 #include <ranges>
 #include <utility>
 
-#include "data/outcomes/lookup.hpp"
+#include "data/outcomes/lookup.hxx"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
-#include "graphics/materials/library.hpp"
+#include "graphics/materials/library.hxx"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;

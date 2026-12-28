@@ -13,8 +13,8 @@
 #include <utility>
 #include <vector>
 
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/painting/mosaics.h"

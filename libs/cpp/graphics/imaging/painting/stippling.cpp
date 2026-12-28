@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/analysis/structure_tensor.hpp"
-#include "graphics/imaging/filters/distance_transform.hpp"
+#include "graphics/imaging/analysis/structure_tensor.hxx"
+#include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "sites.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "sites.hxx"
 
 namespace graphics::imaging {
 

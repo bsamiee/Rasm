@@ -29,11 +29,11 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/materials/interface.h"
 #include "graphics/materials/interface_digest.h"
-#include "library.hpp"
-#include "metal/compute.hpp"
+#include "library.hxx"
+#include "metal/compute.hxx"
 
 using data::outcomes::each;
 using test::material::made;

@@ -63,8 +63,8 @@ endfunction()
 
 # --- [DOCUMENTS]
 
-set(document_headers geometry_kernel.hpp headless_document.hpp library_session.hpp top_view.hpp)
-set_source_files_properties(${document_headers} evaluated_list.hpp PROPERTIES LANGUAGE OBJCXX)
+set(document_headers geometry_kernel.hxx headless_document.hxx library_session.hxx top_view.hxx)
+set_source_files_properties(${document_headers} evaluated_list.hxx PROPERTIES LANGUAGE OBJCXX)
 
 add_library(rasm-rhino-document-fixture STATIC geometry_kernel.mm headless_document.mm)
 target_sources(rasm-rhino-document-fixture PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ${document_headers})
@@ -76,7 +76,7 @@ reuse_rhino_headers(rasm-rhino-document-fixture)
 # --- [SCENES]
 
 add_library(rasm-rhino-scene-fixture INTERFACE)
-target_sources(rasm-rhino-scene-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES evaluated_list.hpp)
+target_sources(rasm-rhino-scene-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES evaluated_list.hxx)
 target_link_libraries(rasm-rhino-scene-fixture INTERFACE "$<COMPILE_ONLY:rasm-rhino-objects>" rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
 target_frameworks(rasm-rhino-scene-fixture INTERFACE Foundation)
 
@@ -87,8 +87,8 @@ target_link_libraries(rasm-rhino-suite PRIVATE Catch2::Catch2 PUBLIC rasm-rhino-
 reuse_rhino_headers(rasm-rhino-suite)
 
 add_library(rasm-rhino-bench INTERFACE)
-target_sources(rasm-rhino-bench INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES runtime.hpp)
-set_source_files_properties(runtime.hpp PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-rhino-bench INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES runtime.hxx)
+set_source_files_properties(runtime.hxx PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(
     rasm-rhino-bench
     INTERFACE

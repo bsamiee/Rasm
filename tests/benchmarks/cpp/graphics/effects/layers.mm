@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "bench/runner.hpp"
+#include "bench/runner.hxx"
 #include "graphics/effects/layers/drawing.h"
 #include "graphics/effects/layers/forms.h"
 #include "graphics/effects/layers/regions.h"
@@ -21,7 +21,7 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
-#include "metal/runner.hpp"
+#include "metal/runner.hxx"
 
 namespace bench {
 

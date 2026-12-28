@@ -1,4 +1,4 @@
-#include "flow.hpp"
+#include "flow.hxx"
 
 #import <Metal/Metal.h>
 
@@ -17,14 +17,14 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/motion.h"
-#include "graphics/simulation/bodies.hpp"
-#include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/bodies.hxx"
+#include "graphics/simulation/domain.hxx"
 
 namespace {
 

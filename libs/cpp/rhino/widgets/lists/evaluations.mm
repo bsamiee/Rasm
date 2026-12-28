@@ -1,4 +1,4 @@
-#include "evaluations.hpp"
+#include "evaluations.hxx"
 
 #include <boost/scope/scope_exit.hpp>
 #include <boost/scope/scope_fail.hpp>
@@ -18,19 +18,19 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "display_lists.h"
-#include "display_lists.hpp"
-#include "motions.hpp"
+#include "display_lists.hxx"
+#include "motions.hxx"
 #include "rhino/identities.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
-#include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/labels.hpp"
-#include "rows.hpp"
-#include "scalars.hpp"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
+#include "rhino/widgets/text/formats.hxx"
+#include "rhino/widgets/text/labels.hxx"
+#include "rows.hxx"
+#include "scalars.hxx"
 
 using data::outcomes::borrowed;
 

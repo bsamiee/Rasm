@@ -1,4 +1,4 @@
-#include "appearance.hpp"
+#include "appearance.hxx"
 
 #include <Accelerate/Accelerate.h>
 

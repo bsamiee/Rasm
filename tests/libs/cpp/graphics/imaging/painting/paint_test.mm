@@ -9,7 +9,7 @@
 #include <limits>
 #include <numbers>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/painting/paint.h"

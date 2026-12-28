@@ -9,7 +9,7 @@
 #include <ranges>
 #include <span>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 

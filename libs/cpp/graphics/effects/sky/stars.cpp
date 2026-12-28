@@ -8,11 +8,11 @@
 #include <numbers>
 
 #include "graphics/effects/particles/populations.h"
-#include "graphics/effects/particles/visits.hpp"
+#include "graphics/effects/particles/visits.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/visits.hpp"
+#include "graphics/shading/fields/visits.hxx"
 
 namespace graphics::effects {
 

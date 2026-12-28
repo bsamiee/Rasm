@@ -16,11 +16,11 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "rhino/errors.h"
 #include "rhino/viewport/depth.h"
-#include "rhino_host/runtime.hpp"
+#include "rhino_host/runtime.hxx"
 
 namespace bench {
 

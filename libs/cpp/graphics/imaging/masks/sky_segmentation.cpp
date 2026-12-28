@@ -10,12 +10,12 @@
 #include <utility>
 
 #include "foreground.h"
-#include "foreground.hpp"
+#include "foreground.hxx"
 #include "graphics/imaging/analysis/pyramids.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/analysis/pyramids.hxx"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 #pragma clang assume_nonnull begin
 

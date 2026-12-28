@@ -1,4 +1,4 @@
-#include "domain.hpp"
+#include "domain.hxx"
 
 #include <algorithm>
 #include <array>
@@ -13,8 +13,8 @@
 #include <string>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/plan.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/primitives.h"

@@ -1,4 +1,4 @@
-#include "records.hpp"
+#include "records.hxx"
 
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/json/write.hpp>
@@ -30,13 +30,13 @@
 #include <variant>
 #include <vector>
 
-#include "catalog.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "catalog.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "design.h"
-#include "following.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "following.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"

@@ -1,4 +1,4 @@
-#include "runner.hpp"
+#include "runner.hxx"
 
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
@@ -39,11 +39,11 @@
 #include <variant>
 #include <vector>
 
-#include "counters.hpp"
-#include "heap.hpp"
-#include "host.hpp"
-#include "metric.hpp"
-#include "results.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
+#include "host.hxx"
+#include "metric.hxx"
+#include "results.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/analysis/lighting.h"

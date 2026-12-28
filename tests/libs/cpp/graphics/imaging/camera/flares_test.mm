@@ -9,8 +9,8 @@
 #include <ranges>
 
 #include "graphics/imaging/camera/flares.h"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 

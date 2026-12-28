@@ -17,15 +17,15 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "geometry/meshes/atlas.h"
 #include "geometry/meshes/curvature.h"
 #include "geometry/meshes/drainage.h"
 #include "geometry/meshes/openness.h"
 #include "geometry/meshes/scene.h"
 #include "graphics/shading/primitives.h"
-#include "meshes/solids.hpp"
+#include "meshes/solids.hxx"
 
 namespace bench {
 

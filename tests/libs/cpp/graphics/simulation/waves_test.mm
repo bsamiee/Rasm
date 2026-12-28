@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "graphics/simulation/waves.h"
-#include "library.hpp"
+#include "library.hxx"
 
 namespace {
 

@@ -4,8 +4,8 @@
 #include <expected>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "pyramids.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "pyramids.hxx"
 
 namespace graphics::imaging {
 

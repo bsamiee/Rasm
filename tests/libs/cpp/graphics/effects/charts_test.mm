@@ -13,7 +13,7 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/charts/cells.h"

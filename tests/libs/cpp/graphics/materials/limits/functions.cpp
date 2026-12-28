@@ -1,4 +1,4 @@
-#include "functions.hpp"
+#include "functions.hxx"
 
 #include <metal_stdlib>
 

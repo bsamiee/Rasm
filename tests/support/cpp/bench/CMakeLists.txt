@@ -13,7 +13,7 @@ find_package(xxHash CONFIG REQUIRED GLOBAL)
 # --- [RUNNER]
 
 add_library(rasm-bench STATIC runner.cpp)
-target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES counters.hpp heap.hpp host.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES metric.hpp results.hpp runner.hpp)
+target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES counters.hxx heap.hxx host.hxx PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES metric.hxx results.hxx runner.hxx)
 target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE cpptrace::cpptrace glaze::glaze magic_enum::magic_enum xxHash::xxhash)
 if(APPLE)
     target_sources(rasm-bench PRIVATE host_apple.mm)
@@ -29,7 +29,7 @@ endif()
 
 if(NOT WIN32 AND NOT TOOLCHAIN_SANITIZERS)
     add_library(rasm-bench-heap SHARED heap.cpp)
-    target_sources(rasm-bench-heap PRIVATE FILE_SET private_headers TYPE HEADERS FILES counters.hpp heap.hpp)
+    target_sources(rasm-bench-heap PRIVATE FILE_SET private_headers TYPE HEADERS FILES counters.hxx heap.hxx)
     target_link_libraries(rasm-bench-heap PRIVATE xxHash::xxhash)
     if(APPLE)
         find_library(objc_library objc NO_CACHE REQUIRED)

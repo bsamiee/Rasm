@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "chains.hpp"
+#include "chains.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "paths.h"

@@ -1,4 +1,4 @@
-#include "world.hpp"
+#include "world.hxx"
 
 #include <atomic>
 #include <cmath>
@@ -8,11 +8,11 @@
 #include <new>
 #include <set>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/interface_digest.h"
 
 using data::outcomes::borrowed;

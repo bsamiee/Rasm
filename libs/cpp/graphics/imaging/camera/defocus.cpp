@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "lens.h"
-#include "lens.hpp"
+#include "lens.hxx"
 
 namespace graphics::imaging {
 

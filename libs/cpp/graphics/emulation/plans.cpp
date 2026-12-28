@@ -1,4 +1,4 @@
-#include "plans.hpp"
+#include "plans.hxx"
 
 #include <algorithm>
 #include <array>
@@ -11,12 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "formats.hpp"
-#include "graphics/scheduling/plan.hpp"
-#include "kernel.hpp"
-#include "raster.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "formats.hxx"
+#include "graphics/scheduling/plan.hxx"
+#include "kernel.hxx"
+#include "raster.hxx"
 
 #pragma clang assume_nonnull begin
 

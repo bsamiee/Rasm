@@ -1,4 +1,4 @@
-#include "bake.hpp"
+#include "bake.hxx"
 
 #include <simd/simd.h>
 
@@ -13,12 +13,12 @@
 #include <tuple>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "design.hpp"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "design.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 
 using data::outcomes::each;
 using graphics::scheduling::Argument;

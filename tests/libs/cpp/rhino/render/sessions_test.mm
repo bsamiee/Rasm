@@ -11,8 +11,8 @@
 #include "rhino/pixels.h"
 #include "rhino/render/sessions.h"
 #include "rhino/views.h"
-#include "rhino_host/library_session.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/library_session.hxx"
+#include "testing/string_makers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

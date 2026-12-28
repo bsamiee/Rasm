@@ -25,12 +25,12 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/vector/drawing.hpp"
+#include "graphics/vector/drawing.hxx"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
-#include "testing/tolerance.hpp"
+#include "testing/tolerance.hxx"
 
 namespace {
 

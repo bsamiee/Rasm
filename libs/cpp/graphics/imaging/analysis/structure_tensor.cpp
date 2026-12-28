@@ -4,8 +4,8 @@
 #include <expected>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "structure_tensor.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "structure_tensor.hxx"
 
 namespace graphics::imaging {
 

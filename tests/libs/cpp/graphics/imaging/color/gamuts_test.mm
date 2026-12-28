@@ -7,8 +7,8 @@
 #include <ranges>
 #include <span>
 
-#include "metal/image.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/color/gamuts.h"

@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"

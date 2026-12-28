@@ -19,11 +19,11 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
-#include "materials/library.hpp"
-#include "metal/compute.hpp"
-#include "metal/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
+#include "materials/library.hxx"
+#include "metal/compute.hxx"
+#include "metal/runner.hxx"
 
 namespace bench {
 

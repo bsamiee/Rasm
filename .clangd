@@ -43,16 +43,16 @@ CompileFlags: { Add: -std=c++2d }
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hpp|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
     PathExclude: 'tests/libs/cpp/graphics/shading/(math|fields/noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---
-If: { PathMatch: '.*\.(h|hpp)' }
+If: { PathMatch: '.*\.(h|hxx)' }
 Diagnostics: { Suppress: [pp_macro_not_used] }
 ---
 If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/client\.(c|mm)'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---
-If: { PathMatch: .*\.hpp }
+If: { PathMatch: .*\.hxx }
 Index: { Background: Skip }

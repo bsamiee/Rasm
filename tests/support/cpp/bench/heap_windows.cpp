@@ -12,8 +12,8 @@
 #include <ranges>
 #include <span>
 
-#include "counters.hpp"
-#include "heap.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
 
 namespace {
 

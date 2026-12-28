@@ -17,7 +17,7 @@
 #include "graphics/shading/vectors.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paths.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

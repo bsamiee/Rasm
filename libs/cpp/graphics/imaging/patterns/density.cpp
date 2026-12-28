@@ -7,7 +7,7 @@
 #include <utility>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 #pragma clang assume_nonnull begin
 

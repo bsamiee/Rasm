@@ -1,4 +1,4 @@
-#include "pyramids.hpp"
+#include "pyramids.hxx"
 
 #include <cstddef>
 #include <cstdint>
@@ -6,10 +6,10 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "pyramids.h"
 
 namespace graphics::imaging {

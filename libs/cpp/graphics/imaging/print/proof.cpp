@@ -15,14 +15,14 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/imaging/analysis/sorting.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/imaging/analysis/sorting.hxx"
 #include "graphics/imaging/analysis/stripes.h"
-#include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/color/dither.hpp"
+#include "graphics/imaging/color/dither.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"

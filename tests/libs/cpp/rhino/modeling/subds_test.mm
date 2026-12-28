@@ -11,15 +11,15 @@
 #include <set>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "geometry.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "geometry.hxx"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/modeling/subds.h"
-#include "rhino_host/library_session.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/library_session.hxx"
+#include "testing/string_makers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

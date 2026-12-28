@@ -1,4 +1,4 @@
-#include "distance_transform.hpp"
+#include "distance_transform.hxx"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +8,7 @@
 
 #include "distance_transform.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::imaging {
 

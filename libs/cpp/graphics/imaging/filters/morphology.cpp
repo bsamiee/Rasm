@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "morphology.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "morphology.hxx"
 
 namespace graphics::imaging {
 

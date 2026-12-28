@@ -4,7 +4,7 @@
 #include <array>
 #include <cmath>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/imaging/color/gain_maps.h"

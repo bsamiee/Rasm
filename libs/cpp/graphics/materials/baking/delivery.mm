@@ -1,4 +1,4 @@
-#include "delivery.hpp"
+#include "delivery.hxx"
 
 #include <array>
 #include <bit>
@@ -9,7 +9,7 @@
 #include <map>
 #include <string>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/padding.h"
 
 using graphics::scheduling::bytes;

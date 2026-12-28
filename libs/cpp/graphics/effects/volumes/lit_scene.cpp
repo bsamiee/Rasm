@@ -15,21 +15,21 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/effects/particles/sprites.h"
-#include "graphics/effects/seen_scene.hpp"
+#include "graphics/effects/seen_scene.hxx"
 #include "graphics/effects/volumes/fire.h"
 #include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.h"
-#include "matter.hpp"
+#include "matter.hxx"
 
 namespace graphics::effects {
 

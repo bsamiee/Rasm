@@ -1,4 +1,4 @@
-#include "heap.hpp"
+#include "heap.hxx"
 
 #include <xxhash.h>
 
@@ -14,7 +14,7 @@
 #include <ranges>
 #include <span>
 
-#include "counters.hpp"
+#include "counters.hxx"
 
 namespace bench {
 

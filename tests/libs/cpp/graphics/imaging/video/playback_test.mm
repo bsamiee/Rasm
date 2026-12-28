@@ -13,8 +13,8 @@
 
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/video/playback.h"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace imaging {
 

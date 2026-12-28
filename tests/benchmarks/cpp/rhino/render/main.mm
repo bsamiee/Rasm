@@ -16,13 +16,13 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
-#include "rhino/boundary.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/errors.h"
 #include "rhino/pixels.h"
 #include "rhino/render/sessions.h"
-#include "rhino_host/runtime.hpp"
+#include "rhino_host/runtime.hxx"
 
 namespace bench {
 

@@ -17,7 +17,7 @@
 #include <ranges>
 #include <vector>
 
-#include "../library.hpp"
+#include "../library.hxx"
 
 namespace {
 

@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "coverage.hpp"
+#include "coverage.hxx"
 #include "drawings.h"
-#include "drawings.hpp"
+#include "drawings.hxx"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"
@@ -12,7 +12,7 @@
 #include "graphics/shading/random/hash.h"
 #include "paints.h"
 #include "paths.h"
-#include "strokes.hpp"
+#include "strokes.hxx"
 
 namespace {
 

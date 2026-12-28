@@ -9,16 +9,16 @@
 #include <span>
 #include <utility>
 
-#include "rhino/registrations.hpp"
+#include "rhino/registrations.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "rhino_host/evaluated_list.hpp"
-#include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "rhino_host/evaluated_list.hxx"
+#include "testing/string_makers.hxx"
+#include "testing/tolerance.hxx"
 
 namespace rhino::widgets {
 

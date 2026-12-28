@@ -18,7 +18,7 @@
 #include <span>
 #include <string_view>
 
-#include "functions.hpp"
+#include "functions.hxx"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

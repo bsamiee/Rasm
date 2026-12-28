@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <ranges>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/imaging/film/damage.h"

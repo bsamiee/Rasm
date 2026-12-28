@@ -30,20 +30,20 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "design.hpp"
-#include "following.hpp"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "catalog.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "design.hxx"
+#include "following.hxx"
+#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/primitives.h"
 #include "layouts/bonds.h"
 #include "layouts/unit_list.h"
-#include "library.hpp"
-#include "records.hpp"
+#include "library.hxx"
+#include "records.hxx"
 
 #pragma clang assume_nonnull begin
 

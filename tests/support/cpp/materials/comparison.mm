@@ -17,11 +17,11 @@
 #include <utility>
 #include <vector>
 
-#include "appearance.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "library.hpp"
-#include "photograph.hpp"
-#include "references.hpp"
+#include "appearance.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "library.hxx"
+#include "photograph.hxx"
+#include "references.hxx"
 
 using test::appearance::Appearance;
 using test::appearance::Reference_library;

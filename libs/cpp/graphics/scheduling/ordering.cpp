@@ -5,9 +5,9 @@
 #include <expected>
 #include <limits>
 
-#include "ordering.hpp"
+#include "ordering.hxx"
 #include "plan.h"
-#include "plan.hpp"
+#include "plan.hxx"
 
 namespace graphics::scheduling {
 

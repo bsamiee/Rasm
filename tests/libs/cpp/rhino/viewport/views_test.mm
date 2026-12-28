@@ -17,8 +17,8 @@
 #include "rhino/viewport/modes.h"
 #include "rhino/viewport/views.h"
 #include "rhino/views.h"
-#include "rhino_host/library_session.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/library_session.hxx"
+#include "testing/string_makers.hxx"
 
 namespace {
 

@@ -1,4 +1,4 @@
-#include "headless_document.hpp"
+#include "headless_document.hxx"
 
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
@@ -9,7 +9,7 @@
 #include <optional>
 
 #include "background.h"
-#include "geometry_kernel.hpp"
+#include "geometry_kernel.hxx"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

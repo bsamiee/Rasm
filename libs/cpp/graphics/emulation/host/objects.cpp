@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/emulation/formats.hpp"
-#include "graphics/emulation/raster.hpp"
+#include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/raster.hxx"
 
 #pragma clang assume_nonnull begin
 

@@ -14,14 +14,14 @@
 #include <span>
 #include <vector>
 
-#include "geometry.hpp"
+#include "geometry.hxx"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/modeling/morphs.h"
-#include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
+#include "testing/string_makers.hxx"
+#include "testing/tolerance.hxx"
 
 namespace {
 

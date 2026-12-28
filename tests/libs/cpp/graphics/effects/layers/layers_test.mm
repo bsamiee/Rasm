@@ -20,7 +20,7 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace effects {
 

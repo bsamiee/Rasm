@@ -1,4 +1,4 @@
-#include "multigrid.hpp"
+#include "multigrid.hxx"
 
 #include <algorithm>
 #include <array>
@@ -13,9 +13,9 @@
 #include <ranges>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::imaging {
 

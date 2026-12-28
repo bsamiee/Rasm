@@ -7,9 +7,9 @@
 #include <expected>
 #include <vector>
 
-#include "graphics/imaging/filters/resizing.hpp"
+#include "graphics/imaging/filters/resizing.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {

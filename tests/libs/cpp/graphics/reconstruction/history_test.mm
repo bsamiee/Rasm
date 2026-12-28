@@ -18,8 +18,8 @@
 
 #include "graphics/reconstruction/history.h"
 #include "graphics/session/session.h"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 namespace graphics::reconstruction {
 

@@ -9,11 +9,11 @@
 #include <ranges>
 #include <vector>
 
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/text/labels.hpp"
-#include "rhino_host/top_view.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/text/labels.hxx"
+#include "rhino_host/top_view.hxx"
+#include "testing/string_makers.hxx"
 
 namespace rhino::widgets {
 

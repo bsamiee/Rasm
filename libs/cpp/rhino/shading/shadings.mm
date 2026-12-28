@@ -1,4 +1,4 @@
-#include "shadings.hpp"
+#include "shadings.hxx"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -29,31 +29,31 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/materials/texel.h"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
-#include "rhino/events/changes.hpp"
-#include "rhino/geometry.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/events/changes.hxx"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/registrations.hpp"
-#include "rhino/threads.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/passes.hpp"
-#include "scenes.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/registrations.hxx"
+#include "rhino/threads.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/viewport/passes.hxx"
+#include "scenes.hxx"
 #include "surfaces.h"
-#include "surfaces.hpp"
+#include "surfaces.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

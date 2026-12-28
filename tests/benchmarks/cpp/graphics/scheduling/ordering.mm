@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
-#include "bench/runner.hpp"
-#include "metal/runner.hpp"
+#include "bench/runner.hxx"
+#include "metal/runner.hxx"
 
 namespace bench {
 

@@ -13,22 +13,22 @@
 #include <optional>
 #include <ranges>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/enumerations.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/guides.h"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/text.hpp"
-#include "rhino/threads.hpp"
-#include "rhino/widgets/hosts/overlay.hpp"
-#include "rhino/widgets/interaction/guides.hpp"
-#include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/text.hxx"
+#include "rhino/threads.hxx"
+#include "rhino/widgets/hosts/overlay.hxx"
+#include "rhino/widgets/interaction/guides.hxx"
+#include "rhino/widgets/interaction/pointers.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

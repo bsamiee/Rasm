@@ -18,14 +18,14 @@
 #include <string_view>
 #include <vector>
 
-#include "rhino/arguments.hpp"
-#include "rhino/errors.hpp"
+#include "rhino/arguments.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/pixels.h"
-#include "rhino/pixels.hpp"
-#include "rhino/text.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/pixels.hxx"
+#include "rhino/text.hxx"
+#include "testing/string_makers.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

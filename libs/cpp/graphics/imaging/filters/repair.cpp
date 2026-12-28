@@ -9,12 +9,12 @@
 #include <ranges>
 #include <vector>
 
-#include "downsampling.hpp"
+#include "downsampling.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
 #include "restoration.h"
-#include "restoration.hpp"
+#include "restoration.hxx"
 
 namespace graphics::imaging {
 

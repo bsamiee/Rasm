@@ -20,8 +20,8 @@
 #include <span>
 #include <tuple>
 
-#include "counters.hpp"
-#include "heap.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
 
 extern "C" {
 extern void (*malloc_logger)(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uint32_t);

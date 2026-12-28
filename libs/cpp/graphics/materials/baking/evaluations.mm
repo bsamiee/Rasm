@@ -1,4 +1,4 @@
-#include "evaluations.hpp"
+#include "evaluations.hxx"
 
 #import <Metal/MTLAllocation.h>
 #import <Metal/MTLPixelFormat.h>
@@ -13,11 +13,11 @@
 #include <ranges>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/forming.h"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/transients.hxx"
 
 using data::outcomes::each;
 using graphics::scheduling::bytes;

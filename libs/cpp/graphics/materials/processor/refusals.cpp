@@ -3,10 +3,10 @@
 #include <format>
 #include <string_view>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/records.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/materials/records.hxx"
 #include "graphics/materials/scene.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 
 #pragma clang assume_nonnull begin
 

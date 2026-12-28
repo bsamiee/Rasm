@@ -1,4 +1,4 @@
-#include "references.hpp"
+#include "references.hxx"
 
 #include <glaze/core/common.hpp>
 #include <glaze/core/opts.hpp>
@@ -21,8 +21,8 @@
 #include <utility>
 #include <vector>
 
-#include "appearance.hpp"
-#include "data/outcomes/lookup.hpp"
+#include "appearance.hxx"
+#include "data/outcomes/lookup.hxx"
 
 using data::outcomes::find;
 

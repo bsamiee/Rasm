@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "blur.hpp"
+#include "blur.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"

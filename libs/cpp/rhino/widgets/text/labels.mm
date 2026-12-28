@@ -1,4 +1,4 @@
-#include "labels.hpp"
+#include "labels.hxx"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -21,26 +21,26 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "formats.hpp"
-#include "lettering.hpp"
-#include "rhino/enumerations.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "formats.hxx"
+#include "lettering.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/identities.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/viewport/passes.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/primitives/paints.hpp"
-#include "rhino/widgets/primitives/rulers.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "rhino/widgets/primitives/paints.hxx"
+#include "rhino/widgets/primitives/rulers.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::One_of;

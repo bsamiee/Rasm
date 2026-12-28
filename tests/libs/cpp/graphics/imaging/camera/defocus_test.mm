@@ -14,8 +14,8 @@
 #include <vector>
 
 #include "graphics/shading/fields/lowering.h"
-#include "metal/chains.hpp"
-#include "metal/operation.hpp"
+#include "metal/chains.hxx"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/camera/defocus.h"

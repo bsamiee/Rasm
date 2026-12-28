@@ -7,7 +7,7 @@ find_program(jq jq REQUIRED)
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 add_executable(${PROJECT_NAME} functions_test.cpp)
-target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES functions.hpp)
+target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES functions.hxx)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-shading)
 target_metal_sources(${PROJECT_NAME} SOURCES functions.cpp INCLUDES "${native_include_root}" "${CMAKE_CURRENT_SOURCE_DIR}")
 discover_cases(${PROJECT_NAME})
@@ -35,7 +35,7 @@ add_executable(
     "${native_include_root}/graphics/materials/baking/formings.cpp"
     "${cases}"
 )
-target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES answers.hpp stages.hpp)
+target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES answers.hxx stages.hxx)
 target_link_libraries(rasm-stage-limits-tests PRIVATE rasm-materials-processor)
 discover_cases(rasm-stage-limits-tests TIMEOUT 1200)
 

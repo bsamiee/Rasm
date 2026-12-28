@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "graphics/imaging/potentials/gradients.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

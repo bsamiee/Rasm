@@ -14,7 +14,7 @@
 #include "graphics/simulation/particles/solver.h"
 #include "graphics/simulation/particles/sources.h"
 #include "graphics/simulation/particles/state.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

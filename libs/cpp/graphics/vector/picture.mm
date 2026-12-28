@@ -18,15 +18,15 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "drawings.h"
-#include "drawings.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "drawings.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/parameter.h"
 
 #pragma clang assume_nonnull begin

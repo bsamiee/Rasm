@@ -14,9 +14,9 @@
 #include <span>
 #include <vector>
 
-#include "metal/image.hpp"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/image.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/relief/heights.h"

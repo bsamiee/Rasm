@@ -1,4 +1,4 @@
-#include "pace.hpp"
+#include "pace.hxx"
 
 #ifdef __APPLE__
 #include <os/clock.h>
@@ -28,8 +28,8 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
-#include "outcome.hpp"
+#include "data/outcomes/traversal.hxx"
+#include "outcome.hxx"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin

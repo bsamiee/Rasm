@@ -17,10 +17,10 @@
 #include <ranges>
 #include <vector>
 
-#include "meshes/solids.hpp"
-#include "metal/buffer.hpp"
-#include "metal/operation.hpp"
-#include "scene.hpp"
+#include "meshes/solids.hxx"
+#include "metal/buffer.hxx"
+#include "metal/operation.hxx"
+#include "scene.hxx"
 
 extern "C" {
 #include "graphics/shading/camera.h"

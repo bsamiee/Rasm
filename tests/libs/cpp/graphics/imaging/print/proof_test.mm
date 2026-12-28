@@ -11,11 +11,11 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/copying.h"
 #include "graphics/imaging/print/proof.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace imaging {
 

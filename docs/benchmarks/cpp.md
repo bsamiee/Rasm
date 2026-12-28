@@ -50,7 +50,7 @@ tests/
 
 ## [03]-[CASES]
 
-`tests/support/cpp/bench/runner.hpp` and `results.hpp` hold what a case calls:
+`tests/support/cpp/bench/runner.hxx` and `results.hxx` hold what a case calls:
 - `measure` and `measure_batch` take steps to run before each call (a refilled input, `Cache_eviction` for a case named `cold`) and keep them outside time and counts
 - Cases registered with `Threads(<n>)` publish thread counters as means over their threads, and process counts from the first
 - `verify` fails a case with a wrong last result, a refused `std::expected` included, and records the digest of the expected one
@@ -61,7 +61,7 @@ tests/
 - Fixtures draw from a `std::mt19937` seeded by their size, as both builds of a comparison share one standard library
 - Counts the code promises (calls, passes, refreshes) are Catch2 assertions, and counters measure what a toolchain or machine decides
 
-Cases of an operation `rasm-graphics` plans hand `register_plan` of `tests/support/cpp/metal/runner.hpp` a `Work`:
+Cases of an operation `rasm-graphics` plans hand `register_plan` of `tests/support/cpp/metal/runner.hxx` a `Work`:
 - `Work` holds the planner and its record, content for each role, the role it wants, and a predicate or the exact numbers of the result
 - `size` states an input or a result that is no picture of the case's extent, as a palette or a table
 - `renewed` makes prepared resources anew at each call, and `followed` runs the calls as frames of one stream

@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "graphics/materials/interface.h"
-#include "graphics/materials/limits/answers.hpp"
+#include "graphics/materials/limits/answers.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/textures.h"
 

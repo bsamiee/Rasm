@@ -20,21 +20,21 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
-#include "rhino/enumerations.hpp"
+#include "rhino/enumerations.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
-#include "rhino/pixels.hpp"
+#include "rhino/identities.hxx"
+#include "rhino/pixels.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

@@ -12,11 +12,11 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/imaging/filters/resizing.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/imaging/filters/resizing.hxx"
 #include "graphics/imaging/presentation.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/lowering.h"
 

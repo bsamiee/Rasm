@@ -5,7 +5,7 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
-#include "poisson.hpp"
+#include "poisson.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

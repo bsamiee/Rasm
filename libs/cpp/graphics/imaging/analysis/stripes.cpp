@@ -7,8 +7,8 @@
 #include <utility>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "stripes.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "stripes.hxx"
 #include "structure_tensor.h"
 
 namespace graphics::imaging {

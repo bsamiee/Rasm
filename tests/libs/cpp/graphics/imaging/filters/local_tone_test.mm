@@ -9,7 +9,7 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/local_tone.h"

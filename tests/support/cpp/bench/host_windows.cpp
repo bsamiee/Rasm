@@ -10,9 +10,9 @@
 #include <ranges>
 #include <string_view>
 
-#include "counters.hpp"
-#include "heap.hpp"
-#include "host.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
+#include "host.hxx"
 
 namespace bench {
 

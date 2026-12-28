@@ -8,12 +8,12 @@
 #include <memory>
 #include <ranges>
 
-#include "bodies.hpp"
-#include "domain.hpp"
-#include "fields.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "bodies.hxx"
+#include "domain.hxx"
+#include "fields.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/queue.h"
-#include "world.hpp"
+#include "world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

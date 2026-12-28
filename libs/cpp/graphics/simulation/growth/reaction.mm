@@ -6,12 +6,12 @@
 #include <cstdint>
 #include <memory>
 
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/simulation/bodies.hpp"
-#include "graphics/simulation/domain.hpp"
-#include "graphics/simulation/fields.hpp"
-#include "graphics/simulation/world.hpp"
+#include "graphics/simulation/bodies.hxx"
+#include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/fields.hxx"
+#include "graphics/simulation/world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

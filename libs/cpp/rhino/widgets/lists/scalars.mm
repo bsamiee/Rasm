@@ -1,4 +1,4 @@
-#include "scalars.hpp"
+#include "scalars.hxx"
 
 #include <algorithm>
 #include <array>
@@ -16,14 +16,14 @@
 #include <type_traits>
 #include <utility>
 
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "display_lists.h"
-#include "display_lists.hpp"
-#include "evaluations.hpp"
-#include "rhino/errors.hpp"
+#include "display_lists.hxx"
+#include "evaluations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rows.hpp"
+#include "rows.hxx"
 
 using data::outcomes::all;
 using data::outcomes::each;

@@ -1,4 +1,4 @@
-#include "design.hpp"
+#include "design.hxx"
 
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/json/read.hpp>
@@ -28,20 +28,20 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "catalog.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "design.h"
-#include "following.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "following.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "library.h"
-#include "records.hpp"
+#include "records.hxx"
 #include "stage.h"
-#include "textiles/weave.hpp"
+#include "textiles/weave.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

@@ -7,13 +7,13 @@ add_library(${PROJECT_NAME}-abi STATIC ${plans})
 target_interface(${PROJECT_NAME}-abi)
 target_sources(
     ${PROJECT_NAME}-abi
-    PUBLIC FILE_SET HEADERS FILES limits.hpp ordering.hpp outcome.hpp pace.hpp plan.hpp
+    PUBLIC FILE_SET HEADERS FILES limits.hxx ordering.hxx outcome.hxx pace.hxx plan.hxx
 )
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-shading)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     file(GLOB units CONFIGURE_DEPENDS "*.m" "*.mm")
     add_library(${PROJECT_NAME} STATIC ${units})
-    target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES queue.hpp transients.hpp)
+    target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES queue.hxx transients.hxx)
     target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}-abi rasm-outcomes rasm-shading)
     target_frameworks(${PROJECT_NAME} PUBLIC Foundation Metal)
     target_frameworks(${PROJECT_NAME} PRIVATE IOSurface)

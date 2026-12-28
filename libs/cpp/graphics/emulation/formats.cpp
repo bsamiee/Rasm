@@ -1,9 +1,9 @@
-#include "formats.hpp"
+#include "formats.hxx"
 
 #include <algorithm>
 #include <array>
 
-#include "data/outcomes/lookup.hpp"
+#include "data/outcomes/lookup.hxx"
 
 namespace graphics::emulation {
 

@@ -21,20 +21,20 @@
 #include <tuple>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rhino/registrations.hpp"
-#include "rhino/text.hpp"
-#include "rhino/threads.hpp"
+#include "rhino/registrations.hxx"
+#include "rhino/text.hxx"
+#include "rhino/threads.hxx"
 #include "rhino/views.h"
-#include "sessions.hpp"
+#include "sessions.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

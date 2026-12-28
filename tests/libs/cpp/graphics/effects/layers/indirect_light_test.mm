@@ -10,7 +10,7 @@
 #include <numbers>
 
 #include "graphics/effects/layers/indirect_light.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace effects {
 

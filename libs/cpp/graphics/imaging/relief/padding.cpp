@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "domain.h"
-#include "graphics/imaging/filters/distance_transform.hpp"
+#include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 using graphics::imaging::Nearest_sites;
 using graphics::imaging::texels_above;

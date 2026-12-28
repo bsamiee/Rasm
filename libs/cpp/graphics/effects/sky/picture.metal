@@ -1,4 +1,4 @@
-#include "clouds.hpp"
+#include "clouds.hxx"
 #include "fog.h"
 #include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/imaging/camera/aperture.h"

@@ -10,7 +10,7 @@
 #include "graphics/effects/particles/splats.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/shading/camera.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

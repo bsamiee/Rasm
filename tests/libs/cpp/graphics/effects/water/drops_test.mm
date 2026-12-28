@@ -9,8 +9,8 @@
 #include <vector>
 
 #include "graphics/session/session.h"
-#include "metal/buffer.hpp"
-#include "metal/operation.hpp"
+#include "metal/buffer.hxx"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/effects/water/drops.h"

@@ -15,14 +15,14 @@
 #include <utility>
 
 #include "rhino/identities.h"
-#include "rhino/text.hpp"
+#include "rhino/text.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/rulers.hpp"
-#include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "rhino_host/headless_document.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/rulers.hxx"
+#include "rhino/widgets/text/formats.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "rhino_host/headless_document.hxx"
+#include "testing/string_makers.hxx"
 
 namespace rhino::widgets {
 

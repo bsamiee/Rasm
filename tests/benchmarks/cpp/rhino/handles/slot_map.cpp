@@ -1,4 +1,4 @@
-#include "rhino/slot_map.hpp"
+#include "rhino/slot_map.hxx"
 
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "rhino/identities.h"
 
 namespace bench {

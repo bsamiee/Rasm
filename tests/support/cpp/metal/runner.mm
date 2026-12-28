@@ -1,4 +1,4 @@
-#include "runner.hpp"
+#include "runner.hxx"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -31,15 +31,15 @@
 #include <variant>
 #include <vector>
 
-#include "bench/metric.hpp"
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
-#include "buffer.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "bench/metric.hxx"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
+#include "buffer.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/session/session.h"
 
 namespace bench {

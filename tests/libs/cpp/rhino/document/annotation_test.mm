@@ -7,7 +7,7 @@
 #include "rhino/document/annotation.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
-#include "rhino_host/headless_document.hpp"
+#include "rhino_host/headless_document.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

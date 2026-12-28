@@ -13,11 +13,11 @@
 #include <utility>
 #include <variant>
 
-#include "rhino/arguments.hpp"
+#include "rhino/arguments.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "testing/string_makers.hpp"
+#include "testing/string_makers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

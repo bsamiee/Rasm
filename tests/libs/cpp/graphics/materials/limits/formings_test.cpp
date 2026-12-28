@@ -6,7 +6,7 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/materials/baking/formings.hpp"
+#include "graphics/materials/baking/formings.hxx"
 #include "graphics/materials/loss.h"
 
 using graphics::materials::Forming_step;

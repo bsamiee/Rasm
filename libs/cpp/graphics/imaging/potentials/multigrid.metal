@@ -3,7 +3,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
-#include "multigrid.hpp"
+#include "multigrid.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

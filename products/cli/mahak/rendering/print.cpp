@@ -19,16 +19,16 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/emulation/image.hpp"
-#include "graphics/emulation/kernel.hpp"
-#include "graphics/emulation/plans.hpp"
-#include "graphics/emulation/raster.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/emulation/image.hxx"
+#include "graphics/emulation/kernel.hxx"
+#include "graphics/emulation/plans.hxx"
+#include "graphics/emulation/raster.hxx"
 #include "graphics/emulation/surface.h"
 #include "graphics/imaging/print/proof.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
 
 using data::outcomes::borrowed;

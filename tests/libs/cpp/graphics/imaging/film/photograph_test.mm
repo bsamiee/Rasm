@@ -11,7 +11,7 @@
 #include <span>
 #include <tuple>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/film/damage.h"

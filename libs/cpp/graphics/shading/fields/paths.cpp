@@ -15,11 +15,11 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
-#include "graphics/shading/vectors.hpp"
+#include "graphics/shading/vectors.hxx"
 
 namespace {
 

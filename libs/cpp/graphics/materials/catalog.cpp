@@ -1,4 +1,4 @@
-#include "catalog.hpp"
+#include "catalog.hxx"
 
 #include <glaze/file/file_ops.hpp>
 #include <glaze/json/generic_fwd.hpp>
@@ -26,16 +26,16 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "design.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/parameter.h"
 #include "library.h"
-#include "records.hpp"
+#include "records.hxx"
 #include "stage.h"
 #include "texel.h"
 

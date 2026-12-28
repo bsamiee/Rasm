@@ -7,8 +7,8 @@
 
 #include "rhino/errors.h"
 #include "rhino/input/getters.h"
-#include "rhino_host/headless_document.hpp"
-#include "rhino_host/library_session.hpp"
+#include "rhino_host/headless_document.hxx"
+#include "rhino_host/library_session.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

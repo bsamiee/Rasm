@@ -9,14 +9,14 @@ include(metallib)
 # --- [COMPUTE]
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
-target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
+target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hxx compute.hxx)
 target_link_libraries(rasm-test-metal-compute PUBLIC rasm-outcomes PRIVATE rasm-imaging)
 target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]
 
 add_library(rasm-bench-metal STATIC runner.mm)
-target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES runner.hpp)
+target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES runner.hxx)
 target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute PRIVATE rasm-scheduling)
 target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
 target_compile_definitions(rasm-bench-metal PRIVATE "GRAPHICS_SHADERS=\"$<TARGET_FILE_DIR:rasm-graphics>/rasm-graphics.metallib\"")
@@ -24,13 +24,13 @@ target_compile_definitions(rasm-bench-metal PRIVATE "GRAPHICS_SHADERS=\"$<TARGET
 # --- [HARNESS]
 
 add_library(rasm-test-metal INTERFACE)
-target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES chains.hpp compute_harness.hpp image.hpp)
-set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES chains.hxx compute_harness.hxx image.hxx)
+set_source_files_properties(compute_harness.hxx image.hxx PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 
 add_library(rasm-test-operations INTERFACE)
-target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hpp pictures.hpp)
-set_source_files_properties(operation.hpp pictures.hpp PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hxx pictures.hxx)
+set_source_files_properties(operation.hxx pictures.hxx PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-operations INTERFACE rasm-test-metal rasm-graphics)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

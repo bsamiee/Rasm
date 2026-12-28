@@ -19,14 +19,14 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/vector/drawing.hpp"
+#include "graphics/vector/drawing.hxx"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
-#include "testing/tolerance.hpp"
+#include "testing/tolerance.hxx"
 
 namespace {
 

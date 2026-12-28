@@ -29,8 +29,8 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "graphics/imaging/analysis/appearance.h"
 #include "graphics/materials/bake.h"
 #include "graphics/materials/design.h"
@@ -40,9 +40,9 @@
 #include "graphics/materials/spacings.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"

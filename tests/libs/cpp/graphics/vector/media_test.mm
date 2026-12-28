@@ -8,7 +8,7 @@
 
 #include "graphics/vector/media.h"
 #include "graphics/vector/paths.h"
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 namespace {
 

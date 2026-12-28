@@ -1,4 +1,4 @@
-#include "surveys.hpp"
+#include "surveys.hxx"
 
 #include <simd/simd.h>
 
@@ -11,7 +11,7 @@
 #include <numbers>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/materials/fields/reading.h"

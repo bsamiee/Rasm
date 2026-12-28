@@ -1,0 +1,143 @@
+#pragma once
+
+#include <Metal/Metal.h>
+#include <objc/objc.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "domain.hxx"
+#include "graphics/materials/following.hxx"
+#include "graphics/materials/library.hxx"
+#include "graphics/materials/slots.h"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/shading/fields/preparation.h"
+#include "region.h"
+#include "steps.hxx"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Field_maps {
+    id<MTLTexture> _Nullable relief{};
+    id<MTLTexture> _Nullable pieces MEANING("Its means over the pieces of a surface"){};
+
+    auto operator==(const Field_maps&) const -> bool = default;
+};
+
+struct Evaluations {
+    Evaluations(Recorder& into, const Domain& over)
+        : recorder_{into}, domain_{over} {}
+
+    Evaluations(const Evaluations&) = delete;
+
+    auto plan() const -> const Field_plan& { return plan_; }
+
+    auto open(std::shared_ptr<const Program> stated) -> void;
+
+    auto prepared() const -> bool { return prepared_; }
+
+    MEANING("Measures the shares fields are ranked by, then lowers every chain and draws every guide") auto prepare() -> void;
+
+    auto forget() -> void;
+
+    auto resize(std::uint32_t across) -> void;
+
+    auto supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void;
+
+    auto texel_bytes() const -> std::size_t {
+        return std::ranges::fold_left(
+            plan_.evaluations, 0UZ, [this](std::size_t held, const Field_evaluation& stated) { return held + (stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size()); });
+    }
+
+    MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
+
+    auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
+        -> scheduling::Pass;
+
+    auto needed(std::size_t stage) const -> std::vector<std::size_t>;
+
+    auto bind(scheduling::Pass& pass, std::size_t stage) const -> void;
+
+    auto record(std::size_t stage) const -> std::span<const std::byte>;
+
+private:
+    struct Chain {
+        std::vector<std::byte> bytes{};
+        std::vector<id<MTLTexture>> pictures{};
+    };
+
+    struct Evaluation {
+        std::map<std::uint32_t, Field_maps> maps{};
+        id<MTLBuffer> _Nullable chain{};
+        id<MTLBuffer> _Nullable samples{};
+        std::vector<id<MTLAllocation>> textures{};
+    };
+
+    struct Stage {
+        id<MTLBuffer> record;
+        std::vector<id<MTLAllocation>> textures{};
+        id<MTLBuffer> _Nullable following{};
+    };
+
+    struct Plane {
+        field_grid grid;
+        material_field_map map;
+        id<MTLTexture> texture;
+    };
+
+    struct Guide {
+        std::uint32_t field;
+        field_lane lane;
+        packed_float2 extent;
+        Plane plane;
+    };
+
+    auto measurements() const -> std::vector<field_measurement>;
+
+    auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> std::expected<Chain, field_lowered>;
+
+    auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain;
+
+    auto plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, scheduling::Failure>;
+
+    auto guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, scheduling::Failure>;
+
+    auto keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, scheduling::Failure>;
+
+    auto draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void;
+
+    auto counted(std::size_t share) -> id<MTLBuffer>;
+
+    auto lower(std::size_t evaluation) -> void;
+
+    auto follow() -> void;
+
+    Recorder& recorder_;
+    const Domain& domain_;
+    Field_plan plan_{};
+    std::shared_ptr<const Program> program_{};
+    std::vector<field_node> nodes_{};
+    std::vector<Evaluation> evaluations_{};
+    std::vector<Stage> stages_{};
+    std::vector<Guide> guides_{};
+    std::vector<std::unique_ptr<field_distribution>> shares_{};
+    std::size_t sample_size_{};
+    std::size_t texels_{};
+    bool prepared_{};
+};
+
+}
+
+#pragma clang assume_nonnull end

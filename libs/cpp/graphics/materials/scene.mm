@@ -31,23 +31,23 @@
 #include <utility>
 #include <vector>
 
-#include "bake.hpp"
-#include "baking/domain.hpp"
-#include "baking/steps.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "bake.hxx"
+#include "baking/domain.hxx"
+#include "baking/steps.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/reconstruction/frames.h"
 #include "graphics/reconstruction/history.h"
-#include "graphics/scheduling/plan.hpp"
-#include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/presets.h"
-#include "library.hpp"
-#include "sampler.hpp"
-#include "scene.hpp"
+#include "library.hxx"
+#include "sampler.hxx"
+#include "scene.hxx"
 
 #pragma clang assume_nonnull begin
 

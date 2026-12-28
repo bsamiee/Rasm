@@ -2,25 +2,5 @@ module ImagingLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
-    exclude header "analysis/measurement.hpp"
-    exclude header "analysis/pyramids.hpp"
-    exclude header "analysis/scores.hpp"
-    exclude header "analysis/sorting.hpp"
-    exclude header "analysis/stripes.hpp"
-    exclude header "analysis/structure_tensor.hpp"
-    exclude header "camera/lens.hpp"
-    exclude header "camera/motion_blur.hpp"
-    exclude header "color/dither.hpp"
-    exclude header "filters/blur.hpp"
-    exclude header "filters/distance_transform.hpp"
-    exclude header "filters/downsampling.hpp"
-    exclude header "filters/guided.hpp"
-    exclude header "filters/morphology.hpp"
-    exclude header "filters/resizing.hpp"
-    exclude header "filters/restoration.hpp"
-    exclude header "masks/foreground.hpp"
-    exclude header "painting/sites.hpp"
-    exclude header "potentials/gradients.hpp"
-    exclude header "potentials/multigrid.hpp"
     export *
 }

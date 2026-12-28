@@ -1,4 +1,4 @@
-#include "following.hpp"
+#include "following.hxx"
 
 #include <algorithm>
 #include <array>
@@ -16,15 +16,15 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "catalog.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "design.h"
 #include "fields/place.h"
 #include "fields/reading.h"
 #include "fields/surface_readings.h"
 #include "forming.h"
-#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"

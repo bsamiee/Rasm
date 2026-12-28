@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "background.h"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

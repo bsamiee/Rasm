@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "graphics/simulation/particles/neighbors.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

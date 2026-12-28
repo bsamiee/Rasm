@@ -1,8 +1,8 @@
-#include "fields.hpp"
+#include "fields.hxx"
 
 #include <iterator>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/shading/fields/field.h"
 
 #pragma clang assume_nonnull begin

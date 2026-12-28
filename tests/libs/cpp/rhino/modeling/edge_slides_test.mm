@@ -18,8 +18,8 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/modeling/meshes.h"
-#include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
+#include "testing/string_makers.hxx"
+#include "testing/tolerance.hxx"
 
 namespace {
 

@@ -22,12 +22,12 @@ add_library(
 )
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES formats.hpp groups.h image.hpp kernel.hpp memory/bytes.hpp plans.hpp raster.hpp surface.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES formats.hxx groups.h image.hxx kernel.hxx memory/bytes.hxx plans.hxx raster.hxx surface.h
     INTERFACE
         FILE_SET metal
             TYPE SOURCES
             BASE_DIRS ../..
-            FILES MetalPerformancePrimitives/MetalPerformancePrimitives.h SwiftUI/SwiftUI_Metal.h dispatch.hpp kernels.awk language.rsp lower.cmake lower.sed lower.sh ${libraries}
+            FILES MetalPerformancePrimitives/MetalPerformancePrimitives.h SwiftUI/SwiftUI_Metal.h dispatch.hxx kernels.awk language.rsp lower.cmake lower.sed lower.sh ${libraries}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
 

@@ -1,4 +1,4 @@
-#include "raster.hpp"
+#include "raster.hxx"
 
 #include <algorithm>
 #include <array>
@@ -14,8 +14,8 @@
 #include <type_traits>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "image.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "image.hxx"
 
 namespace graphics::emulation {
 

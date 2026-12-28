@@ -1,4 +1,4 @@
-#include "domain.hpp"
+#include "domain.hxx"
 
 #include <simd/simd.h>
 
@@ -16,14 +16,14 @@
 #include <string_view>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "delivery.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
-#include "graphics/materials/library.hpp"
+#include "graphics/materials/library.hxx"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/vector/paths.h"
-#include "steps.hpp"
+#include "steps.hxx"
 
 using graphics::scheduling::Range;
 

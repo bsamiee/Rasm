@@ -11,8 +11,8 @@
 #include <cstdlib>
 #include <optional>
 
-#include "counters.hpp"
-#include "heap.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
 
 extern "C" {
 auto system_malloc(std::size_t size) noexcept -> void* __asm__("__libc_malloc");

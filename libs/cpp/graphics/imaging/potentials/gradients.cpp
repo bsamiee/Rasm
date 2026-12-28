@@ -1,4 +1,4 @@
-#include "gradients.hpp"
+#include "gradients.hxx"
 
 #include <algorithm>
 #include <array>
@@ -12,9 +12,9 @@
 
 #include "gradients.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "multigrid.hpp"
+#include "multigrid.hxx"
 
 namespace graphics::imaging {
 

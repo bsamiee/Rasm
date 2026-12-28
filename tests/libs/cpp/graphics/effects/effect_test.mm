@@ -21,8 +21,8 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
-#include "metal/image.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 namespace effects {
 

@@ -1,4 +1,4 @@
-#include "guides.hpp"
+#include "guides.hxx"
 
 #import <AppKit/NSApplication.h>
 #include <boost/scope/scope_exit.hpp>
@@ -20,27 +20,27 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "drags.hpp"
-#include "events.hpp"
-#include "pointers.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "drags.hxx"
+#include "events.hxx"
+#include "pointers.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/guides.h"
 #include "rhino/identities.h"
-#include "rhino/threads.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/threads.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "displays.h"
-#include "graphics/imaging/filters/resizing.hpp"
+#include "graphics/imaging/filters/resizing.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "signals.h"
 
 namespace graphics::imaging {

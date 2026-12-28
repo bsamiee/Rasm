@@ -17,23 +17,23 @@
 #include <utility>
 #include <vector>
 
-#include "display_lists_fuzzer.hpp"
+#include "display_lists_fuzzer.hxx"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/session.h"
-#include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/displays.hxx"
 #include "rhino/viewport/drawings.h"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino_host/evaluated_list.hpp"
-#include "rhino_host/library_session.hpp"
-#include "testing/corpus.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino_host/evaluated_list.hxx"
+#include "rhino_host/library_session.hxx"
+#include "testing/corpus.hxx"
+#include "testing/string_makers.hxx"
 
 namespace {
 

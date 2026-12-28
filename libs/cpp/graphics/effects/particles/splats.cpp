@@ -5,7 +5,7 @@
 #include <expected>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "sprites.h"
 
 namespace graphics::effects {

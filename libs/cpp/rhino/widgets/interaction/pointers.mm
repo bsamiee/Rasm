@@ -1,4 +1,4 @@
-#include "pointers.hpp"
+#include "pointers.hxx"
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
@@ -13,13 +13,13 @@
 #include <optional>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 
 using data::outcomes::borrowed;

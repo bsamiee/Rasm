@@ -14,8 +14,8 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/shading/dispatch.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/shading/dispatch.hxx"
+#include "testing/tolerance.hxx"
 
 namespace {
 

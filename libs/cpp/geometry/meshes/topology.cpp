@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
-#include "scene.hpp"
+#include "data/outcomes/traversal.hxx"
+#include "scene.hxx"
 
 namespace geometry::meshes {
 

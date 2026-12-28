@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/guided.h"

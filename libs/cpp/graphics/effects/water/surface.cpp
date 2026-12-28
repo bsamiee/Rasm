@@ -5,10 +5,10 @@
 #include <cstdint>
 #include <expected>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/seen_scene.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/effects/seen_scene.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/light/sources.h"
 
 namespace graphics::effects {

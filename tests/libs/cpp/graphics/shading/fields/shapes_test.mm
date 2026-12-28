@@ -18,9 +18,9 @@
 #include <tuple>
 #include <vector>
 
-#include "graphics/shading/dispatch.hpp"
+#include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/parameter.h"
-#include "testing/tolerance.hpp"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/shading/fields/shapes.h"

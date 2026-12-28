@@ -12,8 +12,8 @@
 #include <ranges>
 #include <span>
 
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/relief/heights.h"

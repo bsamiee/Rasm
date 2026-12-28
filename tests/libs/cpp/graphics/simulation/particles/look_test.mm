@@ -10,7 +10,7 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/simulation/particles/look.h"
 #include "graphics/simulation/particles/state.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace {
 

@@ -12,7 +12,7 @@
 #include "air.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.h"
-#include "graphics/shading/vectors.hpp"
+#include "graphics/shading/vectors.hxx"
 
 namespace graphics::effects {
 

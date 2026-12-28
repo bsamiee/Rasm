@@ -16,9 +16,9 @@
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/vector/paths.h"
-#include "materials/library.hpp"
-#include "metal/compute_harness.hpp"
-#include "testing/tolerance.hpp"
+#include "materials/library.hxx"
+#include "metal/compute_harness.hxx"
+#include "testing/tolerance.hxx"
 
 namespace material {
 

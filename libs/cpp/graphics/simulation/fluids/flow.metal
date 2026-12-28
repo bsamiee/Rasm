@@ -1,4 +1,4 @@
-#include "flow.hpp"
+#include "flow.hxx"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"

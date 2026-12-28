@@ -19,13 +19,13 @@
 #include <vector>
 
 #include "control.h"
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "evaluation.h"
 #include "field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "members.hpp"
+#include "members.hxx"
 #include "noise.h"
 #include "ornament.h"
 #include "pictures.h"
@@ -34,7 +34,7 @@
 #include "section.h"
 #include "shapes.h"
 #include "values.h"
-#include "visits.hpp"
+#include "visits.hxx"
 
 #pragma clang assume_nonnull begin
 

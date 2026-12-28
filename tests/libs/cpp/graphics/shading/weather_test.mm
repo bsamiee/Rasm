@@ -10,7 +10,7 @@
 #include <numbers>
 #include <ranges>
 
-#include "dispatch.hpp"
+#include "dispatch.hxx"
 
 extern "C" {
 #include "graphics/shading/weather.h"

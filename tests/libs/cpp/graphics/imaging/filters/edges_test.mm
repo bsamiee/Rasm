@@ -12,9 +12,9 @@
 #include <span>
 #include <vector>
 
-#include "metal/chains.hpp"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/chains.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/edges.h"

@@ -14,9 +14,9 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/masks/chains.hpp"
-#include "metal/image.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/imaging/masks/chains.hxx"
+#include "metal/image.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/color/grading.h"

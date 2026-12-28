@@ -9,12 +9,12 @@
 #include <expected>
 #include <numbers>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/seen_scene.hpp"
-#include "graphics/effects/storm.hpp"
-#include "graphics/scheduling/ordering.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/effects/seen_scene.hxx"
+#include "graphics/effects/storm.hxx"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"

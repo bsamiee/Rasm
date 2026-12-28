@@ -15,7 +15,7 @@
 #include <ranges>
 #include <vector>
 
-#include "../library.hpp"
+#include "../library.hxx"
 #include "graphics/simulation/water/ocean.h"
 
 namespace {

@@ -17,21 +17,21 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "displays.hpp"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/enumerations.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "displays.hxx"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino/identities.hpp"
+#include "rhino/identities.hxx"
 #include "rhino/pixels.h"
-#include "rhino/threads.hpp"
+#include "rhino/threads.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

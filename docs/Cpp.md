@@ -198,29 +198,28 @@ Functions a manifest calls:
 `target_interface` reads the package's folder, so a new header or `.metal` needs no manifest edit:
 - `.h` files enter `HEADERS` and `.metal` files enter `kernels`
 - The module map, `.json` files and `listing.jq` enter `documents`, which Clang and the listing generator read in an installed package too
-- Interface libraries publish `.hpp` and `.hxx` in `HEADERS` too, as only their readers can include one
-- In other targets, each `.hpp` belongs to the target whose files include it. Those a kernel or published header includes join `HEADERS`
-- State a `.hpp` for C++ readers of a target with units through `target_sources(<target> PUBLIC FILE_SET HEADERS … FILES <header>.hpp)`
+- Interface libraries publish `.hxx` in `HEADERS` too, as only their readers can include one
+- In other targets, each `.hxx` belongs to the target whose files include it. Those a kernel or published header includes join `HEADERS`
+- State a `.hxx` for C++ readers of a target with units through `target_sources(<target> PUBLIC FILE_SET HEADERS … FILES <header>.hxx)`
 - Shaders of `target_metallib(… EMBEDDED_IN <source>)` stay out of `kernels`, as no consumer compiles them
-- Published `.h` files require C23 of their readers, and published `.hpp` files C++26. Presets set both for the package's own units
+- Published `.h` files require C23 of their readers, and published `.hxx` files C++26. Presets set both for the package's own units
 - Static libraries publishing a `.h` compile with default visibility, so a shared library linking them can export their C functions
 - Shader-only headers hold their body behind `#ifdef __METAL_VERSION__`, which leaves C and Swift nothing to read
 - Folders with a `CMakeLists.txt` hold no other one below them, as the outer package would publish the inner one's files
 
-Module maps cover their folder and name what a C importer cannot read:
+Module maps cover their folder:
 
 ```text
 module <Library>Layout {
     use <Dependency>Layout
     umbrella "."
-    exclude header "<header>.hpp"
     export *
 }
 ```
 
 - Packages no C importer reads hold no module map
-- Exclude C++ headers (`.hpp`, `.hxx`) under the umbrella and any `.h` published by a different target. Exclusions can name generated headers before they exist
-- `target_interface` reads the `exclude header` rows, and an excluded `.h` leaves `HEADERS` too. Publish it through its own target. Interface libraries keep an excluded `.hpp`
+- Exclude any `.h` published by a different target. Exclusions can name generated headers before they exist
+- `target_interface` reads the `exclude header` rows, and an excluded `.h` leaves `HEADERS` too. Publish it through its own target
 - `use` names the modules a header includes. SwiftPM reads those dependencies for native targets and their interface digests
 
 ### [03.2]-[SYSTEMS]
@@ -320,7 +319,7 @@ Toolchain flags:
 Options of every target:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
-- An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hpp` takes Objective-C++ in a target with `.mm` units and C++ in others
+- An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hxx` takes Objective-C++ in a target with `.mm` units and C++ in others
 - `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
 - Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
@@ -344,12 +343,12 @@ Clang tooling:
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
 - `.clangd` reads `.cache/.build/cmake/lint` for C++ libraries and tests, .NET fixture headers and CLI rendering units
-- `database_headers` writes a compile command for each `.h` and `.hpp` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
+- `database_headers` writes a compile command for each `.h` and `.hxx` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` reads `libs/swift` with `/usr/bin/clang` and each header there as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - VS Code gives clangd one worker, a low-priority background index and in-memory preambles. The Nx process skips background indexing and keeps its preambles in memory too
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
-- Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hpp`
+- Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hxx`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
@@ -446,7 +445,7 @@ Suites sit at `tests/libs/cpp/<package path>/` under `project(<member>-tests)`, 
 
 Suites compile every `.cpp`, `.mm` and header of their folder and its subfolders, so a new case or file needs no manifest edit:
 - `client.*` stays out, as the outside program of a package
-- Include a header of the suite as `<category>/<package>/<path>`, and shared support as `<folder>/<file>.hpp`
+- Include a header of the suite as `<category>/<package>/<path>`, and shared support as `<folder>/<file>.hxx`
 - CTest names a case `<target>::<case name>` and labels it with its tags
 - Run one case with `nx test <project> -- -R '<case name>'` and the cases of a tag with `-L '<tag>'`
 - Each case runs in a process of its own, in the suite's source folder, for up to 60 seconds
@@ -465,7 +464,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. `INTERFACE` names sources whose contents pair it with a listing of the folder, written beside it as `<target>.json`
-- Plans use `within_limits(record, record.member)` for a record and `entry_within_limits<&Record::list>(entry, row, entry.member)` for a list entry. Both functions in `graphics/scheduling/limits.hpp` check all declared ranges when the member arguments are omitted
+- Plans use `within_limits(record, record.member)` for a record and `entry_within_limits<&Record::list>(entry, row, entry.member)` for a list entry. Both functions in `graphics/scheduling/limits.hxx` check all declared ranges when the member arguments are omitted
 - Whoever links a package reads its looks from `presets.h`, which lists them in `<FOLDER>_PRESETS(APPLY)`. [SwiftPM](Swift.md#03-manifests) generates Swift extensions from the same listing
 - Both generators report and skip looks that follow a field, define a response or hold a picture or pointer
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
@@ -489,7 +488,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 
 `add_suite` registers each `<name>_fuzzer.cpp` over the inputs in `<name>_fuzzer_seed_corpus/` beside it:
 - `asan` and `xcode-asan` register fuzzers, as their `TOOLCHAIN_SANITIZERS` hold `fuzzer-no-link`
-- Replay the inputs in a case of the suite for every other preset, through `testing/corpus.hpp`
+- Replay the inputs in a case of the suite for every other preset, through `testing/corpus.hxx`
 - Each input runs first, then a search of 100,000 runs or 60 seconds from a fixed seed
 - Crash inputs go to `.artifacts/crashes/`. Add one to the seed corpus with its fix
 - `fuzz_suite(<target> <source> LIBRARIES <libraries>... [OPTIONS <flags>...])` registers a fuzzer that links other libraries or takes libFuzzer flags
@@ -594,8 +593,8 @@ Cases that cost sessions time:
 - Configuration on one machine alone -> read `CMakeUserPresets.json`, which Git ignores and the plugin graphs
 - Configure outside the flake shell -> run inside it, where `CMAKE_SYSTEM_ENVIRONMENT_ID` and every tool path come from
 - Preset `errors.uninitialized` added -> keep unset-variable checks in `package.cmake`, since ports and generated package configs fail it
-- Header parsed in the wrong language -> set the source `LANGUAGE` of an Objective-C `.h`, or of an Objective-C++ `.hpp` whose target has no `.mm`
-- Clang module failing on C++ -> add the `.hpp` to the `exclude header` rows of its `module.modulemap`
+- Header parsed in the wrong language -> set the source `LANGUAGE` of an Objective-C `.h`, or of an Objective-C++ `.hxx` whose target has no `.mm`
+- Clang module failing on C++ -> name the header `.hxx`, as Clang collects `.h`, `.H`, `.hh` and `.hpp` below an umbrella
 - Function of a static library missing from a shared one -> name its target in `target_components`, as a link alone loads what the library calls
 - Toolchain flags applied twice -> keep `include_guard(GLOBAL)`, since vcpkg includes a chainloaded file twice in one scope
 - Scratch variables leaking into ports -> wrap toolchain work in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` after `cmake_policy(VERSION)`

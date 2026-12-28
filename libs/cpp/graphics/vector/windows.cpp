@@ -14,20 +14,20 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "drawings.h"
-#include "drawings.hpp"
-#include "graphics/scheduling/ordering.hpp"
+#include "drawings.hxx"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
-#include "graphics/shading/vectors.hpp"
+#include "graphics/shading/vectors.hxx"
 #include "paints.h"
 #include "paths.h"
-#include "paths.hpp"
+#include "paths.hxx"
 
 namespace {
 

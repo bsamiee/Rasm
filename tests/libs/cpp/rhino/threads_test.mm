@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/threads.hpp"
+#include "rhino/threads.hxx"
 
 namespace rhino::values {
 

@@ -21,12 +21,12 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
+#include "atlas.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "graphics/shading/primitives.h"
-#include "lines.hpp"
-#include "scene.hpp"
+#include "lines.hxx"
+#include "scene.hxx"
 
 namespace geometry::meshes {
 

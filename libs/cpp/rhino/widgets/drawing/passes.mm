@@ -1,4 +1,4 @@
-#include "passes.hpp"
+#include "passes.hxx"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -25,24 +25,24 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/viewport/passes.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
-#include "rhino/widgets/text/labels.hpp"
-#include "styles.hpp"
-#include "uniforms.hpp"
-#include "views.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
+#include "rhino/widgets/text/labels.hxx"
+#include "styles.hxx"
+#include "uniforms.hxx"
+#include "views.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

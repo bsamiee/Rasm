@@ -9,8 +9,8 @@
 #include <string>
 #include <utility>
 
-#include "metal/runner.hpp"
-#include "workloads.hpp"
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 extern "C" {
 #include "graphics/imaging/patterns/density.h"

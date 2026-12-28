@@ -20,8 +20,8 @@
 #include <utility>
 #include <vector>
 
-#include "materials/library.hpp"
-#include "metal/compute_harness.hpp"
+#include "materials/library.hxx"
+#include "metal/compute_harness.hxx"
 
 extern "C" {
 #include "graphics/materials/interface.h"

@@ -20,7 +20,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/viewport/depth.h"
-#include "rhino_host/top_view.hpp"
+#include "rhino_host/top_view.hxx"
 
 namespace {
 

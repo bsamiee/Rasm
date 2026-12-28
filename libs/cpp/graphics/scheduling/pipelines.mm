@@ -1,4 +1,4 @@
-#include "pipelines.hpp"
+#include "pipelines.hxx"
 
 #include <dispatch/dispatch.h>
 #include <os/log.h>
@@ -15,10 +15,10 @@
 #include <tuple>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin

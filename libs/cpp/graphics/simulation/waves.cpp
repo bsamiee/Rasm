@@ -8,9 +8,9 @@
 #include <expected>
 #include <ranges>
 
-#include "domain.hpp"
+#include "domain.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::simulation {
 

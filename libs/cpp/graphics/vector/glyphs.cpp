@@ -13,17 +13,17 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "drawings.hpp"
-#include "graphics/scheduling/limits.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "drawings.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
 #include "outlines.h"
 #include "paths.h"
-#include "paths.hpp"
+#include "paths.hxx"
 
 namespace graphics::vector {
 

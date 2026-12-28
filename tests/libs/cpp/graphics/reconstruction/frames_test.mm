@@ -17,7 +17,7 @@
 
 #include "graphics/reconstruction/frames.h"
 #include "graphics/shading/camera.h"
-#include "metal/compute_harness.hpp"
+#include "metal/compute_harness.hxx"
 
 namespace {
 

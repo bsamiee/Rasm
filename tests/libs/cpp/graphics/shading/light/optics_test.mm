@@ -9,8 +9,8 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/dispatch.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/shading/dispatch.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/shading/color/spectra.h"

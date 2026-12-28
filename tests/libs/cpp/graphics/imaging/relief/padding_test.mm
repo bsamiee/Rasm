@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <ranges>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/relief/padding.h"

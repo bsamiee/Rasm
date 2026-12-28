@@ -1,4 +1,4 @@
-#include "lettering.hpp"
+#include "lettering.hxx"
 
 #include <Accelerate/Accelerate.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -22,16 +22,16 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "rhino/document/annotation.hpp"
-#include "rhino/enumerations.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "rhino/document/annotation.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
 
 using data::outcomes::borrowed;
 

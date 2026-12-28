@@ -5,7 +5,7 @@
 #include <span>
 #include <string_view>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/presets.h"
 #include "graphics/vector/presets.h"

@@ -9,10 +9,10 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/scheduling/transients.hpp"
-#include "library.hpp"
+#include "graphics/scheduling/transients.hxx"
+#include "library.hxx"
 
 using data::outcomes::each;
 using graphics::scheduling::Cause;

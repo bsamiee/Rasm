@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
-#include "blur.hpp"
-#include "downsampling.hpp"
+#include "blur.hxx"
+#include "downsampling.hxx"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 

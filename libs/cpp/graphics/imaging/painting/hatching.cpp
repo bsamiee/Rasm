@@ -10,12 +10,12 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/analysis/stripes.h"
-#include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::imaging {
 

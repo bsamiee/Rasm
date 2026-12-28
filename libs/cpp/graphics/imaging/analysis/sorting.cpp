@@ -1,4 +1,4 @@
-#include "sorting.hpp"
+#include "sorting.hxx"
 
 #include <algorithm>
 #include <array>
@@ -9,9 +9,9 @@
 #include <utility>
 
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "sorting.h"
 
 namespace graphics::imaging {

@@ -6,11 +6,5 @@ module EffectsLayout {
     use ShadingLayout
     use ViewportLayout
     umbrella "."
-    exclude header "particles/sprites.hpp"
-    exclude header "particles/visits.hpp"
-    exclude header "seen_scene.hpp"
-    exclude header "sky/clouds.hpp"
-    exclude header "storm.hpp"
-    exclude header "volumes/matter.hpp"
     export *
 }

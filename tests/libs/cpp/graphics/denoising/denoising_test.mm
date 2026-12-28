@@ -30,10 +30,10 @@
 #include <vector>
 
 #include "graphics/denoising/denoising.h"
-#include "graphics/scheduling/outcome.hpp"
-#include "metal/compute_harness.hpp"
-#include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/scheduling/outcome.hxx"
+#include "metal/compute_harness.hxx"
+#include "testing/string_makers.hxx"
+#include "testing/tolerance.hxx"
 
 namespace {
 

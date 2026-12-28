@@ -1,4 +1,4 @@
-#include "styles.hpp"
+#include "styles.hxx"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -17,21 +17,21 @@
 #include <ranges>
 #include <span>
 
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/pixels.hpp"
+#include "rhino/pixels.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "views.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "views.hxx"
 
 using data::outcomes::Overloaded;
 using data::outcomes::require;

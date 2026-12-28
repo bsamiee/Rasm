@@ -13,7 +13,7 @@
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 namespace graphics::imaging {
 

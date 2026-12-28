@@ -1,4 +1,4 @@
-#include "compute.hpp"
+#include "compute.hxx"
 
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
@@ -14,10 +14,10 @@
 #include <utility>
 #include <variant>
 
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/kernel.h"
 

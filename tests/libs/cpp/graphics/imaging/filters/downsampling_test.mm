@@ -8,7 +8,7 @@
 #include <array>
 #include <ranges>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/downsampling.h"

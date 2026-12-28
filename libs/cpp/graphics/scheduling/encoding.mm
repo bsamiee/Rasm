@@ -1,4 +1,4 @@
-#include "encoding.hpp"
+#include "encoding.hxx"
 
 #include <algorithm>
 #include <cmath>
@@ -10,11 +10,11 @@
 #include <string>
 #include <utility>
 
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/shading/kernel.h"
-#include "plan.hpp"
-#include "transients.hpp"
+#include "plan.hxx"
+#include "transients.hxx"
 
 #pragma clang assume_nonnull begin
 

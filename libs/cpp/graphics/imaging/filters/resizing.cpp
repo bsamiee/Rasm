@@ -1,4 +1,4 @@
-#include "resizing.hpp"
+#include "resizing.hxx"
 
 #include <algorithm>
 #include <array>
@@ -12,10 +12,10 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "resizing.h"
 

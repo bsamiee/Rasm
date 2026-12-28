@@ -2,7 +2,7 @@
 
 #include "air.h"
 #include "clouds.h"
-#include "clouds.hpp"
+#include "clouds.hxx"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/evaluation.h"

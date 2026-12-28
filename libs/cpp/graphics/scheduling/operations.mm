@@ -18,14 +18,14 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "outcome.hpp"
-#include "plan.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "outcome.hxx"
+#include "plan.hxx"
 #include "queue.h"
-#include "queue.hpp"
-#include "transients.hpp"
+#include "queue.hxx"
+#include "transients.hxx"
 
 #pragma clang assume_nonnull begin
 

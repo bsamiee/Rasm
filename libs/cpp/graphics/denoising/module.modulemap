@@ -2,6 +2,5 @@ module Denoising {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
-    exclude header "interface_digest.h"
     export *
 }

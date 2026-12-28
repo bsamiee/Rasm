@@ -15,11 +15,11 @@
 #include "rhino/document/components.h"
 #include "rhino/document/objects.h"
 #include "rhino/errors.h"
-#include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
-#include "rhino_host/headless_document.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/headless_document.hxx"
+#include "testing/string_makers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

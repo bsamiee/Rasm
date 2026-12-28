@@ -13,12 +13,12 @@
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/resizing.hpp"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/imaging/filters/resizing.hxx"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "sites.hpp"
+#include "sites.hxx"
 
 namespace graphics::imaging {
 

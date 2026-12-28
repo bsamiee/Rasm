@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/imaging/warping/pixel_sort.h"

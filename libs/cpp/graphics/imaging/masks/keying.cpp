@@ -8,11 +8,11 @@
 #include <expected>
 
 #include "graphics/imaging/analysis/pyramids.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
-#include "graphics/imaging/filters/downsampling.hpp"
-#include "graphics/scheduling/limits.hpp"
+#include "graphics/imaging/analysis/pyramids.hxx"
+#include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::imaging {
 

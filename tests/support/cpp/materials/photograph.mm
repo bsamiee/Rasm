@@ -1,4 +1,4 @@
-#include "photograph.hpp"
+#include "photograph.hxx"
 
 #if !__has_feature(objc_arc)
 #error "Reading photographs requires Objective-C ARC"
@@ -23,7 +23,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "metal/compute.hpp"
+#include "metal/compute.hxx"
 
 namespace test::appearance {
 

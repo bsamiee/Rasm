@@ -1,4 +1,4 @@
-#include "geometry_kernel.hpp"
+#include "geometry_kernel.hxx"
 
 #include <algorithm>
 #include <expected>

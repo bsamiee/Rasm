@@ -23,20 +23,20 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/errors.hpp"
-#include "rhino/registrations.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/registrations.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "rhino_host/evaluated_list.hpp"
-#include "rhino_host/top_view.hpp"
-#include "testing/string_makers.hpp"
-#include "testing/tolerance.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "rhino_host/evaluated_list.hxx"
+#include "rhino_host/top_view.hxx"
+#include "testing/string_makers.hxx"
+#include "testing/tolerance.hxx"
 
 namespace rhino::widgets {
 

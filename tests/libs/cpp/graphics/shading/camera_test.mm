@@ -11,8 +11,8 @@
 #include <span>
 #include <vector>
 
-#include "dispatch.hpp"
-#include "testing/tolerance.hpp"
+#include "dispatch.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/shading/camera.h"

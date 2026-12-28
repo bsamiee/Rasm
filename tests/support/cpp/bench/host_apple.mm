@@ -26,9 +26,9 @@
 #include <utility>
 #include <vector>
 
-#include "counters.hpp"
-#include "heap.hpp"
-#include "host.hpp"
+#include "counters.hxx"
+#include "heap.hxx"
+#include "host.hxx"
 
 #pragma weak bench_heap_recorder
 

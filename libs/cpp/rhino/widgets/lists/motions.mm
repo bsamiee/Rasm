@@ -1,4 +1,4 @@
-#include "motions.hpp"
+#include "motions.hxx"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -17,15 +17,15 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/overloaded.hxx"
 #include "display_lists.h"
-#include "display_lists.hpp"
-#include "evaluations.hpp"
-#include "rhino/enumerations.hpp"
+#include "display_lists.hxx"
+#include "evaluations.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/geometry.h"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rows.hpp"
-#include "scalars.hpp"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rows.hxx"
+#include "scalars.hxx"
 
 using data::outcomes::Overloaded;
 

@@ -11,12 +11,12 @@
 
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
+#include "rhino/geometry.hxx"
 #include "rhino/input/gumballs.h"
-#include "rhino/input/gumballs.hpp"
-#include "rhino/widgets/interaction/guides.hpp"
-#include "rhino_host/headless_document.hpp"
-#include "rhino_host/library_session.hpp"
+#include "rhino/input/gumballs.hxx"
+#include "rhino/widgets/interaction/guides.hxx"
+#include "rhino_host/headless_document.hxx"
+#include "rhino_host/library_session.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

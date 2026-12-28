@@ -13,10 +13,10 @@
 #include <set>
 #include <utility>
 
-#include "geometry.hpp"
+#include "geometry.hxx"
 #include "rhino/modeling/meshes.h"
-#include "rhino_host/library_session.hpp"
-#include "testing/string_makers.hpp"
+#include "rhino_host/library_session.hxx"
+#include "testing/string_makers.hxx"
 
 namespace {
 

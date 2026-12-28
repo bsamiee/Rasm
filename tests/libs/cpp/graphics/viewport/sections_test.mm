@@ -15,9 +15,9 @@
 #include <string>
 #include <vector>
 
-#include "meshes/solids.hpp"
-#include "metal/operation.hpp"
-#include "scene.hpp"
+#include "meshes/solids.hxx"
+#include "metal/operation.hxx"
+#include "scene.hxx"
 
 extern "C" {
 #include "graphics/viewport/model.h"

@@ -14,9 +14,9 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/operation.hpp"
-#include "scene.hpp"
-#include "testing/tolerance.hpp"
+#include "metal/operation.hxx"
+#include "scene.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/shading/camera.h"

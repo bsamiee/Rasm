@@ -4,7 +4,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/render/realtime.h"
-#include "rhino_host/library_session.hpp"
+#include "rhino_host/library_session.hxx"
 
 namespace {
 

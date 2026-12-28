@@ -1,4 +1,4 @@
-#include "kernel.hpp"
+#include "kernel.hxx"
 
 #ifdef _WIN32
 #define NOMINMAX 1
@@ -19,8 +19,8 @@
 #include <string_view>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "groups.h"
 
 namespace graphics::emulation {

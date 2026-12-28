@@ -15,10 +15,10 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/session/interface_digest.h"
 
 #pragma clang assume_nonnull begin

@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
+#include "bench/results.hxx"
+#include "bench/runner.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/color/blending.h"
@@ -26,8 +26,8 @@
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
-#include "metal/pictures.hpp"
-#include "metal/runner.hpp"
+#include "metal/pictures.hxx"
+#include "metal/runner.hxx"
 
 namespace bench {
 

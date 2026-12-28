@@ -16,19 +16,19 @@
 #include <span>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/color/measures.h"
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.h"
 #include "measurement.h"
-#include "measurement.hpp"
+#include "measurement.hxx"
 #include "pyramids.h"
-#include "pyramids.hpp"
+#include "pyramids.hxx"
 
 #pragma clang assume_nonnull begin
 

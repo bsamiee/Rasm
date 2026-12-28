@@ -12,7 +12,7 @@
 #include "rhino/document/history.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
-#include "rhino_host/library_session.hpp"
+#include "rhino_host/library_session.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-#include "paints.hpp"
+#include "paints.hxx"
 
 #import <Metal/Metal.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -25,28 +25,28 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
+#include "rhino/geometry.hxx"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/pixels.hpp"
-#include "rhino/viewport/displays.hpp"
+#include "rhino/pixels.hxx"
+#include "rhino/viewport/displays.hxx"
 #include "rhino/viewport/drawings.h"
-#include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/uniforms.hpp"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/viewport/passes.hxx"
+#include "rhino/widgets/drawing/passes.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/uniforms.hxx"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/rows.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

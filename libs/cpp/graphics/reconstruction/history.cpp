@@ -15,7 +15,7 @@
 
 #include "accumulation.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
 

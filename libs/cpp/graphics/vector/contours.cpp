@@ -13,14 +13,14 @@
 #include <utility>
 #include <vector>
 
-#include "chains.hpp"
-#include "contours.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/limits.hpp"
+#include "chains.hxx"
+#include "contours.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/vectors.h"
 #include "paths.h"

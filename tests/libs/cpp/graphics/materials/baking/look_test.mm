@@ -13,10 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "materials/appearance.hpp"
-#include "materials/library.hpp"
-#include "materials/references.hpp"
-#include "metal/compute_harness.hpp"
+#include "materials/appearance.hxx"
+#include "materials/library.hxx"
+#include "materials/references.hxx"
+#include "metal/compute_harness.hxx"
 
 namespace material {
 

@@ -21,11 +21,11 @@
 
 #include "rhino/errors.h"
 #include "rhino/events/watchers.h"
-#include "rhino/events/watchers.hpp"
+#include "rhino/events/watchers.hxx"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino_host/headless_document.hpp"
-#include "rhino_host/library_session.hpp"
+#include "rhino_host/headless_document.hxx"
+#include "rhino_host/library_session.hxx"
 
 namespace {
 

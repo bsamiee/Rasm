@@ -1,4 +1,4 @@
-#include "queue.hpp"
+#include "queue.hxx"
 
 #include <dispatch/dispatch.h>
 
@@ -17,12 +17,12 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "encoding.hpp"
-#include "pace.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "encoding.hxx"
+#include "pace.hxx"
 #include "queue.h"
 
 #pragma clang assume_nonnull begin

@@ -8,8 +8,8 @@ find_package(magic_enum CONFIG REQUIRED GLOBAL)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-test-materials STATIC appearance.cpp library.mm photograph.mm references.cpp)
-set_source_files_properties(library.hpp PROPERTIES LANGUAGE OBJCXX)
-target_sources(rasm-test-materials PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hpp library.hpp photograph.hpp references.hpp)
+set_source_files_properties(library.hxx PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-test-materials PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hxx library.hxx photograph.hxx references.hxx)
 target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-test-metal-compute PRIVATE glaze::glaze)
 target_compile_definitions(
     rasm-test-materials

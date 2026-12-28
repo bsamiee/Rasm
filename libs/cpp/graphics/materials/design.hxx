@@ -1,0 +1,76 @@
+#pragma once
+
+#include <glaze/json/generic_fwd.hpp>
+
+#include <cstddef>
+#include <expected>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "catalog.hxx"
+#include "design.h"
+#include "records.hxx"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Chain {
+    std::map<std::string, Step> fields{};
+    std::vector<Step> stages{};
+};
+
+struct Variant {
+    glz::generic::object_t edits{};
+    bool approved{};
+};
+
+struct Document {
+    std::map<std::string, std::vector<Step>> given{};
+    std::vector<Step> formed{};
+    std::vector<Step> weathered{};
+    std::map<std::string, Step> fields{};
+    std::map<std::string, Chain> chains{};
+    std::map<std::string, Variant> variants{};
+    std::string source{};
+};
+
+struct Built {
+    std::vector<Node> nodes{};
+    std::vector<Node> fields{};
+    std::size_t formed{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal>;
+
+auto bound(const material_design& design, std::span<void* _Nullable const> textures, std::size_t count) -> std::expected<Built, Refusal>;
+
+auto textured(Built made, std::span<void* _Nullable const> textures) -> Built;
+
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal>;
+
+}
+
+struct material_design {
+    material_design(std::shared_ptr<const graphics::materials::Catalog> listed, std::shared_ptr<const void> compiler, graphics::materials::Document stated, graphics::materials::Built made);
+
+    material_design(material_design&&) = delete;
+
+    std::shared_ptr<const graphics::materials::Catalog> catalog;
+    std::shared_ptr<const void> host;
+    graphics::materials::Document document;
+    std::vector<material_variant> variants;
+    graphics::materials::Graph graph;
+    mutable std::once_flag written{};
+    mutable std::string text{};
+};
+
+#pragma clang assume_nonnull end

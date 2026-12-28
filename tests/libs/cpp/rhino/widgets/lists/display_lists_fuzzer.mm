@@ -1,4 +1,4 @@
-#include "display_lists_fuzzer.hpp"
+#include "display_lists_fuzzer.hxx"
 
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
@@ -15,14 +15,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/errors.hpp"
-#include "rhino/text.hpp"
-#include "rhino/viewport/displays.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/text.hxx"
+#include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
 
 namespace rhino::widgets {
 

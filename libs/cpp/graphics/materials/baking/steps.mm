@@ -1,4 +1,4 @@
-#include "steps.hpp"
+#include "steps.hxx"
 
 #include <algorithm>
 #include <atomic>
@@ -9,8 +9,8 @@
 #include <limits>
 #include <ranges>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/library.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/materials/library.hxx"
 #include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::Argument;

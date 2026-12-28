@@ -1,4 +1,4 @@
-#include "solver.hpp"
+#include "solver.hxx"
 
 #include <algorithm>
 #include <array>
@@ -16,18 +16,18 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "forces.h"
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/domain.h"
-#include "graphics/simulation/domain.hpp"
-#include "graphics/simulation/fields.hpp"
+#include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/fields.hxx"
 #include "neighbors.h"
 #include "solver.h"
 #include "sources.h"

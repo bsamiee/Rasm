@@ -5,7 +5,7 @@
 #include <limits>
 #include <string>
 
-#include "bytes.hpp"
+#include "bytes.hxx"
 
 namespace graphics::emulation {
 

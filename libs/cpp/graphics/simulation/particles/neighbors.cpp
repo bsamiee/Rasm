@@ -9,11 +9,11 @@
 #include <ranges>
 #include <span>
 
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 
 namespace graphics::simulation {
 

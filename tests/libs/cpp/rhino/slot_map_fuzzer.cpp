@@ -1,4 +1,4 @@
-#include "slot_map_fuzzer.hpp"
+#include "slot_map_fuzzer.hxx"
 
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
@@ -27,8 +27,8 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/errors.hpp"
-#include "rhino/slot_map.hpp"
+#include "rhino/errors.hxx"
+#include "rhino/slot_map.hxx"
 
 namespace rhino::values {
 

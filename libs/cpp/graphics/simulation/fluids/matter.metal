@@ -1,5 +1,5 @@
 #include "combustion.h"
-#include "flow.hpp"
+#include "flow.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"

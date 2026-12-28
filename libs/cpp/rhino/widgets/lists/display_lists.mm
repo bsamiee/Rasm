@@ -1,4 +1,4 @@
-#include "display_lists.hpp"
+#include "display_lists.hxx"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -20,26 +20,26 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "display_lists.h"
-#include "evaluations.hpp"
-#include "motions.hpp"
-#include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/enumerations.hpp"
-#include "rhino/errors.hpp"
+#include "evaluations.hxx"
+#include "motions.hxx"
+#include "rhino/arguments.hxx"
+#include "rhino/boundary.hxx"
+#include "rhino/enumerations.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/identities.h"
-#include "rhino/threads.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/scenes.hpp"
-#include "rhino/widgets/interaction/events.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "rows.hpp"
-#include "scalars.hpp"
+#include "rhino/threads.hxx"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/hosts/scenes.hxx"
+#include "rhino/widgets/interaction/events.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "rows.hxx"
+#include "scalars.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

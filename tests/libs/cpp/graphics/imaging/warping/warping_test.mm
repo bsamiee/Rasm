@@ -15,9 +15,9 @@
 #include <span>
 #include <vector>
 
-#include "graphics/scheduling/plan.hpp"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/warping/resampling.h"

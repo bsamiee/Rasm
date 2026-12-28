@@ -1,6 +1,6 @@
-#include "bench/runner.hpp"
-#include "metal/runner.hpp"
-#include "workloads.hpp"
+#include "bench/runner.hxx"
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

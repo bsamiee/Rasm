@@ -8,9 +8,9 @@
 #include <expected>
 #include <ranges>
 
-#include "graphics/imaging/analysis/sorting.hpp"
+#include "graphics/imaging/analysis/sorting.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"

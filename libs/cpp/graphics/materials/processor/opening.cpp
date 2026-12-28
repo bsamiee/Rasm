@@ -19,19 +19,19 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
-#include "graphics/emulation/formats.hpp"
-#include "graphics/emulation/image.hpp"
-#include "graphics/emulation/kernel.hpp"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/image.hxx"
+#include "graphics/emulation/kernel.hxx"
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/materials/catalog.hpp"
+#include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
-#include "graphics/materials/library.hpp"
+#include "graphics/materials/library.hxx"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
-#include "layouts.hpp"
+#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/queue.hxx"
+#include "layouts.hxx"
 
 #pragma clang assume_nonnull begin
 

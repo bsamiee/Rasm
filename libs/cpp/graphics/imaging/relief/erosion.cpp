@@ -16,7 +16,7 @@
 
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "padding.h"
 
 using graphics::scheduling::buffer;

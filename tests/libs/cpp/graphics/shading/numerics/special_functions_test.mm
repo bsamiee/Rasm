@@ -7,7 +7,7 @@
 #include <numbers>
 #include <ranges>
 
-#include "graphics/shading/dispatch.hpp"
+#include "graphics/shading/dispatch.hxx"
 
 namespace {
 

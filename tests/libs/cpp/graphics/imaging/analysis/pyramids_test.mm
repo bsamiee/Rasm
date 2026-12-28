@@ -11,7 +11,7 @@
 #include <span>
 #include <vector>
 
-#include "metal/operation.hpp"
+#include "metal/operation.hxx"
 
 extern "C" {
 #include "graphics/imaging/analysis/pyramids.h"

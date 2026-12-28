@@ -10,7 +10,7 @@
 #include <ranges>
 #include <vector>
 
-#include "metal/image.hpp"
+#include "metal/image.hxx"
 
 extern "C" {
 #include "graphics/imaging/camera/aperture.h"

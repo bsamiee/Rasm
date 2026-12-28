@@ -1,4 +1,4 @@
-#include "pixels.hpp"
+#include "pixels.hxx"
 
 #include <Accelerate/Accelerate.h>
 
@@ -16,12 +16,12 @@
 #include <span>
 #include <utility>
 
-#include "arguments.hpp"
-#include "boundary.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "errors.hpp"
+#include "arguments.hxx"
+#include "boundary.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "errors.hxx"
 #include "pixels.h"
 
 using data::outcomes::all;

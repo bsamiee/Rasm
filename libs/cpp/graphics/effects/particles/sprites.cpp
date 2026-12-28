@@ -14,10 +14,10 @@
 #include <vector>
 
 #include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "sprites.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "sprites.hxx"
 
 namespace graphics::effects {
 

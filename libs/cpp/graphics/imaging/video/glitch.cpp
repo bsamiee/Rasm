@@ -7,8 +7,8 @@
 #include <limits>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/visits.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/fields/visits.hxx"
 
 namespace graphics::imaging {
 

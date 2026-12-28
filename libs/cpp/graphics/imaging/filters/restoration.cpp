@@ -9,13 +9,13 @@
 #include <ranges>
 #include <vector>
 
-#include "downsampling.hpp"
+#include "downsampling.hxx"
 #include "graphics/imaging/analysis/pyramids.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
-#include "morphology.hpp"
-#include "restoration.hpp"
+#include "graphics/scheduling/plan.hxx"
+#include "morphology.hxx"
+#include "restoration.hxx"
 
 namespace graphics::imaging {
 

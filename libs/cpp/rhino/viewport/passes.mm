@@ -1,4 +1,4 @@
-#include "passes.hpp"
+#include "passes.hxx"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -20,12 +20,12 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "displays.hpp"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "displays.hxx"
 #include "frames.h"
-#include "graphics/scheduling/outcome.hpp"
-#include "rhino/errors.hpp"
+#include "graphics/scheduling/outcome.hxx"
+#include "rhino/errors.hxx"
 
 using data::outcomes::require;
 

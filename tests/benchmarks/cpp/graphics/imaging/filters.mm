@@ -14,8 +14,8 @@
 #include <utility>
 #include <vector>
 
-#include "metal/runner.hpp"
-#include "workloads.hpp"
+#include "metal/runner.hxx"
+#include "workloads.hxx"
 
 extern "C" {
 #include "graphics/imaging/filters/blur.h"

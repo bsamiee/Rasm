@@ -52,11 +52,11 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 - `CMakeLists.txt` declares targets and links
 - `target_interface(<target>)` publishes each `.h` and `.metal` of the folder and the module map
 - Carry changes to a public operation through its declaration, publication, and every consumer that exposes it
-- Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hpp` headers with `CONFIGURE_DEPENDS`
+- Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hxx` headers with `CONFIGURE_DEPENDS`
 - Swift reads a package through one `module.modulemap` with `umbrella "."`, a `use` per module it includes and `export *`
-- Module maps name only what a C importer cannot read, as `exclude header` rows for `.hpp` files and the generated `interface_digest.h`
+- Name C++ headers `.hxx`, as Clang collects `.h`, `.hh` and `.hpp` below an umbrella. A map excludes a `.h` of another target alone
 - Declarations state what each language takes from them, in the forms of [imports](#10-imports). Packages here hold no API notes
-- Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
+- Declare package-wide causes in `errors.hxx`. Keep operation-specific detail with the operation
 - Declare each C status once in a public header. Packages sharing a status include its owner's header
 - Templates reporting a caller's errors constrain the supplied type to the cases they use
 - Executables hold `int main` alone in a `main` unit, decoding arguments, running the composed program once, and returning its outcome as exit status
@@ -74,7 +74,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 Packages publish headers, which Objective-C++ units, Metal, Swift and binding generators read alike:
 - Every `.h` is public and compiles alone as C, so it holds what a host language or another package reads
 - Headers for shaders alone close their whole body behind `#ifdef __METAL_VERSION__`, includes too, and a C importer reads nothing from them
-- `.hpp` headers only the package's own units include go in `private_headers`
+- `.hxx` headers only the package's own units include go in `private_headers`
 - Put a header one file includes into that file
 - Named C++ modules reach none of those readers, `package.cmake` installs no `CXX_MODULES` file set, and presets turn `CMAKE_CXX_SCAN_FOR_MODULES` off
 
@@ -85,7 +85,7 @@ Extensions state the language of a file and the readers it serves:
 | [INDEX] | [EXTENSION] | [HOLDS]                                                      | [READERS]                        |
 | :-----: | :---------- | :----------------------------------------------------------- | :------------------------------- |
 |  [01]   | `.h`        | C declarations, host and shader layouts, MSL operations      | Languages the header supports    |
-|  [02]   | `.hpp`      | C++ declarations and templates, including ARC-managed fields | C++ or Objective-C++, per header |
+|  [02]   | `.hxx`      | C++ declarations and templates, including ARC-managed fields | C++ or Objective-C++, per header |
 |  [03]   | `.cpp`      | Portable C++ units                                           | Every compiler family            |
 |  [04]   | `.mm`       | Objective-C++ units using both languages                     | Objective-C++ compiler           |
 |  [05]   | `.m`        | Objective-C units, including C entries over frameworks       | Objective-C compiler             |
@@ -149,7 +149,7 @@ Header, units, and kernels of one concept sit together in its domain folder, fil
 ## [08]-[OBJECTIVE_C_AND_MSL]
 
 Objective-C, Objective-C++, and MSL files sit in the package of their domain beside the C and C++ they share:
-- Keep Objective-C syntax, typed SDK declarations, and ARC ownership available to Objective-C++ readers in `.hpp` and `.mm` files
+- Keep Objective-C syntax, typed SDK declarations, and ARC ownership available to Objective-C++ readers in `.hxx` and `.mm` files
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
@@ -177,7 +177,7 @@ C headers declare the interface used by foreign bindings:
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------- |
-|  [01]   | C++ in a public C header (namespaces, templates, `std::` types) | `.hpp` beside it, the C header keeping C |
+|  [01]   | C++ in a public C header (namespaces, templates, `std::` types) | `.hxx` beside it, the C header keeping C |
 |  [02]   | C entry holding domain logic                                    | C++ core the entry calls                 |
 |  [03]   | Raw ownership or tags repeated through C++ cores                | Decoded values from the C entry          |
 |  [04]   | Status and error detail classified independently                | One outcome with cause and context       |
@@ -243,7 +243,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [07]   | Imported target                        | `<project>::<target>`                                                                 |
 |  [08]   | Namespace                              | `<category>::<package>`, `<host>::<subject>` in a host package                        |
 |  [09]   | Clang module                           | `<Library>Layout` for shader layouts, `<Library>` otherwise                           |
-|  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
+|  [10]   | Package-wide error type                | `<Library>_error` in `errors.hxx`, a case per cause a caller handles apart            |
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
 
 - `<prefix>` is the owner's identity in CMake package and target names

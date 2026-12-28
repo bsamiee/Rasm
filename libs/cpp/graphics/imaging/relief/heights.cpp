@@ -15,12 +15,12 @@
 #include <vector>
 
 #include "domain.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
-#include "graphics/imaging/filters/distance_transform.hpp"
+#include "graphics/imaging/analysis/pyramids.hxx"
+#include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/imaging/potentials/gradients.h"
-#include "graphics/imaging/potentials/gradients.hpp"
+#include "graphics/imaging/potentials/gradients.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"

@@ -1,11 +1,11 @@
-#include "bytes.hpp"
+#include "bytes.hxx"
 
 #include <algorithm>
 #include <atomic>
 #include <new>
 #include <span>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/borrowed.hxx"
 
 namespace graphics::emulation {
 

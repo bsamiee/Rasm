@@ -32,14 +32,14 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hpp"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "atlas.hxx"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "geometry/meshes/interface_digest.h"
 #include "graphics/shading/primitives.h"
-#include "scene.hpp"
+#include "scene.hxx"
 
 namespace geometry::meshes {
 

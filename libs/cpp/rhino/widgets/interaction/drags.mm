@@ -1,4 +1,4 @@
-#include "drags.hpp"
+#include "drags.hxx"
 
 #import <AppKit/NSEvent.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -22,22 +22,22 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/lookup.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/requirements.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "rhino/errors.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "rhino/errors.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/primitives/rulers.hpp"
-#include "rhino/widgets/primitives/shapes.hpp"
-#include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/lettering.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/lists/scalars.hxx"
+#include "rhino/widgets/primitives/rulers.hxx"
+#include "rhino/widgets/primitives/shapes.hxx"
+#include "rhino/widgets/text/formats.hxx"
+#include "rhino/widgets/text/lettering.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

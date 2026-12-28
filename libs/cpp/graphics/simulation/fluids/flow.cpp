@@ -1,4 +1,4 @@
-#include "flow.hpp"
+#include "flow.hxx"
 
 #include <algorithm>
 #include <array>
@@ -16,21 +16,21 @@
 #include <vector>
 
 #include "combustion.h"
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "graphics/imaging/potentials/multigrid.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
+#include "graphics/imaging/potentials/multigrid.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/bodies.hpp"
-#include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/bodies.hxx"
+#include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.h"
-#include "graphics/simulation/fields.hpp"
+#include "graphics/simulation/fields.hxx"
 #include "matter.h"
-#include "poisson.hpp"
+#include "poisson.hxx"
 
 namespace graphics::simulation {
 

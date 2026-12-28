@@ -1,4 +1,4 @@
-#include "measurement.hpp"
+#include "measurement.hxx"
 
 #include <algorithm>
 #include <array>
@@ -15,18 +15,18 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
-#include "pyramids.hpp"
-#include "scores.hpp"
+#include "pyramids.hxx"
+#include "scores.hxx"
 
 #pragma clang assume_nonnull begin
 

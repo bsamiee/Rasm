@@ -11,10 +11,10 @@
 #include <span>
 #include <vector>
 
-#include "graphics/effects/seen_scene.hpp"
-#include "graphics/effects/storm.hpp"
+#include "graphics/effects/seen_scene.hxx"
+#include "graphics/effects/storm.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/weather.h"
 

@@ -1,4 +1,4 @@
-#include "picking.hpp"
+#include "picking.hxx"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -18,25 +18,25 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "insets.hpp"
-#include "paints.hpp"
-#include "rhino/enumerations.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
+#include "insets.hxx"
+#include "paints.hxx"
+#include "rhino/enumerations.hxx"
 #include "rhino/identities.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/interaction/events.hpp"
+#include "rhino/viewport/displays.hxx"
+#include "rhino/viewport/passes.hxx"
+#include "rhino/widgets/drawing/styles.hxx"
+#include "rhino/widgets/drawing/views.hxx"
+#include "rhino/widgets/interaction/events.hxx"
 #include "rhino/widgets/lists/display_lists.h"
-#include "rhino/widgets/lists/display_lists.hpp"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/motions.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/text/labels.hpp"
-#include "rhino/widgets/text/lettering.hpp"
-#include "shapes.hpp"
+#include "rhino/widgets/lists/display_lists.hxx"
+#include "rhino/widgets/lists/evaluations.hxx"
+#include "rhino/widgets/lists/motions.hxx"
+#include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/text/labels.hxx"
+#include "rhino/widgets/text/lettering.hxx"
+#include "shapes.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::One_of;

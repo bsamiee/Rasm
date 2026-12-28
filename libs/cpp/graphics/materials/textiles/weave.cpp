@@ -1,4 +1,4 @@
-#include "weave.hpp"
+#include "weave.hxx"
 
 #include <glaze/json/generic_fwd.hpp>
 
@@ -25,10 +25,10 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/catalog.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
-#include "graphics/materials/records.hpp"
+#include "graphics/materials/records.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 

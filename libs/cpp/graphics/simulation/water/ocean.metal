@@ -7,7 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "ocean.h"
-#include "ocean.hpp"
+#include "ocean.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

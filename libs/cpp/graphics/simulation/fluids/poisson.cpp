@@ -1,4 +1,4 @@
-#include "poisson.hpp"
+#include "poisson.hxx"
 
 #include <algorithm>
 #include <array>
@@ -8,9 +8,9 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/potentials/multigrid.hpp"
+#include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.h"
 
 namespace graphics::simulation {

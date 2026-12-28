@@ -11,12 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/visits.hpp"
-#include "visits.hpp"
+#include "graphics/shading/fields/visits.hxx"
+#include "visits.hxx"
 
 namespace graphics::effects {
 

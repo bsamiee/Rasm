@@ -16,10 +16,10 @@
 
 #include "domain.h"
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/filters/distance_transform.hpp"
-#include "graphics/scheduling/ordering.hpp"
+#include "graphics/imaging/filters/distance_transform.hxx"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
 
 using graphics::imaging::Chart_roles;

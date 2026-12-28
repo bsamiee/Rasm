@@ -1,4 +1,4 @@
-#include "bodies.hpp"
+#include "bodies.hxx"
 #include "domain.h"
 #include "fields.h"
 #include "graphics/shading/kernel.h"

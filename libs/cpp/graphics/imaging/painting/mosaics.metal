@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/stripes.h"
-#include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/spaces.h"
@@ -13,7 +13,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "mosaics.h"
-#include "sites.hpp"
+#include "sites.hxx"
 
 namespace {
 

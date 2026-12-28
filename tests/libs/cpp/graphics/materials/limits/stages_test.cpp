@@ -20,8 +20,8 @@
 #include <vector>
 
 #include "graphics/materials/interface.h"
-#include "graphics/materials/limits/answers.hpp"
-#include "graphics/materials/limits/stages.hpp"
+#include "graphics/materials/limits/answers.hxx"
+#include "graphics/materials/limits/stages.hxx"
 #include "graphics/scheduling/pace.h"
 
 namespace {

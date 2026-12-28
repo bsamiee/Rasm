@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "coverage.hpp"
+#include "coverage.hxx"
 #include "drawings.h"
-#include "drawings.hpp"
+#include "drawings.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"

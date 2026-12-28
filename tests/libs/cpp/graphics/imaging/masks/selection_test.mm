@@ -12,10 +12,10 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/masks/chains.hpp"
-#include "metal/image.hpp"
-#include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
+#include "graphics/imaging/masks/chains.hxx"
+#include "metal/image.hxx"
+#include "metal/operation.hxx"
+#include "testing/tolerance.hxx"
 
 extern "C" {
 #include "graphics/imaging/masks/selection.h"

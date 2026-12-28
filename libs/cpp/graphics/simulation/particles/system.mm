@@ -9,20 +9,20 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "graphics/scheduling/outcome.hpp"
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/bodies.hpp"
+#include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.h"
-#include "graphics/simulation/fields.hpp"
+#include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/fluids/flow.h"
-#include "graphics/simulation/fluids/flow.hpp"
-#include "graphics/simulation/world.hpp"
+#include "graphics/simulation/fluids/flow.hxx"
+#include "graphics/simulation/world.hxx"
 #include "solver.h"
-#include "solver.hpp"
+#include "solver.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "structure_tensor.h"
-#include "structure_tensor.hpp"
+#include "structure_tensor.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
