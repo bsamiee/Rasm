@@ -34,17 +34,21 @@ public sealed partial record LightRigDistribution {
     public LightingSetup Drawn(uint seed) {
         uint key = ShadingTypes.mixed_word(seed);
         double reached = (double)Unit(0u) * Sets.Sum(static set => set.Share);
-        LightingSetup lit = LightingSetup.Lit((Within(LevelLeast, LevelMost, 2u) * Pick(Tints, 1u).Light,
+        Vector3 tint = Pick(Tints, 1u).Light;
+        float held = Vector3.Dot(Gamut.StandardRgb.Luminance, tint);
+        LightingSetup lit = LightingSetup.Lit((Within(LevelLeast, LevelMost, 2u) * tint,
             Sets.Zip(Sets.Scan(0f, static (sum, set) => sum + set.Share).Tail).Find(row => row.Item2 > reached).Map(static row => row.Item1.Areas).IfNone([])
                 .Filter(static area => area > 0).Map((area, lamp) => Lamp(Areas[area - 1], 16u + 8u * (uint)lamp)).Strict()));
         return lit with {
-            GradientAcross = Within(GradientLeast, GradientMost, 3u),
-            GradientUp = Within(GradientLeast, GradientMost, 4u),
+            GradientAcross = held * Within(GradientLeast, GradientMost, 3u),
+            GradientUp = held * Within(GradientLeast, GradientMost, 4u),
             Rim = Unit(5u) < RimChance ? LightRim.Edge with { Amount = Within(RimLeast, RimMost, 6u) } : lit.Rim,
             Vignette = Unit(7u) < VignetteChance ? Within(VignetteLeast, VignetteMost, 8u) : 0f,
             Blinds = Unit(9u) < BlindsChance ? Pick(Blinds, 10u) : lit.Blinds,
-            Dapples = Unit(11u) < DapplesChance ? Pick(Dapples, 12u) with { Seed = seed } : lit.Dapples,
+            Dapples = Unit(11u) < DapplesChance ? Dappled(Pick(Dapples, 12u)) : lit.Dapples,
         };
+
+        LightDapples Dappled(LightDapples spots) => spots with { Seed = seed, Intensity = held * spots.Intensity, IntensitySpread = held * spots.IntensitySpread };
 
         uint Word(uint at) => ShadingTypes.mixed_word(unchecked(key + at));
 
