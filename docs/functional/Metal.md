@@ -49,10 +49,11 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 - Pass an operation as `template <auto& Step>` and a field as `template <auto Member>` read through `value.*Member`
 - Group fixed choices in one struct and pass its value (`fractal<Spec{.octaves = 4U, .ridged = true}>`), as each value names one specialization
 - Keep private header operations `static inline`, and mark members defined outside their record `inline`
-- Take a record over 128 bytes by `const T&`, as Apple GPUs can corrupt fields of one a real call takes or returns by value
-- Deduce the result (`auto`) of a template that takes `const T&`, as `T` can hold the address space of its argument. Take a value it stores as `T` by value or by `const thread T&`
+- Keep writes to a copied record in the caller. Apple's pipeline compiler can fail with `Internal compiler error` when a `[[gnu::noinline]]` function writes through a `thread` pointer or reference into that copy. This applies both to storing bytes at a variable offset and to assigning a whole member. Return the new value and let the caller assign it
+- Pass a record over 128 bytes by `const T&`. Apple GPUs can lose fields when an out-of-line call takes or returns it by value
+- Deduce the result (`auto`) of a template that takes `const T&`. A local `float2` can make `T` stand for `thread float2`, which cannot be a return type. When returning or storing `T` itself, take the argument by value or by `const thread T&`
 - Give an overload for one type `const thread T&` beside a template that takes `const T&`, as the template matches a local value exactly and is called in its place
-- Return a large record from an operation called in several places through `by_reference`, so the compiler can call it in place of copying it
+- Return a large record through `by_reference`, which constructs the result in place. Use `by_reference<true>` to keep a single out-of-line call when inlining repeated work makes a kernel too large to compile
 - Mark the lambda it takes (`by_reference([&]() __attribute__((always_inline)) { ... })`), as the lambda gives its record by value
 - Add `[[gnu::always_inline]]` to a small operation that hands a large record on by value, and nowhere else
 - Qualify standard library calls and types with `metal::`

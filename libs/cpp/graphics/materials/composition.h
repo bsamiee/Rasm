@@ -245,19 +245,15 @@ struct Property_change {
         return replaces() ? mixed_by(own, other, share) : restored(combined(), own);
     }
 
-    [[gnu::noinline]] auto facing(thread shading_surface_properties& face, const shading_surface_properties& other) const -> void {
-        const uint row = uint(rule.property) / 4U;
+    [[gnu::noinline]] auto facing(const float4 own, const float4 other) const -> float4 {
         const uint first = uint(rule.property) % 4U;
         const auto shifted = [&] {
             const float4 lanes = supplied->value;
             return float4(lanes[(4U - first) % 4U], lanes[(5U - first) % 4U], lanes[(6U - first) % 4U], lanes[(7U - first) % 4U]);
         };
-        Surface_rows rows = *reinterpret_cast<const thread Surface_rows*>(&face);
-        const float4 own = rows.held[row];
-        const float4 next = supplied ? shifted() : reinterpret_cast<const thread Surface_rows*>(&other)->held[row];
+        const float4 next = supplied ? shifted() : other;
         const auto combined = [&] { return Sample_meeting{Field_sample(own), Field_sample(next), Field_sample(float4(1.0F))}.combined(site, rule.operation).value; };
-        rows.held[row] = metal::select(own, replaces() ? next : combined(), rule.lanes());
-        face = phase_mixed(face, *reinterpret_cast<const thread shading_surface_properties*>(&rows), share.value);
+        return metal::select(own, replaces() ? next : combined(), rule.lanes());
     }
 
     [[gnu::noinline]] auto coating(const Dual<2>& coat, const Dual<2>& height, const Dual<2>& raised, const Dual<2>& next) const -> Dual<2> {
@@ -266,17 +262,17 @@ struct Property_change {
 
     [[gnu::noinline]] auto sky(const float3 own, const float3 other) const -> float3 { return safe_normalize(rule.property == material_property_sky ? met(own, given(other)) : own); }
 
-    [[gnu::noinline]] auto curvature(thread Surface_surroundings& around, const Surface_surroundings& other) const -> void {
-        around.shapes = collected<material_shape_scales>([&](const uint scale) {
-            const auto& shape = around.shapes[scale];
-            return Surface_shape{shape.slope, met(shape.convexity, given(other.shapes[scale].convexity))};
+    [[gnu::noinline]] auto curvature(const metal::array<Surface_shape, material_shape_scales>& own, const metal::array<Surface_shape, material_shape_scales>& other) const {
+        return collected<material_shape_scales>([&](const uint scale) {
+            const auto& shape = own[scale];
+            return Surface_shape{shape.slope, met(shape.convexity, given(other[scale].convexity))};
         });
     }
 
-    [[gnu::noinline]] auto runoff(thread Surface_surroundings& around, const Surface_surroundings& other) const -> void {
-        around.runoff = collected<2>([&](const uint way) {
-            const Differential incoming = supplied ? Differential(supplied->lane(way == 0U ? field_lane_x : field_lane_y)) : other.runoff[way];
-            return met(around.runoff[way], incoming);
+    [[gnu::noinline]] auto runoff(const metal::array<Differential, 2>& own, const metal::array<Differential, 2>& other) const {
+        return collected<2>([&](const uint way) {
+            const Differential incoming = supplied ? Differential(supplied->lane(way == 0U ? field_lane_x : field_lane_y)) : other[way];
+            return met(own[way], incoming);
         });
     }
 
@@ -299,7 +295,10 @@ struct Property_change {
             };
             result.conductor = named == material_property_conductor ? alloy() : result.conductor;
             result.color_ior = replaces() && named == material_property_base ? result.color_ior_beside(second.color_ior, given(second.pores).value, share.value) : result.color_ior;
-            facing(result.surface, second.surface);
+            const uint row = named / 4U;
+            Surface_rows rows = *reinterpret_cast<const thread Surface_rows*>(&result.surface);
+            rows.held[row] = facing(rows.held[row], reinterpret_cast<const thread Surface_rows*>(&second.surface)->held[row]);
+            result.surface = phase_mixed(result.surface, *reinterpret_cast<const thread shading_surface_properties*>(&rows), share.value);
         };
         const auto relieved = [&]() __attribute__((always_inline)) {
             const Dual<2> raised = given(second.height) + (counted() ? Dual<2>() : lift);
@@ -341,9 +340,9 @@ struct Property_change {
                 switch (named) {
                     MATERIAL_PROPERTIES(HELD_CHANGE, AROUND_CHANGE, NOTHING)
                 case material_property_convexity:
-                    return curvature(around, b);
+                    return void(around.shapes = curvature(around.shapes, b.shapes));
                 case material_property_runoff:
-                    return runoff(around, b);
+                    return void(around.runoff = runoff(around.runoff, b.runoff));
                 case material_property_visibility:
                     return void(around.visibility = area(around.visibility, b.visibility));
                 case material_property_region:
