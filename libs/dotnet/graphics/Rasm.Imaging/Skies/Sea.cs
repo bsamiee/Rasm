@@ -46,7 +46,7 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Steps a ray takes through the water"), Range(1, 32), Usual(4d, 12d)]
     public int Samples { get; init; } = 8;
 
-    public EffectNeeds Needs => EffectNeeds.None with { OptionalGuides = [PlaneRole.Depth] };
+    public EffectNeeds Needs => new() { Time = Waves.IsSome, OptionalGuides = [PlaneRole.Depth] };
 
     [Description("Water mirrors the scene of the whole picture, so a window reads its own pixels alone")]
     public Option<EffectReach> Reach(EffectContext context)

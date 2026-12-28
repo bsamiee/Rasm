@@ -66,7 +66,12 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
+    private Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
+
+    [Description("Whether every volume it is read from is among so many given with the picture")]
+    internal bool Given(int volumes) => Grids.ForAll(number => number > 0 && number <= volumes);
+
+    internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
 // --- [SCENE]
