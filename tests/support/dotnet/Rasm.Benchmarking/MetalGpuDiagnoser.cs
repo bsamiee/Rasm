@@ -74,7 +74,8 @@ public static class MetalGpuDiagnoser {
 
     internal static async ValueTask<ImmutableArray<(double Gpu, double Schedule)>> CompletedAsync(CancellationToken cancellationToken) {
         long expected = Expected;
-        (double Gpu, double Schedule)[] buffers = await s_completed.Reader.ReadAllAsync(cancellationToken).Take((int)(expected - s_taken)).ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        (double Gpu, double Schedule)[] buffers = await s_completed.Reader.ReadAllAsync(cancellationToken).Take((int)(expected - s_taken)).ToArrayAsync(cancellationToken)
+            .AsTask().WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
         s_taken = expected;
         return s_completed.Reader.Count is 0
             ? [.. buffers]
