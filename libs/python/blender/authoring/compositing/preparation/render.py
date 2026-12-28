@@ -11,7 +11,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -26,6 +25,7 @@ from rasm.compositing.preparation.images import PreparedStages
 from rasm.compositing.preparation.stacks import stack_stages
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.render.capture.passes import capture_passes
@@ -33,7 +33,7 @@ from rasm.render.capture.results import RENDER_ORIGINS
 from rasm.render.execution.engines import Engine, engined, Tile
 from rasm.render.execution.render import NativeRenderer, render_scope, RenderCall
 from rasm.render.execution.replay import Replay
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.grids import render_rasters
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -85,7 +85,7 @@ class _StagedJob:
             if not targets:
                 self.prepared[sample.frame] = original
                 return Ok(None)
-            reference = self.inputs.rasters.map(Ok).default_with(lambda: FrameSize().bound(self.staging.addon).bind(lambda framed: framed.rasters(self.staging.scene)))
+            reference = self.inputs.rasters.map(Ok).default_with(lambda: render_rasters(self.staging.scene, self.staging.addon.manifest.id))
 
             def prepare(camera: CameraFrame, rasters: tuple[Raster, Raster]) -> Outcome[None]:
                 framed = msgspec.structs.replace(camera, aspect=float(rasters[0].step[0] / rasters[0].step[1]), scale=1.0) if self.inputs.rasters.is_some() else camera
@@ -161,7 +161,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers effect entries, frame sizing, and the native result callbacks."""
-        return (self.rows, EXECUTING, FrameSize.attachment, RENDER_ORIGINS)
+        return (self.rows, EXECUTING, RENDER_ORIGINS)
 
     @staticmethod
     def declarations(_addon: Addon, /) -> Declarations:

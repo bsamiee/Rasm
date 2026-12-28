@@ -40,7 +40,7 @@ from rasm.render.capture.files import consume_capture, rewrite_exr, save_canonic
 from rasm.render.capture.frames import Consume, FrameCapture
 from rasm.render.files.written import Written
 from rasm.render.formats.images import EXR, storage_depth
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.overscan import base_framing
 from rasm.render.resolution.regions import Framing
 from rasm.render_jobs.outputs import Output
 
@@ -124,12 +124,12 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
                 lambda _: None
             )
 
-        return FrameSize().bound(addon).bind(lambda framed: framed.base(scene)).bind(finished) if files else Ok(None)
+        return base_framing(scene, addon.manifest.id).map(option.of_optional).bind(finished) if files else Ok(None)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers camera framing and native frame callbacks before finishing files."""
-        return (FrameSize.attachment, RENDER_ORIGINS)
+        """Registers the native frame callbacks before finishing files."""
+        return (RENDER_ORIGINS,)
 
     def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
         """Attaches finishing operations for the lifetime of their registration."""

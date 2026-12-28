@@ -8,7 +8,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
-from rasm.rasters.frames import Raster, Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -26,13 +25,14 @@ from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import combined, Faults, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import INTERMEDIATES, ResultRead
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.grids import render_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -122,7 +122,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
         def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
             source = IdReference.of(scene)
             time = SceneFrame.of(scene)
-            return FrameSize().bound(addon).bind(lambda frame: frame.rasters(scene)).map(lambda rasters: partial(consumed, source, rasters, time, config))
+            return render_rasters(scene, addon.manifest.id).map(lambda rasters: partial(consumed, source, rasters, time, config))
 
         def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
             def stored(proxy: Proxy) -> Outcome[Option[str]]:
@@ -173,7 +173,6 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             self.states,
             PREVIEWS,
             INTERMEDIATES,
-            FrameSize.attachment,
             self.preview,
             PreviewFeed(feed=self.jobs),
             ResultRead(capture=captured_cb),

@@ -6,16 +6,16 @@ from typing import Final, Self
 import bpy
 import msgspec
 import OpenImageIO
-from rasm.rasters.frames import Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import Identifier
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.overscan import base_framing
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -50,17 +50,8 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, addon: Addon, scene: bpy.types.Scene) -> Outcome[Self]:
         """Reads the pixel aspect, overscan camera share, and unit scale of a scene under the extension's frame size settings."""
         render = scene.render
-        return (
-            FrameSize()
-            .bound(addon)
-            .bind(lambda framed: framed.base(scene))
-            .map(
-                lambda base: cls(
-                    aspect=render.pixel_aspect_x / render.pixel_aspect_y,
-                    scale=base.map(lambda original: original.size[0] / render.resolution_x).default_value(1.0),
-                    meters=length_scale(scene.unit_settings),
-                )
-            )
+        return base_framing(scene, addon.manifest.id).map(
+            lambda base: cls(aspect=render.pixel_aspect_x / render.pixel_aspect_y, scale=1.0 if base is None else base.size[0] / render.resolution_x, meters=length_scale(scene.unit_settings))
         )
 
     def window(self, spec: OpenImageIO.ImageSpec) -> tuple[Rectangle, tuple[float, float]]:

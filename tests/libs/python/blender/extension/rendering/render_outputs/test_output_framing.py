@@ -29,7 +29,7 @@ from rasm.render.errors import OutputReason
 from rasm.render.formats.images import code_step, OutputFormat, rounds_straight
 from rasm.render.formats.video import validate_hdr_video, VideoFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.overscan import base_framing, FrameSize
 from rasm.render.resolution.regions import capacity, Framing, RenderRegion, Whole
 from rasm.render_jobs.outputs import Output
 from rasm.testing.outcomes import refused, settled
@@ -85,12 +85,12 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
     bigger, covered = settled(framed.grown(scene))
     assert covered == bigger.size == (scene.render.resolution_x, scene.render.resolution_y) == (120, 60)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((43.2, 1.0 / 6.0, -0.125), rel=1e-4)
-    assert settled(framed.base(scene)).is_some()
+    assert settled(base_framing(scene, active.manifest.id)) is not None
 
     assert settled(framed.recovery.reverted(scene)) is True
     assert (scene.render.resolution_x, scene.render.resolution_y) == (100, 50)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((36.0, 0.2, -0.15), rel=1e-4)
-    assert settled(framed.base(scene)) == NOTHING
+    assert settled(base_framing(scene, active.manifest.id)) is None
 
     bordered = Framing(
         resolution_x=200,

@@ -24,7 +24,6 @@ from rasm.compositing.stacks.store import LayerRows, LayerStackService, StackVie
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render.resolution.overscan import FrameSize
 from rasm.render.view_layers.passes import PassFlags
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -53,7 +52,7 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Native attachments and the scene execution scope shared with rendering."""
-        return self.rows, self.refresh, VIEW, self.layered, FrameSize.attachment, EXECUTING
+        return self.rows, self.refresh, VIEW, self.layered, EXECUTING
 
     @cached_property
     def decoder(self) -> msgspec.msgpack.Decoder[Mapping[Identifier, StoredLayer]]:

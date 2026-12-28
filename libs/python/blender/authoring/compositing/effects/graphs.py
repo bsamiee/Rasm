@@ -6,7 +6,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
@@ -28,10 +27,11 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, item_key
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.frames import Raster
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.files.render_layers import output_ports, render_layer, render_layers
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.grids import render_rasters
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,7 +77,7 @@ def effect_graph(
         return convert(term) if straight else pointwise_color(f"{key}_scope", term, convert)
 
     def camera_raster() -> Outcome[Raster]:
-        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: FrameSize().bound(addon).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
+        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: render_rasters(scene, addon.manifest.id).map(lambda frames: frames[1]))
 
     def graph(resolved: Interface) -> Outcome[Expr | ResultOverBase]:
         sockets = {item.key: Socket(key=item.key, kind=bpy.types.NodeSocketBool) if isinstance(item, InterfacePanel) else item for item in declared_inputs(resolved)}

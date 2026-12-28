@@ -5,13 +5,12 @@ from contextlib import ExitStack
 from functools import cached_property, partial
 import inspect
 from types import GenericAlias, MappingProxyType
-from typing import ClassVar, Final, final
+from typing import Final, final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import PyOpenColorIO
-from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
@@ -41,11 +40,11 @@ from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.rasters.color.processors import called
+from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.resolution.overscan import FrameSize
 from rasm.render.view_layers.passes import PassRequest, required
 from rasm.render.view_layers.selection import used
 
@@ -73,7 +72,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     what it asks of the scene.
     """
 
-    prerequisites: ClassVar[tuple[Declaration, ...]] = FrameSize.prerequisites
     _record: type[R]
     interface: Interface = FROM_RECORD
     mix: Mix = Mix.INPUT

@@ -11,7 +11,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.rasters.frames import Raster
 from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
@@ -30,11 +29,11 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.records import item_key
+from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.render.cameras import settings
-from rasm.render.resolution.overscan import FrameSize
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -55,8 +54,8 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Frame size attachment camera frame derivation binds, and the cell of scenes under execution."""
-        return (FrameSize.attachment, EXECUTING)
+        """Scenes under execution."""
+        return (EXECUTING,)
 
     # --- [EFFECTS]
 
@@ -257,9 +256,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         with ExitStack() as rollback:
             released = scene_settings.release(addon, scene, row.kind, scope=Some(rollback))
             camera_values = (
-                released.bind(lambda _: settings.released(addon, scope=Some(rollback))).bind(
+                released.bind(lambda _: settings.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
                     lambda _: accumulated(
-                        settings.required(offered.holds.cameras, target, addon, scope=Some(rollback))
+                        settings.required(offered.holds.cameras, target, addon.manifest.id, scope=rollback, report=addon.log.faults)
                         for target in bpy.data.scenes
                         for offered in self.held(addon, target)
                         if (target, offered.kind) != (scene, row.kind)

@@ -66,7 +66,7 @@ def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *,
                 return Snapshot.capture(scene, selection, inactive=True).bind(written)
 
             scene_values = Ok(None) if key in previous else holds.held(scene).bind(changed)
-            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, addon, scope=Some(rollback))), rollback, scope)
+            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, addon.manifest.id, scope=rollback, report=addon.log.faults)), rollback, scope)
 
     return Ok(None) if holds == Holds() else holding(addon, scene).bind(lambda pair: applied(*pair))
 
