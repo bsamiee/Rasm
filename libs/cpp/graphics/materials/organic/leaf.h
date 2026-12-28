@@ -206,6 +206,8 @@ struct Leaf_place {
     float breadth;
     float size;
     uint sector;
+
+    auto stalk(const float diameter) const -> Dual<2> { return max(abs(aside) - 0.5F * diameter, behind); }
 };
 
 struct Vein_interval {
@@ -538,7 +540,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const float serrating = frequency_clamp(pixel * float(outline.teeth) / veins.spacing);
     const Dual<2> toothed = outline.tooth > 0.0F ? blade.margin - outline.serrated(net.share, serrating) * outline.tooth : blade.margin;
     const Dual<2> blade_edge = outline.notch > 0.0F ? toothed + blade.reach * outline.indented(net.share, net.resolved) * outline.notch : toothed;
-    const Dual<2> stalk_edge = outline.stalk * veins.midrib > 0.0F ? max(abs(blade.aside) - 0.5F * veins.midrib, blade.behind) : Dual<2>(FLT_MAX);
+    const Dual<2> stalk_edge = outline.stalk * veins.midrib > 0.0F ? blade.stalk(veins.midrib) : Dual<2>(FLT_MAX);
     const Dual<2> edge = min(blade_edge, stalk_edge);
 
     const auto eaten = [&] {
