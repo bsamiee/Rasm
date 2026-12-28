@@ -31,7 +31,7 @@ public static class DeterministicFixtures {
 
     public static Mesh CreateGridMesh(int xCount, int yCount, double extent = 100d, double perturbation = 0d, int seed = 0) {
         Interval range = new(0d, extent);
-        return Perturbed(Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new Random(seed), perturbation);
+        return Perturbed(() => Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new Random(seed), perturbation);
     }
 
     public static ImmutableArray<Mesh> CreateClosedMeshBoxes(int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, int seed = 0) {
@@ -40,7 +40,7 @@ public static class DeterministicFixtures {
         return [.. Enumerable.Range(0, count).Select(index => {
             double size = cellSize * double.Lerp(0.6d, 1d, sizes.NextDouble());
             Point3d corner = Point3d.Origin + GridOffset(index, columns, cellSize * 1.35d);
-            return Perturbed(Mesh.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(size, size, size)), subdivisions, subdivisions, subdivisions), offsets, perturbation);
+            return Perturbed(() => Mesh.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(size, size, size)), subdivisions, subdivisions, subdivisions), offsets, perturbation);
         })];
     }
 
@@ -122,7 +122,7 @@ public static class DeterministicFixtures {
             double turn = double.Tau * index / (count - 1);
             return new Point3d(index * step, double.Sin(2d * turn) * span * 0.15d, double.Cos(turn) * span * 0.1d) + Drawn(random, -0.35d * step, 0.35d * step) + offset;
         })];
-        return Conversions.Required(NurbsCurve.Create(periodic: false, degree, points)).ThrowIfFail();
+        return NurbsCurve.Create(periodic: false, degree, points) ?? throw new InvalidOperationException(nameof(NurbsCurve.Create));
     }
 
     private static NurbsSurface BuildSurface(Random random, double extent, Vector3d offset) {
@@ -132,16 +132,16 @@ public static class DeterministicFixtures {
             double noise = double.Lerp(-0.25d, 0.25d, random.NextDouble());
             return new Point3d(u * extent, v * extent, (double.Sin(u * double.Tau) * double.Cos(v * double.Tau) + noise) * 2.5d) + offset;
         })];
-        return Conversions.Required(NurbsSurface.CreateFromPoints(points, Side, Side, 3, 3)).ThrowIfFail();
+        return NurbsSurface.CreateFromPoints(points, Side, Side, 3, 3) ?? throw new InvalidOperationException(nameof(NurbsSurface.CreateFromPoints));
     }
 
     private static Brep BuildBox(Random random, Vector3d offset, double size, double jitter) {
         Point3d corner = Point3d.Origin + offset + Drawn(random, -jitter, jitter);
-        return Conversions.Required(Brep.CreateFromBox(new BoundingBox(corner, corner + Drawn(random, size * 0.5d, size * 1.1d)))).ThrowIfFail();
+        return Brep.CreateFromBox(new BoundingBox(corner, corner + Drawn(random, size * 0.5d, size * 1.1d))) ?? throw new InvalidOperationException(nameof(Brep.CreateFromBox));
     }
 
-    private static Mesh Perturbed(Mesh? created, Random random, double amplitude) {
-        Mesh mesh = Conversions.Required(created).ThrowIfFail();
+    private static Mesh Perturbed(Func<Mesh?> create, Random random, double amplitude) {
+        Mesh mesh = create() ?? throw new InvalidOperationException(nameof(Mesh));
         _ = amplitude > 0d && mesh.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
         for (int index = 0; amplitude > 0d && index < mesh.Vertices.Count; index++)
             _ = mesh.Vertices.SetVertex(index, mesh.Vertices.Point3dAt(index) + Drawn(random, -amplitude, amplitude));
