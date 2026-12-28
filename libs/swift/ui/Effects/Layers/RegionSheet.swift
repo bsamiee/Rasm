@@ -225,7 +225,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
             size: SIMD2(target.width, target.height), reading: Dictionary(uniqueKeysWithValues: reading), writing: [effect_layer_sheet_role.target: .texture(target)],
             library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in
-            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
+            withExtendedLifetime(arena) { withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
         }
     }
 }
