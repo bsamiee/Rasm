@@ -198,8 +198,7 @@ struct Nearest_shape {
         });
     };
     const Nearest_shape whole = repeated(held) ? lined() : figure;
-    const Dual<2> strayed = raggedness > 0.0F ? rough(at, 2.0F * raggedness, brownian, branch(rows.seed, 3U)) * raggedness : Dual<2>();
-    return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + strayed, laid.place);
+    return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + ragged_edge(at, raggedness, branch(rows.seed, 3U)), laid.place);
 }
 
 [[gnu::always_inline]] inline auto material_shapes::operator()(const Surface_state held) const -> Dual<2> { return stated(held) ? nearest(held).covered() : Dual<2>(1.0F); }
