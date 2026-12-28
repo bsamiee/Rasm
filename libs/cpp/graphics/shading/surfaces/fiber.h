@@ -213,7 +213,7 @@ private:
             const auto side = [&](const float sign) { return Mirror_lobe::lambertian(sign * normal()); };
             const float3 ring = 0.5F * (shares * float4(float3(1.0F - front), 1.0F));
             const Look sides = look(look(Look{}, side(1.0F), ring), side(-1.0F), ring);
-            const Look direct = fold(Steps<3U>(), sides, [&](const uint order, const Look sum) { return look(sum, blob(order, nearer), front * shares[order]); });
+            const Look direct = fold(Steps<3U>(), sides, [&](const uint order, const Look sum) { return look(sum, blob(order, nearer), front * shares[int(order)]); });
             const float3 scattered = albedo * metal::fdim(outgoing.mirrored, direct.through);
             const auto cone = [&] {
                 constexpr uint quarters = 4U;
