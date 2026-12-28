@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -24,13 +25,15 @@ public sealed partial class MapReading {
     public static readonly MapReading Offsets = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Offsets)));
     public static readonly MapReading Coordinates = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Coordinates)));
     public static readonly MapReading Motion = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Motion)));
+    public static readonly MapReading Delay = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Delay)));
 }
 
 public sealed record MapDisplacement(
-    [property: Description("What a picture says: slopes or levels of its light, ways to move, places as an ST map holds them, or the motion from it to the one that follows")]
+    [property: Description("What a picture says: slopes or levels of its light, ways to move, places as an ST map holds them, the motion of a clip, or how far back in time each place shows")]
     MapReading Reading) : IEffect<MapDisplacement> {
     public Option<string> Source { get; init; }
-    [Description("Next frame of the clip whose motion moves the picture")] public Option<string> Following { get; init; }
+    [Description("Clip whose motion moves the picture, or whose earlier pictures a delay shows. A delay without one shows the shot itself")] public Option<Clip> Clip { get; init; }
+    [Description("How far back a delay shows where the field is whole")] public NodaTime.Duration Span { get; init; } = NodaTime.Duration.FromMilliseconds(500);
 
     [Description("Light that moves the picture where no source is named, and the picture's own where this is whole")]
     public Coverage Field { get; init; } = Coverage.Whole;
@@ -42,22 +45,50 @@ public sealed record MapDisplacement(
 
     public static MapDisplacement Default { get; } = new(MapReading.Gradient) { Field = CoverageSource.Clouds.Default, Amount = new(0.035f) };
 
-    public bool Idle => Amount == Vector2.Zero && Reading != MapReading.Coordinates;
+    public bool Idle => Reading.Map(gradient: Unmoved, luma: Unmoved, offsets: Unmoved, coordinates: false, motion: Unmoved, delay: Span <= NodaTime.Duration.Zero);
 
-    public EffectNeeds Needs => Source.IsSome ? new() { Images = Source.ToSeq() + Following.ToSeq() } : Field.Needs;
+    private bool Unmoved => Amount == Vector2.Zero;
+
+    private bool Timed => Reading == MapReading.Motion || Reading == MapReading.Delay;
+
+    public EffectNeeds Needs
+        => (Timed, Source.IsSome) switch {
+            (true, _) => Clip.Fold(new EffectNeeds { Time = true, Shot = Reading == MapReading.Delay && Clip.IsNone }, static (needs, clip) => needs + new EffectNeeds { Clips = [clip.Path] })
+                + (Reading == MapReading.Delay ? Field.Needs : EffectNeeds.None),
+            (false, true) => new() { Images = Source.ToSeq() },
+            (false, false) => Field.Needs,
+        };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = new(context.Working, new Transfer.Linear());
         Matrix3x2 gain = Matrix3x2.CreateScale(-Amount) * Matrix3x2.CreateRotation(-(float)Rotation.Radians);
         return Reading.Switch(
                 gradient: Lit, luma: Lit, offsets: Lit,
-                coordinates: () => Named(Source).Map(WarpMap (frame) => new WarpMap.Places(Picture.Of(frame.As(new PixelContent.Values())), Upward: true)),
-                motion: () => from earlier in Named(Source) from later in Named(Following) from map in Followed(earlier, later) select map)
-            .Map(map => new Warp(map) { Sampler = Sampler }.Result);
+                coordinates: () => Source.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(context.Image)
+                    .Map(static frame => new Warp(new WarpMap.Places(Picture.Of(frame.As(new PixelContent.Values())), Upward: true))),
+                motion: () => Clip.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(clip => context.Clip(clip).Bind(held =>
+                    clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Fin.Succ(Warp.Unmoved)))),
+                delay: Delayed)
+            .Map(warp => (warp with { Sampler = Sampler }).Result);
 
-        Fin<PixelFrame> Named(Option<string> path) => path.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(context.Image);
+        Fin<Warp> Delayed() {
+            double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
+            NodaTime.Duration now = context.Time.IfNone(NodaTime.Duration.Zero);
+            int count = int.Max(1, int.CreateSaturating(double.Round(Span.TotalSeconds * rate)));
+            return from earlier in toSeq(Range(1, count)).Traverse(back => Before(NodaTime.Duration.Max(now - NodaTime.Duration.FromSeconds(back / rate), NodaTime.Duration.Zero))).As()
+                   from place in Field.Plane(input, context)
+                   select new Warp(place.Match<WarpMap>(
+                       Some: back => new WarpMap.Offsets(back, default(Matrix4x4) with { M13 = count, M44 = 1f }),
+                       None: () => new WarpMap.Homography(Matrix4x4.Identity with { M43 = count }))) { Earlier = earlier.Strict() };
 
-        Fin<WarpMap> Lit() {
+            Fin<Picture> Before(NodaTime.Duration time)
+                => Clip.Match(
+                    Some: clip => context.Clip(clip).Bind(held => clip.At(context with { Time = time }, held).ToFin(Fault.Of(ImagingReason.NoSamples, (clip.Path, time)))
+                        .Map(shown => held.Extent == context.Extent ? held.Picture(shown.Index) : new Picture.Filtered(held.Picture(shown.Index), new ImageFilter.Scale(context.Extent, Sampling.Lanczos)))),
+                    None: () => context.At(time).Map(static held => held.Input));
+        }
+
+        Fin<Warp> Lit() {
             double softness = Reading == MapReading.Offsets ? 0d : (float)Softness;
             int step = int.Clamp(int.CreateSaturating(softness * context.Canvas.ShortSide / 2d), 1, int.Max(1, context.Extent.ShortSide / 2));
             return from image in Source.Traverse(context.Image).As()
@@ -65,9 +96,9 @@ public sealed record MapDisplacement(
                    from extent in PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step)
                    let plane = image.Match(Some: frame => Fitted(frame, extent), None: () => place.Map(held => Sized(held, extent)).IfNone(() => step is 1 ? input : Sized(input, extent)))
                    let level = image.Map(static frame => frame.Content).IfNone(plane.Content) is PixelContent.Values ? plane.Opaque : plane.Straight
-                   select Reading == MapReading.Gradient
-                       ? (WarpMap)new WarpMap.Slopes(Relief(level, extent), gain * -float.Max(1f / extent.ShortSide, (float)(double.Sqrt(double.Tau) * softness)))
-                       : Reading == MapReading.Luma ? Centered(Relief(level, extent), 1f) : Centered(level, -1f);
+                   select new Warp(Reading == MapReading.Gradient
+                       ? new WarpMap.Slopes(Relief(level, extent), gain * -float.Max(1f / extent.ShortSide, (float)(double.Sqrt(double.Tau) * softness)))
+                       : Reading == MapReading.Luma ? Centered(Relief(level, extent), 1f) : Centered(level, -1f));
 
             Picture Sized(Picture picture, PixelExtent extent) => new Picture.Filtered(picture, new ImageFilter.Scale(extent, step is 1 ? Sampling.Linear : Sampling.Lanczos));
 
@@ -92,13 +123,12 @@ public sealed record MapDisplacement(
                 => new WarpMap.Offsets(offsets, (Matrix4x4.CreateScale(2f, 2f * down, 0f) with { Translation = new(-1f, -down, 0f) }) * new Matrix4x4(gain));
         }
 
-        Fin<WarpMap> Followed(PixelFrame earlier, PixelFrame later)
-            => Fault.Unless(earlier.Extent == later.Extent, ImagingReason.Mismatch, (Source, Following)).Map(WarpMap (_) => {
-                Picture motion = new Picture.Generated(earlier.Extent, new Reprojection.Flow(Picture.Of(earlier, light), Picture.Of(later, light), FlowSettings.Default));
-                Picture trusted = new Picture.Positional(new Picture.Positional(motion, new PositionalOperation.Channels(
-                    motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.Premultiply()).Opaque;
-                Picture smooth = (float)Softness is 0f ? trusted : new Picture.Filtered(trusted, new ImageFilter.Gaussian(Softness.Pixels(earlier.Extent), WrapMode.Clamp));
-                return new WarpMap.Offsets(smooth, new Matrix4x4(gain * Matrix3x2.CreateScale(1f / earlier.Extent.ShortSide)) with { M33 = 0f });
-            });
+        Fin<Warp> Followed(PictureSequence held, int index, float pace) {
+            Picture motion = new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
+            Picture trusted = new Picture.Positional(new Picture.Positional(motion, new PositionalOperation.Channels(
+                motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.Premultiply()).Opaque;
+            Picture smooth = (float)Softness is 0f ? trusted : new Picture.Filtered(trusted, new ImageFilter.Gaussian(Softness.Pixels(held.Extent), WrapMode.Clamp));
+            return new Warp(new WarpMap.Offsets(smooth, new Matrix4x4(gain * Matrix3x2.CreateScale(pace / held.Extent.ShortSide)) with { M33 = 0f }));
+        }
     }
 }

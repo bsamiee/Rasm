@@ -3,7 +3,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
@@ -44,6 +44,15 @@ public sealed class ShotTests {
         Picture.Point graded = Assert.IsType<Picture.Point>(shown);
         Assert.Same(s_frames[12], graded.Input);
         Assert.Equal(8f, Assert.IsType<ColorTransform.Affine>(graded.Transform).Matrix.M11, 1e-4f);
+    }
+
+    [Fact]
+    public void ADelayWithoutAClipShowsTheFramesOfTheShotBeforeTheOneDrawnTheNewestFirst() {
+        MapDisplacement slitScan = new(MapReading.Delay) { Span = NodaTime.Duration.FromMilliseconds(125) };
+
+        EffectResult moved = EffectSamples.Chain(slitScan).Graph(s_frames[24], s_second, EffectFiles.Create()).Run().Steps[0].Result;
+
+        Assert.Equal([s_frames[23], s_frames[22], s_frames[21]], Assert.IsType<EffectResult.Movement>(moved).Warp.Earlier);
     }
 
     [Fact]
