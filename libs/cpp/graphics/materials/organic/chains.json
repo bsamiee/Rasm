@@ -78,6 +78,57 @@
                 { "stage": "material_oiling", "base": "fatliquor", "burnish": 0.85 }
             ]
         },
+        "cut_loaf": {
+            "synonyms": ["slice of bread", "loaf cut open", "bread and crust"],
+            "source": "A slice 150 by 110 mm on a white board, its cells closing over the last 8 mm under the crust. Size, depth of the crust and its color assumed",
+            "width": 0.2,
+            "fields": { "loaf": { "stage": "field_shape", "figures": [{ "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1, -0.08] } }, "first": [0.075, 0.055, 0.6, 1.0] } }] } },
+            "stages": [
+                { "stage": "material_compound", "base": "polyethylene" },
+                {
+                    "stage": "material_layer",
+                    "name": "slice",
+                    "share": {
+                        "field": "loaf",
+                        "knots": [
+                            [-5e-5, 1.0],
+                            [5e-5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.015,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_solid", "base": "bread_dough" },
+                        {
+                            "stage": "material_foaming",
+                            "base": "bread_crumb",
+                            "closing": {
+                                "field": "loaf",
+                                "knots": [
+                                    [-0.008, 0.0],
+                                    [-0.0015, 1.0]
+                                ],
+                                "blend": "linear"
+                            }
+                        },
+                        {
+                            "stage": "material_mixture",
+                            "name": "crust",
+                            "share": {
+                                "field": "loaf",
+                                "knots": [
+                                    [-0.004, 0.0],
+                                    [-0.0008, 1.0]
+                                ],
+                                "blend": "linear"
+                            },
+                            "with": [{ "stage": "material_compound", "body": { "color": [0.27, 0.11, 0.035], "roughness": 0.62, "hardness": 0.05 } }]
+                        }
+                    ]
+                }
+            ]
+        },
         "russet_finish": {
             "synonyms": ["veg tan", "vegetable-tanned leather", "saddle leather"],
             "width": 0.1,
