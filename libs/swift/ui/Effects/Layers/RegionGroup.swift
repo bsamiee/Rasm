@@ -44,31 +44,21 @@ extension RegionGroup {
 
     internal var body: LayerBody { LayerBody(outline: outline, surface: style.surface, styles: style.styles) }
 
-    private var corner: CGFloat? {
-        switch outline {
-        case .bounds: 0
-        case .figures(let figures, _) where figures.count == 1: figures.first.flatMap { figure in figure.corner(covering: frame.size) }
-        case .content, .figures, .shape: nil
-        }
-    }
-
-    internal var opening: Float {
+    internal func opening(around regions: [effect_layer_region]) -> Float {
         let depths = style.styles.compactMap(\.depth)
-        return switch (corner, style.surface, picture) {
-        case (let corner?, nil, nil) where depths.count == style.styles.count: effect_layer_opening(Float(max(corner, 0)), max(depths.max() ?? 0, 0))
+        let depth = max(depths.max() ?? 0, 0)
+        return switch (outline, regions.first, style.surface, picture) {
+        case _ where depths.count != style.styles.count: -1
+        case (.bounds, _, nil, nil): effect_layer_opening(0, depth)
+        case (.figures, let region?, nil, nil) where regions.count == 1 && region.hole <= 0 && (region.arc.y <= 0 || region.arc.y >= 1):
+            region.inset(within: SIMD2(Float(frame.width), Float(frame.height))) + effect_layer_opening(region.radii.max(), depth)
         default: -1
         }
     }
 }
 
-extension LayerFigure {
-    fileprivate func corner(covering size: CGSize) -> CGFloat? {
-        switch self {
-        case .region(let region) where region.hole <= 0 && region.arc == nil && region.frame == CGRect(origin: .zero, size: size):
-            max(region.radii.topLeading, region.radii.topTrailing, region.radii.bottomLeading, region.radii.bottomTrailing)
-        case .region, .rounded, .drops: nil
-        }
-    }
+extension effect_layer_region {
+    fileprivate func inset(within size: SIMD2<Float>) -> Float { max(rectangle.x, rectangle.y, size.x - rectangle.x - rectangle.z, size.y - rectangle.y - rectangle.w) }
 }
 
 extension SurfaceRegion {
