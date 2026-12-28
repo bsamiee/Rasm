@@ -66,9 +66,11 @@ imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
     return star;
 }
 
+#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const float radius, const float dispersion) {
     return radius * (1.0F - dispersion * (1.0F - visible_light.shortest / airy_wavelength));
 }
+#endif
 
 #ifdef __METAL_VERSION__
 

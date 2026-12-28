@@ -1,11 +1,11 @@
 #pragma once
 
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/grading.h"
-#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
