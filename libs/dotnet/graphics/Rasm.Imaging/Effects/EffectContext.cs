@@ -321,7 +321,10 @@ public sealed record Shot(
     [property: Description("Frames a second")] double Rate,
     [property: Description("Names what a frame shows, so a frame rendered again has another key")] Func<int, UInt128> Key,
     [property: Description("A frame by its number at the size drawn. Asked for a size, it is as near to it as the source comes, and the context names the size it has")]
-    Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame);
+    Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame) {
+    [Description("Whether nobody stated a shot, so every frame is the picture in hand and none tells what its viewer saw before")]
+    internal bool Unstated { get; init; }
+}
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);
 

@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -130,13 +131,28 @@ internal sealed class StreamCache : IDisposable {
     private Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> _resting = [];
     private bool _disposed;
 
-    [Description("Takes out the stream that rests nearest before a picture. The function names an earlier picture as the caller has it now")]
-    internal Option<(int Number, GraphicsStream Stream)> Taken(int before, Func<int, Option<UInt128>> named) {
+    [Description("Stream to go on with toward a picture, and the last number it has seen: the one that rests nearest before it, or a new one where a later start shows the same. The functions name an earlier picture as the caller has it now, and count those that decide it")]
+    internal Fin<(int Number, GraphicsStream Stream)> Taken(int number, Func<int, Option<UInt128>> named, Func<int, (uint Earlier, ulong Carried)> counted) {
         Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> resting;
         lock (_gate)
             resting = _resting;
-        return toSeq(resting.Filter(row => row.Number < before).OrderByDescending(static row => row.Number)).Find(row => named(row.Number) == Some(row.Digest) && Removed(row.Stream))
-            .Map(static row => (row.Number, row.Stream));
+        return toSeq(resting.Filter(row => row.Number < number).OrderByDescending(static row => row.Number))
+            .Find(row => named(row.Number) == Some(row.Digest) && First(number, row.Number, counted) == row.Number && Removed(row.Stream)).Match(
+                Some: static row => Fin.Succ((row.Number, row.Stream)),
+                None: () => GraphicsStream.Create().Map(stream => (Number: First(number, held: 0, counted) - 1, Stream: stream)));
+    }
+
+    private static unsafe int First(int number, int held, Func<int, (uint Earlier, ulong Carried)> counted) {
+        using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
+        return (int)((delegate* unmanaged<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)BundledNativeLibrary.Export(nameof(SchedulingTypes.scheduling_first_frame)))(
+            (ulong)number, (ulong)held, &Counted, (void*)GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe uint Counted(void* context, ulong frame, ulong* carried) {
+        Func<int, (uint Earlier, ulong Carried)> counted = GCHandle<Func<int, (uint Earlier, ulong Carried)>>.FromIntPtr((nint)context).Target;
+        (uint earlier, *carried) = Try.lift(() => counted((int)frame)).Run().IfFail(static _ => (0u, 0UL));
+        return earlier;
     }
 
     private bool Removed(GraphicsStream stream) {

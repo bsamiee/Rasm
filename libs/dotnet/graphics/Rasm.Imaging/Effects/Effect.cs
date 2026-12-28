@@ -339,11 +339,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
-           let drawing = context with {
-               Stream = Of.Stream,
-               Ahead = (frame, size) => ahead(frame, size).Bind(held => Motions.FoldM(State, (moved, motion) => motion.Moved(moved, held.Context)).As()
-                   .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
-           }
+           let drawing = Reading(context, context.Key, ahead)
            from found in state.Idle ? Option<EffectResult>.None
                : Domain.Admitted(state).MapFail(error => Fault.Of(ImagingReason.Range, Kind.Key, inner: error)).Bind(admitted => admitted.Pass(input, drawing))
            from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
@@ -355,4 +351,15 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                    ? new EffectReach(0) : state.Reach(drawing)).Bind(reach => PlaceReach(drawing).Map(place => reach | place)),
            })).As()
            select step;
+
+    [Description("What is known of a frame as this effect reads it. From one frame of the shot it reaches every other, at the same size unless it asks for another")]
+    private EffectContext Reading(EffectContext held, Func<int, UInt128> key, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead)
+        => held with {
+            Stream = Of.Stream,
+            Key = key,
+            Ahead = (frame, size) =>
+                from found in ahead(frame, size)
+                from moved in Motions.FoldM(State, (state, motion) => motion.Moved(state, found.Context)).As()
+                select (State: (IEffect)moved, found.Input, Context: Reading(found.Context, key, (other, asked) => ahead(other, asked || size))),
+        };
 }

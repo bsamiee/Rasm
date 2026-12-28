@@ -286,7 +286,16 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
     }
 
     [Description("Names a picture without reading it")]
-    internal UInt128 Key(int index) => Picture(index) is Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } ? read.Key : (UInt128)(uint)index;
+    internal UInt128 Key(int index) {
+        return Named(Picture(index)).IfNone((UInt128)(uint)index);
+
+        static Option<UInt128> Named(Picture picture)
+            => picture switch {
+                Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } => read.Key,
+                Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
+                _ => None,
+            };
+    }
 
     internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
 }

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
@@ -12,7 +11,6 @@ using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -20,70 +18,65 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Videos {
-    internal static Work Played(PlayedFrame played, PixelExtent extent)
-        => Work.Draw(played, extent, Drawn, stable: played.Interval.IsNone);
+    // --- [PLAYBACK]
 
-    private static IO<Unit> Drawn(CommandScope scope, PlayedFrame played, MPSImage destination)
+    [Description("Plays one picture. One that goes on from what its viewer saw last measures the time since then")]
+    internal static IO<Unit> Played(CommandScope scope, PlayedFrame played, MPSImage destination, bool keeps)
         => from given in scope.Extent(played.Picture)
+           from interval in keeps && scope.Coding.IsNone ? scope.Elapsed(nameof(imaging_video), played.Time.TotalSeconds) : IO.pure(Interval(played))
            from tile in played.Tile.Traverse(picture => scope.Leveled(picture)).As()
-           let video = played.Settings
-           let sent = video.Path.Exists(static path => path.Standard.Raster.Lines > 0)
-           from drawn in scope.Record(nameof(Planners.imaging_video_plan), _ => new imaging_video {
-               seconds = played.Time.TotalSeconds, interval = (float)played.Interval.Map(static held => held.TotalSeconds).IfNone(0d), wear = video.Wear,
-               path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
-               display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
-               view = video.View.Map(static view => view.Parameters(refresh: 0u)).IfNone(default(Display_view)),
-               width = sent ? 0u : (uint)given.Width, height = sent ? 0u : (uint)given.Height,
-           }, (imaging_video_role.seen, destination), [
-               (sent ? imaging_video_role.picture : imaging_video_role.shown, played.Picture), (imaging_video_role.later, played.Later),
-               (imaging_video_role.wall, played.Wall), (imaging_video_role.tile, tile),
+           from drawn in scope.Record(nameof(Planners.imaging_video_plan), _ => Stated(played, given, interval), (imaging_video_role.seen, destination), [
+               (Given(played), played.Picture), (imaging_video_role.later, played.Later), (imaging_video_role.wall, played.Wall), (imaging_video_role.tile, tile),
                .. played.Drives.Map(static (drive, index) => (imaging_video_role.first_drive + (uint)index, new PlannedSource(drive))),
-           ], keeps: played.Interval.IsSome)
+           ], keeps: keeps)
            select drawn;
 
-    // --- [DAMAGE]
+    internal static PlannedOperation Asked(PlayedFrame played, PixelExtent extent)
+        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
+            Given(played), .. played.Drives.Map(static (_, index) => imaging_video_role.first_drive + (uint)index),
+        ]);
 
-    internal static Fin<Work> Damaged(ProceduralField.DamagedSignal signal, PixelExtent extent)
-        => signal.Followed(extent).Map(chain => Work.Draw((signal, chain), extent, static (scope, held, destination) =>
-            from size in IO.lift(destination.Dimensions)
-            from sites in held.signal.Blocks.Sites.Traverse(scope.Texture).As()
-            from stream in held.signal.Blocks.Stream.Traverse(scope.Texture).As()
-            from torn in scope.Record(nameof(Planners.imaging_glitch_plan), pins => Torn(held.chain, Handle(sites), Handle(stream), pins), size,
-                [(held.signal.Moves ? imaging_glitch_role.moves : imaging_glitch_role.torn, destination)], [
-                (imaging_glitch_role.picture, held.signal.Codes), (imaging_glitch_role.motion, held.signal.Motion.Map(static way => way.Vectors)),
-                .. held.chain.Pictures.Map(static (picture, number) => (imaging_glitch_role.followed + (uint)number, new PlannedSource(picture))),
-            ], reached: [sites, stream])
-            select unit));
+    private static double Interval(StreamFrame frame) => frame.Interval.Map(static held => held.TotalSeconds).IfNone(0d);
 
-    private static unsafe imaging_glitch Torn(FieldChain<Picture> chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
-        imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
-        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes) };
+    [Description("What the picture is given as: what the camera sees, or what the display shows where no path leads there")]
+    private static imaging_video_role Given(PlayedFrame played)
+        => played.Settings.Path.Exists(static path => path.Standard.Raster.Lines > 0) ? imaging_video_role.picture : imaging_video_role.shown;
+
+    private static imaging_video Stated(PlayedFrame played, PixelExtent given, double interval) {
+        PlayedVideo video = played.Settings;
+        (int width, int height) = Given(played) is imaging_video_role.shown ? (given.Width, given.Height) : (0, 0);
+        return new() {
+            seconds = played.Held.TotalSeconds, interval = (float)interval, wear = video.Wear,
+            path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
+            display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
+            view = video.View.Map(static view => view.Parameters(refresh: 0u)).IfNone(default(Display_view)),
+            width = (uint)width, height = (uint)height,
+        };
     }
 
-    private static metal_table_texture Handle(Option<IMTLTexture> texture) => texture.Map(static held => new metal_table_texture { handle = held.GpuResourceId.Impl }).IfNone(default(metal_table_texture));
-}
+    // --- [CODING]
 
-internal static class Codecs {
-    [Description("Work of one picture. One that replays stands on the stream its renderer has brought to the picture before, and any other on what its viewer saw last")]
-    internal static Work Coded(CodedFrame coded, PixelExtent extent, bool replays)
-        => new Work.Render(
-            hash => hash.Appended((new XxHash128().Integer(coded.Key), []), (coded.Picture, coded.Motion, coded.Drag, coded.Older, extent)),
-            (scope, node) => scope.Produced(node, extent, shown => Followed(scope, coded, extent, shown)).Map(static image => new Made(image)), Stable: replays);
-
-    private static IO<Unit> Followed(CommandScope scope, CodedFrame coded, PixelExtent extent, MPSImage shown)
+    internal static IO<Unit> Decoded(CommandScope scope, CodedFrame coded, PixelExtent extent, MPSImage shown, bool keeps)
         => (from older in Stacked(scope, coded.Older, extent)
             from kept in scope.Scratch(extent, format: MPSImageFeatureChannelFormat.Float16)
-            from followed in scope.Record(nameof(Planners.imaging_codec_plan), _ => new imaging_codec {
-                stream = coded.Settings.Parameters(
-                    motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(motion_field)), motion_pace: 1f,
-                    drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)), drag_pace: coded.Drag.Map(static held => held.Pace).IfNone(0f),
-                    damage_seed: coded.Seed.Parameters(), interval: (float)coded.Interval.TotalSeconds, time: (float)coded.Time.TotalSeconds, frame: (uint)coded.Number),
-            }, (imaging_codec_role.shown, kept), [
+            from followed in scope.Record(nameof(Planners.imaging_codec_plan), _ => Stated(coded), (imaging_codec_role.shown, kept), [
                 (imaging_codec_role.picture, coded.Picture), (imaging_codec_role.motion, coded.Motion.Map(static held => held.Vectors)),
                 (imaging_codec_role.drag, coded.Drag.Map(static held => held.Vectors)), (imaging_codec_role.older, older),
-            ], keeps: true)
+            ], keeps: keeps)
             from placed in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [kept])
             select placed).Bracket();
+
+    internal static PlannedOperation Asked(CodedFrame coded, PixelExtent extent)
+        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
+
+    private static imaging_codec Stated(CodedFrame coded)
+        => new() {
+            stream = coded.Settings.Parameters(
+                motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(motion_field)), motion_pace: 1f,
+                drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)), drag_pace: coded.Drag.Map(static held => held.Pace).IfNone(0f),
+                damage_seed: coded.Seed.Parameters(), interval: (float)Interval(coded), time: (float)coded.Time.TotalSeconds,
+                frame: (uint)coded.Number),
+        };
 
     private static IO<Option<MPSImage>> Stacked(CommandScope scope, Seq<Picture> pictures, PixelExtent extent)
         => pictures switch {
@@ -105,4 +98,25 @@ internal static class Codecs {
             }).ToArray()),
             copy_count = (nuint)history.Saves.Count,
         }, (imaging_jpeg_role.saved, destination), [(imaging_jpeg_role.picture, source)]);
+
+    // --- [DAMAGE]
+
+    internal static Fin<Work> Damaged(ProceduralField.DamagedSignal signal, PixelExtent extent)
+        => signal.Followed(extent).Map(chain => Work.Draw((signal, chain), extent, static (scope, held, destination) =>
+            from size in IO.lift(destination.Dimensions)
+            from sites in held.signal.Blocks.Sites.Traverse(scope.Texture).As()
+            from stream in held.signal.Blocks.Stream.Traverse(scope.Texture).As()
+            from torn in scope.Record(nameof(Planners.imaging_glitch_plan), pins => Torn(held.chain, Handle(sites), Handle(stream), pins), size,
+                [(held.signal.Moves ? imaging_glitch_role.moves : imaging_glitch_role.torn, destination)], [
+                (imaging_glitch_role.picture, held.signal.Codes), (imaging_glitch_role.motion, held.signal.Motion.Map(static way => way.Vectors)),
+                .. held.chain.Pictures.Map(static (picture, number) => (imaging_glitch_role.followed + (uint)number, new PlannedSource(picture))),
+            ], reached: [sites, stream])
+            select unit));
+
+    private static unsafe imaging_glitch Torn(FieldChain<Picture> chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
+        imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
+        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes) };
+    }
+
+    private static metal_table_texture Handle(Option<IMTLTexture> texture) => texture.Map(static held => new metal_table_texture { handle = held.GpuResourceId.Impl }).IfNone(default(metal_table_texture));
 }

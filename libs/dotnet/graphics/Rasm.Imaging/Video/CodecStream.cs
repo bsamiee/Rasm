@@ -34,18 +34,36 @@ public sealed record JpegSave(Jpeg Coding) {
     public Point Cut { get; init; }
 }
 
-[Description("Picture of a coded stream, which is made from every one before it. A renderer goes on from the nearest it kept")]
-public sealed record CodedFrame(
-    CodecStream Settings,
-    [property: Description("What the encoder is given, in display code values")] Picture Picture,
-    [property: Description("Pictures of the stream before this one")] int Number,
-    [property: Description("Names the picture with all it comes from, so equal keys show equal pictures")] UInt128 Key,
-    [property: Description("An earlier picture of the stream, by its number")] Func<int, Fin<CodedFrame>> Earlier) : ProceduralField {
+[Description("Picture that goes on from those before it. In a shot a renderer goes on from the nearest it kept, or from the first that still counts, so a jump shows what playing up to it does. Without a shot it goes on from what its viewer saw last")]
+public closed record StreamFrame(Picture Picture) : ProceduralField {
+    [Description("Pictures of the stream before this one")]
+    public int Number { get; init; }
+
+    [Description("Names the picture with all it comes from, so equal keys show equal pictures")]
+    public UInt128 Key { get; init; }
+
+    [Description("An earlier picture of the stream, by its number")]
+    public Func<int, Fin<StreamFrame>> Earlier { get; init; } = static number => Fault.Of(ImagingReason.Missing, (nameof(StreamFrame), number));
+
+    [Description("Time by the clock of its effect")]
     public NodaTime.Duration Time { get; init; }
 
-    [Description("Time since the picture before")]
-    public NodaTime.Duration Interval { get; init; }
+    [Description("Time since the picture before it in the shot. None where no shot tells which that is")]
+    public Option<NodaTime.Duration> Interval { get; init; }
 
+    [Description("Whether it goes on from another picture at all")]
+    public bool Runs { get; init; } = true;
+
+    [Description("Names of the pictures of a stream that begins at a frame of the shot, each with all before it and with the pictures its clips show")]
+    internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int first, int count, double rate)
+        => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(first, count))
+            .Scan(UInt128.Zero, (before, frame) => new XxHash128().Integer(before).Integer(context.Key(frame))
+                .Rows(played, (digest, row) => digest.Optional(row.Clip.At(context with { Time = Some(NodaTime.Duration.FromSeconds(frame / rate)) }, row.Held),
+                    (named, shown) => named.Integer(row.Held.Key(shown.Index)))).GetCurrentHashAsUInt128()).Tail.Strict());
+}
+
+[Description("Picture of a coded stream, given to its encoder in display code values")]
+public sealed record CodedFrame(CodecStream Settings, Picture Picture) : StreamFrame(Picture) {
     [Description("Motion of the picture, which the encoder codes it by")]
     public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
 
@@ -108,23 +126,21 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
 
     // --- [STREAM]
 
-    private Fin<CodedFrame> Frame(int number, PixelExtent size, EffectContext context) {
+    private Fin<StreamFrame> Frame(int number, PixelExtent size, EffectContext context) {
         int first = context.Numbered(Opening);
         double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
-        return Clip.Traverse(context.Clip).As().Bind(clip => {
-            Seq<UInt128> keys = toSeq(Range(0, number + 1)).Scan(UInt128.Zero, (held, at) => new XxHash128().Integer(held).Integer(context.Key(first + at))
-                .Optional(clip.Bind(sequence => Clip.Bind(settings => settings.At(context with { Time = Some(Moment(at)) }, sequence).Map(shown => sequence.Key(shown.Index)))), static (digest, key) => digest.Integer(key))
-                .GetCurrentHashAsUInt128()).Tail.Strict();
+        return StreamFrame.Keys(context, Clip.ToSeq(), first, number + 1, rate).Bind(keys => {
             return Built(number);
 
-            Fin<CodedFrame> Built(int at)
+            Fin<StreamFrame> Built(int at)
                 => from now in Signal(at)
                    from before in at is 0 ? Option<Picture>.None : Signal(at - 1).Map(static held => Some(held.Picture))
                    from drag in now.State.Clip.Traverse(held => now.Context.Clip(held).Map(sequence => held.Motion(now.Context, sequence))).As()
                    from older in now.State is { Damage.Stale: > 0f, Older: var back } ? back.Traverse(count => Signal(int.Max(at - int.Max(count, 1), 0)).Map(static held => held.Picture)).As() : Fin.Succ<Seq<Picture>>([])
-                   select new CodedFrame(now.State, now.Picture, at, keys[at], Built) {
-                       Time = Moment(at),
-                       Interval = NodaTime.Duration.FromSeconds(1d / rate),
+                   select (StreamFrame)new CodedFrame(now.State, now.Picture) {
+                       Number = at, Key = keys[at], Earlier = Built,
+                       Time = NodaTime.Duration.FromSeconds((first + at) / rate),
+                       Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
                        Motion = before.Map(earlier => (
                            (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.motion_field_displacement((float)(-1d / rate)))),
                        Drag = drag.Flatten(),
@@ -132,8 +148,6 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
                        Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),
                    };
         });
-
-        NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
 
         Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
