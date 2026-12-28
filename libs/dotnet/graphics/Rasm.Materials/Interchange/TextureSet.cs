@@ -8,6 +8,7 @@ using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -124,6 +125,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
     private const string RangePrefix = "material:";
     private static readonly string s_luminance = $"{RangePrefix}{MaterialProperty.Emission.Channel.Inputs[1]}";
 
+    private static readonly Seq<MaterialProperty> s_layers = [MaterialProperty.Coat, MaterialProperty.Subsurface, MaterialProperty.Transmission, MaterialProperty.Fluorescence];
     private static readonly FrozenSet<MaterialProperty> s_seen = FrozenSet.ToFrozenSet([
         .. SurfacePicture.Substrate, .. SurfacePicture.Highlight, MaterialProperty.Specular, MaterialProperty.SpecularIor, MaterialProperty.Slope, MaterialProperty.CoatSlope,
         MaterialProperty.CoatAnisotropy, MaterialProperty.CoatSlopeCovariance,
@@ -197,7 +199,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     [Description("Without a picture of its own, and taken into those of the color, the roughness and the normal, as a colored glaze over red clay")]
     private bool Sinks(MaterialProperty weight)
-        => weight is MaterialProperty.Coat or MaterialProperty.Subsurface or MaterialProperty.Transmission && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
+        => s_layers.Contains(weight) && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
 
     private static bool Sees(TextureLane lane) => lane.Property.Sources.Exists(static source => source is MaterialProperty.Base or MaterialProperty.Conductor or MaterialProperty.SpecularRoughness
         or MaterialProperty.Anisotropy or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance);
@@ -249,7 +251,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
         bool raised = maps.States(MaterialProperty.CoatHeight) && Raises;
         LaneRange light = maps.Range(MaterialProperty.Emission);
         Option<float> white = Some(light.Most.W).Filter(_ => maps.States(MaterialProperty.Emission) && !States(MaterialProperty.Emission, 3) && States(MaterialProperty.Emission, 0));
-        (Seq<MaterialProperty> sunk, Seq<MaterialProperty> apart) = Seq(MaterialProperty.Coat, MaterialProperty.Subsurface, MaterialProperty.Transmission).Partition(Sinks);
+        (Seq<MaterialProperty> sunk, Seq<MaterialProperty> apart) = s_layers.Partition(Sinks);
         bool takes = sunk.Exists(weight => maps.Reaches(weight, 3));
         Seq<TextureFile> needed = Textures.Filter(file => file.Channels.Exists(lane => (takes && Sees(lane)) || Sources(lane).Exists(source => OmitUniform ? maps.Varies(source) : maps.States(source)))).Strict();
         Seq<(MaterialChannel Channel, int Lane, float Value)> stated = MaterialExr.Constants(maps)
@@ -289,8 +291,10 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
                 height = raised ? texel.coat_height : texel.height,
                 surface = texel.surface with { emission = white.Map(level => MaterialX.Dimmed(emission, level)).IfNone(emission).AsVector128() },
             };
-            return takes ? material_layers_taken(lit, apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight))).surface, Joins) : lit;
+            return takes ? Combined(lit, apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight))).surface) : lit;
         }
+
+        material_texel Combined(material_texel lit, shading_surface_properties taken) => material_layers_taken(lit, taken, Joins, MaterialLibrary.Daylight(taken));
     }
 
     // --- [READING]

@@ -70,7 +70,7 @@ public sealed record MaterialX : MaterialFormat {
             shading_surface_properties own = texel.surface;
             material_texel folded = material_open_pbr(Merged ? texel with {
                 surface = own with { conductor = (own.conductor * own.conductor_weight).WithElement(3, own.conductor[3]), conductor_weight = 1f },
-            } : texel, Split);
+            } : texel, Split, MaterialLibrary.Daylight(own));
             shading_surface_properties surface = folded.surface;
             material_highlight one = surface.Highlight;
             return folded with {
@@ -100,8 +100,8 @@ public sealed record MaterialX : MaterialFormat {
 
         [Description("What each property of the folded surface is worked out from beside itself, so a wall larger than memory is read no more than that")]
         private static readonly FrozenDictionary<MaterialProperty, Seq<MaterialProperty>> s_apart = new Dictionary<MaterialProperty, Seq<MaterialProperty>> {
-            [MaterialProperty.Base] = [MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Haze, MaterialProperty.HazeWithin],
-            [MaterialProperty.Subsurface] = [MaterialProperty.Haze, MaterialProperty.HazeWithin],
+            [MaterialProperty.Base] = [MaterialProperty.Conductor, MaterialProperty.ConductorWeight, .. SurfacePicture.Returned],
+            [MaterialProperty.Subsurface] = SurfacePicture.Returned,
             [MaterialProperty.Haze] = [MaterialProperty.HazeWithin],
             [MaterialProperty.Specular] = [MaterialProperty.EdgeTint, MaterialProperty.ConductorWeight, MaterialProperty.Conductor],
             [MaterialProperty.SpecularRoughness] = [MaterialProperty.SlopeVariance],
@@ -170,7 +170,8 @@ public sealed record MaterialX : MaterialFormat {
 
         private bool Held(MaterialProperty property) => property switch {
             MaterialProperty.Conductor or MaterialProperty.EdgeTint or MaterialProperty.ConductorWeight when !_folding.Split => false,
-            _ when property.Owner is MaterialProperty.Haze && (_folding.Joined || property is MaterialProperty.HazeWithin) => false,
+            MaterialProperty.Fluorescence or MaterialProperty.FluorescenceBand or MaterialProperty.HazeWithin => false,
+            _ when _folding.Joined && property.Owner is MaterialProperty.Haze => false,
             MaterialProperty.Height or MaterialProperty.CoatHeight => property == Displaced && (_maps.Varies(property) || _maps.Reaches(property)),
             MaterialProperty.GeometryNormal or MaterialProperty.GeometryCoatNormal => property.Sources.Exists(_maps.Matters),
             _ => _maps.Matters(property, Range(property)) || (property is MaterialProperty.Base && (_maps.States(property) || _ranges.ContainsKey(property))),

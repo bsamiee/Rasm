@@ -45,9 +45,11 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
         MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering, MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness,
         MaterialProperty.GeometryThinWalled,
     ];
+    internal static Seq<MaterialProperty> Glow { get; } = [MaterialProperty.Fluorescence, MaterialProperty.FluorescenceBand];
+    internal static Seq<MaterialProperty> Returned { get; } = [MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Glow];
     internal static Seq<MaterialProperty> Substrate { get; } = [
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy,
-        .. Clear, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
+        .. Clear, .. Returned, .. Coated,
     ];
     internal static Seq<MaterialProperty> Highlight { get; } = [
         MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance, MaterialProperty.Anisotropy, MaterialProperty.SlopeCovariance, MaterialProperty.Haze,
@@ -69,7 +71,9 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 
     internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
-    internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, (texel, _) => Pack(material_exchanged(texel))));
+    internal Vector4 Sample(material_texel texel) => Pack(material_exchanged(texel, MaterialLibrary.Daylight(texel.surface)));
+
+    internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, (texel, _) => Sample(texel)));
 }
 
 internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps, LaneRange Range) {
@@ -98,7 +102,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     internal PackedPicture Packed {
         get {
             Vector4 varies = Picture.Whole ? Vector4.One : new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f);
-            return new(Picture.Suffix, Maps, Picture.Sources, texel => Picture.Pack(material_exchanged(texel)), varies / Scale, Vector4.One - varies - (varies * Bias / Scale)) {
+            return new(Picture.Suffix, Maps, Picture.Sources, Picture.Sample, varies / Scale, Vector4.One - varies - (varies * Bias / Scale)) {
                 Color = Picture.Color, Alpha = Range.Varies(3), Depth = Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8,
             };
 

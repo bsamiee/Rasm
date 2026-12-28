@@ -79,7 +79,9 @@ internal sealed class GltfAsset {
         (float sin, float cos) = float.SinCos(-0.5f * float.Atan2(point.stretch.Y, point.stretch.X));
         return new Vector4(0.5f + (0.5f * cos), 0.5f + (0.5f * sin), shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
     }) { Whole = true };
-    private static readonly SurfacePicture s_through = new("diffuse_transmission", [MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat],
+    private static readonly SurfacePicture s_through = new("diffuse_transmission", [
+        MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat, .. SurfacePicture.Glow,
+    ],
         static point => new Vector4(point.passing, point.passed)) { Color = true };
     private static readonly SurfacePicture s_returned = new("retroreflection", [MaterialProperty.Retroreflection], static point => new Vector4(point.retroreflection, 0f, 0f, 1f));
     private static readonly Func<float, SurfacePicture> s_specular = static facing => new SurfacePicture(SpecularSuffix, [MaterialProperty.Specular, MaterialProperty.SpecularIor, .. SurfacePicture.Substrate],
