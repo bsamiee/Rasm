@@ -19,7 +19,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
@@ -46,9 +45,7 @@ internal static class ViewportHandles {
     private sealed record EffectHandles(WidgetState<Workspace> Room, GradedFrame Frame) : EffectReader<Widget> {
         public override Widget Read<T>(Effect<T> effect)
             => Spatial(effect)
-                + Frame.Camera.Sheet.Each(Focus(effect.Id,
-                        static held => held is Effect<T> own ? Some(own.State) : None,
-                        static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)).Derived
+                + Frame.Camera.Sheet.Each(State<T, T>(effect.Id).Derived
                     + (effect is Effect<FlareScene> { State.Lamps: var lamps } ? lamps : []).Map((_, at) => Focus(effect.Id,
                         held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp is FlareSource.Point point ? Some(point) : None) : None,
                         Fin<Effect> (held, point) => held is Effect<FlareScene> flare
@@ -59,28 +56,25 @@ internal static class ViewportHandles {
         private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
             => Room.Under(workspace => workspace.Stack.Find(id).Bind(read), (workspace, part) => workspace.Edited(id, held => write(held, part)));
 
+        private WidgetState<TState> State<T, TState>(Guid id) where T : class, IEffect<T> where TState : notnull, T
+            => Focus(id, static held => held is Effect<T> { State: TState state } ? Some(state) : None,
+                static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(FinishingReason.Missing, held.Id));
+
         private Widget Spatial(Effect effect)
             => effect switch {
                 Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
-                Effect<Fog> { State: Fog.Depth } => DepthFogHandle(effect.Id),
+                Effect<Fog> { State: Fog.Depth } => Handles.Along(State<Fog, Fog.Depth>(effect.Id).Of(static depth => depth.Start),
+                    new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin)),
                 _ => Widget.Empty,
             };
 
         private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
             Rectangle3d sheet = Frame.Camera.Sheet;
-            WidgetState<Vignette.Outline> oval = Focus(id,
-                static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None,
-                static Fin<Effect> (held, next) => held is Effect<Vignette> vignette ? vignette with { State = next } : Fault.Of(FinishingReason.Missing, held.Id));
+            WidgetState<Vignette.Outline> oval = State<Vignette, Vignette.Outline>(id);
             return outline.Boundary(Frame.Extent).ToOption()
                     .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
                 + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
         }
-
-        private Widget DepthFogHandle(Guid id)
-            => Handles.Along(Focus(id,
-                static held => held is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
-                static Fin<Effect> (held, depth) => held is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(FinishingReason.Missing, held.Id))
-                .Of(static depth => depth.Start), new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin));
 
         private Widget Placed(Guid effect, CoverageSource source, int at)
             => source switch {
@@ -105,107 +99,86 @@ internal static class ViewportHandles {
 
     // --- [PICTURES]
 
-    public static Widget Of(WidgetState<Workspace> workspace)
-        => workspace.Session.Filter(session => !workspace.Value.View.PlacingCamera && (workspace.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
-                (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(workspace.Value, session)) && !workspace.Value.ShowsSheet)))))
-            .Map(session => workspace.Value.View.ViewportComparison.Filter(_ => !session.Hidden && !workspace.Value.View.CornerHeld)
-                .Match(
-                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
-                    None: () => {
-                        bool lighting = !session.Hidden && !workspace.Value.View.CornerHeld && session.Tool == PanelInterface.Render
-                            && !workspace.Value.RenderingPreview && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(workspace.Value).IsSome;
-                        Widget active = workspace.Value.Picture.Frame
-                            .Filter(_ => workspace.Value.View.CornerHeld || (workspace.Value.View.CameraPlayback.IsNone &&
-                                !lighting &&
-                                (session.Tool != PanelInterface.Views || !workspace.Value.View.ShowViewport)
-                                && (session.Tool != PanelInterface.Picture || !workspace.Value.ShowingModel
-                                    || workspace.Value.View.Tool.IsSome || workspace.Value.View.Proof.IsSome)))
-                            .Map(frame => Picture(workspace, session, frame)).IfNone(Widget.Empty);
-                        return session.Hidden || workspace.Value.View.CornerHeld
-                            ? active
-                            : active + (lighting ? SceneLighting.Handles(workspace) : SunPath(workspace))
-                                + (session.Tool == PanelInterface.Views ? Assets(workspace.Value) + CameraPath(workspace) : Widget.Empty);
-                    })).IfNone(Widget.Empty);
-
-    private static Widget Picture(WidgetState<Workspace> workspace, SessionView session, GradedFrame frame) {
+    public static Widget Of(WidgetState<Workspace> workspace) {
         Workspace state = workspace.Value;
         WorkspaceView view = state.View;
+        return workspace.Session.Filter(session => !view.PlacingCamera && (view.CornerHeld || (session.Panel != PanelState.Closed
+                && (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(state, session)) && !state.ShowsSheet)))))
+            .Map(session => {
+                bool bare = session.Hidden || view.CornerHeld;
+                return view.ViewportComparison.Filter(_ => !bare).Match(
+                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
+                    None: () => {
+                        bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
+                            && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
+                        Widget picture = state.Picture.Frame.Filter(_ => view.CornerHeld || (view.CameraPlayback.IsNone && !lighting
+                                && (session.Tool != PanelInterface.Views || !view.ShowViewport)
+                                && (session.Tool != PanelInterface.Picture || !state.ShowingModel || view.Tool.IsSome || view.Proof.IsSome)))
+                            .Map(frame => Picture(workspace, session, frame, bare)).IfNone(Widget.Empty);
+                        return bare ? picture : picture + (lighting ? SceneLighting.Handles(workspace) : SunPath(workspace))
+                            + (session.Tool == PanelInterface.Views ? Assets(state) + CameraPath(workspace) : Widget.Empty);
+                    });
+            }).IfNone(Widget.Empty);
+    }
+
+    private static Widget Picture(WidgetState<Workspace> workspace, SessionView session, GradedFrame frame, bool bare) {
+        Workspace state = workspace.Value;
+        WorkspaceView view = state.View;
+        Rectangle3d sheet = frame.Camera.Sheet;
         bool walking = state.Walking && !view.CornerHeld;
-        bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool == PanelInterface.Picture;
-        Option<PictureTool> tool = view.Tool.Filter(_ => editing);
-        (Widget handles, Option<PictureKind> preview) = tool.Match(
-            Some: active => active switch {
+        bool editing = !bare && !walking && !view.Plain && session.Tool == PanelInterface.Picture;
+        PictureKind shown = state.Shown(session);
+        (Widget handles, Option<PictureKind> preview) = !editing || view.Proof.IsSome ? (Widget.Empty, None) : view.Tool.Match(
+            Some: tool => tool switch {
                 PictureTool.Part mask => state.Stack.Find(mask.Effect).Map(effect => MaskTool.Drawn(workspace, frame, mask, effect)).IfNone((Widget.Empty, None)),
                 PictureTool.Vary vary => (state.Stack.Find(vary.Effect).Map(effect => VariationTool.Drawn(workspace, frame, vary.Setting, effect)).IfNone(Widget.Empty), None),
-                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Stops or PictureTool.Frame
-                    or PictureTool.HuePick or PictureTool.Changes or PictureTool.Layers => (Widget.Empty, None),
+                PictureTool.Light => (LightPoint.Of(workspace, frame, view.Spot), None),
+                PictureTool.HuePick pick => (Hue(workspace, frame, pick), None),
+                PictureTool.Compare compare => (shown is PictureKind.Keyed ? Compare(workspace, frame, compare) : Widget.Empty, None),
+                PictureTool.Frame framing => (Frame(workspace, frame.Camera, framing), None),
+                PictureTool.Stops => (Levels(workspace, sheet) + Waveform(workspace, frame), None),
+                PictureTool.Changes => (Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id, state.OwnerName(id), s_white, None))), None),
+                PictureTool.Layers or PictureTool.Strip => (Widget.Empty, None),
             },
-            None: static () => (Widget.Empty, None));
-        PictureKind kind = view.Proof.Filter(_ => editing).Map<PictureKind>(held => held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference }
-            && state.EffectiveStack.Find(effect).IsSome
-            ? new PictureKind.Film(state.EffectiveStack, effect, Wording.FilmGain(hovered: true), workspace.Theme.Exists(static theme => !theme.Dark))
-            : new PictureKind.Graded(state.EffectiveStack)).IfNone(() => preview.IfNone(() => state.Shown(session)));
-        PictureCache cache = PictureCache.Of(workspace.Document);
-        Option<PictureProjection> screen = session.Stage.Active.Filter(_ => view.CornerHeld).Bind(static region =>
-            region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
-        CameraPicture active = new(frame.Camera, typeof(ViewportHandles), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
-            RenderPicture.Shown(cache, state, frame, kind)) {
-            Projection = screen.IfNone(() => walking
+            None: () => (state.LastOpen.Map(effect => effect.Read(new EffectHandles(workspace, frame))).IfNone(Widget.Empty) + Brackets(workspace, frame), None));
+        PictureKind kind = (view.Proof.Bind(held => editing && held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference } && state.EffectiveStack.Find(effect).IsSome
+                ? Some<PictureKind>(new PictureKind.Film(state.EffectiveStack, effect, Wording.FilmGain(hovered: true), workspace.Theme.Exists(static theme => !theme.Dark))) : None)
+            || preview).IfNone(shown);
+        PictureProjection projection = session.Stage.Active.Filter(_ => view.CornerHeld).Bind(static region =>
+                region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None)
+            .IfNone(() => walking
                 ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(
                     IO.lift(() => held.GuideTexture(PlaneRole.Depth).Map(static depth => new CameraFrame(depth.Detached(), depth))), 0.35f, 128, 96, 0.08f))
-                : new PictureProjection.Matched()),
-            Opacity = view.CornerHeld ? 0.9f : 1f,
-        };
-        Widget picture = kind switch {
-            PictureKind.Keyed { Key: FrameKey.Line line } keyed when editing => Compared(keyed, Some(line.Across)),
-            PictureKind.Keyed { Against: CompareSide.Model } keyed when editing => Compared(keyed, None),
-            PictureKind.Graded or PictureKind.Plain or PictureKind.Stops or PictureKind.Keyed or PictureKind.Isolated or PictureKind.Film
-                or PictureKind.Channel or PictureKind.ModelCapture => new WidgetPart(active),
-        };
-
-        Widget Compared(PictureKind.Keyed keyed, Option<UnitLine> seam) {
-            object group = (typeof(CompareSide), state.Picture.SourceId, frame.Camera);
-            object reference = keyed.Against switch {
-                CompareSide.Model => (keyed.Against, state.Picture.SceneStamp),
-                CompareSide.Prior => (keyed.Against, state.Picture.RegisteredPrevious),
-                CompareSide.Look look => (keyed.Against, RenderPicture.ComparisonGrade(state, look.Id)),
-                CompareSide.Plain or CompareSide.Channel => (keyed.Against, state.Picture.Revision),
-            };
-            CameraPicture backdrop = new(frame.Camera, typeof(CompareSide), reference, RenderPicture.Compared(cache, state, frame, keyed.Against)) {
-                Projection = active.Projection,
-                FrameGroup = Some(group),
-                Side = seam.Map(static edge => new UnitLine(edge.To, edge.From)),
-            };
-            return new WidgetPart(backdrop) + new WidgetPart(active with {
-                FrameGroup = Some(group),
-                Side = seam,
-                Content = seam.IsSome ? (state.Picture.SourceId, state.Picture.Revision, new PictureKind.Graded(keyed.Stack)) : active.Content,
-                Render = seam.IsSome ? RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(keyed.Stack)) : active.Render,
-            });
-        }
-
-        Widget composed = session.Hidden || view.CornerHeld ? picture
-            : walking ? picture + Prints(state, cache)
-            : !editing || view.Proof.IsSome ? picture
-            : picture + tool.Map(current => current switch {
-                PictureTool.Layers or PictureTool.Strip => Widget.Empty,
-                PictureTool.Light => LightPoint.Of(workspace, frame, view.Spot),
-                PictureTool.Part or PictureTool.Vary => handles,
-                PictureTool.HuePick pick => Hue(workspace, frame, pick),
-                PictureTool.Compare compare => kind is PictureKind.Keyed ? Compare(workspace, frame.Camera.Sheet, compare) : Widget.Empty,
-                PictureTool.Frame framing => Frame(workspace, frame.Camera, framing),
-                PictureTool.Stops => Levels(workspace, frame.Camera.Sheet) + WaveformGuide(state, frame.Camera.Sheet) + WaveformProbe(workspace, frame),
-                PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
-                    state.OwnerName(id), s_white, None))),
-            }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(workspace, frame))).IfNone(Widget.Empty) + Brackets(workspace, frame));
+                : new PictureProjection.Matched());
+        Widget picture = editing && kind is PictureKind.Keyed keyed && (keyed.Key is FrameKey.Line || keyed.Against is CompareSide.Model) ? Compared(keyed) : new WidgetPart(Pictured(kind));
         Widget refusal = state.StackFor(session).Match(
             Succ: static _ => Widget.Empty,
-            Fail: error => new WidgetPart(new Primitive.Label(Wording.Refusal(error, RhinoQuantities.Of(state.Document), LocalText.Culture),
-                frame.Camera.Sheet.PointAt(UnitPoint.Bottom)) { Places = LabelPlace.Near }) {
+            Fail: error => new WidgetPart(new Primitive.Label(Wording.Refusal(error, RhinoQuantities.Of(state.Document), LocalText.Culture), sheet.PointAt(UnitPoint.Bottom)) {
+                Places = LabelPlace.Near,
+            }) {
                 Role = WidgetRole.Label,
                 Style = new WidgetStyle { Ink = Some(s_white), Reveal = WidgetReveal.Always },
             });
-        return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => ComparisonStrip.Shown(workspace, frame, strip.Bands)).IfNone(composed + refusal);
+        return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => ComparisonStrip.Shown(workspace, frame, strip.Bands))
+            .IfNone(picture + (walking && !bare ? Prints(state) : handles) + refusal);
+
+        CameraPicture Pictured(PictureKind drawn)
+            => new(frame.Camera, typeof(ViewportHandles), (state.Picture.SourceId, state.Picture.Revision, drawn, state.Picture.Previous), RenderPicture.Shown(state, frame, drawn)) {
+                Projection = projection,
+                Opacity = view.CornerHeld ? 0.9f : 1f,
+            };
+
+        Widget Compared(PictureKind.Keyed keyed) {
+            object group = (typeof(CompareSide), state.Picture.SourceId, frame.Camera);
+            CameraPicture against = new(frame.Camera, typeof(CompareSide), (keyed.Against, state.Picture.Revision, state.Picture.SceneStamp, state.Picture.RegisteredPrevious,
+                keyed.Against is CompareSide.Look look ? RenderPicture.ComparisonGrade(state, look.Id) : EffectChain.Empty), RenderPicture.Compared(state, frame, keyed.Against)) {
+                Projection = projection,
+            };
+            (CameraPicture front, CameraPicture back) = keyed.Key is FrameKey.Line { Across: var seam }
+                ? Pictured(new PictureKind.Graded(keyed.Stack)).Divided(seam, against, group)
+                : (Pictured(keyed) with { FrameGroup = Some(group) }, against with { FrameGroup = Some(group) });
+            return new WidgetPart(back) + new WidgetPart(front);
+        }
     }
 
     private static Widget Levels(WidgetState<Workspace> workspace, Rectangle3d sheet) {
@@ -225,38 +198,32 @@ internal static class ViewportHandles {
             }));
     }
 
-    private static Widget WaveformProbe(WidgetState<Workspace> workspace, GradedFrame frame)
-        => workspace.Value.View.Scope == ScopeKind.Waveform
-            ? PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.ScopeColumn)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
-                static (state, at) => state.View.Scope != ScopeKind.Waveform ? state : state with {
-                    View = state.View with {
-                        Spot = at,
-                        ScopeColumn = state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending)
-                            .Bind(levels => ToneScope.WaveformAt(levels, state.View.Waveform, at)),
-                    },
-                })
-            : Widget.Empty;
+    private static Widget Waveform(WidgetState<Workspace> workspace, GradedFrame frame) {
+        Workspace state = workspace.Value;
+        Rectangle3d sheet = frame.Camera.Sheet;
+        WidgetStyle style = new() { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d };
+        return state.View.Scope != ScopeKind.Waveform ? Widget.Empty
+            : (from levels in state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending)
+               from held in state.View.ScopeColumn.Filter(cell => state.View.Waveform == cell.Signal)
+               from cell in ToneScope.WaveformAt(levels, held.Signal, cells => held.FromPicture ? cells.At(state.View.Spot, held.Signal.Key) : held.Index)
+               select new Widget(Seq(cell.Left, cell.Right).Distinct().Map(edge =>
+                       new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
+                   + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
+                       Role = WidgetRole.Guide,
+                       Style = style with { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 1d, 0.14d)) },
+                   }))).IfNone(Widget.Empty)
+                + PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.ScopeColumn)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
+                    static (held, at) => held.View.Scope != ScopeKind.Waveform ? held : held with {
+                        View = held.View with {
+                            Spot = at,
+                            ScopeColumn = held.Picture.Levels.Filter(_ => !held.Picture.LevelsPending)
+                                .Bind(levels => ToneScope.WaveformAt(levels, held.View.Waveform, cells => cells.At(at, held.View.Waveform.Key)))
+                                .Map(static cell => cell with { FromPicture = true }),
+                        },
+                    });
+    }
 
-    private static Widget WaveformGuide(Workspace state, Rectangle3d sheet)
-        => (from levels in state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending && state.View.Scope == ScopeKind.Waveform)
-            from held in state.View.ScopeColumn.Filter(cell => state.View.Waveform == cell.Signal)
-            from cell in held.FromPicture
-                ? ToneScope.WaveformAt(levels, held.Signal, state.View.Spot)
-                : ToneScope.WaveformAt(levels, held.Signal, held.Index)
-            select cell).Map(cell => {
-                WidgetStyle style = new() { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d };
-                Seq<WidgetPart> boundaries = Seq(cell.Left, cell.Right).Distinct().Map(edge => new WidgetPart(
-                    new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) {
-                    Role = WidgetRole.Guide,
-                    Style = style,
-                });
-                return new Widget(boundaries + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
-                    Role = WidgetRole.Guide,
-                    Style = style with { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 1d, 0.14d)) },
-                }));
-            }).IfNone(Widget.Empty);
-
-    private static Widget Prints(Workspace state, PictureCache cache)
+    private static Widget Prints(Workspace state)
         => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.ContainsKey(entry.Id))
             .Choose(entry =>
                 from print in state.Picture.Prints.Find(entry.Id)
@@ -264,7 +231,7 @@ internal static class ViewportHandles {
                 let camera = print.Camera
                 let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
-                    cache.Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
+                    PictureCache.Of(state.Document).Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
                     Opacity = behind ? 0.45f : 1f,
                 }) {
@@ -296,51 +263,33 @@ internal static class ViewportHandles {
     internal static Option<Vector3> SceneHue(GradedFrame frame, UnitPoint point)
         => frame.At(point).Bind(static sample => sample.SceneRgb).Filter(static rgb => HueRange.HasHue(rgb));
 
-    private static Widget Compare(WidgetState<Workspace> workspace, Rectangle3d sheet, PictureTool.Compare tool) {
+    private static Widget Compare(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Compare tool) {
         CultureInfo culture = LocalText.Culture;
-        string name = workspace.Value.BaseLook.Map(static look => look.Name).IfNone(workspace.Value.Now.Label);
-        WidgetPart Caption(string text, double x, double y) => new(new Primitive.Label(text, sheet.PointAt(x, y))) { Role = WidgetRole.Tile };
-        WidgetState<TKey> Keyed<TKey>() where TKey : FrameKey
-            => workspace.Under<TKey>(
-            static state => state.View.Held<PictureTool.Compare>().Bind(static held => held.By is TKey key ? Some(key) : None),
-            static (state, key) => state.View.Held<PictureTool.Compare>().ToFin(Fault.Of(FinishingReason.Missing, nameof(PictureTool.Compare)))
-                .Map(held => state.Tooled(Some<PictureTool>(held with { By = key }))));
+        Rectangle3d sheet = frame.Camera.Sheet;
+        string name = workspace.Value.BaseLook.Map(look => look.DisplayName(culture)).IfNone(workspace.Value.Now.Label);
         return tool.By switch {
-            FrameKey.Line => Line(),
+            FrameKey.Line => sheet.Divider(workspace, Keyed<FrameKey.Line>().Of(static key => key.Across), (name, tool.Against.Title(workspace.Value, culture))),
             FrameKey.Light light => Light(light),
-            FrameKey.Distance distance => Distance(distance),
+            FrameKey.Distance { Within: var within } => frame.Camera.Depths(Keyed<FrameKey.Distance>().Of(Property.Of(static (FrameKey.Distance key) => key.Within)
+                    .Mapped(static at => (Near: at, Far: at), static ends => ends.Near)), (Wording.Write(culture, "Pill.Distance"), Wording.Write(culture, "Pill.Distance")),
+                (at, _) => workspace.Units.Format(at), frame.DepthRange.Map(static range => range.Far))
+                + Caption("Compare.WithinDistance", ("distance", workspace.Units.Format(within))),
         };
-
-        Widget Line() {
-            string side = tool.Against switch {
-                CompareSide.Plain => Wording.Write(culture, "Pill.Render"),
-                CompareSide.Prior => Wording.Write(culture, "Pill.Last"),
-                CompareSide.Look look => workspace.Value.Looks.FindStack(look.Id).Map(held => held.DisplayName(culture))
-                    .IfNone(() => Wording.Write(culture, "Pill.Render")),
-                CompareSide.Model => Wording.Write(culture, "Pill.Model"),
-                CompareSide.Channel channel => CompareControls.ChannelName(channel.Source, culture).IfNone(() => Wording.Write(culture, "Pill.Model")),
-            };
-            return sheet.Divider(workspace, Keyed<FrameKey.Line>().Of(static key => key.Across), (name, side));
-        }
 
         Widget Light(FrameKey.Light light) {
             Bound<double> stops = Keyed<FrameKey.Light>().Of(Property.Of(static (FrameKey.Light key) => key.Stops)
                 .Mapped(static value => (double)value, static value => (float)value) with { Domain = static _ => new Domain<double>.Measured(CoverageControls.LightStops) });
-            return CoverageControls.LightBar(sheet, stops) + Caption(Wording.Write(culture, "Compare.WhereLight",
-                ("look", name), ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops))), 0.5d, 0.26d);
+            return CoverageControls.LightBar(sheet, stops) + Caption("Compare.WhereLight", ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops)));
         }
 
-        Widget Distance(FrameKey.Distance distance) => workspace.Value.Picture.Frame.Bind(static frame => frame.DepthRange).Map(depth => {
-            Bound<UnitsNet.Length> within = Keyed<FrameKey.Distance>().Of(Property.Of(static (FrameKey.Distance key) => key.Within) with {
-                Domain = _ => new Domain<UnitsNet.Length>.Measured(Scale.Length.Within(0d, depth.Far.Meters.ToDouble())),
-            });
-            LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
-            double far = Quantities.As(depth.Far, workspace.Units.Length);
-            return new WidgetPart(new Primitive.Ruler(new Track(rail, 0d, far), Graduation.Linear(workspace.Units)) { Ends = false }) { Role = WidgetRole.Tick }
-                + Handles.Along(within, rail)
-                + Caption(Wording.Write(culture, "Compare.WithinDistance", ("look", name),
-                    ("distance", workspace.Units.Format(distance.Within))), 0.5d, 0.26d);
-        }).IfNone(Widget.Empty);
+        WidgetPart Caption(string key, (string Name, MessageValue Value) reading)
+            => new(new Primitive.Label(Wording.Write(culture, key, ("look", name), reading), sheet.PointAt(0.5d, 0.26d))) { Role = WidgetRole.Tile };
+
+        WidgetState<TKey> Keyed<TKey>() where TKey : FrameKey
+            => workspace.Under<TKey>(
+                static state => state.View.Held<PictureTool.Compare>().Bind(static held => held.By is TKey key ? Some(key) : None),
+                static (state, key) => state.View.Held<PictureTool.Compare>().ToFin(Fault.Of(FinishingReason.Missing, nameof(PictureTool.Compare)))
+                    .Map(held => state.Tooled(Some<PictureTool>(held with { By = key }))));
     }
 
     // --- [FRAME]

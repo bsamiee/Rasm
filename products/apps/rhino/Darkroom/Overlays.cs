@@ -10,7 +10,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
@@ -108,9 +107,8 @@ internal static class Overlays {
             ],
         }),
     ]);
-    private static readonly Sizing s_cornerWidth = new Sizing.Fixed(new StyleLength(150f));
-    private static readonly Sizing s_cornerHeight = new Sizing.Fixed(new StyleLength(102f));
-    private static readonly Sizing s_lens = new Sizing.Fixed(new StyleLength(165f));
+    private static readonly BoxSizing s_corner = new(PanelInterface.Fixed(150f), PanelInterface.Fixed(102f));
+    private static readonly BoxSizing s_lens = new(PanelInterface.Fixed(165f), PanelInterface.Fixed(165f));
 
     // --- [OVERLAYS]
 
@@ -148,8 +146,7 @@ internal static class Overlays {
         => from control in session.Hover
            from effect in workspace.Stack.Effects.Find(effect => effect.On && EffectRows.ProofKey(effect) == control.Key)
            from panel in session.Stage.Panel
-           from spot in effect.Kind.Fine ? Some(workspace.View.Spot)
-               : workspace.Picture.Reaches.Find(effect.Id).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place)
+           from spot in effect.Kind.Fine ? Some(workspace.View.Spot) : workspace.Picture.Reached(effect.Id)
            select (panel.Edge, control.Frame, spot);
 
     private static View Lead(SKRect bounds, UnitPoint side, SKRect preview, Vector2 target, float radius) {
@@ -194,8 +191,8 @@ internal static class Overlays {
         static (workspace, state, session, _) => workspace.Picture.Frame.Map(_ => workspace.StackFor(session).Match<View>(
             Succ: stack => CornerPrint(workspace, stack, state.Format.Culture),
             Fail: error => GradeRefusal(workspace, error, state.Format.Culture)))) {
-        Width = s_cornerWidth,
-        Height = s_cornerHeight,
+        Width = s_corner.Width,
+        Height = s_corner.Height,
         Tier = Tier.Card,
         Shown = static (workspace, session) => session.Panel == PanelState.Closed && workspace.Picture.Frame.IsSome,
     };
@@ -222,8 +219,8 @@ internal static class Overlays {
                                                      Succ: stack => Lens(workspace, session, frame, workspace.Shown(session, stack), center, state.Format.Culture),
                                                      Fail: error => GradeRefusal(workspace, error, state.Format.Culture))) {
         Tier = Tier.Card,
-        Width = s_lens,
-        Height = s_lens,
+        Width = s_lens.Width,
+        Height = s_lens.Height,
         Shown = static (workspace, session) => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
             && session.Tool != PanelInterface.Files,
     };
@@ -287,16 +284,15 @@ internal static class Overlays {
                 },
             },
             Accessibility = new() { Role = AccessibilityRole.Button, Label = caption, Help = help },
-            Width = s_cornerWidth, Height = s_cornerHeight,
+            BoxSizing = s_corner,
         };
     }
 
     private static View Lens(Workspace workspace, SessionView session, GradedFrame frame, PictureKind kind, UnitPoint center, CultureInfo culture)
         => workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || (session.Tool == PanelInterface.Views && workspace.View.ShowViewport)
-            || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && ((workspace.ShowingModel && workspace.View.Tool.IsNone)
-                || workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
+            || ModelReference(workspace, session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
+            || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
                 || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
-            || kind is PictureKind.Keyed { Against: CompareSide.Model } or PictureKind.Film or PictureKind.ModelCapture
             ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
             : Magnified(workspace, frame, kind, center);
 
@@ -315,7 +311,7 @@ internal static class Overlays {
                 Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],
             })]),
             },
-            Width = s_lens, Height = s_lens,
+            BoxSizing = s_lens,
         };
     }
 
@@ -408,8 +404,7 @@ internal static class Overlays {
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
                     Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => RenderPreview.Render(held.Document, held.Now)),
-                    new Command<Workspace>.Run(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
-                        .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
+                    new Command<Workspace>.Run(held => held.Picture.RequiredFrame.Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => workspace.View.Tool.Filter(_ => session.Tool == PanelInterface.Picture && workspace.Picture.Active.IsNone).Bind(tool => tool switch {
                     PictureTool.Changes => Some(RenderRows.Changes(workspace, culture)),
@@ -418,8 +413,8 @@ internal static class Overlays {
                     PictureTool.Vary vary => workspace.Stack.Find(vary.Effect).Map(effect => VariationTool.Rows(workspace, vary, effect)),
                     PictureTool.HuePick pick => Some(Seq<Row<Workspace>>(Said(Wording.Write(culture, "Picture.PickHue"),
                         workspace.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
-                    PictureTool.Compare compare => Some(CompareControls.Rows(workspace, compare, culture)),
-                    PictureTool.Frame frame => Some(FrameControls.Rows(workspace, frame, culture)),
+                    PictureTool.Compare compare => Some(compare.Rows(workspace, culture)),
+                    PictureTool.Frame frame => Some(frame.Rows(workspace, culture)),
                     PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
                 }).IfNone(() => RenderRows.ActiveRender(workspace, culture)),
             });
@@ -430,6 +425,13 @@ internal static class Overlays {
             + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center, Gap = Gap.Inset,
         });
+
+    internal static Group<Workspace> Folded(string key, string name, Seq<Row<Workspace>> rows)
+        => new(rows) { Key = new Key.Named(key), Name = name, Folded = true, Shown = _ => !rows.IsEmpty };
+
+    extension(Command<Workspace> command) {
+        internal Row<Workspace> Chosen(bool chosen) => command with { Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard };
+    }
 
     internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
 }

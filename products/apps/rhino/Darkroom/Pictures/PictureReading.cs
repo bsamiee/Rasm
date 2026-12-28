@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Darkroom.Grading;
 using Darkroom.Queue;
 using Darkroom.Styles;
@@ -25,8 +24,6 @@ using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Callouts;
-using Rasm.Skia.Figures;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
@@ -36,35 +33,6 @@ using Wacton.Unicolour;
 namespace Darkroom.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed class LevelsReading(
-    PixelExtent proxyExtent, Seq<ReadOnlyMemory<uint>> histograms, ReadOnlyMemory<uint> formedHistogram, Option<(Fraction Shadows, Fraction Highlights)> clipping,
-    Seq<(UnitPoint At, int Stops)> stopLabels, Option<(ScopeKind Kind, VideoScope Specification, Seq<Figure.Field> Fields)> scopePlot, Option<ScopeCells> scopeCells) {
-    private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
-    private readonly Samples _formed = Plot(formedHistogram);
-
-    public static float DisplayWhite { get; } = Metering.Stops(1f);
-    public PixelExtent ProxyExtent { get; } = proxyExtent;
-    public Seq<Samples> PictureHistogram { get; } = histograms.Map(Plot).Strict();
-    public Option<(Fraction Shadows, Fraction Highlights)> Clipping { get; } = clipping;
-    public Seq<(UnitPoint At, int Stops)> StopLabels { get; } = stopLabels;
-    public Option<(ScopeKind Kind, VideoScope Specification, Seq<Figure.Field> Fields)> ScopePlot { get; } = scopePlot;
-    public Option<ScopeCells> ScopeCells { get; } = scopeCells;
-
-    public (Samples Picture, Samples Formed) Luma => (PictureHistogram.Last.IfNone(s_empty), _formed);
-
-    public Option<(uint Count, double Share, double Darker)> Count(int bin, Option<int> channel, bool formed)
-        => (formed ? Some(formedHistogram) : channel.Match(Some: index => histograms.At(index), None: () => histograms.Last))
-            .Filter(values => bin >= 0 && bin < values.Length).Bind(values => {
-                ulong total = MemoryMarshal.ToEnumerable(values).Aggregate(0UL, static (count, value) => count + value);
-                ulong darker = MemoryMarshal.ToEnumerable(values[..bin]).Aggregate(0UL, static (count, value) => count + value);
-                uint count = values.Span[bin];
-                return Conversions.Present(total > 0UL, (count, (double)count / total, (double)darker / total));
-            });
-
-    private static Samples Plot(ReadOnlyMemory<uint> counts)
-        => new(MemoryMarshal.ToEnumerable(counts[..int.Min(counts.Length, ScopeKind.VisibleBins)]).Select(static count => (float)count).ToArray());
-}
 
 internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
 
@@ -147,7 +115,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
     private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
-    private static readonly Fin<HistogramScale> s_histogram = ScopeKind.Bins;
 
     public Guid SourceId { get; init; }
     public long Revision { get; init; }
@@ -187,14 +154,17 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     public bool Walking(Tolerances tolerances) => Frame.Exists(frame => LiveCamera.Exists(live => !live.Pose.Matches(frame.Camera.Pose, tolerances)));
 
+    public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
+
     public IO<Unit> Approach(RhinoDoc doc)
-        => IO.lift(Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame))))
+        => IO.lift(RequiredFrame)
             .Bind(frame => IO.lift(() => ignore(Session.StartAsync(ViewRows.Stand(doc, frame.Camera).Bracket(), nameof(Approach)))));
 
     public Option<FrameSample> Sample(UnitPoint at) => Frame.Bind(frame => frame.At(at));
 
-    public Option<UnitPoint> SpotFor(Guid effectId, UnitPoint fallback)
-        => Frame.Map(_ => Reaches.Find(effectId).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place).IfNone(fallback));
+    public Option<UnitPoint> Reached(Guid effect) => Reaches.Find(effect).Bind(PlaceOf);
+
+    internal static Option<UnitPoint> PlaceOf(PictureDifference reach) => Conversions.Present(reach.Peak > 0f, reach.Place);
 
     public Option<UnitPoint> Projected(Spot spot)
         => Sheets.Find(spot.Region)
@@ -403,18 +373,19 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Map(static ran => ran.Value).Bracket();
 
         Fin<(Picture Output, Reading<PictureReading> Reading)> Select(EffectGraph graph)
-            => (graph.AtStage(EffectStage.Formation), s_histogram, scope.Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As())
-                .Apply((baseline, histogram, plotted) => (graph.Root, Taken(graph, baseline, histogram, plotted.Flatten()))).As();
+            => (graph.AtStage(EffectStage.Formation), scope.Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As())
+                .Apply((baseline, plotted) => (graph.Root, Taken(graph, baseline, plotted.Flatten()))).As();
 
-        Reading<PictureReading> Taken(EffectGraph graph, EffectGraph baseline, HistogramScale histogram, Option<VideoScope> plotted) {
+        Reading<PictureReading> Taken(EffectGraph graph, EffectGraph baseline, Option<VideoScope> plotted) {
             (Picture light, EffectContext scene) = graph.LightStep;
             Picture encoded = graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb);
             Picture linear = graph.Root.Converted(graph.Context.Encoding, s_linearDisplay);
             ColorEncoding sceneLinear = ColorEncoding.Linear(scene.Working);
             Picture surface = light.Converted(scene.Encoding, sceneLinear).Exposed(-s_labelHeadroom);
-            Reading<Seq<ReadOnlyMemory<uint>>> bars = linear.Read(new Measurement.Histogram(histogram));
+            Measurement.Histogram histogram = new(ScopeKind.Bins);
+            Reading<Seq<ReadOnlyMemory<uint>>> bars = linear.Read(histogram);
             Reading<Seq<ReadOnlyMemory<uint>>> formed = ReferenceEquals(baseline.Root, graph.Root) && baseline.Context.Encoding == graph.Context.Encoding
-                ? bars : baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay).Read(new Measurement.Histogram(histogram));
+                ? bars : baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay).Read(histogram);
             Option<(VideoScope Kind, Picture Shown)> plot = plotted.Map(kind => (kind, kind is VideoScope.Chromaticity ? linear : encoded));
             return (
                     bars, formed, linear.Read(new Measurement.Clipping(new LevelRange(0f, 1f))),
@@ -425,15 +396,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 .Apply((counts, reference, clipped, tones, labelled, planes, cells) => this with {
                     LutOmitted = graph.Omitted.Strict(),
                     Tones = tones,
-                    Levels = Some(new LevelsReading(proxy.Extent, counts, reference.Last.IfNone(default(ReadOnlyMemory<uint>)),
+                    Levels = Some(new LevelsReading(counts.Map(static bins => new ToneHistogram(bins)).Strict(), new ToneHistogram(reference.Last.IfNone(default(ReadOnlyMemory<uint>))),
                         Conversions.Present(clipped.Count > 0, clipped).Map(static shares => (Fraction.Clamped(shares.Below.W), Fraction.Clamped(shares.Above.W))),
                         labelled.ToSeq().Bind(static grid => Labels(grid)),
                         from kind in scope
                         from held in plot
                         from fields in planes.Bind(static stated => stated.Traverse(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> values)
                             ? ToneScope.Density(plane.Width, plane.Height, values).ToOption() : None).As())
-                        select (kind, held.Kind, fields),
-                        cells)),
+                        from places in cells
+                        select (kind, held.Kind, fields, places))),
                 }).As();
         }
     }
