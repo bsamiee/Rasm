@@ -47,6 +47,18 @@
                 { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
                 { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
+        },
+        "brick_lichen": {
+            "synonyms": ["lichen on the bricks alone", "white crust that stops at the joint", "lichen on clay and none on lime"],
+            "source": "Colonies of 3 to 40 mm over 0.28 to 0.47 of the upper bricks of a wall in York and 0 to 0.03 of its bed joints, ending at the arris in a straight line, from a CC0 photograph. Waits and speed are fitted to that cover at 60 years, the color is an estimate",
+            "width": 0.6,
+            "fields": {
+                "years": { "stage": "material_setting", "base": "north_wall", "quantity": "years" },
+                "inward": { "stage": "material_edge", "base": "rim" },
+                "on_the_brick": { "stage": "field_combination", "operation": "above", "first": "inward", "other": 0.0, "share": 1.0 },
+                "standing": { "stage": "field_combination", "operation": "product", "first": "years", "second": "on_the_brick", "share": 1.0 }
+            },
+            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "spacing": 0.02, "delay": 230.0, "speed": 0.0003 }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
         }
     }
 }
