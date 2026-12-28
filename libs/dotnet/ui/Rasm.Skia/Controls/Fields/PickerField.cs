@@ -74,14 +74,6 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PickerField {
-    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull {
-        static Option<Option<T>> Read(T current) => Some(Some(current));
-        static Fin<T> Write(T current, Option<T> chosen) => chosen.IfNone(current);
-        static Edit<T> Lift(Edit<Option<T>> edit) => edit.In<T>(Read, Write) with { Value = edit.Value.Flatten(), Replaces = edit.Replaces };
-
-        return new(value.Focused(Read, Write, restored: value.Restored) with {
-            Edited = edit => value.Edited(Lift(edit)),
-            Staging = value.Staging.Map<Func<Edit<Option<T>>, StagedEdit>>(stage => edit => stage(Lift(edit))),
-        }, pick) { Clearable = false };
-    }
+    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull
+        => new(value.Mapped(static current => Some(current), chosen => chosen.ToFin(Fault.Of(EditingReason.Missing, value.Key))), pick) { Clearable = false };
 }

@@ -92,7 +92,7 @@ public static class CommandState {
     internal static Option<Seq<Row<TState>>> ChoicesFor<TState>(Command<TState> command, Snapshot<TState> state) where TState : notnull => command.Read(new Offers<TState>(state));
 
     internal static Seq<TState> Targets<TState>(Snapshot<TState> state) where TState : notnull
-        => PreviewHeld(state) ? state.Committed.IfNone(state.Targets) : state.Targets;
+        => PreviewHeld(state) ? state.Committed : state.Targets;
 
     internal static bool PreviewHeld<TState>(Snapshot<TState> state) where TState : notnull
         => state.Held.Exists(static key => key is Key.Path path && path.Segments.AsSpan().EndsWith(s_previewKey.Segments.AsSpan()));
