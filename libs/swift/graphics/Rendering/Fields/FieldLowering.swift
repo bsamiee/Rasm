@@ -103,7 +103,7 @@ extension AuthoredRecord {
         let record = unsafe writer.written(self, numbers: Self.numbered(results))
         let lists = unsafe lists(in: record)
 
-        func lower(into chain: UnsafeMutableRawPointer?, _ slots: UnsafeMutablePointer<UnsafePointer<field_picture_slot>?>?, sized: field_lowered? = nil) throws(FieldRefusal) -> field_lowered {
+        func lower(into chain: UnsafeMutableRawPointer?, _ slots: UnsafeMutablePointer<field_picture_slot>?, sized: field_lowered? = nil) throws(FieldRefusal) -> field_lowered {
             var storage = unsafe field_storage(
                 record: record, lists: writer.arena.list(lists), list_count: lists.count, bytes: chain, capacity: Int(sized?.bytes ?? 0), pictures: slots, picture_capacity: Int(sized?.pictures ?? 0))
             let lowered = unsafe field_graph_lower(&graph, &storage)
@@ -114,10 +114,9 @@ extension AuthoredRecord {
         }
         let sized = try unsafe lower(into: nil, nil)
         let chain = unsafe writer.arena.room(Int(sized.bytes))
-        let slots = unsafe writer.arena.room(Int(sized.pictures) * MemoryLayout<UnsafePointer<field_picture_slot>?>.stride).bindMemory(
-            to: UnsafePointer<field_picture_slot>?.self, capacity: Int(sized.pictures))
+        let slots = unsafe writer.arena.room(Int(sized.pictures) * MemoryLayout<field_picture_slot>.stride).bindMemory(to: field_picture_slot.self, capacity: Int(sized.pictures))
         let lowered = try unsafe lower(into: chain, slots, sized: sized)
-        let numbered = unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).compactMap { slot in unsafe slot.flatMap { slot in unsafe writer.picture(in: slot.pointee) } }
+        let numbered = unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).compactMap { slot in unsafe writer.picture(in: slot) }
         let bound = OrderedSet(numbered).union(pictures.filter { picture in picture.source != .content })
         return unsafe LoweredRecord(
             bytes: packed(record, pictures: bound), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach), isMoving: lowered.moving != 0,
@@ -144,7 +143,7 @@ extension AuthoredRecord {
             case .field: ()
             case .picture(let picture):
                 unsafe data.store(
-                    field_picture_slot(texture: nil, path: nil, content: picture.holds, slot: UInt32(pictures.firstIndex(of: picture).map { index in index + 1 } ?? 0)), at: member.offset)
+                    field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: UInt32(pictures.firstIndex(of: picture).map { index in index + 1 } ?? 0)), at: member.offset)
             case .rows(let rows, let count):
                 let first = unsafe record.load(fromByteOffset: member.offset, as: UnsafeRawPointer?.self)
                 data.append(Data(count: (RecordArena.alignment - data.count % RecordArena.alignment) % RecordArena.alignment))
@@ -190,7 +189,7 @@ private struct RecordWriter {
 
     @unsafe private func slot(of picture: FieldPicture) -> field_picture_slot {
         let token = unsafe picture.source == .content ? nil : pictures.firstIndex(of: picture).flatMap { index in unsafe UnsafeMutableRawPointer(bitPattern: index + 1) }
-        return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, slot: 0)
+        return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, form: picture.form, slot: 0)
     }
 
     @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in unsafe pictures[Int(bitPattern: token) - 1] } }

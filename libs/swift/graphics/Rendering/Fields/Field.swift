@@ -64,8 +64,8 @@ extension Field {
 
     public static func picture(
         _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD2<Float> = .zero, fit: picture_fit = .stretched,
-        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear
-    ) -> Self { unsafe Self(field_picture(picture: .init(), place: place, extent: extent, fit: fit, across: across, down: down, sampling: sampling, texel: .zero), .picture(picture, at: \.picture)) }
+        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0
+    ) -> Self { unsafe Self(field_picture(picture: .init(), place: place, extent: extent, fit: fit, across: across, down: down, sampling: sampling, texel: .zero, layer: layer), .picture(picture, at: \.picture)) }
 
     public static func shape(_ figures: [field_figure], at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0) -> Self {
         unsafe Self(field_shape(figures: .init(), place: place, joined: joined, depth: UInt32(max(0, depth))), .rows(figures, at: \.figures))

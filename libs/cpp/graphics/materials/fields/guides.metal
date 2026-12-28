@@ -16,8 +16,6 @@ struct Plane_host {
 
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
-    auto volume(const uint slot) const -> Texture_volume { return textures.volume(slot); }
-
     auto placed(const Field_site there, const field_basis basis) const -> Field_site { return textures.placed(there, basis); }
 
     [[gnu::always_inline]] auto surface(const uint) const -> Surface_state { return unformed(at.location()); }

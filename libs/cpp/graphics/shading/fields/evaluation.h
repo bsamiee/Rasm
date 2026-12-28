@@ -78,6 +78,11 @@ struct Field_textures {
         return slot != 0U && pictures != nullptr ? bound() : Texture_picture{};
     }
 
+    auto layers(const uint slot) const -> Texture_layers {
+        const auto bound = [&]() -> Texture_layers { return reinterpret_cast<const device Texture_layers*>(pictures)[slot - 1U]; };
+        return slot != 0U && pictures != nullptr ? bound() : Texture_layers{};
+    }
+
     auto volume(const uint slot) const -> Texture_volume {
         const auto bound = [&]() -> Texture_volume { return reinterpret_cast<const device Texture_volume*>(pictures)[slot - 1U]; };
         return slot != 0U && pictures != nullptr ? bound() : Texture_volume{};
@@ -88,6 +93,13 @@ struct Field_textures {
         return basis == field_basis_frame ? with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, at.point * share, at.dx * share, at.dy * share) : at;
     }
 };
+
+static inline auto textures_of(const thread Field_textures& host) -> Field_textures { return host; }
+
+template <typename Host>
+static inline auto textures_of(const thread Host& host) -> Field_textures {
+    return host.textures;
+}
 
 template <typename Host>
 struct Field_reading {
@@ -117,9 +129,13 @@ struct Field_reading {
         return listed.first != nullptr ? listed.first : reinterpret_cast<decltype(listed.first)>(record + listed.offset);
     }
 
-    auto picture(const uint slot) const { return host.picture(slot); }
+    auto picture(const field_picture_slot bound, const float layer) const {
+        const bool layered = bound.form == field_picture_form_layers;
+        const Texture_layers stack = layered ? textures_of(host).layers(bound.slot) : Texture_layers{};
+        return Bound_picture<decltype(host.picture(bound.slot))>{host.picture(bound.slot), stack, uint(metal::clamp(layer, 0.0F, float(metal::max(stack.count(), 1U) - 1U))), layered};
+    }
 
-    auto volume(const uint slot) const { return host.volume(slot); }
+    auto volume(const uint slot) const -> Texture_volume { return textures_of(host).volume(slot); }
 
     auto extent() const -> float2 { return host.extent(); }
 

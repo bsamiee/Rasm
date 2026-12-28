@@ -14,10 +14,15 @@
 
 // --- [SLOTS]
 
-typedef enum __attribute__((enum_extensibility(closed))) field_picture_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_picture_content : uint16_t {
     field_picture_content_data MEANING("Numbers, taken as they are stored"),
     field_picture_content_color MEANING("Color, taken into linear Rec.709")
 } field_picture_content;
+
+typedef enum __attribute__((enum_extensibility(closed))) field_picture_form : uint16_t {
+    field_picture_form_single,
+    field_picture_form_layers MEANING("A texture array, with one picture in each layer")
+} field_picture_form;
 
 typedef struct SLOT(picture) field_picture_slot {
 #ifdef __METAL_VERSION__
@@ -28,6 +33,7 @@ typedef struct SLOT(picture) field_picture_slot {
     const char* _Nullable path MEANING("Path a design names the picture by");
 #endif
     field_picture_content content;
+    field_picture_form form;
     uint32_t slot MEANING("Number the lowering gives it, counted from 1, 0 for the picture under an effect");
 } field_picture_slot;
 
@@ -49,6 +55,11 @@ typedef struct field_picture {
     metal_wrap_mode_code down MEANING("What lies past its top and bottom edges") SUBJECT(pattern);
     field_sampling sampling SUBJECT(quality);
     packed_float2 texel MEANING("Column and row of a fixed texel, counted from 0");
+    float layer PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Layer shown of a texture array, counted from 0 and taken down to a whole number. Following the identity of a piece from 0 to the count of layers, each piece shows a picture of its own")
+        SUBJECT(variation);
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -77,8 +88,8 @@ typedef struct field_volume {
 #endif
 } field_volume;
 
-static_assert(sizeof(field_picture_slot) == 24U && alignof(field_picture_slot) == 8U && __builtin_offsetof(field_picture_slot, slot) == 20U);
-static_assert(sizeof(field_picture) == 88U && alignof(field_picture) == 8U && __builtin_offsetof(field_picture, extent) == 52U);
+static_assert(sizeof(field_picture_slot) == 24U && alignof(field_picture_slot) == 8U && __builtin_offsetof(field_picture_slot, form) == 18U && __builtin_offsetof(field_picture_slot, slot) == 20U);
+static_assert(sizeof(field_picture) == 88U && alignof(field_picture) == 8U && __builtin_offsetof(field_picture, extent) == 52U && __builtin_offsetof(field_picture, layer) == 84U);
 static_assert(sizeof(field_volume) == 112U && alignof(field_volume) == 8U && __builtin_offsetof(field_volume, extent) == 52U && __builtin_offsetof(field_volume, unit) == 76U);
 
 #ifdef __METAL_VERSION__
@@ -86,7 +97,41 @@ static_assert(sizeof(field_volume) == 112U && alignof(field_volume) == 8U && __b
 struct Texture_picture {
     metal::texture2d<float> texture;
 
-    auto extent() const -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture_extent(texture)); }
+    auto get_width(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_width(level); }
+
+    auto get_height(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_height(level); }
+
+    auto get_num_mip_levels() const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_num_mip_levels(); }
+
+    auto read(const uint2 at, const uint level = 0U) const -> float4 { return texture.read(at, level); }
+};
+
+struct Texture_layers {
+    metal::texture2d_array<float> texture;
+
+    auto count() const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_array_size(); }
+
+    auto get_width(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_width(level); }
+
+    auto get_height(const uint level = 0U) const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_height(level); }
+
+    auto get_num_mip_levels() const -> uint { return metal::is_null_texture(texture) ? 0U : texture.get_num_mip_levels(); }
+};
+
+template <typename Single>
+struct Bound_picture {
+    Single single;
+    Texture_layers layers;
+    uint layer;
+    bool layered;
+
+    auto get_width(const uint level = 0U) const -> uint { return layered ? layers.get_width(level) : single.get_width(level); }
+
+    auto get_height(const uint level = 0U) const -> uint { return layered ? layers.get_height(level) : single.get_height(level); }
+
+    auto get_num_mip_levels() const -> uint { return layered ? layers.get_num_mip_levels() : single.get_num_mip_levels(); }
+
+    auto read(const uint2 at, const uint level = 0U) const -> float4 { return layered ? layers.texture.read(at, layer, level) : single.read(at, level); }
 };
 
 struct Texture_volume {
@@ -168,11 +213,11 @@ template <typename Texture>
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_picture::operator()(const Field_site at, const Read read) const -> Field_sample {
-    const auto source = read.picture(picture.slot);
-    const float2 size = source.extent();
+    const auto source = read.picture(picture, layer);
+    const float2 size = float2(texture_extent(source));
     const auto fixed = [&] {
         const int2 found = int2(float2(texel));
-        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.texture.read(uint2(found))) : Field_sample();
+        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.read(uint2(found))) : Field_sample();
     };
     const auto placed_there = [&] {
         const bool whole = metal::any(float2(extent) <= 0.0F);
@@ -180,7 +225,7 @@ template <typename Read>
         const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / float2(extent);
         const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
         const float2 seen = within.point.xy * stretch + middle;
-        const auto sampled = [&] { return picture_sample(source.texture, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, across, down); };
+        const auto sampled = [&] { return picture_sample(source, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, across, down); };
         return metal::all(size > 0.0F) && present(seen) ? sampled() : Field_sample();
     };
     return sampling == field_sampling_fixed ? fixed() : placed_there();
