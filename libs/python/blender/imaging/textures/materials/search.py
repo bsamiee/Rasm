@@ -162,4 +162,4 @@ def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[i
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Answer", "AnswerKind", "Match", "MaterialSearch", "SearchEntry"]
+__all__ = ["AnswerKind", "Match", "MaterialSearch", "SearchEntry"]

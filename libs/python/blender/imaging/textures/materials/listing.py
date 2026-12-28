@@ -15,7 +15,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.bindings.library import library_file
 from rasm.bindings.listing import Interface, named
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -493,11 +492,6 @@ def packaged_listing() -> Outcome[Listing]:
     return Error(Fault.of(Reason.ABSENT, path.parent, "It is written where the package is installed, with clang and jq on PATH", member=path.name)) if found is None else Listing.read((found,))
 
 
-def shipped_library(name: str, /) -> Path:
-    """Returns where this package holds a native library, under the file name of this platform."""
-    return library_file(SHIPPED.parent, name)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Choice", "Control", "Listing", "Member", "Part", "Plane", "Preset", "Role", "Slot", "SlotKind", "Stage", "Transform", "Value", "packaged_listing", "shipped_library"]
+__all__ = ["Channel", "Choice", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "packaged_listing"]

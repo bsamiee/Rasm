@@ -116,4 +116,4 @@ def _sides(program: Program, tile: Tile, /) -> ctypes.Structure:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Closing", "Fit", "Sizes", "Spacing", "SpacingControl", "closing_sizes"]
+__all__ = ["Spacing", "closing_sizes"]

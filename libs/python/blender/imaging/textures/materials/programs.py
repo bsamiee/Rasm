@@ -584,4 +584,4 @@ def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Atlas", "Cost", "Domain", "Program", "Raster", "RasterOptions", "ReliefPasses", "Tile"]
+__all__ = ["Atlas", "Program", "Raster", "RasterOptions", "Tile"]
