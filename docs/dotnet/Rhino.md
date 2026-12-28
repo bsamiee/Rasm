@@ -41,7 +41,7 @@ Each host call converts its answer where it is made, so code past the call holds
 
 | [INDEX] | [HOST_ANSWER]                                     | [CONVERSION]                                                 |
 | :-----: | :------------------------------------------------ | :----------------------------------------------------------- |
-|  [01]   | `null` on failure                                 | `Calls.Of`, failing with the calling member and line         |
+|  [01]   | `null` on failure                                 | `Calls.Of`, failing with the text of the Rhino call          |
 |  [02]   | `null` as a normal answer                         | `Calls.Maybe`, an `Option`                                   |
 |  [03]   | `false` on failure                                | `Calls.Accepted`, with its `out` value where it has one      |
 |  [04]   | Array that can be `null`, short, or hold `null`   | `Calls.Many` with the least count accepted                   |
@@ -70,7 +70,9 @@ Each host call converts its answer where it is made, so code past the call holds
 - Events are values: `DocumentEvents.<Event>.In(doc).Within(react)` subscribes for the current scope and unsubscribes at its end
 - `+` joins events, `Signal()` drops their arguments, and `PerTurn()` runs one reaction for every event of a main-loop turn
 - Handlers read what changed and queue work, as an edit inside a table event can re-enter the operation that raised it
-- Headless documents raise static events only for a subscription that asks for them
+- `In(doc)` hears its document headless or not. Events of every document leave headless ones out unless `WithHeadless()` asks for them
+- `doc.Follow(body)` ends what it opened when the document closes or the scope ends, whichever comes first
+- `doc.WhileOpen(work)` stops long work whose document closes and fails with that document, so no late result reaches another one
 - Conduits, widgets, and watchers a plug-in starts at load end with its session, and those a document starts end with that document
 
 ## [05]-[GEOMETRY]
