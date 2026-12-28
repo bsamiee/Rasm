@@ -451,7 +451,10 @@ public closed record Figure : IInterpolated<Figure> {
     internal float[] Fractions()
         => Colors.Map(held => {
             float[] values = [.. held.Values.Items];
-            held.Scale.IfNone(() => held.Values.Extent.Range.IfNone(AxisRange.Unit)).Fractions(values);
+            if (held.Scale.IsNone && held.Values.Extent is var extent && float.IsPositiveInfinity(extent.High - extent.Low))
+                values.AsSpan().Projected(extent, static (range, value) => (float)(((double)value - range.Low) / ((double)range.High - range.Low)));
+            else
+                held.Scale.IfNone(() => held.Values.Extent.Range.IfNone(AxisRange.Unit)).Fractions(values);
             return values;
         }).IfNone([]);
 
