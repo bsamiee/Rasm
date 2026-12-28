@@ -56,9 +56,9 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
         static bool Origin(ProgramBinding binding) => binding.Type is MTLBindingType.Buffer && binding.Slot == ShadingTypes.shading_grid_origin_slot;
 
         static Seq<ProgramBinding> Slots(IMTLBinding binding) {
-            Option<IMTLTextureBinding> texture = binding.Type is MTLBindingType.Texture ? Optional(Runtime.GetINativeObject<IMTLTextureBinding>(binding.Handle, owns: false)) : None;
-            bool layered = texture.Exists(static held => held.TextureType is MTLTextureType.k2DArray);
-            return toSeq(Range(0, int.Max(1, texture.Map(static held => (int)held.ArrayLength).IfNone(1))))
+            using IMTLTextureBinding? texture = binding.Type is MTLBindingType.Texture ? Runtime.GetINativeObject<IMTLTextureBinding>(binding.Handle, owns: false) : null;
+            bool layered = texture?.TextureType is MTLTextureType.k2DArray;
+            return toSeq(Range(0, int.Max(1, (int)(texture?.ArrayLength ?? 1))))
                 .Map(element => new ProgramBinding(binding.Type, binding.Index + (nuint)element, element, binding.Access is not MTLBindingAccess.ReadOnly, binding.Used, layered));
         }
     }
@@ -174,7 +174,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             ? known
             : WithLibrary(key.Library, library => Optional(library.CreateFunction(key.Entry)).ToFin(Fault.Of(MetalReason.Missing, key.Entry)).Map(function => {
                 using (function)
-                    return _stitchable.GetOrAdd(key, _ => function.FunctionType is MTLFunctionType.Visible ? Some(Declared(function)) : None);
+                    return _stitchable.GetOrAdd(key, static (_, held) => held.FunctionType is MTLFunctionType.Visible ? Some(Declared(held)) : None, function);
             }));
         return declared.Map(found => found.Map(constants => Supplied(constants, record.Constants)));
     }
