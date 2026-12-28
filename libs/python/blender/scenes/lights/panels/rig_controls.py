@@ -43,7 +43,7 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.photographs import lighting_of
+from rasm.lighting_design.references.photographs import fitted_lighting
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_setup, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.placement import Rig
@@ -292,7 +292,7 @@ def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[Refere
         .of_optional(image)
         .to_result_with(lambda: Fault.of(Reason.ABSENT, "Rig", member="reference image"))
         .bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
-        .bind(lambda file: lighting_of(file.rgba(), lamps=lamps))
+        .bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
     )
 
 
