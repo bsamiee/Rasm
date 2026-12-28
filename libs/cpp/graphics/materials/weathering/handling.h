@@ -13,7 +13,13 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
     float sweep PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the arcs a hand wipes, 0 for straight strokes");
     packed_float3 splinters COLOR("Color of crushed matter left in a stroke, linear Rec.709");
     float filling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stroke that matter fills");
-    STAGE
+    float reference PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Hardness of the matter their depth is stated for, Mohs over 10, softer matter scored deeper and harder less, 0 for strokes alike in everything")
+        USUAL(0.0F, 0.7F);
+#ifdef __METAL_VERSION__
+    auto cut(const Surface_state held) const -> struct Strand_contact;
+#endif
+    WEAR
 } material_scratches;
 
 typedef struct ROLE(join, 0.2F) material_stripping {
@@ -41,9 +47,19 @@ typedef struct ROLE(join, 0.2F) material_stripping {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_contact cut = strokes.contact(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
-    return held.raised(cut.height).replaced(beneath(held.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
+inline auto material_scratches::cut(const Surface_state held) const -> Strand_contact {
+    constexpr float softest = 0.05F;
+    constexpr float sinking = 0.85F;
+    const Strand_contact marks = strokes.contact(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
+    const auto scored = [&] { return with<&Strand_contact::height>(marks, marks.height * powr(reference / max(held.hardness.without_unresolved_variance(), softest), sinking)); };
+    return reference > 0.0F ? scored() : marks;
+}
+
+inline auto material_scratches::lost(const Surface_state held) const -> Dual<2> { return max(-cut(held).height, 0.0F); }
+
+inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const Strand_contact marks = cut(held);
+    return held.raised(taken.without_unresolved_variance() + marks.height).replaced(beneath(held.surface, float3(splinters)), filling * marks.coverage(), held.constituent);
 }
 
 inline auto material_stripping::operator()(const Surface_state held, const Surface_state below, const Dual<2> area) const -> Surface_state {
