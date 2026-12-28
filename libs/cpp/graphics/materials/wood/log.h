@@ -27,9 +27,12 @@ enum { material_whorl_branches = 32 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float wall_density = 1.54F;
+constexpr constant float densest_tissue = 1.1F;
 constexpr constant float cellulose_index = 1.53F;
 constexpr constant float vessel_element = 0.0005F;
+constexpr constant float tapered = 5.0F / 6.0F;
 constexpr constant float end_shade = 0.48F;
+constexpr constant float end_absorption = 2.0F;
 constexpr constant float2 wood_hardness(0.08F, 0.35F);
 constexpr constant float pith_solid = 0.12F;
 #endif
@@ -58,12 +61,12 @@ typedef struct SUBJECT(pattern) material_vessels {
     float disorder PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Farthest one stands from an even grid, in spacings") USUAL(0.1F, 0.3F);
     float weave PARAMETER(parameter_unit_one, 0.0F, 0.25F, "Distance one weaves aside along the stem, in spacings") USUAL(0.0F, 0.2F);
     float element PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of one open cell, 0 for the half millimeter of a vessel") USUAL(0.0F, 0.001F);
-    float run PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance along one from a plug of tyloses or gum to the next, 0 for open ones") USUAL(0.002F, 0.02F);
+    float run PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance along one from a plug of tyloses or gum to the next, toward which it narrows, 0 for open ones") USUAL(0.005F, 0.03F);
     float plugged PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of its length those plugs close");
 #ifdef __METAL_VERSION__
     auto cell() const -> float { return element > 0.0F ? element : vessel_element; }
 
-    auto closed() const -> float { return run > 0.0F ? plugged : 0.0F; }
+    auto closed() const -> float { return run > 0.0F ? 1.0F - (1.0F - plugged) * tapered : 0.0F; }
 
     auto pitch() const -> float { return metal::sqrt(safe_div(1.0e-6F, crowding, INFINITY)); }
 
@@ -113,6 +116,11 @@ typedef struct SUBJECT(pattern) material_log_anatomy {
     auto porous() const -> float { return rows > 0.0F ? metal::min(zone() / ring, 1.0F) : 1.0F - latewood * float(latewood_vessels.diameter > 0.0F); }
 
     auto closing_density(const float strength) const -> float;
+
+    auto packed(const float late) const -> float {
+        const auto between = [](const float density, const material_vessels open) { return metal::min(density / (1.0F - metal::min(open.share(), 0.9F)), densest_tissue); };
+        return metal::mix(between(earlywood_density, earlywood_vessels), between(latewood_density, rows > 0.0F || latewood_vessels.diameter > 0.0F ? latewood_vessels : earlywood_vessels), late);
+    }
 
     auto reflectance(const float3 ratio, const float density) const -> float3;
 
@@ -426,7 +434,10 @@ struct Cut_wood {
 
 // --- [LUMEN_OPTICS]
 
-static inline auto lumen_mouth(const float slant, const float depth) -> float { return metal::mix(1.0F / (1.0F + 4.0F * depth), M_2_PI_F, slant); }
+static inline auto lumen_mouth(const float slant, const float depth, const float sunk = M_PI_F / 8.0F) -> float {
+    constexpr float darkening = (M_PI_2_F - 1.0F) * 8.0F / M_PI_F;
+    return metal::mix(1.0F / (1.0F + 4.0F * depth), 1.0F / (1.0F + darkening * sunk), slant);
+}
 
 static inline auto lumen_light(const float3 wall, const float mouth) -> float3 { return wall * mouth / (1.0F - wall * (1.0F - mouth)); }
 
@@ -708,25 +719,26 @@ inline auto material_vessels::cut(const Grain_point at, const Dual_vector<2, 2> 
             const Dual<2> y = at.through - place.y + offset.y - cospi(wave - 0.5F) * travel;
             const float2 local(x.value, y.value);
             const float beyond = safe_div(metal::dot(local, local - 2.0F * place), metal::length(place - local) + metal::length(place));
+            const auto between_plugs = [&] {
+                const Dual<2> length_along = at.along / run + draw[1].z;
+                const float number = metal::floor(length_along.value);
+                const float shut = metal::min(plugged * (0.5F + unit_draws(int4(column, line, int(number), 1), field).x), 0.9F);
+                const Dual<2> past = saturate((abs(length_along - (number + 0.5F)) - 0.5F * shut) * (4.0F / (1.0F - shut)));
+                return max(past * (2.0F - past), 0x1p-10F);
+            };
+            const Dual<2> wide = closed() > 0.0F ? between_plugs() * radius : Dual<2>(radius);
             const auto opened = [&]() -> Lumen_sample {
-                const Disc_moments disc = disc_moments(x / radius, y / radius);
+                const Disc_moments disc = disc_moments(x / wide, y / wide);
                 const Dual<2> covered = disc.covered().without_unresolved_variance();
                 const Dual<2> across = disc.first(0U) * down[1] - disc.first(1U) * down[0];
                 const Dual<2> through = disc.first(0U) * down[0] + disc.first(1U) * down[1];
                 const Dual<2> chord = sqrt(max((covered - across) * (covered + across), 0.0F));
-                const Dual<2> wall = radius * max(chord + through, 0.0F);
+                const Dual<2> wall = wide * max(chord + through, 0.0F);
                 const float lost = safe_div(1.0F - covered.value, covered.value);
                 const float2 rate = wall.slope - safe_div(wall.value, covered.value) * covered.slope;
                 const Dual<2> hollow = wall + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost * wall.value * wall.value, Dual<2>::outer(rate, rate * lost));
                 const Dual<2> side = smoothstep(0.0F, 2.0F * radius, slant * cell());
-                const Lumen_sample tube{covered, mix(max(disc.bowl(), 0.0F) * cell(), hollow / max(slant, 2.0F * radius / cell()), side)};
-                const auto between_plugs = [&] {
-                    const Dual<2> length_along = at.along / run + draw[1].z;
-                    const float number = metal::floor(length_along.value);
-                    const float half_width = 0.5F * plugged * (0.5F + unit_draws(int4(column, line, int(number), 1), field).x);
-                    return tube * (1.0F - outline_coverage(length_along - (number + 0.5F), 2.0F * half_width));
-                };
-                return closed() > 0.0F ? between_plugs() : tube;
+                return {covered, mix(max(disc.bowl(), 0.0F) * cell(), hollow / max(slant, 2.0F * radius / cell()), side)};
             };
             return draw[0].w < present(beyond) ? opened() : Lumen_sample{};
         };
@@ -904,7 +916,7 @@ inline auto material_log_anatomy::closing_density(const float strength) const ->
 }
 
 inline auto material_log_anatomy::reflectance(const float3 ratio, const float density) const -> float3 {
-    const float mean = metal::mix(earlywood_density, latewood_density, latewood);
+    const float mean = packed(latewood);
     const float absorbed = mean > 0.0F ? density * (wall_density - mean) : 1.0F;
     const float scattered = mean > 0.0F ? mean * (wall_density - density) : 1.0F;
     return kubelka_munk_reflectance(ratio * absorbed, float3(scattered));
@@ -917,7 +929,7 @@ inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
     const float3 planed = metal::mix(float3(sapwood), float3(heartwood), ripe) - open * deposit_share * float3(deposit);
     const float3 body = between_lumens(metal::max(planed, 0.0F), M_2_PI_F, open, deposit_share);
     const float3 clear = kubelka_munk_ratio(metal::clamp((body - soaked * float3(extractive)) / metal::max(1.0F - soaked, darkest), darkest, 1.0F));
-    const auto toned = [&](const float3 ratio) { return metal::mix(reflectance(ratio, earlywood_density), reflectance(ratio, latewood_density), latewood); };
+    const auto toned = [&](const float3 ratio) { return metal::mix(reflectance(ratio, packed(0.0F)), reflectance(ratio, packed(1.0F)), latewood); };
     return fold(Steps<3U>(), clear, [&](const uint, const float3 ratio) { return ratio * safe_div(clear, kubelka_munk_ratio(toned(ratio)), float3(1.0F)); });
 }
 
@@ -1045,6 +1057,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const Dual<2> fibrous = saturate(mix(mix(gravity * (1.0F + strand.bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
     const Dual<2> solid = mix(fibrous, pith_solid, core);
     const float late = year.late.value;
+    const float tissue = metal::min(gravity.value * wood.packed(late) / metal::mix(wood.earlywood_density, wood.latewood_density, late), densest_tissue);
     const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
     const float3 clear = metal::mix(wood.tissue(ripe), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
@@ -1052,7 +1065,8 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const float ringed = point.limb == 0U ? 1.0F + grain.buds.rim * metal::max(1.0F - upright * upright, 0.0F) : 1.0F;
     const float shade = ringed * metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value) * (1.0F + wood.ray_tone * radiating.value)
                         / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
-    const float3 woody = metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), reflectance_scaled(float3(wood.extractive), float3(shade)), taken);
+    const float3 woody =
+        metal::mix(wood.reflectance(clear * shade, metal::mix(tissue, wood.packed(wood.latewood), radiating.value)), reflectance_scaled(float3(wood.extractive), float3(shade)), taken);
     const float3 grown_color = metal::mix(woody, float3(wood.pith), core.value);
     const auto stained = [&] {
         const material_log_stain spot = defects.stain;
@@ -1065,8 +1079,11 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     // --- [SURFACE]
 
     const float3 axis = safe_normalize(metal::mix(strand.heading, outward.value(), radiating.value));
-    const float mouth = lumen_mouth(metal::saturate(metal::length(facing.value())), safe_div(wood.earlywood_vessels.cell(), wood.earlywood_vessels.diameter));
-    const float3 sawn = tint * (1.0F - end_shade * (1.0F - metal::mix(usual / wall_density, solid.value, metal::max(point.knot.value, core.value))) * metal::abs(metal::dot(axis, normal.value())));
+    const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
+    const float mouth =
+        lumen_mouth(metal::saturate(metal::length(facing.value())), safe_div(opening.cell(), opening.diameter), safe_div(vessels.depth.value, vessels.share.value * opening.diameter, M_PI_F / 8.0F));
+    const float endwise = (1.0F - metal::mix(usual / wall_density, solid.value, metal::max(point.knot.value, core.value))) * metal::abs(metal::dot(axis, normal.value()));
+    const float3 sawn = reflectance_scaled(tint, float3(1.0F + end_absorption * endwise));
     const float3 cell_floor = metal::mix(lumen_light(tint, mouth), float3(wood.deposit), wood.deposit_share);
     const float3 tunnel_floor = metal::mix(lumen_light(tint, M_2_PI_F), float3(defects.borers.dust), defects.borers.packed);
     const float3 split_floor = lumen_light(tint, lumen_mouth(0.0F, defects.shakes.depth));
