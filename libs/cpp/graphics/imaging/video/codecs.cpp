@@ -108,7 +108,7 @@ auto until_replaced(const imaging_codec& clip, double blocks) -> double {
     const auto& damage = stream.damage;
     const auto arriving = 1.0 - std::clamp(double{std::max(damage.pictures.x, damage.pictures.y)}, 0.0, 1.0);
     const auto staying = clip.fields != nullptr ? 1.0 : 1.0 - ((1.0 - std::clamp(double{damage.holds}, 0.0, 1.0)) * std::pow(arriving, std::max(damage.slice, 1U)));
-    const auto group = stream.group > 0U ? double{stream.group} : std::numeric_limits<double>::infinity();
+    const auto group = stream.group > 0U ? static_cast<double>(stream.group) : std::numeric_limits<double>::infinity();
     return imaging_codec_since(stream.frame, stream.group) + (staying > 0.0 ? group * std::ceil(until_faded(staying, std::log2(blocks) + certainty)) : 0.0);
 }
 
@@ -123,7 +123,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto picture = plan.required(imaging_codec_role_picture, plan.picture(scheduling_format_any));
     const auto older = plan.supplied(imaging_codec_role_older, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
     const auto moved = [&](imaging_codec_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
-    const auto kept = [&, pictures = until_replaced(clip, double{columns} * rows)](
+    const auto kept = [&, pictures = until_replaced(clip, static_cast<double>(columns) * rows)](
                           imaging_codec_pair pair, const scheduling_resource& content) { return plan.kept(pair, forgetting(content, pictures)); };
     const bool converts = !holds_codes(clip.pixels);
     const auto shown = kept(imaging_codec_pair_shown, converts ? image : as_role(imaging_codec_role_shown, image));
