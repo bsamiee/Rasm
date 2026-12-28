@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 
@@ -25,7 +26,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_foreground_role
     imaging_foreground_role_coverage MEANING("The matte down to single hairs. With a half life the stream of the run keeps it for the next frame"),
     imaging_foreground_role_motion MEANING("Motion that carries the coverage of the frame before. Without it a clip stands still"),
     imaging_foreground_role_scene MEANING("Picture that takes the place of the backdrop, premultiplied, at any size"),
-    imaging_foreground_role_composed MEANING("The subject before that scene")
+    imaging_foreground_role_composed MEANING("The subject before that scene"),
+    imaging_foreground_role_previous MEANING("Coverage of the previous whole frame, for motion across windows"),
+    imaging_foreground_role_light MEANING("Picture gathered at the stated number of halvings"),
+    imaging_foreground_role_mask MEANING("Fitted coverage gathered with the light"),
+    imaging_foreground_role_front MEANING("Subject estimated over the gathered light and mask of the whole picture"),
+    imaging_foreground_role_back MEANING("Backdrop estimated with the subject")
 } imaging_foreground_role;
 
 typedef struct SUBJECT(quality) imaging_foreground {
@@ -45,9 +51,12 @@ typedef struct SUBJECT(quality) imaging_foreground {
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of the backdrop taken off the subject along its edge, which gets as much of the scene's in its place") USUAL(0.0F, 0.6F);
     float spread PARAMETER(parameter_unit_short_side, 0.0F, 0.25F, "Distance over which that light reaches into the subject") USUAL(0.005F, 0.05F);
     shading_motion_field motion SUPPLIED("What the picture of motion holds");
+    shading_kernel_origin origin SUPPLIED("First pixel of a window. Its picture, matte, motion and scene cover the same window");
+    shading_kernel_origin whole SUPPLIED("Size of the whole picture in pixels. Zero takes the picture as given");
+    uint32_t halvings SUPPLIED("Halvings to the shared color estimates. Gather light and mask, solve front and back once, then supply both to each window. Zero solves all levels together");
 } imaging_foreground;
 
-static_assert(sizeof(imaging_foreground) == 48U + sizeof(shading_motion_field) && alignof(imaging_foreground) == 4U);
+static_assert(sizeof(imaging_foreground) == 68U + sizeof(shading_motion_field) && alignof(imaging_foreground) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

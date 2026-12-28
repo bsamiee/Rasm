@@ -27,7 +27,7 @@ extension DesignCatalog {
     ]
 
     private static let filters: Self = [
-        "blur": Blur.self, "backdrop_blur": BackdropBlur.self, "guided_filter": GuidedFilter.self, "local_tone": LocalTone.self, "sharpen": Sharpen.self, "edge_matte": EdgeMatte.self,
+        "blur": Blur.self, "backdrop_blur": BackdropBlur.self, "guided_filter": GuidedFilter.self, "local_tone": LocalTone.self, "sharpen": Sharpen.self, "edge_matte": EdgeMatte.self, "cutout": Cutout.self,
         "debanding": Debanding.self, "edge_antialias": EdgeAntialias.self, "retouch": Retouch.self, "deblurring": Deblurring.self
     ]
 

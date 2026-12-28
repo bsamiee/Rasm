@@ -1,3 +1,5 @@
+internal import AsyncAlgorithms
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -52,19 +54,58 @@ extension Renderer {
         of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair
     ) async throws(RenderingError) -> RasterRevision {
         let queue = try imageContext(color: PixelContract(keeping: picture.layout))
-        func laid(_ revision: RasterRevision, fit: shading_picture_fit, role: ColorRole) async throws(RenderingError) -> any MTLTexture {
-            try await queue.picture(of: revision.edited { image in image.placed(in: picture.bounds, fit: fit) }, role: role).texture
+        let size = SIMD2(Int(picture.bounds.width), Int(picture.bounds.height))
+        let halvings = max(1, Int.bitWidth - ((size.max() - 1) / 2048).leadingZeroBitCount)
+        func windows(gathering: Bool) throws(RenderingError) -> PictureWindows {
+            let reach = try foreground.reach(size: size, halved: halvings, gathering: gathering, beforeScene: scene != nil, keepingCoverage: false)
+            return PictureWindows(dividing: size, reading: reach)
         }
-        let mask = try await laid(matte, fit: .stretched, role: .mask)
-        let behind: (any MTLTexture)? =
-            switch scene {
-            case let scene?: try await laid(scene, fit: .covering, role: .working)
-            case nil: nil
+        let draws = try windows(gathering: false)
+        let parts = try draws.isWhole ? nil : ForegroundWindows(size: size, halved: halvings, keepingCoverage: false) { extent, format throws(RenderingError) in
+            try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
+        }
+        let mask = matte.image().placed(in: picture.bounds, fit: .stretched)
+        let backdrop = scene?.image().placed(in: picture.bounds, fit: .covering)
+        func area(_ region: MTLRegion) -> CGRect {
+            CGRect(x: picture.bounds.minX + CGFloat(region.origin.x), y: picture.bounds.maxY - CGFloat(region.origin.y + region.size.height), width: CGFloat(region.size.width), height: CGFloat(region.size.height))
+        }
+        func draw(_ window: PictureWindows.Window, gathering: Bool) async throws(RenderingError) -> CIImage {
+            let bounds = area(window.drawn)
+            func read(_ image: CIImage, role: ColorRole = .working) async throws(RenderingError) -> any MTLTexture {
+                let texture = try queue.makeTexture(width: window.size.x, height: window.size.y, role: role)
+                try await queue.render(image, to: texture, bounds: bounds, role: role)
+                return texture
             }
-        return try await edited(picture) { source, queue throws(RenderingError) in
-            let output = try queue.makeTexture(width: source.texture.width, height: source.texture.height)
-            let role: imaging_foreground_role = behind == nil ? .cutout : .composed
-            return (try queue.picture(rendered: output), [.plan(foreground.plan(of: source.texture, matte: mask, before: behind, into: [role: output]))])
+            let source = try await read(picture.image(in: bounds))
+            let coverage = try await read(mask, role: .mask)
+            switch (parts, gathering) {
+            case (let parts?, true):
+                _ = try await queue.ring.submit { graph throws(RenderingError) in
+                    try parts.gather(foreground, of: source, matte: coverage, over: window, into: &graph)
+                }.completion()
+                return .empty()
+            default:
+                let behind: (any MTLTexture)? = switch backdrop {
+                case let backdrop?: try await read(backdrop)
+                case nil: nil
+                }
+                let output = try queue.makeTexture(width: window.size.x, height: window.size.y)
+                _ = try await queue.ring.submit { graph throws(RenderingError) in
+                    switch parts {
+                    case let parts?: try parts.draw(foreground, of: source, matte: coverage, before: behind, from: window.origin, to: output, into: &graph)
+                    case nil:
+                        let role: imaging_foreground_role = behind == nil ? .cutout : .composed
+                        try graph.encode(foreground.plan(of: source, matte: coverage, before: behind, into: [role: output]))
+                    }
+                }.completion()
+                let image = try queue.picture(rendered: output).image().transformed(by: CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
+                return image.cropped(to: area(MTLRegion(origin: window.place, size: window.shown.size)))
+            }
         }
+        let samples = try parts == nil ? [] : windows(gathering: true).windows()
+        try await samples.async.forEach { window async throws(RenderingError) in _ = try await draw(window, gathering: true) }
+        var result = CIImage.empty()
+        try await draws.windows().async.forEach { window async throws(RenderingError) in result = try await draw(window, gathering: false).composited(over: result) }
+        return try picture.edited { _ in result }
     }
 }
