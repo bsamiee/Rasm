@@ -192,7 +192,10 @@ typedef struct Video_receiver {
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from signal to light of the set");
     float flywheel PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Lines the horizontal oscillator takes to follow an error") USUAL(1.0F, 40.0F);
     float horizontal_slip PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Lines a free horizontal oscillator gains on each line") USUAL(-0.02F, 0.02F);
-    float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of sync") USUAL(0.0F, 30.0F);
+    float vertical_flywheel PARAMETER(
+        parameter_unit_one, 0.0F, 1000.0F, "Fields the vertical oscillator takes to follow an error, by which a picture that lost its hold eases back to its place. 0 ends a sweep at the pulse itself")
+        USUAL(0.0F, 20.0F);
+    float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of a pulse that ends the sweep itself") USUAL(0.0F, 30.0F);
     float vertical_roll PARAMETER(parameter_unit_one, -1000.0F, 1000.0F, "Fields the picture stands away from its place");
 } Video_receiver;
 
@@ -230,11 +233,11 @@ static_assert(sizeof(Video_camera) == 44U && alignof(Video_camera) == 4U);
 static_assert(sizeof(Video_patch) == 56U && alignof(Video_patch) == 4U);
 static_assert(sizeof(Video_channel) == 48U && alignof(Video_channel) == 4U);
 static_assert(sizeof(Video_decoder) == 44U && alignof(Video_decoder) == 4U);
-static_assert(sizeof(Video_receiver) == 92U && alignof(Video_receiver) == 4U);
+static_assert(sizeof(Video_receiver) == 96U && alignof(Video_receiver) == 4U);
 static_assert(sizeof(Video_transport) == 68U && alignof(Video_transport) == 4U);
 static_assert(sizeof(Video_tape) == 184U && alignof(Video_tape) == 4U);
 static_assert(sizeof(Video_link) == 296U && alignof(Video_link) == 4U);
-static_assert(sizeof(Video_path) == 2584U && alignof(Video_path) == 4U);
+static_assert(sizeof(Video_path) == 2588U && alignof(Video_path) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -977,34 +980,50 @@ struct Head_pass {
 struct Oscillators {
     float phase;
     float down;
+    float end;
     uint field;
     float2 levels;
     float2 burst;
 
     [[gnu::always_inline]] static auto resting(const Raster_clock clock, const uint line) -> Oscillators {
-        return {0.0F, float(clock.within(line)), clock.field(line), float2(sync_level, 0.0F), clock.burst()};
+        return {0.0F, float(clock.within(line)) - 1.0F, float(clock.field_lines(clock.field(line))), clock.field(line), float2(sync_level, 0.0F), clock.burst()};
     }
 
     static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
 
-    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const float4 pulse, const float2 color) const -> Oscillators {
+    template <typename Pulses>
+    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const uint line, const Pulses pulses) const -> Oscillators {
         constexpr float level_lines = 16.0F;
         constexpr float burst_lines = 8.0F;
         constexpr float pull_in = 0.85F;
+        const float4 pulse = pulses(0U, line);
         const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
         const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
-        const float deep = depth(seen);
         const float away = pulse.x - phase;
         const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
-        const bool broad = seen.y - pulse.w > 0.5F * deep;
+        const auto broad = [&](const uint at) { return seen.y - pulses(0U, at).w > 0.5F * depth(seen); };
+        const uint raster_lines = clock.signal.standard.raster.lines;
         const float lines = float(clock.field_lines(field));
-        const bool turned_over = down + 1.0F >= lines + receiver.vertical_slip || (broad && down + 1.0F > pull_in * lines);
-        return {next - metal::rint(next), turned_over ? 0.0F : down + 1.0F, turned_over ? (field + 1U) % clock.fields() : field, seen, metal::mix(burst, color, 1.0F / burst_lines)};
+        const float place = down + 1.0F;
+        const bool ending = place > 0.5F * lines;
+        const bool heard = (receiver.vertical_flywheel > 0.0F || place > pull_in * lines) && broad(line) && !broad((line + raster_lines - 1U) % raster_lines);
+        const float ends = heard ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
+        const uint swept = heard ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
+        const uint following = (swept + 1U) % clock.fields();
+        const bool turned_over = place >= ends;
+        return {
+            next - metal::rint(next),
+            turned_over ? place - ends : place,
+            turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
+            turned_over ? following : swept,
+            seen,
+            metal::mix(burst, pulses(1U, line).xy, 1.0F / burst_lines)
+        };
     }
 
     [[gnu::always_inline]] auto row(const Raster_clock clock, const float roll) const -> int {
         const float lines = float(clock.field_lines(field));
-        const float place = metal::floor(down + roll * lines);
+        const float place = metal::floor(down + roll * lines + 0.5F);
         const int within = int(place - lines * metal::floor(place / lines)) - int(clock.top(field));
         return within >= 0 ? within * int(clock.fields()) + int(clock.parity(field)) : -1;
     }
