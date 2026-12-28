@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
@@ -31,7 +32,7 @@ internal closed record ReadoutRun {
     internal Option<CultureInfo> Language { get; init; }
 }
 
-[Description("Words and live numbers in one text. Numbers take the units and the language of the document")]
+[Description("Words and live numbers in one text. Numbers take the units and the language of the document, and words the plug-in's own table, where a sentence stands with {0}, {1} for its values")]
 public sealed record Readout {
     private static readonly ReadoutFormat s_length = Scale.Length.Notation;
     private static readonly ReadoutFormat s_angle = new Notation.Angle();
@@ -64,7 +65,7 @@ public sealed record Readout {
     public static Readout Angle(Scalar value, Option<int> places = default)
         => Of(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Angle { Places = digits })).IfNone(s_angle));
 
-    public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
+    public static implicit operator Readout(string text) => new(new ReadoutRun.Text(LocalText.Of(text).Local));
 
     public static implicit operator Readout(Bound value) => Of($"{value}");
 
@@ -281,23 +282,37 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
 public ref struct ReadoutText {
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
-    public ReadoutText(int _, int __) : this() { }
+    private string _sentence = "";
+    private Seq<Seq<ReadoutRun>> _values;
 
-    internal Seq<ReadoutRun> Runs { readonly get; private set; }
+    public ReadoutText(int _, int __) { }
 
-    public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
+    internal readonly Seq<ReadoutRun> Runs {
+        get {
+            Seq<Seq<ReadoutRun>> values = _values;
+            return toSeq(LocalText.Of(_sentence).Local.Split('{', '}')).Map((part, at) => (int.IsOddInteger(at), part) switch {
+                (true, _) => int.TryParse(part, CultureInfo.InvariantCulture, out int value) ? values.At(value).IfNone([]) : [],
+                (false, "") => Seq<ReadoutRun>(),
+                (false, _) => [new ReadoutRun.Text(part)],
+            }).Flatten().Strict();
+        }
+    }
+
+    public void AppendLiteral(string text) => _sentence += text;
+
+    private void Append(Seq<ReadoutRun> value) => (_sentence, _values) = (string.Create(CultureInfo.InvariantCulture, $"{_sentence}{{{_values.Count}}}"), _values.Add(value));
 
     [OverloadResolutionPriority(1)]
     public void AppendFormatted(Bound value)
-        => Runs += BoundComponents.For(value)
+        => Append(BoundComponents.For(value)
             .Map(codec => codec.Rows.Map((row, index) => (ReadoutRun)new ReadoutRun.Value(value.Number(index), row.Format)).Intersperse(s_comma))
-            .IfFail(_ => value.Text.Map<ReadoutRun>(static text => new ReadoutRun.Text(text)).ToSeq());
+            .IfFail(_ => value.Text.Map<ReadoutRun>(static text => new ReadoutRun.Text(text)).ToSeq()));
 
-    public void AppendFormatted(string text) => AppendLiteral(text);
+    public void AppendFormatted(string text) => AppendFormatted((Readout)text);
 
-    public void AppendFormatted(Readout value) => Runs += value.Runs;
+    public void AppendFormatted(Readout value) => Append(value.Runs);
 
-    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(ReadoutFormat.Plain)));
+    public void AppendFormatted(Scalar value) => Append([new ReadoutRun.Value(value, FormatOf(value).IfNone(ReadoutFormat.Plain))]);
 
     private static Option<ReadoutFormat> FormatOf(Scalar scalar)
         => scalar switch {

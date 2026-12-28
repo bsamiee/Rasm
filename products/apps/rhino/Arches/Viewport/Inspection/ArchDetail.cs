@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
@@ -8,6 +7,7 @@ using Rasm.Editing.Properties;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Settings;
@@ -272,7 +272,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                         At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt),
                     ], stilting ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d) { Dash = DashPattern.Of(4d, 3d) }) : [],
                     .. selected.Map(index => Lettered(At(first.Facing.PointAt(-0.19d * first.Length, rise / 2d)),
-                        string.Create(CultureInfo.CurrentCulture, $"Stone {index + 1}"))).ToSeq(),
+                        Readout.Of($"Stone {ThrustSolutions.Numbered(index + 1)}"))).ToSeq(),
                     Measured(At(springing), At(first.Top), 0d, Readout.Length(rise), rising),
                     Measured(At(first.Span.Frame.Origin), At(springing), 0d, Readout.Length(first.Stilt), stilting),
                     new CalloutMark.Dot(At(first.Top), 2.7d, rising ? GuideDrawing.Active : GuideDrawing.Ink),
@@ -311,7 +311,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 (true, _, _, _) => Key(),
                 (_, true, _, _) => JointWidth(),
                 (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.StoneCount) || widget.Field.IsSome =>
-                    Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1}"),
+                    Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), Readout.Of($"Stone {ThrustSolutions.Numbered(stone + 1)}"),
                         (face, _) => Blocked(widget, arch, section, stone, face, wide ? None : Some(ring)), whole: true),
                 (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Springing section"),
                 _ => Across(section.Across(NearestStation(section, Projected, cursor)), "Ring", "Ring section"),
@@ -442,11 +442,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             new CalloutMark.Path([within[^1], without[^1]], GuideDrawing.Active, 1.55d),
             new CalloutMark.Path(within, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
             new CalloutMark.Path(without, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
-            .. EdgeDimension(widget, without, 7d, Readout.Of($"Extrados  {Readout.Length(outside * arch.Length)}"), GuideDrawing.Ink),
-            .. EdgeDimension(widget, within, -7d, Readout.Of($"Intrados  {Readout.Length(inside * arch.Length)}"), GuideDrawing.Active),
+            .. EdgeDimension(widget, without, 7d, Readout.Of($"Outside  {Readout.Length(outside * arch.Length)}"), GuideDrawing.Ink),
+            .. EdgeDimension(widget, within, -7d, Readout.Of($"Inside  {Readout.Length(inside * arch.Length)}"), GuideDrawing.Active),
             .. ring.Match(
                 Some: thick => Seq(
-                    Lettered(new Point2d(0d, 7d), string.Create(CultureInfo.CurrentCulture, $"Stone {k + 1}")),
+                    Lettered(new Point2d(0d, 7d), Readout.Of($"Stone {ThrustSolutions.Numbered(k + 1)}")),
                     Lettered(new Point2d(0d, -7d), thick
                         ? Readout.Of($"Ring  {Readout.Length(Complex.Abs(section.Outer(middle) - section.Inner(middle)) * arch.Length)}")
                         : Readout.Of($"Joint  {Readout.Length(section.Ring.Joint * arch.Length)}"), 10.5d)),
@@ -492,10 +492,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             Point2d Face(Complex point) => fit.Project(bay.At(point));
             Seq<CalloutMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Stones[stone].Face.Flattened(ArchStone.Drawn)[0]) : None)
                 .Map<CalloutMark>(face => new CalloutMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
-            string name = ThrustSolutions.Name(selected, CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
-            Readout title = State.Bays > 1 ? string.Create(CultureInfo.CurrentCulture, $"Bay {bayIndex + 1} · {name}") : name;
+            Readout name = ThrustSolutions.Address(selected, Conversions.Present(State.Bays > 1, bayIndex));
+            Readout title = selected.Result.Faces.IsEmpty ? name : Readout.Of($"{name} · The face it presses hardest");
             return Drawn(widget, anchor, Radius, title, fit.PointsPerUnit, [
-                Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. Bed(bay, Face, joint, "Bed", Radius, Some((standing, selected))),
+                Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. Bed(bay, Face, joint, "Joint", Radius, Some((standing, selected))),
             ], occurrence: ThrustDrawing.BedKey(State.Owner, bayIndex, index));
         });
     }
@@ -510,7 +510,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Option<Fin<RingStability>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | ThrustSolutions.Known(arch);
         return a.DistanceTo(b) >= 1d ? solution.Map(result => result.Match(Succ: Traced, Fail: error => Seq<CalloutMark>(
                 Lettered(new Point2d(0d, -margin), ThrustSolutions.Unavailable(arch, error), 10.5d) with { Ink = ThrustDrawing.Ink(BedPressure.Departure) })))
-            .IfNone(() => Seq<CalloutMark>(Lettered(new Point2d(0d, -margin), "Calculating thrust", 10.5d)))
+            .IfNone(() => Seq<CalloutMark>(Lettered(new Point2d(0d, -margin), "Working out the exact thrust", 10.5d)))
             .Add(Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d })
             : [];
 
@@ -549,11 +549,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 BedPressure.Central => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 2.95d, ink)],
                 BedPressure.Eccentric or BedPressure.Edge => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 3.4d, ink), new CalloutMark.Dot(hit, 1.9d, s_paper)],
             };
-            static Readout Force(double share) => Readout.Of(share, Scale.Percent.Notation);
             return (showDeparture ? [new CalloutMark.Path([edge, hit], ink, 1.15d) { Dash = DashPattern.Of(2d, 2d) }, .. marker] : marker)
                 .Add(new CalloutMark.Label(new Point2d(0d, -margin), words, ink, 11d))
                 + exact.Map<CalloutMark>(joint => Lettered(new Point2d(0d, margin),
-                    Readout.Of($"Normal {Force(joint.Normal / weight)}   Shear {Force(joint.Shear / weight)}"), 10.5d)).ToSeq();
+                    Readout.Of($"Normal {ThrustSolutions.Percent(joint.Normal / weight)}   Shear {ThrustSolutions.Percent(joint.Shear / weight)}"), 10.5d)).ToSeq();
         }
     }
 
