@@ -63,7 +63,10 @@ public static class EtoAppearance {
     // --- [WATCHING]
 
     public static IO<IDisposable> Watch(Control control, IO<Unit> changed) {
-        return use(IO.lift(() => control.ThemeChanged += Themed), _ => control.ThemeChanged -= Themed)
+        return use(() => {
+            control.ThemeChanged += Themed;
+            return control;
+        }, watched => watched.ThemeChanged -= Themed)
             .Bind(_ => Wpf(control) ? Preferred(Posted) : OperatingSystem.IsMacOS() ? use(AppKitAppearance.Watch(changed)).Map(unit) : unitIO).Retained;
 
         void Themed(object? sender, EventArgs args) {
@@ -80,12 +83,13 @@ public static class EtoAppearance {
     [SupportedOSPlatform("windows")]
     private static IO<Unit> Preferred(EventHandler changed) {
         UserPreferenceChangedEventHandler preferred = changed.Invoke;
-        return use(IO.lift(() => {
+        return use(() => {
             SystemEvents.UserPreferenceChanged += preferred;
             SystemEvents.DisplaySettingsChanged += changed;
-        }), _ => {
-            SystemEvents.UserPreferenceChanged -= preferred;
-            SystemEvents.DisplaySettingsChanged -= changed;
-        });
+            return (preferred, changed);
+        }, static handlers => {
+            SystemEvents.UserPreferenceChanged -= handlers.preferred;
+            SystemEvents.DisplaySettingsChanged -= handlers.changed;
+        }).Map(unit);
     }
 }
