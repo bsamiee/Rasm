@@ -294,9 +294,7 @@ struct Self_affine_fields {
 
     auto volume(const int lane) const -> Dual<3> { return with<&Dual<3>::variance>(field.relief(lane).pulled_back(oblique()) * (1.0F / field.deviation), metal::fdim(field.drawable, field.seen)); }
 
-    auto operator[](const int lane) const -> Dual<2> {
-        return along(volume(lane), at) + width.mapped(0.0F, field.blur_rate[lane] / field.deviation);
-    }
+    auto operator[](const int lane) const -> Dual<2> { return along(volume(lane), at) + width.mapped(0.0F, field.blur_rate[lane] / field.deviation); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -521,7 +519,7 @@ struct Octaves {
             const float unsettled = spectrum.damping * spectrum.damping * steepness.variance * share * share;
             return steepness.mapped(share * (1.0F + unsettled), -spectrum.damping * share * share * (1.0F + 3.0F * unsettled), 2.0F * spectrum.damping * spectrum.damping * share * share * share);
         };
-        const auto share_of = [&](const Dual<L>& control) __attribute__((always_inline)) { return Filtered ? at.averaged(Profile<Ramp_shape>{}, control) : saturate(control); };
+        const auto share_of = [&](const Dual<L>& control) __attribute__((always_inline)) { return Filtered ? at.averaged(ramp_form(), control) : saturate(control); };
         const auto raised = [&](const Terrain held, const Octave octave) __attribute__((always_inline)) {
             const auto scaled = octave.placed(at);
             const auto carried = spectrum.advection != 0.0F ? scaled.moved(scaled.at + gradient(held.relief) * spectrum.advection) : scaled;

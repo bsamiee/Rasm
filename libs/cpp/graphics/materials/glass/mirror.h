@@ -42,10 +42,9 @@ typedef struct ROLE(finish, 0.5F) material_silvering {
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
         const float3 passed = material_constituent::of(host).transmitted(2.0F * host.thickness).rgb;
-        const auto bright = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-            beneath(host, float3(1.0F)), float4(float3(metal.reflectance), 1.0F), metal.edge, roughness);
+        const Surface_state bright = held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(beneath(host, float3(1.0F)), roughness)) >> material_alloy{.metal = metal};
         const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
-        const auto metallic = sulfide.over(held.with<&Surface_state::surface>(bright), 0.0F, metal).surface;
+        const auto metallic = sulfide.over(bright, 0.0F).surface;
         const auto exposed = with<&metal_surface_properties::roughness>(beneath(host, float3(paint)), paint_roughness);
         const auto seen = overlaid(phase_mixed(metallic, exposed, gone), passed, host.ior, host.roughness, 0.0F);
         return held.replaced(seen, share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)

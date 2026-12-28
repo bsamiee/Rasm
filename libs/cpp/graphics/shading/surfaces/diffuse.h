@@ -54,10 +54,18 @@ struct Sheet {
     }
 };
 
+template <typename T>
+struct Two_flux_layer {
+    T absorbed MEANING("Loss of the light on one way through the whole layer");
+    T turned MEANING("Light it turns back on that way");
+};
+
 struct Scattering_body {
     float3 extinction;
     float3 albedo;
     float asymmetry;
+
+    static auto of(const Sheet light, const float thickness, const float asymmetry) -> Scattering_body;
 
     static auto through(const float3 color, const float3 transmitted, const float thickness, const float asymmetry) -> Scattering_body;
 
@@ -105,12 +113,29 @@ static inline auto scattering_albedo(const float3 color, const float asymmetry) 
     return metal::saturate(safe_div(scattering, 1.0F - asymmetry + asymmetry * scattering));
 }
 
+template <typename T>
+static inline auto two_flux_layer(const T reflected, const T transmitted) -> Two_flux_layer<T> {
+    constexpr float faintest = 0x1p-60F;
+    constexpr float straight = 0x1p-10F;
+    const T passed = metal::max(transmitted, faintest);
+    const T lost = metal::max(0.5F * (1.0F - reflected - passed) * (1.0F - reflected + passed), 0.0F);
+    const T across = metal::max(metal::sqrt(lost * (lost + 2.0F * reflected)) / passed, straight);
+    const T rate = metal::asinh(across) / (across * passed);
+    return {lost * rate, reflected * rate};
+}
+
+inline auto Scattering_body::of(const Sheet light, const float thickness, const float asymmetry) -> Scattering_body {
+    const auto [absorbed, turned] = two_flux_layer(light.reflected, light.transmitted);
+    const float3 deep = safe_div(turned, absorbed + turned + metal::sqrt(absorbed * (absorbed + 2.0F * turned)), float3(1.0F));
+    const float3 albedo = scattering_albedo(deep, asymmetry);
+    return {safe_div(turned, two_stream_scattering * (1.0F - asymmetry) * albedo, absorbed) / thickness, albedo, asymmetry};
+}
+
 inline auto Scattering_body::through(const float3 color, const float3 transmitted, const float thickness, const float asymmetry) -> Scattering_body {
     const float3 gap = (1.0F - color) * (1.0F + color);
-    const float3 decay = 2.0F * transmitted / (gap + metal::sqrt(gap * gap + 4.0F * color * color * transmitted * transmitted));
-    const float3 rate = -metal::log(metal::clamp(decay, FLT_MIN, 1.0F)) / thickness;
-    const float3 albedo = scattering_albedo(color, asymmetry);
-    return {safe_div(2.0F * color * rate, two_stream_scattering * gap * (1.0F - asymmetry) * albedo, rate), albedo, asymmetry};
+    const float3 decay = metal::min(2.0F * transmitted / (gap + metal::sqrt(gap * gap + 4.0F * color * color * transmitted * transmitted)), 1.0F);
+    const float3 returned = color * (1.0F - decay) * (1.0F + decay) / (1.0F - color * color * decay * decay);
+    return of({returned, transmitted}, thickness, asymmetry);
 }
 
 }

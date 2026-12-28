@@ -420,24 +420,9 @@ package struct WindowCaptureSource: Sendable {
         let queue = try imaging
         return try await WindowServerError.catching { () async throws(any Error) -> any MTLTexture in
             let bounds = image.extent.integral
-            let width = Int(bounds.width)
-            let height = Int(bounds.height)
             let format = pixelFormat ?? queue.colorContract.pixelFormat(for: .working)
             let role = ColorRole.allCases.first { queue.colorContract.pixelFormat(for: $0) == format } ?? .working
-            let texture: any MTLTexture =
-                switch pixelFormat {
-                case let pixelFormat? where pixelFormat != queue.colorContract.pixelFormat(for: role):
-                    try { () throws(RenderingError) -> any MTLTexture in
-                        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-                        descriptor.storageMode = .private
-                        descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
-                        return switch queue.device.makeTexture(descriptor: descriptor) {
-                        case let texture?: texture
-                        case nil: throw .unavailable(.texture(width: width, height: height))
-                        }
-                    }()
-                default: try queue.makeTexture(width: width, height: height, role: role)
-                }
+            let texture = try queue.makeTexture(width: Int(bounds.width), height: Int(bounds.height), pixelFormat: format)
             try await queue.render(image, to: texture, bounds: bounds, role: role)
             return texture
         }

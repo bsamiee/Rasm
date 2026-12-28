@@ -10,14 +10,20 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ImageColorTests {
-    private func graded(_ pixels: [SIMD3<Float>], by step: ImageColorStep, showing expected: [SIMD3<Float>], sourceLocation: SourceLocation = #Testing::sourceLocation) async throws {
+    private func graded(_ pixels: [SIMD3<Float>], by steps: ImageColorStep..., showing expected: [SIMD3<Float>], sourceLocation: SourceLocation = #Testing::sourceLocation) async throws {
         let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let source = try device.texture(.rgba32, pixels.count, 1) { x, _ in SIMD4(pixels[x], 1) }
         let output = try device.output(.rgba32, pixels.count, 1)
-        _ = try await renderer.run(ImageColorProgram([step], using: renderer, alpha: .straight).passes(from: source, into: output))
+        _ = try await renderer.run(ImageColorProgram(steps, using: renderer, alpha: .straight).passes(from: source, into: output))
         let picture = Raster(width: expected.count, height: 1, values: expected.map { color in SIMD4(color, 1) })
         expectNoDifference(try output.raster(.rgba32).snapped(to: picture, within: 1e-4), picture, sourceLocation: sourceLocation)
+    }
+
+    @Test func eachStepOfAProgramReadsItsOwnNumbersAndTheColorTheStepBeforeItLeft() async throws {
+        try await graded(
+            [SIMD3(0.125, 0.5, 0.25)], by: ImageColorStep(Cdl_parameters.neutral.with { $0.offset = .init(SIMD3(repeating: 0.25)) }), ImageColorStep(Range_parameters.neutral.with { $0.gain = 2 }),
+            ImageColorStep(Cdl_parameters.neutral.with { step in (step.slope, step.offset) = (.init(SIMD3(repeating: 0.5)), .init(SIMD3(repeating: 0.125))) }), showing: [SIMD3(0.5, 0.875, 0.625)])
     }
 
     @Test func theLimitsTheACESReferenceGamutCompressorPublishesLandOnTheGamutBoundary() async throws {

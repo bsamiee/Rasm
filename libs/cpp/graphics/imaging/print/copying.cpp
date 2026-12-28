@@ -19,6 +19,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -60,15 +61,19 @@ auto captured(Plan& plan, const scheduling_request& request, const char* functio
 auto densest(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> float { return std::max(static_cast<float>(columns) / size.x, static_cast<float>(rows) / size.y); }
 
 auto planned(const Scanned_picture& scanned, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [scan, columns, rows] = scanned;
+    const auto& [scan, keys, columns, rows] = scanned;
+    const auto moved = listed(keys.first, keys.count);
     return pictured(columns, rows, scan.size)
         .and_then([&] { return within("scan.texel_size", scan.texel_size, smallest, unbounded); })
         .and_then([&] { return within("scan.gutter_reach", scan.gutter_reach, scan.gutter > 0.0F ? smallest : 0.0, unbounded); })
         .and_then([&] { return within("scan.white", scan.white, double{scan.black} + smallest, unbounded); })
+        .and_then([&] { return within("keys", moved.size(), 0.0, double{scan_key_limit}); })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};
             const float widest = std::hypot(scan.texel_size, scan.focus * (scan.gutter + scan.lift));
-            captured(plan, request, "imaging_scan", Record{scan}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, scan.size));
+            auto held = scan;
+            held.key_count = static_cast<std::uint32_t>(moved.size());
+            captured(plan, request, "imaging_scan", Record{held, moved}, plane(scheduling_format_rgba16_float, columns, rows), widest * densest(columns, rows, scan.size));
             return plan;
         });
 }
@@ -100,7 +105,7 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
         .and_then([&] { return within("rows", rows, 1.0, longest_side); })
         .and_then([&] { return within("machine.texel_size", machine.texel_size, smallest, unbounded); })
         .and_then([&] { return within("machine.enlargement", machine.enlargement, smallest, unbounded); })
-        .and_then([&] { return within("machine.drum_length", machine.drum_length, machine.scar_spacing > 0.0F ? smallest : 0.0, unbounded); })
+        .and_then([&] { return within("machine.drum_length", machine.drum_length, machine.scars.spacing > 0.0F ? smallest : 0.0, unbounded); })
         .transform([&] {
             Plan plan{request, imaging_copy_role_picture};
             const auto original = plan.supplied(imaging_copy_role_original, plane(scheduling_format_any, columns, rows));

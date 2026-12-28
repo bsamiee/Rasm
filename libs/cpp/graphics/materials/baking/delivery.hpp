@@ -22,7 +22,6 @@
 #include "seams.hpp"
 #include "stages.hpp"
 #include "surveys.hpp"
-#include "windows.hpp"
 
 #pragma clang assume_nonnull begin
 

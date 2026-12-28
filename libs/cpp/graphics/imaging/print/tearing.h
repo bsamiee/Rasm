@@ -1,10 +1,12 @@
 #pragma once
 
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "variation.h"
@@ -25,7 +27,7 @@ typedef enum Tearing_limit { tearing_limit_rips = 16U, tearing_limit_points = 10
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Paper_tear {
-    packed_float4 sides MEANING("Depth of the tear from the left, top, right and bottom edge, meters. 0 leaves a cut edge");
+    packed_float4 sides PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the tear from each edge. 0 leaves a cut edge") LANES("left", "top", "right", "bottom");
     float wander PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance between large turns of the tear");
     float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of the torn inner layer left bare beside the print");
 } Paper_tear;
@@ -34,6 +36,12 @@ typedef enum Rip_action : uint32_t {
     rip_action_opened MEANING("The sheet parts along the line and closes at its end or at the first fastener it meets. A line that starts inside the sheet is a gash, closed at both ends"),
     rip_action_removed MEANING("What the line closes around is torn away, or what lies to its left where it stays open. Paper under a fastener stays")
 } Rip_action;
+
+typedef struct Rip_point {
+    packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the sheet, from its center") LANES("across", "down");
+} Rip_point;
+
+ROWS(Rip_point);
 
 typedef struct Paper_rip {
     uint32_t first MEANING("Its first point among the points of the sheet");
@@ -47,6 +55,8 @@ typedef struct Paper_rip {
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the lip of the tear stands off") USUAL(0.0F, 2.0e-3F);
 } Paper_rip;
 
+ROWS(Paper_rip);
+
 typedef enum Fastener_kind : uint32_t {
     fastener_kind_tape MEANING("Clear or colored strip with a serrated cut at each end"),
     fastener_kind_staple MEANING("Wire of the given length and thickness"),
@@ -56,23 +66,19 @@ typedef enum Fastener_kind : uint32_t {
 
 typedef struct Paper_fastener {
     Fastener_kind kind;
-    packed_float2 center MEANING("Middle of it from the sheet's center, meters");
-    packed_float2 size MEANING("Length and width, meters");
+    packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of it from the sheet's center") LANES("across", "down");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length and width") LANES("length", "width");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of its length");
-    packed_float4 color MEANING("Color of the plastic, wire or head in linear Rec.709, then the share of the sheet it hides. A clear tape hides little and tints what lies under it");
+    packed_float4 color PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Color of the plastic, wire or head in linear Rec.709, then the share of the sheet it hides. A clear tape hides little and tints what lies under it")
+        LANES("red", "green", "blue", "hiding");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of its face");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of it above the sheet") USUAL(4.0e-5F, 1.0e-3F);
 } Paper_fastener;
 
-static_assert(sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
+ROWS(Paper_fastener);
 
-// --- [FASTENERS]
-
-PRESET Paper_fastener paper_fastener_clear_tape = {.kind = fastener_kind_tape, .size = {0.06F, 0.019F}, .color = {0.93F, 0.86F, 0.62F, 0.06F}, .roughness = 0.18F, .thickness = 5.0e-5F};
-PRESET Paper_fastener paper_fastener_masking_tape = {.kind = fastener_kind_tape, .size = {0.07F, 0.024F}, .color = {0.72F, 0.55F, 0.31F, 0.88F}, .roughness = 0.75F, .thickness = 1.3e-4F};
-PRESET Paper_fastener paper_fastener_staple = {.kind = fastener_kind_staple, .size = {0.0125F, 6.0e-4F}, .color = {0.56F, 0.56F, 0.55F, 1.0F}, .roughness = 0.32F, .thickness = 5.0e-4F};
-PRESET Paper_fastener paper_fastener_pin = {.kind = fastener_kind_pin, .size = {9.5e-3F, 9.5e-3F}, .color = {0.55F, 0.42F, 0.17F, 1.0F}, .roughness = 0.25F, .thickness = 1.2e-3F};
-PRESET Paper_fastener paper_fastener_paste = {.kind = fastener_kind_paste, .size = {0.03F, 0.02F}, .roughness = 1.0F};
+static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -159,48 +165,32 @@ static inline auto fastened(const Fastener fastener, const float2 point, const f
 
 template <typename Rip, typename Path>
 static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fiber, const float texel, const uint field) -> Rip_place {
-    struct Nearest {
-        float squared;
-        float aside;
-        float side;
-        float walked;
-        float2 offset;
-    };
-
     const float4 whole = path.read(uint2(rip_table_steps + rip_table_runs, row));
-    const auto compared = [&](const float4 from, const float4 to, const Nearest held) {
-        const float2 edge = to.xy - from.xy;
-        const float2 reach = point - from.xy;
-        const float span = metal::length_squared(edge);
-        const float share = span > 0.0F ? metal::saturate(metal::dot(reach, edge) / span) : 0.0F;
-        const float2 offset = reach - share * edge;
-        const float squared = metal::length_squared(offset);
-        const float turned = safe_div(wedge(edge, reach), metal::sqrt(span));
-        const bool nearer = squared < held.squared * (1.0F - 0x1p-12F) || (squared <= held.squared * (1.0F + 0x1p-12F) && metal::abs(turned) > held.aside);
-        return nearer && span > 0.0F ? Nearest{squared, metal::abs(turned), turned < 0.0F ? -1.0F : 1.0F, metal::mix(from.z, to.z, share), offset} : held;
-    };
-    const auto searched = [&](const uint run, const Nearest held) {
+    const auto searched = [&](const uint run, const Polyline_nearest held) {
         const float4 bound = path.read(uint2(rip_table_steps + run, row));
-        const float gap = metal::max(metal::distance(point, bound.xy) - bound.z, 0.0F);
+        const float apart = metal::max(metal::distance(point, bound.xy) - bound.z, 0.0F);
+        const uint first = run * rip_table_run;
         const auto walked = [&] {
             struct Walking {
-                float4 last;
-                Nearest nearest;
+                float3 last;
+                Polyline_nearest touch;
             };
 
-            const uint first = run * rip_table_run;
-            return fold(Steps<rip_table_run>(metal::min(uint(rip_table_run), rip_table_steps - 1U - first)), Walking{path.read(uint2(first, row)), held}, [&](const uint index, const Walking walking) {
-                const float4 next = path.read(uint2(first + index + 1U, row));
-                return Walking{next, compared(walking.last, next, walking.nearest)};
-            }).nearest;
+            return fold(Steps<rip_table_run>(metal::min(uint(rip_table_run), rip_table_steps - 1U - first)),
+                Walking{path.read(uint2(first, row)).xyz, held},
+                [&](const uint index, const Walking walking) {
+                    const float3 next = path.read(uint2(first + index + 1U, row)).xyz;
+                    return Walking{next, walking.touch.against(point, walking.last, next, first + index)};
+                })
+                .touch;
         };
-        return gap * gap <= held.squared ? walked() : held;
+        return apart * apart <= held.squared ? walked() : held;
     };
-    const Nearest found = fold(Steps<rip_table_runs>(), Nearest{INFINITY, 0.0F, 1.0F, 0.0F, float2(0.0F)}, searched);
+    const Polyline_nearest found = fold(Steps<rip_table_runs>(), Polyline_nearest{}, searched);
 
     const bool opened = rip.action == rip_action_opened;
     const float distance = metal::sqrt(found.squared);
-    const float passed = metal::saturate(safe_div(found.walked, whole.x));
+    const float passed = metal::saturate(safe_div(found.run, whole.x));
     const float gap = opened ? 0.5F * rip.opening * metal::sqrt((1.0F - passed) * (whole.z > 0.0F ? 4.0F * passed : 1.0F)) : 0.0F;
     const float inward = found.side * whole.y;
     const float edge = (opened ? distance - gap : -inward * distance) - fiber;

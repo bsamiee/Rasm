@@ -86,7 +86,7 @@ public struct ImageUpscaler: Sendable {
             let processor = VTFrameProcessor()
             try RenderingError.bridging(as: RenderingError.renderFailed) { try processor.startSession(configuration: configuration) }
             defer { processor.endSession() }
-            let format = configuration.supportedPixelFormats.first ?? kCVPixelFormatType_64RGBAHalf
+            let format = Self.deepest(of: configuration.supportedPixelFormats)
             let tiles = try regions.map { region throws(RenderingError) in
                 let tile = try buffer(width: configuration.frameWidth, height: configuration.frameHeight, format: format, attributes: configuration.sourcePixelBufferAttributes)
                 let destination = CIRenderDestination(pixelBuffer: tile)
@@ -97,6 +97,18 @@ public struct ImageUpscaler: Sendable {
             return tiles.reduce(CIImage.empty()) { canvas, tile in tile.composited(over: canvas) }
         }
         return enlarged.transformed(by: CGAffineTransform(translationX: bounds.minX * CGFloat(factor), y: bounds.minY * CGFloat(factor)))
+    }
+
+    static func deepest(of formats: [OSType]) -> OSType {
+        func depth(_ format: OSType) -> Int {
+            switch CVPixelFormatDescription.Registry.shared[CVPixelFormatType(rawValue: format)]?.planeConfiguration {
+            case .nonPlanar(let pixels)?: pixels.bitsPerComponent ?? 0
+            case .planar(let planes)?: planes.lazy.compactMap(\.bitsPerComponent).min() ?? 0
+            case nil: 0
+            @unknown default: 0
+            }
+        }
+        return formats.max { first, second in depth(first) < depth(second) } ?? kCVPixelFormatType_64RGBAHalf
     }
 
     private func starts(over length: Int, by side: Int) -> [Int] { length <= side ? [0] : Array(stride(from: 0, to: length - side, by: side - overlap)) + [length - side] }

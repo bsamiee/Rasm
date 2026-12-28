@@ -13,7 +13,7 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -166,7 +166,7 @@ static inline auto clay_answer(const material_clay_rows clays, const uint name, 
 
 inline auto material_kiln::exposure(const Unit_identity unit, const float3 center, const float2 period) const -> Kiln_exposure {
     const auto drawn = [&](const uint stream) { return unit_draws(int2(as_type<int>(unit.element), as_type<int>(stream)), seed); };
-    const auto packed_draw = [&](const uint stream) { return gathered_draw(drawn(stream).x, center.xy, float2(pack), coherence, period, branch(seed, stream), 1.0F); };
+    const auto packed_draw = [&](const uint stream) { return correlated_draw(drawn(stream).x, center.xy, float2(pack), coherence, period, branch(seed, stream), 1.0F); };
     const auto delivered = [&]() -> material_fired_lot {
         const auto stated = [&](const uint name) { return name != 0U ? row_named<&material_fired_lot::name>(lots, name) : lots.count; };
         const uint own = stated(unit.lot);

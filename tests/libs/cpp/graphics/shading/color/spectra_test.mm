@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <ranges>
 #include <vector>
 
@@ -21,6 +23,12 @@ struct Lamp {
     float tolerance;
 };
 
+struct Shown {
+    std::array<float, metal_spectral_bands> chip;
+    lamp_emitter lamp;
+    std::array<float, 4> color;
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt from it, a filter outside the gamut too", "[gpu][shading][spectra]") {
@@ -32,6 +40,47 @@ TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt fro
         const auto& [color, actual] = entry;
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(color, test::Tolerance{4e-3}));
     });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the color its measured spectrum has there", "[gpu][shading][spectra]") {
+    constexpr std::array blue_sky{0.3264F, 0.3252F, 0.2909F, 0.2408F, 0.1951F, 0.1568F, 0.1425F, 0.1432F};
+    constexpr std::array purplish_blue{0.3528F, 0.3911F, 0.2856F, 0.1554F, 0.1029F, 0.0862F, 0.084F, 0.0924F};
+    constexpr std::array orange_yellow{0.0641F, 0.0666F, 0.0741F, 0.1726F, 0.3895F, 0.5264F, 0.6255F, 0.6442F};
+    constexpr std::array cyan{0.2817F, 0.3752F, 0.4405F, 0.3595F, 0.2198F, 0.118F, 0.0821F, 0.0738F};
+    const std::array rows{
+        Shown{.chip = cyan, .lamp = lamp_incandescent, .color = {0.0904F, 0.1836F, 0.0986F, 1.0F}},
+        Shown{.chip = cyan, .lamp = lamp_led_warm, .color = {0.1073F, 0.1675F, 0.1069F, 1.0F}},
+        Shown{.chip = cyan, .lamp = lamp_fluorescent_neutral, .color = {0.0647F, 0.1969F, 0.2094F, 1.0F}},
+        Shown{.chip = cyan, .lamp = lamp_sodium_high_pressure, .color = {0.2107F, 0.0842F, 0.0335F, 1.0F}},
+        Shown{.chip = orange_yellow, .lamp = lamp_incandescent, .color = {1.312F, 0.2981F, -0.038F, 1.0F}},
+        Shown{.chip = orange_yellow, .lamp = lamp_led_warm, .color = {1.2692F, 0.3248F, -0.0397F, 1.0F}},
+        Shown{.chip = purplish_blue, .lamp = lamp_sodium_low_pressure, .color = {0.2399F, 0.0472F, -0.0107F, 1.0F}},
+        Shown{.chip = blue_sky, .lamp = lamp_sodium_low_pressure, .color = {0.4141F, 0.0815F, -0.0184F, 1.0F}}
+    };
+    const auto inputs = rows | std::views::transform([](const Shown& row) static {
+        shading_shown_input input{.light = shading_lamp_rendering(row.lamp), .bands = {}};
+        std::ranges::copy(row.chip, std::begin(input.bands));
+        return input;
+    }) | std::ranges::to<std::vector>();
+    const auto result = probe<std::array<float, 4>>("shown_probe", inputs.size(), inputs);
+    std::ranges::for_each(std::views::zip(rows, result), [](const auto& entry) static {
+        const auto& [row, actual] = entry;
+        CAPTURE(row.chip, row.lamp.spectrum, row.lamp.temperature, actual);
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(row.color, test::Tolerance{0.025}));
+    });
+}
+
+TEST_CASE("White is white by day, and under every lamp to an eye used to it", "[shading][spectra]") {
+    const auto viewed = GENERATE(values<Viewing_lamp>(
+        {{.emitter = lamp_daylight, .adaptation = 0.0F},
+            {.emitter = lamp_incandescent, .adaptation = 1.0F},
+            {.emitter = lamp_led_warm, .adaptation = 1.0F},
+            {.emitter = lamp_fluorescent_neutral, .adaptation = 1.0F},
+            {.emitter = lamp_sodium_high_pressure, .adaptation = 1.0F},
+            {.emitter = lamp_sodium_low_pressure, .adaptation = 1.0F}}));
+    CAPTURE(viewed.emitter.spectrum, viewed.emitter.temperature);
+    const auto [red, green, blue] = shading_lamp_viewed(viewed).color;
+    CHECK_THAT((std::array{red.x + green.x + blue.x, red.y + green.y + blue.y, red.z + green.z + blue.z}), Catch::Matchers::RangeEquals(std::array{1.0F, 1.0F, 1.0F}, test::Tolerance{1e-3}));
 }
 
 TEST_CASE_METHOD(shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {

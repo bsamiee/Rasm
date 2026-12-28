@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "graphics/shading/vectors.h"
-#include "graphics/vector/fitting.h"
 #include "graphics/vector/paths.h"
 
 namespace {

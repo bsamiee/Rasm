@@ -72,8 +72,10 @@ TEST_CASE("A window on hue covers the primaries inside it and every hue across a
     @autoreleasepool {
         const Operation_stage stage{hue_wheel.size(), 1U};
         const auto wheel = row(stage, hue_wheel);
-        const auto chain = chained(picture_field(wheel), window_key(1U, imaging_measure_hue, low, high));
-        CHECK_THAT(matte(stage, chain, {{imaging_selection_role_followed, wheel}}), Catch::Matchers::RangeEquals(kept));
+        const auto own = chained(picture_field(wheel), window_key(1U, imaging_measure_hue, low, high));
+        const auto canvas = chained(picture_field(nil), window_key(1U, imaging_measure_hue, low, high));
+        CHECK_THAT(matte(stage, own, {{imaging_selection_role_followed, wheel}}), Catch::Matchers::RangeEquals(kept));
+        CHECK_THAT(matte(stage, canvas, {{imaging_selection_role_picture, wheel}}), Catch::Matchers::RangeEquals(kept));
     }
 }
 

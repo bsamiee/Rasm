@@ -1,3 +1,4 @@
+#include "graphics/effects/imaging/film.h"
 #include "graphics/effects/imaging/pictures.h"
 #include "graphics/effects/imaging/warping.h"
 #include "view.h"
@@ -8,6 +9,10 @@
 
 INSTANTIATE_VIEW(effect_grade);
 INSTANTIATE_VIEW(effect_flat_panel);
+INSTANTIATE_NAMED_VIEW("phosphor", effect_picture_tube);
+INSTANTIATE_NAMED_VIEW("mosaic", effect_mosaic);
+INSTANTIATE_NAMED_VIEW("glyph_mosaic", effect_glyph_mosaic);
+INSTANTIATE_NAMED_VIEW("glitch", Glitch);
 INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
 INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
@@ -19,9 +24,13 @@ INSTANTIATE_VIEW(imaging_path_blur);
 INSTANTIATE_VIEW(imaging_defocus_view);
 INSTANTIATE_VIEW(imaging_diffraction_view);
 
+// --- [FILM]
+
+INSTANTIATE_VIEW(effect_worn_film);
+
 // --- [WARPS]
 
 INSTANTIATE_VIEW(effect_warp);
 INSTANTIATE_VIEW(effect_ripples);
-INSTANTIATE_VIEW(Spans_parameters);
+INSTANTIATE_VIEW(effect_sort);
 INSTANTIATE_VIEW(effect_emboss);

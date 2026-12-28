@@ -88,12 +88,12 @@
             "compliance": 0.003,
             "stipple": [0.005, 0.01],
             "relief": 1.5e-5,
-            "persistence": 0.574,
+            "hurst": 0.8,
             "peaking": 0.3,
             "seed": 2
         },
         "masonry_roller": { "source": "A roller with a long nap, loaded with thick masonry paint. An estimate", "base": "roller", "bead": 5e-5, "relief": 0.0003, "compliance": 0.015 },
-        "spray": { "stipple": [0.0025, 0.0025], "relief": 4e-5, "persistence": 0.574, "peaking": 0.4, "seed": 3 },
+        "spray": { "stipple": [0.0025, 0.0025], "relief": 4e-5, "hurst": 0.8, "peaking": 0.4, "seed": 3 },
         "trowel": {
             "source": "Takenaka technical report 80 (2024), 2.3.2: five master plasterers press the trowel into the wall before it moves and come back over the pass on its other edge. It prints no speed, load or angle, so every number is an estimate",
             "marks": "trowel_edge",
@@ -123,7 +123,7 @@
             "bead": 0.002,
             "seed": 5
         },
-        "tile_back": { "source": "The back of a tile lifted off its bed. The roughness of the torn face is an estimate", "base": "notched_trowel", "marks": "pressed_ribs", "bead": 0.0, "stipple": [0.003, 0.003], "relief": 0.00018, "persistence": 0.6, "peaking": 0.6, "seed": 8 },
+        "tile_back": { "source": "The back of a tile lifted off its bed. The roughness of the torn face is an estimate", "base": "notched_trowel", "marks": "pressed_ribs", "bead": 0.0, "stipple": [0.003, 0.003], "relief": 0.00018, "hurst": 0.74, "peaking": 0.6, "seed": 8 },
         "burnishing_stone": {
             "source": "The passes of material_plaster_coat/tadelakt. The stone lies flat no nearer than 30 mm to a corner and leaves pits deeper than 0.4 mm open. Estimates",
             "marks": "burnisher",

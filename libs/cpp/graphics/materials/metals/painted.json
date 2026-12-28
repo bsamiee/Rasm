@@ -9,7 +9,7 @@
                         "base": "chipped_red",
                         "film": { "leveling": 0.0011 },
                         "pigments": { "hunger": 0.08 },
-                        "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "persistence": 0.48 },
+                        "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "hurst": 1.06 },
                         "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "finest": 0.0021 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
                         "loss": { "breakage": 0.18, "scatter": 0.0012, "crazing": 0.002, "age": 0.0 }
                     }

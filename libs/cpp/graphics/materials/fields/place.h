@@ -42,6 +42,7 @@ typedef struct material_span {
 
 typedef enum __attribute__((enum_extensibility(closed))) material_setting_quantity : uint32_t {
     material_setting_quantity_years MEANING("Years of the span"),
+    material_setting_quantity_past MEANING("Years since the span ended, 0 while it goes on"),
     material_setting_quantity_light MEANING("Light on the face over open daylight, 90 Mlx h a year"),
     material_setting_quantity_filtered MEANING("Share of the ultraviolet kept from it"),
     material_setting_quantity_drying MEANING("Meters of water a year the air takes from the wet face"),
@@ -50,6 +51,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_setting_quanti
     material_setting_quantity_rain MEANING("Meters of rain a year on the face, before what the object itself keeps off"),
     material_setting_quantity_storms MEANING("Storms of the span that reach the face"),
     material_setting_quantity_rains MEANING("Days of rain a year"),
+    material_setting_quantity_washed MEANING("Share of the loose dust on the face one such day takes, half of it with each millimeter"),
     material_setting_quantity_frosts MEANING("Times it froze and thawed while air or rain kept it wet, over the span"),
     material_setting_quantity_wet MEANING("Share of the time the air alone keeps it wet"),
     material_setting_quantity_temperature MEANING("Kelvin"),
@@ -131,6 +133,7 @@ template <typename Read>
         };
         switch (quantity) {
         case material_setting_quantity_years:
+        case material_setting_quantity_past:
             return 1.0F;
         case material_setting_quantity_light:
             return shading_climate_light_on(year.light, bearings.looking(slope_normal(metric_relief(held.site, held.height).slope))) / daylight_year;
@@ -148,6 +151,8 @@ template <typename Read>
             return place.climate.rain_days * metal::saturate(safe_div(rained(), shading_climate_rain_on(place.climate, face, height)));
         case material_setting_quantity_rains:
             return place.climate.rain_days;
+        case material_setting_quantity_washed:
+            return 1.0F - metal::exp2(-1000.0F * safe_div(rained(), place.climate.rain_days));
         case material_setting_quantity_frosts:
             return year.frosts * metal::max(year.wet, metal::saturate(place.climate.rain_days / 365.25F));
         case material_setting_quantity_wet:
@@ -177,7 +182,8 @@ template <typename Read>
         return years > 0.0F ? sum + float2(years, years * brought(standing)) : sum;
     });
     const bool summed = quantity == material_setting_quantity_years || quantity == material_setting_quantity_storms || quantity == material_setting_quantity_frosts;
-    return Field_sample(float4(summed ? counted.y : safe_div(counted.y, counted.x), 0.0F, 0.0F, 0.0F));
+    const float answered = quantity == material_setting_quantity_past ? metal::max(seen - lasting.y, 0.0F) : summed ? counted.y : safe_div(counted.y, counted.x);
+    return Field_sample(float4(answered, 0.0F, 0.0F, 0.0F));
 }
 
 #endif

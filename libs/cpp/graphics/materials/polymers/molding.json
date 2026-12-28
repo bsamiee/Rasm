@@ -1,16 +1,16 @@
 {
-    "material_gate_scar": {
-        "pinpoint": { "radius": 0.0006, "height": 0.00012, "raggedness": 0.6, "blush": 0.006, "dulling": 0.25 },
-        "clipped": { "radius": 0.0016, "height": 0.0003, "raggedness": 0.15, "blush": 0.01, "dulling": 0.15 },
-        "torn": { "radius": 0.0011, "height": -0.0002, "raggedness": 1.0, "blush": 0.004, "dulling": 0.2 }
-    },
     "material_strands": { "silver_streaks": { "length": 0.012, "length_spread": 1.6, "width": 0.0002, "width_spread": 1.2, "depth": 1.5e-6, "depth_spread": 1.0, "curvature_spread": 12.0, "orientation": 1.5708, "orientation_spread": 0.12, "density": 0.22, "density_spread": 2.0, "taper": 1.0, "seed": 44 } },
-    "material_ejectors": { "round_pins": { "origin": [0.012, -0.018], "pitch": [0.075, 0.09], "radius": 0.003, "step": -4e-5, "clearance": 3e-5, "fin": 2.5e-5, "bruise": 0.15 } },
+    "material_mold_component": {
+        "pinpoint": { "rate": 1.0, "radius": 0.0006, "step": 0.00012, "clearance": 0.00015, "raggedness": 0.6, "halo": 0.006, "dulling": 0.25 },
+        "clipped": { "rate": 1.0, "radius": 0.0016, "step": 0.0003, "clearance": 0.0004, "raggedness": 0.15, "halo": 0.01, "dulling": 0.15 },
+        "torn": { "rate": 1.0, "radius": 0.0011, "step": -0.0002, "clearance": 0.00028, "raggedness": 1.0, "halo": 0.004, "dulling": 0.2 },
+        "ejector_pin": { "radius": 0.003, "step": -4e-5, "clearance": 3e-5, "fin": 2.5e-5, "halo": 0.0015, "scattering": 0.15 },
+        "core_pin": { "radius": 0.0035, "opening": 1.0 }
+    },
     "material_molding": {
         "pinpoint_gate": {
             "source": "Sink from Heuvers' circle. Shrinkage of ABS and ripple assumed",
-            "gates": [{ "position": [-0.05, 0.04], "rate": 1.0 }],
-            "scar": "pinpoint",
+            "components": [{ "base": "pinpoint", "position": [-0.05, 0.04] }],
             "ribs": { "pitch": 0.06, "thickness": 0.0015 },
             "wall": 0.0025,
             "shrinkage": 0.0055,
@@ -22,15 +22,15 @@
             "straying": 8.0,
             "seed": 1
         },
-        "split": { "split": { "spacing": 0.12, "flash": 0.00025, "torn": 0.5, "mismatch": 6e-5, "gap": 0.0002 }, "straying": 8.0, "seed": 2 },
+        "split": { "split": { "center": [0.0, 0.06], "spacing": 0.12, "flash": 0.00025, "torn": 0.5, "mismatch": 6e-5, "gap": 0.0002 }, "straying": 8.0, "seed": 2 },
         "opposed_gates": {
             "base": "pinpoint_gate",
             "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene",
-            "gates": [
-                { "position": [0.026, 0.082], "rate": 1.0 },
-                { "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 }
+            "components": [
+                { "base": "pinpoint", "position": [0.026, 0.082] },
+                { "base": "pinpoint", "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 },
+                { "base": "core_pin", "position": [0.062, 0.05] }
             ],
-            "cores": [{ "position": [0.062, 0.05], "radius": 0.0035 }],
             "ribs": { "pitch": 0.045, "thickness": 0.00125 },
             "split": { "center": [0.102, 0.13], "turn": 0.07, "length": 0.18, "gap": 0.00018, "flash": 2.4e-5, "mismatch": 1.8e-5, "torn": 0.6 },
             "shrinkage": 0.016,
@@ -38,22 +38,27 @@
             "weld_depth": 1e-5,
             "weld_loss": 0.35
         },
-        "wet_granules": {
-            "gates": [{ "position": [-0.045, -0.03], "rate": 1.0 }],
-            "scar": "clipped",
-            "wall": 0.002,
-            "splay": "silver_streaks",
-            "silvering": 1.6,
-            "weld_width": 0.00012,
-            "weld_depth": 6e-6,
-            "jet": { "length": 0.055, "width": 0.0022, "turn": 0.6, "swing": 0.0045, "fold": 0.011, "dulling": 0.25 },
-            "seed": 3
+        "housing": {
+            "base": "opposed_gates",
+            "source": "A handheld cover of ABS. Places of its pins and holes, and how far the grain fades, assumed",
+            "components": [
+                { "base": "pinpoint", "position": [0.026, 0.082] },
+                { "base": "pinpoint", "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 },
+                { "base": "core_pin", "position": [0.062, 0.05] },
+                { "base": "core_pin", "position": [0.118, 0.108], "radius": 0.002 },
+                { "base": "ejector_pin", "position": [0.04, 0.02], "pitch": [0.07, 0.09] }
+            ],
+            "shrinkage": 0.0055,
+            "freezing": 1.2,
+            "weld_loss": 0.85
         },
+        "wet_granules": { "components": [{ "base": "clipped", "position": [-0.045, -0.03] }], "wall": 0.002, "splay": "silver_streaks", "silvering": 1.6, "weld_width": 0.00012, "weld_depth": 6e-6, "jet": { "length": 0.055, "width": 0.0022, "turn": 0.6, "swing": 0.0045, "fold": 0.011, "dulling": 0.25 }, "seed": 3 },
         "crate": {
-            "gates": [{ "position": [0.0, 0.0], "rate": 1.0 }],
-            "scar": "torn",
+            "components": [
+                { "base": "torn", "position": [0.0, 0.0] },
+                { "base": "ejector_pin", "position": [0.012, -0.018], "pitch": [0.075, 0.09] }
+            ],
             "ribs": { "pitch": 0.05, "thickness": 0.002 },
-            "ejectors": "round_pins",
             "wall": 0.003,
             "shrinkage": 0.022,
             "packing": 0.3,

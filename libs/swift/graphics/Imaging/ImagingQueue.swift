@@ -1,4 +1,3 @@
-internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -15,11 +14,6 @@ public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PressurePolicy: Sendable {
-    case manual
-    case automatic
-}
 
 public struct ImageTexture: Sendable {
     public let texture: any MTLTexture
@@ -46,21 +40,6 @@ public struct ImageTexture: Sendable {
         case nil: throw .unreadableImage(nil)
         }
     }
-}
-
-internal final class PressureSubscription: Sendable {
-    private let task = Mutex<Task<Void, Never>?>(nil)
-
-    deinit { stop() }
-
-    func observe<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S, handler: @escaping @Sendable (MemoryPressure) async -> Void) -> Task<Void, Never> {
-        let next = Task { await levels.prefix(while: { _ in !Task.isCancelled }).forEach(handler) }
-        let previous = task.withLock { held in exchange(&held, with: next) }
-        previous?.cancel()
-        return next
-    }
-
-    func stop() { task.withLock { held in held.take() }?.cancel() }
 }
 
 actor PixelBufferTextureCache {
@@ -111,7 +90,7 @@ actor PixelBufferTextureCache {
     func flush() { CVMetalTextureCacheFlush(cache, 0) }
 }
 
-final class ImageResources: Sendable {
+final class ImageResources: MemoryPressureResponder {
     private struct Context: Hashable {
         let device: ObjectIdentifier
         let space: PixelColorSpace
@@ -122,7 +101,7 @@ final class ImageResources: Sendable {
     let queue: any MTLCommandQueue
     let context: CIContext
     let textureCache: PixelBufferTextureCache
-    private let pressure = PressureSubscription()
+    let pressure = PressureSubscription()
 
     init(device: any MTLDevice, color: PixelContract, label: String) throws(RenderingError) {
         let queue: any MTLCommandQueue =
@@ -152,8 +131,6 @@ final class ImageResources: Sendable {
         }
     }
 
-    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.levels().filter { level in level > .normal }) { [weak self] level in await self?.applyMemoryPressure(level) } }
-
     func applyMemoryPressure(_ level: MemoryPressure) async {
         await textureCache.flush()
         switch level {
@@ -163,11 +140,11 @@ final class ImageResources: Sendable {
     }
 }
 
-public final class ImagingQueue: Sendable {
+public final class ImagingQueue: MemoryPressureResponder {
     public let ring: FrameRing
     public let colorContract: PixelContract
+    public let pressure = PressureSubscription()
     private let resources: ImageResources
-    private let pressure = PressureSubscription()
 
     fileprivate init(ring: FrameRing, colorContract: PixelContract, resources: ImageResources) {
         self.ring = ring
@@ -178,10 +155,7 @@ public final class ImagingQueue: Sendable {
     public convenience init(ring: FrameRing, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue") throws(RenderingError) {
         let resources = try ImageResources(device: ring.device, color: colorContract, label: label)
         self.init(ring: ring, colorContract: colorContract, resources: resources)
-        switch pressurePolicy {
-        case .manual: ()
-        case .automatic: observeSystemPressure()
-        }
+        observePressure(by: pressurePolicy)
     }
 
     public convenience init(
@@ -189,7 +163,7 @@ public final class ImagingQueue: Sendable {
     ) throws(RenderingError) { try self.init(ring: FrameRing(device: device, depth: depth, label: "\(label).FrameRing"), colorContract: colorContract, pressurePolicy: pressurePolicy, label: label) }
 
     public var device: any MTLDevice { ring.device }
-    public var classicQueue: any MTLCommandQueue { resources.queue }
+    public var commandQueue: any MTLCommandQueue { resources.queue }
     public var ciContext: CIContext { resources.context }
 
     // --- [RENDERING]
@@ -200,7 +174,7 @@ public final class ImagingQueue: Sendable {
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
-        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: classicQueue) { destination throws(RenderingError) in
+        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: commandQueue) { destination throws(RenderingError) in
             try colorContract.configureDestination(destination, for: role, dithered: dithered)
         }
     }
@@ -279,9 +253,10 @@ public final class ImagingQueue: Sendable {
     // --- [TEXTURES]
 
     public func makeTexture(
-        width: Int, height: Int, role: ColorRole = .working, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .private
+        width: Int, height: Int, role: ColorRole = .working, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget],
+        storageMode: MTLStorageMode = .private
     ) throws(RenderingError) -> any MTLTexture {
-        try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil)
+        try ImageGPU.texture(on: device, width: width, height: height, format: pixelFormat ?? colorContract.pixelFormat(for: role), storage: storageMode, usage: usage)
     }
 
     public func makeTexture(
@@ -291,27 +266,7 @@ public final class ImagingQueue: Sendable {
         try RenderingError.require((0..<max(planes, 1)).contains(planeIndex), .parameters)
         let (width, height) = planes > 0 ? (IOSurfaceGetWidthOfPlane(surface, planeIndex), IOSurfaceGetHeightOfPlane(surface, planeIndex)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
         let format = pixelFormat ?? metalFormat(for: IOSurfaceGetPixelFormat(surface), plane: planeIndex) ?? colorContract.pixelFormat(for: .working)
-        return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface, planeIndex: planeIndex)
-    }
-
-    private func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?, planeIndex: Int = 0
-    ) throws(RenderingError) -> any MTLTexture {
-        let limit = device.maximumTexture2DExtent
-        try RenderingError.require(width > 0 && height > 0, .parameters)
-        try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = storageMode
-        descriptor.usage = usage
-        let texture: (any MTLTexture)? =
-            switch surface {
-            case let surface?: device.makeTexture(descriptor: descriptor, iosurface: surface, plane: planeIndex)
-            case nil: device.makeTexture(descriptor: descriptor)
-            }
-        return switch texture {
-        case let texture?: texture
-        case nil: throw .unavailable(.texture(width: width, height: height))
-        }
+        return try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .shared, usage: usage, over: (surface, planeIndex))
     }
 
     public func makeMetalTexture(
@@ -320,15 +275,14 @@ public final class ImagingQueue: Sendable {
         try await resources.textureCache.makeTexture(from: pixelBuffer, pixelFormat: pixelFormat, planeIndex: planeIndex, fallback: colorContract.pixelFormat(for: .working))
     }
 
+    public func picture(rendered texture: any MTLTexture, role: ColorRole = .working) throws(RenderingError) -> ImageTexture {
+        let alpha: metal_pixel_alpha = colorContract.alphaMode(for: role) == .premultiplied ? .premultiplied : .opaque
+        return ImageTexture(texture, colorSpace: try colorContract.colorSpace(for: role), orientation: .downMirrored, alpha: alpha)
+    }
+
     public func flushTextureCache() async { await resources.textureCache.flush() }
 
     // --- [MEMORY_PRESSURE]
-
-    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
-
-    @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.observe(levels) { [weak self] level in await self?.applyMemoryPressure(level) }
-    }
 
     public func applyMemoryPressure(_ level: MemoryPressure) async {
         await resources.applyMemoryPressure(level)
@@ -337,8 +291,6 @@ public final class ImagingQueue: Sendable {
         case .critical: ring.releaseIdleMemory()
         }
     }
-
-    public func stopObservingPressure() { pressure.stop() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -354,29 +306,20 @@ extension CIContext {
         let region = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: target.size) : target)
         let source = try region.finitePixelExtent().integral
         try RenderingError.require(source.width <= target.width && source.height <= target.height, .region)
-        let schedule = ImagingContextCache.renders
-        try await schedule.settled()
-        _ = try schedule.clearFault()
-        let slot = try await schedule.acquire()
-        let result = Deferred<Void, RenderingError>()
-        do throws(RenderingError) {
+        try await ImagingContextCache.renders.run { finish throws(RenderingError) in
             let commands =
                 switch queue.makeCommandBuffer() {
                 case let buffer?: buffer
-                case nil: throw RenderingError.unavailable(.commandBuffer(slot))
+                case nil: throw RenderingError.renderFailed(nil)
                 }
             let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
             try configure(destination)
             _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: source, to: destination, at: .zero) }
-            let ticket = try schedule.begin(
-                on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in () }) }, retire: { [self] in withExtendedLifetime((self, queue, image, texture)) {} })
-            commands.addCompletedHandler { commands in schedule.complete(ticket, with: .init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
+            commands.addCompletedHandler { [self] commands in
+                withExtendedLifetime((self, queue, image, texture)) { finish(.init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
+            }
             commands.commit()
-        } catch {
-            schedule.release(slot)
-            throw error
         }
-        try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
         try RenderingError.checkCancellation()
     }
 }
@@ -392,8 +335,7 @@ extension Renderer {
         case nil: return try await queue.createCGImage(from: image, bounds: extent.integral, role: outputRole, highlights: highlights)
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
-            let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
-            let evaluated = try program(source, queue)
+            let evaluated = try program(queue.picture(rendered: texture), queue)
             try await queue.render(image, to: texture, bounds: extent.integral, role: .working)
             return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole, highlights: highlights)
         }

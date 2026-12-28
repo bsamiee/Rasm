@@ -4,6 +4,7 @@ public import CoreVideo
 public import Encoding
 public import Foundation
 public import Metal
+public import SchedulingLayout
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,16 +31,8 @@ public import Tagged
     case renderFailed(NSError?)
     case exportFailed(NSError?)
     case auxiliaryDataRejected(String)
-    case denoisingFailed(DenoiseFailure, NSError?)
+    case operationFailed(scheduling_status, NSError?)
     case cancelled
-
-    @CaseDescription public enum DenoiseFailure: Equatable, Sendable {
-        case invalidRequest
-        case unsupportedHardware
-        case outOfMemory
-        case timedOut
-        case executionFailed
-    }
 
     @CaseDescription public enum Resource: Equatable, Sendable {
         case device
@@ -144,10 +137,30 @@ extension RenderingError {
         }
     }
 
+    public var refusal: Refusal? {
+        switch self {
+        case .refused(let refusal): refusal
+        case .operationFailed(let status, let error?): Refusal(status, error)
+        default: nil
+        }
+    }
+
     public var refusesResubmission: Bool {
         switch (self, gpuFault) {
-        case (.renderStalled, _), (.refused, _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
+        case _ where refusal != nil: true
+        case (.renderStalled, _), (.operationFailed(.timed_out, _), _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
         case (_, .displaced?), (_, .outOfMemory?), (_, nil): false
+        }
+    }
+
+    @unsafe package static func settling(_ call: (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(Self) {
+        var reported: UnsafeMutableRawPointer?
+        let status = unsafe call(&reported)
+        let error = unsafe reported.map { error in unsafe Unmanaged<NSError>.fromOpaque(error).takeRetainedValue() }
+        switch status {
+        case .done: ()
+        case .cancelled: throw .cancelled
+        default: throw .operationFailed(status, error)
         }
     }
 
@@ -178,5 +191,23 @@ extension RenderingError {
 
     package static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(Self) {
         try require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
+    }
+}
+
+extension RenderingError.Refusal {
+    fileprivate init?(_ status: scheduling_status, _ error: NSError) {
+        let details = error.userInfo
+        let reason: Reason =
+            switch (details[SCHEDULING_ERROR_LEAST_KEY] as? Double, details[SCHEDULING_ERROR_MOST_KEY] as? Double) {
+            case (let least?, let most): .outside(least...max(least, most ?? .infinity))
+            case (nil, let most?): .outside(-.infinity...most)
+            case (nil, nil) where status == .missing: .missing
+            case (nil, nil) where status == .unsupported: .unsupported
+            case (nil, nil): .invalid
+            }
+        switch (details[SCHEDULING_ERROR_CONTROL_KEY] as? String, details[SCHEDULING_ERROR_ROW_KEY] as? Int) {
+        case (let control?, let row): self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, stating: error.localizedDescription)
+        case (nil, _): return nil
+        }
     }
 }

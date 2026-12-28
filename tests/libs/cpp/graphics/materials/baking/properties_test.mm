@@ -853,7 +853,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                              : timber                                                                                ? "material_log/oak"
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
+                                            : name == "material_flow" ? "material_veined/carrara"
                                             : mill                                                   ? "satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));

@@ -81,18 +81,6 @@ struct Pressed_face {
     float twist;
     float shared MEANING("Covariance of the two slopes");
 
-    auto toward(const Pressed_face other, const float share) const -> Pressed_face {
-        return {
-            metal::mix(level, other.level, share),
-            metal::mix(variance, other.variance, share),
-            metal::mix(slope, other.slope, share),
-            metal::mix(hidden, other.hidden, share),
-            metal::mix(bend, other.bend, share),
-            metal::mix(twist, other.twist, share),
-            metal::mix(shared, other.shared, share)
-        };
-    }
-
     static auto swelled(const Pressed_axis x, const Pressed_axis y, const float crossing, const float alternation) -> Pressed_face {
         const auto summed = [](const metal::float3x3 a, const metal::float3x3 b) { return metal::dot(a[0], b[0]) + metal::dot(a[1], b[1]) + metal::dot(a[2], b[2]); };
         const float both = 1.0F - crossing;
@@ -168,18 +156,20 @@ inline auto field_pressing::pressed(const Dual<2> across, const Dual<2> along, c
         const Pressed_axis y = blocks ? cut(along * lean.x - across * lean.y, pitch.y) : Pressed_axis{Dual<2>(), {even, even}};
         const auto swelled = [&] { return Pressed_face::swelled(x, y, metal::min(crossing, 1.0F), alternation); };
         const auto mitred = [&] { return Pressed_face::mitred(x, y, drawn_section(drawn, corners.count, fillet / pitch.x).levels(), alternation); };
-        const Pressed_face face = flat <= 0.0F ? swelled() : flat >= 1.0F ? mitred() : swelled().toward(mitred(), flat);
-        const float2 power = face.hidden + face.slope * face.slope;
         const auto sheared = Dual<2>::outer(x.place.slope, y.place.slope);
         const auto paired = sheared + metal::transpose(sheared);
         const auto along_each = [&](const float2 rate) { return Dual<2>::outer(x.place.slope, x.place.slope * rate.x) + Dual<2>::outer(y.place.slope, y.place.slope * rate.y); };
-        return Dual<2>{
-            depth * face.level,
-            depth * (face.slope.x * x.place.slope + face.slope.y * y.place.slope),
-            depth * (along_each(face.bend) + paired * face.twist + x.place.curvature * face.slope.x + y.place.curvature * face.slope.y),
-            depth * depth * face.variance,
-            depth * depth * (along_each(face.hidden) + paired * face.shared + x.place.slope_covariance * power.x + y.place.slope_covariance * power.y)
+        const auto raised = [&](const Pressed_face face) -> Dual<2> {
+            const float2 power = face.hidden + face.slope * face.slope;
+            return {
+                depth * face.level,
+                depth * (face.slope.x * x.place.slope + face.slope.y * y.place.slope),
+                depth * (along_each(face.bend) + paired * face.twist + x.place.curvature * face.slope.x + y.place.curvature * face.slope.y),
+                depth * depth * face.variance,
+                depth * depth * (along_each(face.hidden) + paired * face.shared + x.place.slope_covariance * power.x + y.place.slope_covariance * power.y)
+            };
         };
+        return flat <= 0.0F ? raised(swelled()) : flat >= 1.0F ? raised(mitred()) : mix(raised(swelled()), raised(mitred()), Dual<2>(flat), 1.0F);
     };
     return pitch.x > 0.0F && depth != 0.0F ? figured() : Dual<2>();
 }

@@ -145,7 +145,7 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
         const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
         const Surface_location own = skin_location(member.along + member.draw.x, member.across + member.draw.y, {});
         const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, own) : Crease_relief{};
-        const Surface_location middle{skin.at.point - float3(member.along.value, member.across.value, 0.0F), skin.at.dx, skin.at.dy};
+        const Surface_location middle = skin.at.shifted(-float3(member.along.value, member.across.value, 0.0F));
         const float3 marked = marking.over(float3(plate.solved().color), middle, metal::max3(skin.pixel.value, 2.0F * member.half_extent.x, 2.0F * member.half_extent.y), member.draw.x);
         const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
         const float edged = shading * metal::exp(-metal::max(member.edge.value, 0.0F) / (metal::max(rim, FLT_EPSILON) * narrow));

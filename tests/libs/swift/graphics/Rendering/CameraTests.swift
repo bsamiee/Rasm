@@ -1,3 +1,4 @@
+internal import Darwin
 internal import Testing
 internal import simd
 
@@ -8,19 +9,22 @@ internal import simd
 private let aspect = 1.6
 private let site = SIMD3<Double>(10_000, -7_000, 130)
 private let lenses: [CameraLens] = [.perspective(height: 0.7), .parallel(height: 6)]
+private let wideLenses: [CameraLens] = [
+    .fisheye(height: 2), .fisheye(height: 3, factor: -0.5), .fisheye(height: 2.5, factor: 0.5), .panorama(height: 2), .cylindrical(height: 1.4), .panini(height: 1.2, straightening: 0.5)
+]
 
 extension CameraPose {
     fileprivate static func watching(_ lens: CameraLens) throws -> Self { try #require(Self(eye: site + SIMD3(6, -9, 5), target: site + SIMD3(1, 2, 1), lens: lens)) }
 
     fileprivate func place(of point: SIMD3<Double>, from origin: SIMD3<Double>? = nil) throws -> SIMD2<Double> {
-        try #require(Camera(self, aspect: aspect, from: origin ?? self.origin())).place(of: point)
+        try #require(Camera(self, aspect: aspect, from: origin ?? self.origin())).drawn(point)
     }
 }
 
 extension Camera {
     fileprivate func clip(_ point: SIMD3<Double>) throws -> SIMD4<Float> { try #require(clipFromScene) * SIMD4(scene(point), 1) }
 
-    fileprivate func place(of point: SIMD3<Double>) throws -> SIMD2<Double> {
+    fileprivate func drawn(_ point: SIMD3<Double>) throws -> SIMD2<Double> {
         let clip = try SIMD4<Double>(clip(point))
         return SIMD2(0.5 + clip.x / clip.w / 2, 0.5 - clip.y / clip.w / 2)
     }
@@ -100,6 +104,26 @@ struct CameraTests {
         #expect(try simd_distance(changed.place(of: top), pose.place(of: top)) < 1e-4)
     }
 
+    @Test(arguments: [(CameraLens.fisheye(height: 3), 1.2), (.fisheye(height: 3, factor: -0.5), 2 * sin(0.6)), (.panorama(height: 3), 1.2)] as [(CameraLens, Double)])
+    func aRoomSeenThroughAWideLensPutsItsCornerWhereTheProjectionStates(_ lens: CameraLens, _ reach: Double) throws {
+        let pose = try #require(CameraPose(eye: site, target: site + SIMD3(0, 4, 0), lens: lens))
+        let corner = site + SIMD3(sin(1.2), cos(1.2), 0) * 5
+        let camera = try #require(Camera(pose, aspect: 2, from: pose.origin()))
+        let place = try #require(camera.place(of: corner))
+        #expect(simd_distance(place, SIMD2(0.5 + reach / lens.height / 2, 0.5)) < 1e-5)
+        #expect(camera.clipFromScene == nil)
+    }
+
+    @Test(arguments: wideLenses, [0, 0.2]) func aFittedModelStaysInsideAWideLens(_ centered: CameraLens, _ rise: Double) throws {
+        var lens = centered
+        lens.shift.y = rise
+        let bounds = BoundingBox(minimum: site + SIMD3(-3, 10, 0), maximum: site + SIMD3(5, 14, 9))
+        let pose = try CameraPose.watching(lens).fitted(to: bounds, aspect: aspect, filling: 0.8)
+        let camera = try #require(Camera(pose, aspect: aspect, from: pose.origin()))
+        let places = try bounds.corners.map { corner in try #require(camera.place(of: corner)) }
+        #expect(places.filter { place in simd_reduce_max(simd_abs(place - 0.5)) > 0.4 + 1e-4 } == [])
+    }
+
     @Test func aPlanLooksDownWithNorthUp() throws {
         let plan = try #require(CameraPose(eye: SIMD3(0, 0, 20), target: .zero, lens: .parallel(height: 10)))
         #expect(plan.up == SIMD3(0, 1, 0))
@@ -142,14 +166,17 @@ struct CameraTests {
         #expect(Camera(clipFromWorld: simd_double4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0.4, 0.4, -0.01, 0), SIMD4(0, 0, 0.5, 1))) == nil)
     }
 
-    @Test(arguments: lenses) func oneTileOfAPosterShowsItsPartOfThePicture(_ lens: CameraLens) throws {
+    @Test(arguments: lenses + wideLenses) func oneTileOfAPosterShowsItsPartOfThePicture(_ lens: CameraLens) throws {
         let pose = try CameraPose.watching(lens)
         let camera = try #require(Camera(pose, aspect: aspect, from: pose.origin()))
         let (corner, size) = (SIMD2(0.25, 0.5), SIMD2(0.125, 0.25))
         let tile = try #require(camera.cropped(to: corner, size: size))
         let point = pose.point(at: SIMD2(0.3, 0.6), aspect: aspect)
-        #expect(try simd_distance(tile.place(of: point), (camera.place(of: point) - corner) / size) < 1e-4)
-        #expect(try simd_distance(camera.measured(from: pose.target + 3).place(of: point), camera.place(of: point)) < 1e-4)
+        let (whole, part) = (try #require(camera.place(of: point)), try #require(tile.place(of: point)))
+        let moved = try #require(camera.measured(from: pose.target + 3).place(of: point))
+        #expect(simd_distance(whole, SIMD2(0.3, 0.6)) < 1e-4)
+        #expect(simd_distance(part, (whole - corner) / size) < 1e-4)
+        #expect(simd_distance(moved, whole) < 1e-4)
         #expect(camera.cropped(to: .zero, size: .zero) == nil)
     }
 }

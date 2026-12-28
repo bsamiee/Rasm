@@ -61,7 +61,7 @@
         "zellige": {
             "cell": "stack",
             "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
-            "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
+            "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "hurst": 0.74, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
             "joint": [0.0014, 0.0014],
             "depth": 0.004,
@@ -88,7 +88,7 @@
             "size": [0.0993, 0.0993],
             "joint": [0.0007, 0.0007],
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.012, 0.012], "turn": 0.006, "thickness": 0.0005, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
-            "edge": { "chips": { "share": 0.12, "size": 0.0025, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 2 }, "width": 0.0, "depth": 0.0, "corner": 0.0003 },
+            "edge": { "chips": { "share": 0.12, "size": 0.0025, "slope": 0.4, "jag": 0.3, "hurst": 0.74, "halvings": 2 }, "width": 0.0, "depth": 0.0, "corner": 0.0003 },
             "turns": 1,
             "seed": 64
         },
@@ -120,7 +120,8 @@
     "field_figure": {
         "petal": { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.0, 0.0, 1.0, 0.0], "second": [0.1, 0.2, 0.0, 0.0] } },
         "star": { "shape": { "operation": "polygon", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 8.0, 0.235], "second": [0.0, 0.0, 0.0, 0.0] } },
-        "ring": { "shape": { "operation": "ring", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 2.0, 0.05], "second": [0.0, 0.0, 0.0, 0.0] } }
+        "ring": { "shape": { "operation": "ring", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 2.0, 0.05], "second": [0.0, 0.0, 0.0, 0.0] } },
+        "band": { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } } } }
     },
     "material_motif": {
         "marigold_petals": {
@@ -128,20 +129,20 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "petal", "shape": { "first": [0.257, 0.0, 0.41, 0.0], "second": [0.027, 0.06, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.181726, 0.181726, 0.289914, 0.289914], "second": [0.027, 0.06, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.519816, 0.103398, 0.68655, 0.136563], "second": [0.03, 0.06, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.440679, 0.294452, 0.582029, 0.388899], "second": [0.03, 0.06, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.605751, 0.486205, 0.502338, 0.351434], "second": [0.027625, 0.0425, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.752165, 0.401673, 0.687156, 0.244728], "second": [0.027625, 0.0425, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.915468, 0.357916, 0.893295, 0.189494], "second": [0.027625, 0.0425, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.903946, 0.768106, 0.841186, 0.61659], "second": [0.051, 0.085, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [1.09758, 0.235589, 1.09758, 0.235589], "second": [0.085, 0.085, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.902416, 0.235589, 0.902416, 0.235589], "second": [0.085, 0.085, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.764411, 0.0975843, 0.764411, 0.0975843], "second": [0.085, 0.085, 0.0, 0.0] } }
+                        { "base": "petal", "shape": { "first": [0.019275, 0.0, 0.03075, 0.0], "second": [0.002025, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.013629, 0.013629, 0.021744, 0.021744], "second": [0.002025, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.038986, 0.007755, 0.051491, 0.010242], "second": [0.00225, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.033051, 0.022084, 0.043652, 0.029167], "second": [0.00225, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.045431, 0.036465, 0.037675, 0.026358], "second": [0.002072, 0.003188, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.056412, 0.030125, 0.051537, 0.018355], "second": [0.002072, 0.003188, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.06866, 0.026844, 0.066997, 0.014212], "second": [0.002072, 0.003188, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.067796, 0.057608, 0.063089, 0.046244], "second": [0.003825, 0.006375, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.082319, 0.017669, 0.082319, 0.017669], "second": [0.006375, 0.006375, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.067681, 0.017669, 0.067681, 0.017669], "second": [0.006375, 0.006375, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.057331, 0.007319, 0.057331, 0.007319], "second": [0.006375, 0.006375, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
             "wander": 0.0003,
@@ -155,12 +156,12 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.09, 0.09, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [1.0, 1.0, 1.0, 1.0], "second": [0.1, 0.1, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [1.0, 0.0, 1.0, 0.0], "second": [0.1, 0.1, 0.0, 0.0] } }
+                        { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.00675, 0.00675, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.075, 0.075, 0.075, 0.075], "second": [0.0075, 0.0075, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.075, 0.0, 0.075, 0.0], "second": [0.0075, 0.0075, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
             "wander": 0.0003,
@@ -174,18 +175,18 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "ring", "shape": { "first": [1.12, 1.12, 2.0, 0.0196429] } },
-                        { "base": "ring", "shape": { "first": [0.92, 0.92, 2.0, 0.023913] } },
-                        { "base": "petal", "shape": { "first": [0.844631, 0.624905, 0.801005, 0.519583], "second": [0.066, 0.12, 0.0, 0.0] } },
-                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-1.0, -1.0] } }, "first": [0.162, 0.162, 2.0, 0.135802] } },
-                        { "base": "petal", "shape": { "first": [0.934239, 0.934239, 0.89747, 0.89747], "second": [0.018, 0.03, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [1.0, 0.907, 1.0, 0.855], "second": [0.018, 0.03, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.187086, 0.0774934, 0.318738, 0.132026], "second": [0.0325, 0.065, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.860321, 0.337216, 0.793351, 0.498895], "second": [0.065, 0.1, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.662784, 0.139679, 0.501105, 0.206649], "second": [0.065, 0.1, 0.0, 0.0] } }
+                        { "base": "ring", "shape": { "first": [0.084, 0.084, 2.0, 0.0196429] } },
+                        { "base": "ring", "shape": { "first": [0.069, 0.069, 2.0, 0.023913] } },
+                        { "base": "petal", "shape": { "first": [0.063347, 0.046868, 0.060075, 0.038969], "second": [0.00495, 0.009, 0.0, 0.0] } },
+                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.01215, 0.01215, 2.0, 0.135802] } },
+                        { "base": "petal", "shape": { "first": [0.070068, 0.070068, 0.06731, 0.06731], "second": [0.00135, 0.00225, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.075, 0.068025, 0.075, 0.064125], "second": [0.00135, 0.00225, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.014031, 0.005812, 0.023905, 0.009902], "second": [0.002437, 0.004875, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.064524, 0.025291, 0.059501, 0.037417], "second": [0.004875, 0.0075, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.049709, 0.010476, 0.037583, 0.015499], "second": [0.004875, 0.0075, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
             "wander": 0.0004,
@@ -199,14 +200,14 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "petal", "shape": { "first": [-1.15, -0.52, -0.44, -0.52], "second": [0.11, 0.11, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.44, -0.52, -0.44, 0.52], "second": [0.11, 0.11, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.44, 0.52, 0.44, 0.52], "second": [0.11, 0.11, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.44, 0.52, 0.44, -0.52], "second": [0.11, 0.11, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.44, -0.52, 1.15, -0.52], "second": [0.11, 0.11, 0.0, 0.0] } }
+                        { "base": "petal", "shape": { "first": [-0.08625, -0.039, -0.033, -0.039], "second": [0.00825, 0.00825, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.033, -0.039, -0.033, 0.039], "second": [0.00825, 0.00825, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.033, 0.039, 0.033, 0.039], "second": [0.00825, 0.00825, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.033, 0.039, 0.033, -0.039], "second": [0.00825, 0.00825, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.033, -0.039, 0.08625, -0.039], "second": [0.00825, 0.00825, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "wander": 0.00031,
             "reach": 0.014,
@@ -218,14 +219,14 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "petal", "shape": { "first": [0.52, -1.15, 0.52, -0.44], "second": [0.09, 0.09, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.52, -0.44, -0.52, -0.44], "second": [0.09, 0.09, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.52, -0.44, -0.52, 0.44], "second": [0.09, 0.09, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.52, 0.44, 0.52, 0.44], "second": [0.09, 0.09, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.52, 0.44, 0.52, 1.15], "second": [0.09, 0.09, 0.0, 0.0] } }
+                        { "base": "petal", "shape": { "first": [0.039, -0.08625, 0.039, -0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.039, -0.033, -0.039, -0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.039, -0.033, -0.039, 0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.039, 0.033, 0.039, 0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.039, 0.033, 0.039, 0.08625], "second": [0.00675, 0.00675, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "wander": 0.00031,
             "reach": 0.014,
@@ -237,27 +238,33 @@
                 "field": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "petal", "shape": { "first": [-0.44, 0.29, -0.44, 0.52], "second": [0.1, 0.1, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.44, -0.52, 0.44, -0.28], "second": [0.1, 0.1, 0.0, 0.0] } }
+                        { "base": "petal", "shape": { "first": [-0.033, 0.02175, -0.033, 0.039], "second": [0.0075, 0.0075, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.033, -0.039, 0.033, -0.021], "second": [0.0075, 0.0075, 0.0, 0.0] } }
                     ]
                 },
-                "extent": [2.0, 2.0]
+                "extent": [0.15, 0.15]
             },
             "wander": 0.00031,
             "reach": 0.014,
             "hurst": 0.9,
             "seed": 73
         },
-        "eight_pointed_star": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "first": [0.78, 0.78, 8.0, 0.235] } }] }, "extent": [2.0, 2.0] }, "wander": 0.0002, "reach": 0.02, "hurst": 0.9, "seed": 76 },
+        "eight_pointed_star": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "first": [0.0585, 0.0585, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0002, "reach": 0.02, "hurst": 0.9, "seed": 76 },
         "star_corners": {
-            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[2]": [-1.0, -1.0] } }, "first": [0.42, 0.42, 8.0, 0.235] } }] }, "extent": [2.0, 2.0] },
+            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.0315, 0.0315, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] },
             "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
             "wander": 0.0002,
             "reach": 0.02,
             "hurst": 0.9,
             "seed": 77
         },
-        "star_heart": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[0]": [0.92388, -0.382683], "[1]": [0.382683, 0.92388] } }, "first": [0.34, 0.34, 8.0, 0.235] } }] }, "extent": [2.0, 2.0] }, "wander": 0.0002, "reach": 0.02, "hurst": 0.9, "seed": 78 },
+        "star_heart": {
+            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[0]": [0.92388, -0.382683], "[1]": [0.382683, 0.92388] } }, "first": [0.0255, 0.0255, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] },
+            "wander": 0.0002,
+            "reach": 0.02,
+            "hurst": 0.9,
+            "seed": 78
+        },
         "medallion": {
             "shape": {
                 "field": {
@@ -330,140 +337,64 @@
             "hurst": 0.9,
             "seed": 85
         },
-        "medallion_line": {
-            "base": "medallion",
+        "dipped_foot": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.0475] } }, "first": [1.0, 0.0275, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0025, "reach": 0.05, "hurst": 1.0, "shift": 0.003, "seed": 91 },
+        "dipped_shoulder": { "base": "dipped_foot", "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.0425] } }, "first": [1.0, 0.0325, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "seed": 92 },
+        "carved_petals": {
             "shape": {
-                "knots": [
-                    [-1.0, 0.9989],
-                    [0.0, -0.0011],
-                    [1.0, 0.9989]
-                ]
-            }
-        },
-        "medallion_petals_line": {
-            "base": "medallion_petals",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.9989],
-                    [0.0, -0.0011],
-                    [1.0, 0.9989]
-                ]
-            }
-        },
-        "medallion_leaves_line": {
-            "base": "medallion_leaves",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.9989],
-                    [0.0, -0.0011],
-                    [1.0, 0.9989]
-                ]
-            }
-        },
-        "medallion_heart_line": {
-            "base": "medallion_heart",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.9989],
-                    [0.0, -0.0011],
-                    [1.0, 0.9989]
-                ]
-            }
-        },
-        "medallion_border_line": {
-            "base": "medallion_border",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.9989],
-                    [0.0, -0.0011],
-                    [1.0, 0.9989]
-                ]
-            }
-        },
-        "eight_pointed_star_line": {
-            "base": "eight_pointed_star",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.984],
-                    [0.0, -0.016],
-                    [1.0, 0.984]
-                ]
-            }
-        },
-        "star_corners_line": {
-            "base": "star_corners",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.984],
-                    [0.0, -0.016],
-                    [1.0, 0.984]
-                ]
-            }
-        },
-        "star_heart_line": {
-            "base": "star_heart",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.984],
-                    [0.0, -0.016],
-                    [1.0, 0.984]
-                ]
-            }
-        },
-        "marigold_petals_line": {
-            "base": "marigold_petals",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.991],
-                    [0.0, -0.009],
-                    [1.0, 0.991]
-                ]
-            }
-        },
-        "marigold_hearts_line": {
-            "base": "marigold_hearts",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.991],
-                    [0.0, -0.009],
-                    [1.0, 0.991]
-                ]
-            }
-        },
-        "interlace_lower_line": {
-            "base": "interlace_lower",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.991],
-                    [0.0, -0.009],
-                    [1.0, 0.991]
-                ]
-            }
-        },
-        "interlace_upper_line": {
-            "base": "interlace_upper",
-            "shape": {
-                "knots": [
-                    [-1.0, 0.991],
-                    [0.0, -0.009],
-                    [1.0, 0.991]
-                ]
-            }
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.018, 0.0, 0.044, 0.0], "second": [0.004, 0.0125, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.0085, 0.0085, 0.0, 0.0] } }
+                    ]
+                },
+                "extent": [0.15, 0.15]
+            },
+            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
+            "wander": 0.0004,
+            "reach": 0.02,
+            "hurst": 0.9,
+            "shift": 0.001,
+            "seed": 93
         }
     },
     "material_decoration": {
-        "in_glaze": { "step": "in", "thickness": 0.00012, "bleeding": 0.0004 },
-        "under_glaze": { "step": "under", "thickness": 6e-5, "bleeding": 0.0003 },
-        "slip": { "base": "under_glaze", "source": "White slip of quartz and frit", "color": { "grains": [{ "name": "slip", "pigment": "pigment_chalk", "share": 0.6 }] }, "thickness": 0.0004, "shoulder": 0.001, "bleeding": 0.0 },
+        "in_glaze": { "step": "in", "thickness": 0.00012, "bleeding": 0.0004, "outline": { "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] }, "thickness": 0.00012 } },
+        "dip": { "step": "in", "source": "A second glaze over the first, the two running into each other", "thickness": 0.0005, "bleeding": 0.004 },
+        "under_glaze": { "step": "under", "thickness": 6e-5, "bleeding": 0.0003, "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 } },
+        "slip": { "base": "under_glaze", "source": "White slip of quartz and frit", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_chalk", "share": 0.6 }] }, "thickness": 0.0004, "shoulder": 0.001, "bleeding": 0.0 },
         "sgraffito": { "base": "under_glaze", "source": "Slip scraped off to the clay", "thickness": 0.0, "relief": -0.0005, "shoulder": 0.0006, "bleeding": 0.0 },
-        "greased_line": { "step": "resist", "source": "Line of manganese in grease, https://www.mdpi.com/2076-3417/11/16/7212", "color": { "grains": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 4e-5, "bleeding": 0.0002 },
-        "cell": { "step": "filled", "thickness": 0.0004, "shoulder": 0.0018, "bleeding": 0.0002 },
-        "overglaze_line": { "step": "over", "color": { "grains": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5, "bleeding": 0.0001, "luster": { "roughness": 0.3 } },
-        "gold_leaf": { "step": "over", "source": "Gold about a micron thick on Persian tiles, https://www.mdpi.com/2075-163X/13/7/977", "thickness": 1e-6, "luster": { "metal": [1.0, 0.78, 0.34], "metalness": 1.0, "roughness": 0.22 } },
+        "carving": { "base": "sgraffito", "source": "Leaves cut slanting into the raw body, which the glaze fills", "relief": -0.0006, "shoulder": 0.004 },
+        "resist": { "step": "resist", "source": "Wax or tape that keeps the glaze off, the bare clay taking the smoke" },
+        "cell": {
+            "step": "filled",
+            "thickness": 0.0004,
+            "shoulder": 0.0018,
+            "bleeding": 0.0002,
+            "source": "Glazes parted by a line of manganese in grease, https://www.mdpi.com/2076-3417/11/16/7212",
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.0024, "thickness": 4e-5 }
+        },
+        "enamel": {
+            "step": "over",
+            "source": "Lead enamel fixed at a dull red heat",
+            "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] },
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 },
+            "thickness": 6e-5,
+            "shoulder": 0.0008,
+            "bleeding": 0.0001,
+            "luster": { "roughness": 0.2 }
+        },
+        "gold_leaf": {
+            "step": "over",
+            "source": "Gold about a micron thick on Persian tiles, https://www.mdpi.com/2075-163X/13/7/977",
+            "thickness": 1e-6,
+            "luster": { "metal": [1.0, 0.78, 0.34], "metalness": 1.0, "roughness": 0.22 },
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.0022, "thickness": 3e-5 }
+        },
         "luster": {
             "step": "over",
             "source": "Copper and silver grains in a layer of 0.1 to 1 µm under 10 to 20 nm of clear glass, https://www.researchgate.net/publication/230703737_Lustre_Pottery_from_the_13th_to_the_16th_Century_a_Nanostructured_Thin_Metallic_Film",
-            "color": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "oxidized": [3892800.0, 3670400.0, 3358400.0, 3153600.0, 3308800.0, 3603200.0, 2249600.0, 753600.0], "share": 0.12 }] },
+            "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "oxidized": [3892800.0, 3670400.0, 3358400.0, 3153600.0, 3308800.0, 3603200.0, 2249600.0, 753600.0], "share": 0.12 }] },
             "thickness": 5e-7,
             "bleeding": 0.0002,
             "luster": { "metal": [0.96, 0.72, 0.46], "metalness": 0.45, "roughness": 0.12, "cover": 0.015 }
@@ -471,60 +402,106 @@
     },
     "material_ceramic_glazing": {
         "clear": { "glazes": [{ "glaze": "clear" }], "seed": 31 },
-        "celadon": { "base": "clear", "glazes": [{ "glaze": "celadon" }] },
-        "crackle": { "base": "clear", "glazes": [{ "glaze": "crackle" }] },
+        "celadon": {
+            "base": "clear",
+            "source": "Petals carved in the clay, where the glaze stands deeper and greener",
+            "glazes": [{ "glaze": "celadon" }],
+            "decorations": [
+                { "base": "carving", "name": "petals", "motif": "carved_petals" },
+                { "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.02 }] }, "thickness": 0.0004, "bleeding": 0.012 }
+            ]
+        },
+        "crackle": {
+            "base": "clear",
+            "source": "Dark body of Guan ware with 3.5 percent iron under a pale glaze, its rims showing brown, https://doi.org/10.1557/mrs2001.16",
+            "glazes": [{ "glaze": "crackle" }],
+            "decorations": [{ "base": "slip", "name": "body", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_burnt_umber", "share": 0.5 }] }, "thickness": 0.0002 }]
+        },
         "weathered_crackle": { "base": "clear", "glazes": [{ "glaze": "crackle_weathered" }] },
-        "smoked_crackle": { "base": "clear", "glazes": [{ "glaze": "smoked_crackle" }] },
-        "copper_red": { "base": "clear", "glazes": [{ "glaze": "copper_red" }] },
+        "smoked_crackle": { "base": "clear", "source": "Raku, its drawing masked from the glaze and blackened by the smoke", "glazes": [{ "glaze": "smoked_crackle" }], "decorations": [{ "base": "resist", "name": "star", "motif": "eight_pointed_star", "outline": { "width": 0.004 } }] },
+        "copper_red": {
+            "base": "clear",
+            "source": "Dipped twice, the second glaze running to the foot",
+            "glazes": [{ "glaze": "copper_red" }],
+            "decorations": [{ "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.008 }] }, "bleeding": 0.01 }]
+        },
         "oil_spot": { "base": "clear", "glazes": [{ "glaze": "oil_spot" }] },
-        "running_tenmoku": { "base": "clear", "glazes": [{ "glaze": "running_tenmoku" }] },
         "hare_fur": { "base": "clear", "glazes": [{ "glaze": "hare_fur" }] },
-        "crawled": { "base": "clear", "glazes": [{ "glaze": "crawled" }] },
-        "turquoise": { "base": "clear", "glazes": [{ "glaze": "turquoise" }] },
-        "brushed_turquoise": { "base": "clear", "glazes": [{ "glaze": "brushed_turquoise" }] },
+        "ash_over_tenmoku": {
+            "base": "clear",
+            "source": "A pale glaze of straw ash dipped over the upper half of a running black one",
+            "glazes": [{ "glaze": "running_tenmoku" }],
+            "decorations": [
+                {
+                    "base": "dip",
+                    "name": "ash",
+                    "motif": "dipped_shoulder",
+                    "color": {
+                        "dyes": [{ "base": "iron", "name": "iron", "share": 0.01 }],
+                        "colorants": [
+                            { "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.05 },
+                            { "name": "tin", "pigment": "tin_oxide", "share": 0.012 }
+                        ]
+                    },
+                    "bleeding": 0.008
+                }
+            ]
+        },
+        "crawled": {
+            "base": "clear",
+            "source": "Iron slip under a stiff white glaze that drew into beads",
+            "glazes": [{ "glaze": "crawled" }],
+            "decorations": [
+                { "base": "slip", "name": "iron", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00015 },
+                { "base": "sgraffito", "name": "cut", "motif": "interlace_lower" }
+            ]
+        },
+        "turquoise": {
+            "base": "clear",
+            "source": "Black drawn on the clay under a turquoise glaze, as at Kashan",
+            "glazes": [{ "glaze": "turquoise" }],
+            "decorations": [{ "base": "under_glaze", "name": "black", "motif": "azulejo_ground", "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 4e-5 }]
+        },
+        "honey": { "base": "clear", "source": "White slip trailed on red clay under an iron glaze of lead", "glazes": [{ "glaze": "honey" }], "decorations": [{ "base": "slip", "name": "trail", "motif": "interlace_upper", "thickness": 0.0009, "shoulder": 0.0025 }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
-        "glazed_headers": { "base": "clear", "glazes": [{ "glaze": "turquoise", "kind": "glazed" }], "chipped": 0.3 },
-        "cut_mosaic": { "base": "clear", "source": "Pieces of single glazes, each cut from a tile of its own", "glazes": [{ "glaze": "cobalt_blue", "kind": "dot" }, { "glaze": "turquoise" }], "slab": [0.2, 0.2], "chipped": 1.0 },
+        "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
+        "cut_mosaic": { "base": "clear", "source": "Pieces of single glazes, each cut from a tile of its own", "glazes": [{ "pieces": { "kind": "dot" }, "glaze": "cobalt_blue" }, { "glaze": "turquoise" }], "tile": { "size": [0.2, 0.2] }, "chipped": 1.0 },
         "azulejo": {
             "base": "clear",
             "source": "Cobalt lies 50 to 200 µm deep in maiolica glazes, https://www.researchgate.net/publication/229180020_Microanalytical_characterization_of_surface_decoration_in_Majolica_pottery",
             "glazes": [{ "glaze": "tin_white" }],
-            "decorations": [{ "base": "in_glaze", "name": "blue", "motif": "azulejo_ground", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] } }]
+            "decorations": [{ "base": "in_glaze", "name": "blue", "motif": "azulejo_ground", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] } }]
         },
         "marigold": {
             "base": "azulejo",
             "decorations": [
-                { "base": "in_glaze", "name": "petals", "motif": "marigold_petals", "color": { "grains": [{ "name": "orange", "pigment": "pigment_iron_oxide_orange", "share": 0.12 }] }, "relief": 0.0 },
-                { "base": "in_glaze", "name": "hearts", "motif": "marigold_hearts", "color": { "grains": [{ "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.15 }] } },
-                { "base": "in_glaze", "name": "petal_lines", "motif": "marigold_petals_line", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] } },
-                { "base": "in_glaze", "name": "heart_lines", "motif": "marigold_hearts_line", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] } }
+                { "base": "in_glaze", "name": "petals", "motif": "marigold_petals", "color": { "colorants": [{ "name": "orange", "pigment": "pigment_iron_oxide_orange", "share": 0.12 }] }, "outline": { "width": 0.00135 } },
+                { "base": "in_glaze", "name": "hearts", "motif": "marigold_hearts", "color": { "colorants": [{ "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.15 }] }, "outline": { "width": 0.00135 } }
             ]
         },
         "interlace": {
             "base": "azulejo",
             "decorations": [
-                { "base": "in_glaze", "name": "lower", "motif": "interlace_lower", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] } },
-                { "base": "in_glaze", "name": "upper", "motif": "interlace_upper", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.02 }] } },
-                { "base": "in_glaze", "name": "crossings", "motif": "interlace_crossings", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] } },
-                { "base": "in_glaze", "name": "lower_lines", "motif": "interlace_lower_line", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] } },
-                { "base": "in_glaze", "name": "upper_lines", "motif": "interlace_upper_line", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] } }
+                { "base": "in_glaze", "name": "lower", "motif": "interlace_lower", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] }, "outline": { "width": 0.00135 } },
+                { "base": "in_glaze", "name": "upper", "motif": "interlace_upper", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.02 }] }, "outline": { "width": 0.00135 } },
+                { "base": "in_glaze", "name": "crossings", "motif": "interlace_crossings", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.05 }] } }
             ]
         },
         "cuerda_seca": {
             "base": "clear",
-            "glazes": [{ "glaze": { "base": "tin_white", "film": { "thickness": 0.0004 } } }],
+            "glazes": [{ "glaze": { "base": "tin_white", "melt": { "film": { "thickness": 0.0004 } } } }],
             "decorations": [
-                { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.006 }] } },
+                { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.006 }] } },
                 {
                     "base": "cell",
                     "name": "heart",
                     "motif": "star_heart",
                     "color": {
-                        "oxides": [
+                        "dyes": [
                             { "base": "cobalt", "name": "cobalt", "share": 0.006 },
                             { "base": "iron", "name": "iron", "share": 0.01 }
                         ],
-                        "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
+                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
                     }
                 },
                 {
@@ -532,15 +509,12 @@
                     "name": "corners",
                     "motif": "star_corners",
                     "color": {
-                        "grains": [
+                        "colorants": [
                             { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
                             { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
                         ]
                     }
-                },
-                { "base": "greased_line", "name": "star_line", "motif": "eight_pointed_star_line" },
-                { "base": "greased_line", "name": "heart_line", "motif": "star_heart_line" },
-                { "base": "greased_line", "name": "corner_line", "motif": "star_corners_line" }
+                }
             ]
         },
         "haft_rangi": {
@@ -552,42 +526,40 @@
                     "name": "ground",
                     "motif": "medallion",
                     "color": {
-                        "oxides": [
+                        "dyes": [
                             { "base": "cobalt", "name": "cobalt", "share": 0.006 },
                             { "base": "iron", "name": "iron", "share": 0.01 }
                         ],
-                        "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
-                    }
+                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
+                    },
+                    "outline": { "width": 0.0022 }
                 },
-                { "base": "cell", "name": "petals", "motif": "medallion_petals", "color": { "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
+                { "base": "cell", "name": "petals", "motif": "medallion_petals", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "outline": { "width": 0.0022 } },
                 {
                     "base": "cell",
                     "name": "leaves",
                     "motif": "medallion_leaves",
                     "color": {
-                        "grains": [
+                        "colorants": [
                             { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
                             { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
                         ]
-                    }
+                    },
+                    "outline": { "width": 0.0022 }
                 },
                 {
                     "base": "cell",
                     "name": "heart",
                     "motif": "medallion_heart",
                     "color": {
-                        "grains": [
+                        "colorants": [
                             { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
                             { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
                         ]
-                    }
+                    },
+                    "outline": { "width": 0.0022 }
                 },
-                { "base": "cell", "name": "border", "motif": "medallion_border", "color": { "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
-                { "base": "greased_line", "name": "ground_line", "motif": "medallion_line" },
-                { "base": "greased_line", "name": "petal_line", "motif": "medallion_petals_line" },
-                { "base": "greased_line", "name": "leaf_line", "motif": "medallion_leaves_line" },
-                { "base": "greased_line", "name": "heart_line", "motif": "medallion_heart_line" },
-                { "base": "greased_line", "name": "border_line", "motif": "medallion_border_line" }
+                { "base": "cell", "name": "border", "motif": "medallion_border", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "outline": { "width": 0.0022 } }
             ]
         },
         "gilded_haft_rangi": {
@@ -598,54 +570,42 @@
                     "name": "ground",
                     "motif": "medallion",
                     "color": {
-                        "oxides": [
+                        "dyes": [
                             { "base": "cobalt", "name": "cobalt", "share": 0.006 },
                             { "base": "iron", "name": "iron", "share": 0.01 }
                         ],
-                        "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
-                    }
+                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
+                    },
+                    "outline": { "width": 0.0 }
                 },
                 { "base": "gold_leaf", "name": "gilding", "motif": "medallion_petals" },
-                { "base": "gold_leaf", "name": "gilded_heart", "motif": "medallion_heart" },
-                { "base": "overglaze_line", "name": "gilding_line", "motif": "medallion_petals_line" },
-                { "base": "overglaze_line", "name": "heart_line", "motif": "medallion_heart_line" }
+                { "base": "gold_leaf", "name": "gilded_heart", "motif": "medallion_heart" }
             ]
         },
         "luster": { "base": "clear", "glazes": [{ "glaze": "tin_white" }], "decorations": [{ "base": "luster", "name": "ground", "motif": "azulejo_ground" }] },
+        "enameled_crackle": {
+            "base": "clear",
+            "source": "Enamels painted on a crazed glaze and fired again, both crazing as they cool",
+            "glazes": [{ "glaze": "crackle" }],
+            "decorations": [
+                { "base": "enamel", "name": "petals", "motif": "marigold_petals", "outline": { "width": 0.00135 } },
+                { "base": "enamel", "name": "hearts", "motif": "marigold_hearts", "color": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.09 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.01 }] }, "thickness": 0.0003, "outline": { "width": 0.00135 } }
+            ]
+        },
         "painted_under_glaze": {
             "base": "clear",
             "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977",
-            "glazes": [{ "glaze": { "base": "clear", "film": { "thickness": 0.0002, "ior": 1.58 }, "temperature": 1173.0, "maturity": 1173.0 } }],
+            "glazes": [{ "glaze": { "base": "clear", "melt": { "film": { "thickness": 0.0002, "ior": 1.58 } }, "temperature": 1173.0, "maturity": 1173.0 } }],
             "decorations": [
                 { "base": "slip", "name": "slip" },
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "oxides": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] } },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] } },
-                { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "grains": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0 },
-                { "base": "under_glaze", "name": "blue_line", "motif": "eight_pointed_star_line", "color": { "grains": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 },
-                { "base": "under_glaze", "name": "red_line", "motif": "star_heart_line", "color": { "grains": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 },
-                { "base": "under_glaze", "name": "corner_line", "motif": "star_corners_line", "color": { "grains": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 }
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "outline": { "width": 0.0024 } },
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "outline": { "width": 0.0024 } },
+                { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.0024 } }
             ]
         },
         "sgraffito": {
             "base": "clear",
-            "glazes": [
-                {
-                    "glaze": {
-                        "base": "clear",
-                        "recipe": { "oxides": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] },
-                        "film": { "ior": 1.65 },
-                        "load": {
-                            "knots": [
-                                [0.0, 0.7],
-                                [1.0, 1.3]
-                            ]
-                        },
-                        "temperature": 1223.0,
-                        "maturity": 1223.0,
-                        "stray": 0.2
-                    }
-                }
-            ],
+            "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }],
             "decorations": [
                 { "base": "slip", "name": "slip" },
                 { "base": "sgraffito", "name": "cut", "motif": "azulejo_ground" }
@@ -706,14 +666,6 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "stoneware_tile" },
                 { "stage": "material_ceramic_glazing", "base": "oil_spot" },
-                { "stage": "material_pointing", "base": "tile_grout" }
-            ]
-        },
-        "running_tenmoku_tile": {
-            "synonyms": ["temmoku"],
-            "stages": [
-                { "stage": "material_fired_clay", "base": "stoneware_tile" },
-                { "stage": "material_ceramic_glazing", "base": "running_tenmoku" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },
@@ -872,6 +824,30 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "roundel_tile" },
                 { "stage": "material_ceramic_glazing", "base": "clear" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "ash_over_tenmoku_tile": {
+            "synonyms": ["temmoku", "nuka"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "stoneware_tile" },
+                { "stage": "material_ceramic_glazing", "base": "ash_over_tenmoku" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "honey_tile": {
+            "synonyms": ["slipware", "amber glaze", "lead glaze"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "terracotta_tile" },
+                { "stage": "material_ceramic_glazing", "base": "honey" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "enameled_crackle_tile": {
+            "synonyms": ["overglaze enamel", "famille rose", "minai"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "wall_tile" },
+                { "stage": "material_ceramic_glazing", "base": "enameled_crackle" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         }

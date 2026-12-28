@@ -5,14 +5,19 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <expected>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
 
 #include "graphics/scheduling/pipelines.hpp"
 #include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/timing.h"
+#include "graphics/scheduling/timing.hpp"
 #include "metal/compute.hpp"
 #include "metal/compute_harness.hpp"
 
@@ -76,21 +81,22 @@ TEST_CASE("a shader library built from other headers than its host is refused an
 TEST_CASE("one slow command leaves its kernel usable once it runs fast again", "[scheduling]") {
     constexpr auto work = 1.0e6;
     constexpr auto budget = 0.008;
-    const auto slow = Cost{}.observed(work, 0.002).observed(work, 0.02);
-    const auto recovered = slow.observed(work, 0.002).observed(work, 0.002).observed(work, 0.002).observed(work, 0.002);
-    CHECK(slow.estimate(work) > budget);
-    CHECK(recovered.estimate(work) < budget);
-    CHECK(recovered.permits(work, budget));
+    const auto taking = [](double seconds) static { return [=](const scheduling_cost& prior, std::size_t) { return scheduling_cost_observe(prior, work, seconds); }; };
+    const auto slow = taking(0.02)(taking(0.002)({}, 0UZ), 0UZ);
+    const auto recovered = std::ranges::fold_left(std::views::indices(4UZ), slow, taking(0.002));
+    CHECK(scheduling_cost_estimate(slow, work) > budget);
+    CHECK(scheduling_cost_estimate(recovered, work) < budget);
+    CHECK(scheduling_cost_permits(recovered, work, budget) != 0U);
 }
 
 TEST_CASE("a new setting of a kernel predicts what its neighbor took and starts in small parts", "[scheduling]") {
     constexpr auto work = 1.0e6;
     constexpr auto budget = 0.008;
-    const auto neighbor = Cost{}.observed(work, 0.004);
+    const auto neighbor = scheduling_cost_observe({}, work, 0.004);
     const auto fresh = Timing{neighbor}.read();
-    CHECK(fresh.estimate(work) <= neighbor.estimate(work));
-    CHECK_FALSE(fresh.permits(work, budget));
-    CHECK(fresh.permits(work / 8.0, budget));
+    CHECK(scheduling_cost_estimate(fresh, work) <= scheduling_cost_estimate(neighbor, work));
+    CHECK(scheduling_cost_permits(fresh, work, budget) == 0U);
+    CHECK(scheduling_cost_permits(fresh, work / 8.0, budget) != 0U);
 }
 
 TEST_CASE("a time taken on scratch leaves room to spare, yields to a dearer neighbor and goes with the first real run", "[scheduling]") {
@@ -99,12 +105,12 @@ TEST_CASE("a time taken on scratch leaves room to spare, yields to a dearer neig
     constexpr auto real = 0.003;
     const auto [neighbor, expected] = GENERATE(table<double, double>({{0.0001, 4.0 * tried}, {0.006, 0.006}}));
     CAPTURE(neighbor);
-    Timing timing{Cost{}.observed(work, neighbor)};
-    timing.update(true, [](const Cost& prior) static { return prior.observed(work, tried); });
-    CHECK_THAT(timing.read().estimate(work), Catch::Matchers::WithinRel(expected));
-    CHECK_FALSE(timing.measured().known());
-    timing.update(false, [](const Cost& prior) static { return prior.observed(work, real); });
-    CHECK_THAT(timing.read().estimate(work), Catch::Matchers::WithinRel(real));
+    Timing timing{scheduling_cost_observe({}, work, neighbor)};
+    timing.update(true, [](const scheduling_cost& prior) static { return scheduling_cost_observe(prior, work, tried); });
+    CHECK_THAT(scheduling_cost_estimate(timing.read(), work), Catch::Matchers::WithinRel(expected));
+    CHECK_FALSE(known(timing.measured()));
+    timing.update(false, [](const scheduling_cost& prior) static { return scheduling_cost_observe(prior, work, real); });
+    CHECK_THAT(scheduling_cost_estimate(timing.read(), work), Catch::Matchers::WithinRel(real));
 }
 
 TEST_CASE("work its caller stopped reaches no queue", "[scheduling]") {

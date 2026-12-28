@@ -1,19 +1,15 @@
 #pragma once
 
-#include "anatomy.h"
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/stains.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "rows.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/textiles/cloth.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -61,18 +57,6 @@ typedef struct ROLE(wear, 0.1F) material_leather_wear {
     WEAR
 } material_leather_wear;
 
-typedef struct ROLE(finish, 0.05F) material_perforation {
-    material_rows rows MEANING("Rows the punch follows");
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from one row to the next");
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of a hole, 0 for whole leather") USUAL(0.0003F, 0.002F);
-    float lip PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width over which the punch drew the edge down");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the leather") USUAL(0.0006F, 0.003F);
-    float backing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the lining seen through a hole");
-    packed_float3 lining COLOR("Color of that lining, linear Rec.709");
-    float lining_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that lining");
-    STAGE
-} material_perforation;
-
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,28 +98,6 @@ inline auto material_leather_wear::lost(const Surface_state held) const -> Dual<
 inline auto material_leather_wear::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Surface_state paled = rubbing > 0.0F ? redyed(held, [&](const Band_spectrum dye) { return dye * (1.0F - rubbing * crest(held).value); }) : held;
     return scuffs(rings.spacing * rings.size > 0.0F ? rings(paled) : paled);
-}
-
-// --- [PERFORATION]
-
-inline auto material_perforation::operator()(const Surface_state held) const -> Surface_state {
-    const auto punched = [&] {
-        const material_anatomy sheet{.heading = turn};
-        const Row_element hole = rows.nearest(sheet.mapped(held.site, 0U), 0U);
-        const Dual<2> outside = length(hole.along, hole.across) - radius;
-        const float seen = frequency_clamp(0.5F * held.site.footprint() / radius);
-        const float crowd = rows.parts(1.0F) * M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
-        const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), shape_coverage(outside), seen);
-        const Dual<2> bent = lip > 0.0F ? exp(max(outside, 0.0F) * (-1.0F / lip)) * (-lip * seen) + held.site.hidden(crowd * lip, seen) : Dual<2>();
-        const auto cloth = with<&metal_surface_properties::opacity>(dielectric_surface(float3(lining), lining_roughness), backing);
-        const Dual<2> height = held.height + mix(bent, Dual<2>(-thickness), open);
-        const Dual<2> coat = height + (held.coat - held.height) * (1.0F - open);
-        const float visible = held.local_visibility * (1.0F - backing * open.value * fiber_horizon(thickness, radius));
-        return held
-            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::pores, &Surface_state::local_visibility>(
-                phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside), mix(held.pores, 1.0F - backing, open), visible);
-    };
-    return radius > 0.0F && rows.laid() ? punched() : held;
 }
 
 #endif

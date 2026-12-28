@@ -112,8 +112,7 @@ static inline auto sunk(const Surface_location at, const Dual<2> depth) -> Surfa
 static inline auto carried(const Surface_location at, const Surface_location from, const Surface_location into) -> Surface_location {
     const auto turned = [&] {
         const metal::float3x3 turn = surface_axes(into) * metal::transpose(surface_axes(from));
-        const Surface_location local{at.point - from.point, at.dx, at.dy, at.curvature};
-        return with<&Surface_location::point>(turn * local, into.point + turn * local.point);
+        return (turn * at.shifted(-from.point)).shifted(into.point);
     };
     const bool kept = metal::all(from.point == into.point) && metal::all(from.dx == into.dx) && metal::all(from.dy == into.dy);
     return kept ? at : turned();

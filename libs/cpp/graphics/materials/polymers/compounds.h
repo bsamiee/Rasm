@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
@@ -71,7 +72,7 @@ typedef struct ROLE(substance, 0.1F) material_compound {
 // --- [UNEVENNESS]
 
 static inline auto uneven(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
-    return deviation * patch > 0.0F ? uneven(ruggedness(at, float3(patch), metal::exp2(-brownian), seed), deviation) : Dual<2>(1.0F);
+    return deviation * patch > 0.0F ? uneven(rough(at, patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
 // --- [COMPOUND]

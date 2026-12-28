@@ -8,7 +8,7 @@
                 [0.0523, 0.7338, 0.2139, 0.0],
                 [0.0108, 0.1294, 0.5805, 0.0]
             ],
-            "infrared": [0.0, 0.0, 0.0],
+            "assumed_infrared": [0.0, 0.0, 0.0],
             "filter": "bayer",
             "quantity": "light",
             "pitch": 3.76,
@@ -64,7 +64,7 @@
                 [0.0, 0.0, 0.0, 1.0],
                 [0.0, 0.0, 0.0, 1.0]
             ],
-            "infrared": [-0.2, 1.7, -0.5],
+            "assumed_infrared": [-0.2, 1.7, -0.5],
             "filter": "none",
             "efficiency": 0.1
         },
@@ -77,7 +77,7 @@
                 [0.35, 0.3, 0.05, 0.3],
                 [0.35, 0.3, 0.05, 0.3]
             ],
-            "infrared": [-0.2, 1.7, -0.5],
+            "assumed_infrared": [-0.2, 1.7, -0.5],
             "filter": "none",
             "pitch": 7.8,
             "efficiency": 0.35,
@@ -123,5 +123,12 @@
             "rows": 30000.0
         }
     },
-    "imaging_sensor_development": { "camera": { "title": "Camera", "source": "Estimated", "detail": 0.65, "highlights": 0.0, "screen": [1.0, 1.0, 1.0], "span": [253.0, 423.0] }, "phosphor": { "base": "camera", "title": "Green phosphor", "source": "Estimated", "detail": 0.0, "screen": [0.3045, 1.3037, 0.0403] } }
+    "imaging_sensor_development": { "camera": { "title": "Camera", "source": "Estimated", "detail": 0.65, "highlights": 0.0, "screen": [1.0, 1.0, 1.0], "span": [253.0, 423.0] }, "phosphor": { "base": "camera", "title": "Green phosphor", "source": "Estimated", "detail": 0.0, "screen": [0.3045, 1.3037, 0.0403] } },
+    "imaging_sensor_capture": {
+        "full_frame": { "title": "Full-frame camera", "sensor": "full_frame", "development": "camera", "exposure": "daylight", "height": 0.024, "temperature": 298 },
+        "compact": { "title": "Compact camera of the 2000s", "synonyms": ["digicam", "ccd"], "sensor": "compact_ccd", "development": "camera", "exposure": "daylight", "height": 0.0053, "temperature": 303 },
+        "infrared": { "title": "Camera converted to infrared", "synonyms": ["720 nm"], "sensor": "infrared", "development": "camera", "exposure": "daylight", "height": 0.024, "temperature": 298 },
+        "night_vision": { "title": "Night vision", "synonyms": ["image intensifier", "phosphor"], "sensor": "intensifier", "development": "phosphor", "exposure": { "shutter": { "seconds": 0.0333 }, "sensitivity": 6400, "transmission": 1 }, "height": 0.018, "temperature": 293 },
+        "thermal": { "title": "Thermal camera", "synonyms": ["heat", "infrared camera"], "sensor": "bolometer", "development": { "base": "camera", "detail": 0 }, "exposure": { "shutter": { "seconds": 0.0333 }, "sensitivity": 100, "transmission": 1 }, "height": 0.00816, "temperature": 300 }
+    }
 }

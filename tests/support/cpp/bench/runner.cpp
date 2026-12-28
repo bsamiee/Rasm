@@ -10,6 +10,7 @@
 #include <cpptrace/utils.hpp>
 #include <glaze/core/common.hpp>
 #include <glaze/exceptions/json_exceptions.hpp>
+#include <glaze/forward.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <xxhash.h>
 
@@ -67,16 +68,7 @@ struct glz::meta<bench::Unit> {
 
 namespace bench {
 
-struct Call_site {
-    std::vector<std::string> stack;
-    double allocations;
-    double bytes;
-};
-
-struct Note {
-    std::vector<std::string_view> defects{};
-    std::vector<Call_site> sites{};
-};
+namespace {
 
 struct Published {
     std::string_view name;
@@ -84,8 +76,6 @@ struct Published {
     double Counters::* value;
     double Counters::* per{&Counters::iterations};
 };
-
-namespace {
 
 constexpr std::array published{
     Published{.name = "instructions", .metric = {.budget = Budget::instructions}, .value = &Counters::instructions},
@@ -285,8 +275,7 @@ auto Cache_eviction::operator()() noexcept -> void {
 auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t { return XXH3_64bits(bytes.data(), bytes.size()); }
 
 auto verify(benchmark::State& state, bool holds, std::string_view failure) -> void {
-    const auto refused = holds ? std::nullopt : std::optional<std::string>{failure};
-    std::ranges::for_each(refused, [&state](const std::string& reason) { state.SkipWithError(reason); });
+    std::ranges::for_each(std::views::repeat(std::string{failure}, holds ? 0 : 1), [&state](const std::string& reason) { state.SkipWithError(reason); });
 }
 
 auto describe(std::string_view owner, const std::map<std::string_view, Metric>& metrics) -> void { benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(metrics)); }

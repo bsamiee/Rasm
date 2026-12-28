@@ -125,7 +125,7 @@ struct Deposit {
     }
 
     auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area) const -> Surface_state {
-        const Dual<2> hidden = area * shading::removed_share(depth * matter.scattering);
+        const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
         return held.raised(depth * area)
             .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes>(
                 held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.flakes.thinned(1.0F - hidden.value));
@@ -334,7 +334,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         const Dual<2> loose = held.surroundings.loose + fallen;
         const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
         const auto crumbs = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(matter.dried.color), 1.0F), 1.0F);
-        return grown.replaced(crumbs, shading::removed_share(fallen * matter.scattering), grown.constituent, matter.porosity)
+        return grown.replaced(crumbs, -expm1(fallen * -matter.scattering), grown.constituent, matter.porosity)
             .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(grown.surroundings, loose, mixed), grown.coat + fallen);
     };
     return remains > 0.0F ? shed() : grown;

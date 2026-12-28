@@ -192,18 +192,27 @@
                 { "stage": "material_hide", "base": "goat" },
                 { "stage": "material_dye", "base": "cognac" },
                 { "stage": "material_currying", "base": "fatliquor" },
-                { "stage": "material_perforation", "base": "glove" }
+                { "stage": "material_stamping", "base": "glove" }
             ]
         },
         "perforated_leather": {
             "synonyms": ["car seat leather"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_hide", "base": "calf" },
-                { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 4 }] },
-                { "stage": "material_perforation", "base": "car_seat" }
+                {
+                    "stage": "material_layer",
+                    "share": 1.0,
+                    "thickness": 0.0011,
+                    "leveling": 1.0,
+                    "on": [{ "stage": "material_compound", "body": { "color": [0.02, 0.02, 0.021], "roughness": 0.9, "ior": 1.5 } }],
+                    "with": [
+                        { "stage": "material_hide", "base": "calf" },
+                        { "stage": "material_dye", "base": "logwood" },
+                        { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                        { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 4 }] },
+                        { "stage": "material_stamping", "base": "car_seat" }
+                    ]
+                }
             ]
         },
         "quilted_leather": {

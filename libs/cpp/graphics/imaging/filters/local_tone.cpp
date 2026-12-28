@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -37,6 +38,13 @@ constexpr auto smallest = double{std::numeric_limits<float>::min()};
 constexpr auto greatest = double{std::numeric_limits<float>::max()};
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Bounded {
+    const char* control;
+    float value;
+    double least;
+    double most;
+};
 
 struct Averaged {
     std::uint32_t planes;
@@ -77,6 +85,31 @@ auto tiled(const Tone_equalization& equalization, const scheduling_request& requ
         .and_then([&] { return within("tone.equalization.range", equalization.range, smallest, greatest); });
 }
 
+auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, scheduling_refusal> {
+    return each_row(controls, [](const Bounded& control, std::uint32_t) static { return within(control.control, control.value, control.least, control.most); });
+}
+
+auto toned(const Local_tone& tone) -> std::expected<void, scheduling_refusal> {
+    const auto finite = [](const char* control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest, .most = greatest}; };
+    return bounded(
+        {finite("tone.pivot", tone.pivot),
+            finite("tone.contrast.x", tone.contrast.x),
+            finite("tone.contrast.y", tone.contrast.y),
+            finite("tone.lift.x", tone.lift.x),
+            finite("tone.lift.y", tone.lift.y),
+            finite("tone.detail.x", tone.detail.x),
+            finite("tone.detail.y", tone.detail.y),
+            finite("tone.haze.strength", tone.haze.strength),
+            {.control = "tone.reach", .value = tone.reach, .least = smallest, .most = greatest},
+            {.control = "tone.noise", .value = tone.noise, .least = 0.0, .most = greatest}});
+}
+
+auto cleared(const Haze& haze) -> std::expected<void, scheduling_refusal> {
+    return bounded(
+        {{.control = "tone.haze.minimum_transmission", .value = haze.minimum_transmission, .least = smallest, .most = 1.0},
+            {.control = "tone.haze.veil_power", .value = haze.veil_power, .least = smallest, .most = greatest}});
+}
+
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double longest_side = 16384.0;
     const auto& tone = settings.tone;
@@ -90,6 +123,9 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
             const auto darker = double{std::nextafter(tone.darkest, std::numeric_limits<float>::max())};
             return within("tone.brightest", tone.brightest, darker, double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U));
         })
+        .and_then([&] { return toned(tone); })
+        .and_then([&] { return clears(tone) ? cleared(tone.haze) : std::expected<void, scheduling_refusal>{}; })
+        .and_then([&] { return within("density", settings.density, 0.0, greatest); })
         .and_then([&] { return within("area", settings.area, 0.0, 1.0); })
         .and_then([&] { return within("veil", settings.veil, 0.0, 1.0); })
         .and_then([&] { return widening(listed(settings.gains, settings.gain_count)); })

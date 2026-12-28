@@ -166,7 +166,7 @@ inline auto material_glass::stacked() const -> Glass_stack {
     };
     const Surface_state made = body.cleaved(held, formed) >> fluorescence >> edge >> temper >> frosting >> film >> with<&material_glass_enamel::depth>(enamel, placed(enamel.depth));
     const Surface_state backed = turned ? silvering.painted(made) : silvering.laid(made, held.height - (stack.thickness + stack.front));
-    return pane > 0U ? backed.with<&Surface_state::surface>(with<&metal_surface_properties::thin_wall>(backed.surface, 1.0F)) : backed;
+    return pane > 0U ? backed.with<&Surface_state::surface>(sheeted(backed.surface)) : backed;
 }
 
 #endif

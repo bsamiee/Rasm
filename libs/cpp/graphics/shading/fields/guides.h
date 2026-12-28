@@ -45,7 +45,7 @@ struct Strand_guide {
         const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
         const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
         const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
-        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))};
+        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1)), closed ? metal::float2x3(0.0F) : metal::float2x3(float3(tile[0], 0.0F), float3(tile[1], 0.0F))};
     }
 
     auto footprint() const -> Dual_vector<2, 2> {
@@ -84,6 +84,14 @@ static inline auto straight_guide(const Surface_location at, const float angle, 
     const float2 change(metal::length(axes[0]), metal::length(axes[1]));
     const metal::float2x2 taken(axes[0] / change.x, axes[1] / change.y);
     return {Strand_guide{plane_axis(at, taken[0]), plane_axis(at, taken[1]), false}.closing(period, taken), step / change, beside ? tile.columns() : tile.rows()};
+}
+
+MEANING("Place measured from the nearest of its copies one step apart, or from the one past it on each axis asked for. A step of 0 leaves it alone")
+
+static inline auto from_nearest(const Dual_vector<2, 2> offset, const float2 step, const float2 beyond = 0.0F) -> Dual_vector<2, 2> {
+    const float2 steps = safe_div(offset.value(), step);
+    const float2 nearest = metal::rint(steps);
+    return offset - (nearest + metal::copysign(beyond, steps - nearest)) * step;
 }
 
 static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {

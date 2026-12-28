@@ -95,8 +95,8 @@ auto planned(const Imaging_film_burning& burning, const scheduling_request& requ
 }
 
 auto accepted(const Imaging_film_burning& burning) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
+    constexpr auto least = std::numeric_limits<float>::min();
+    constexpr auto most = std::numeric_limits<float>::max();
     const auto& [center, beam, pace, heating, cooling, spreading, soaking, absorption, unevenness, unevenness_size] = burning.burn.lamp;
     return within("frame.pixel", double{burning.frame.pixel}, least, most)
         .and_then([&] { return within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least, most); })
@@ -106,7 +106,7 @@ auto accepted(const Imaging_film_burning& burning) -> std::expected<void, schedu
         .and_then([&] { return within("burn.lamp.soaking", double{soaking}, least, most); })
         .and_then([&] { return within("burn.lamp.unevenness_size", double{unevenness_size}, least, most); })
         .and_then([&] { return within("burn.blisters.size", double{burning.burn.blisters.size}, least, most); })
-        .and_then([&] { return within("burn.base.shards", double{burning.burn.base.shards}, least, most); })
+        .and_then([&] { return within("burn.support.shards", double{burning.burn.support.shards}, least, most); })
         .and_then([&] { return within("seconds", burning.seconds, 0.0, most); });
 }
 

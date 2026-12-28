@@ -143,11 +143,15 @@ public:
     }
 
     auto delivered(std::uint32_t role, Resource made) -> Resource {
-        auto& content = resources_[std::to_underlying(made) - 1U];
-        const bool wanted = content.source == scheduling_source_scratch && !holds(role) && wants(role);
-        content.role = wanted ? role : content.role;
-        content.source = wanted ? scheduling_source_caller : content.source;
-        return made;
+        const auto content = resources_[std::to_underlying(made) - 1U];
+        const auto handed = [&] {
+            auto& own = resources_[std::to_underlying(made) - 1U];
+            const bool taken = own.source == scheduling_source_scratch && wants(role);
+            own.role = taken ? role : own.role;
+            own.source = taken ? scheduling_source_caller : own.source;
+            return made;
+        };
+        return holds(role) ? required(role, content) : handed();
     }
 
     auto kept(std::uint32_t pair, const scheduling_resource& content) -> Kept { return kept(pair, content, content); }

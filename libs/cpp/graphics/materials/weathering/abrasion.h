@@ -281,7 +281,7 @@ inline auto material_abrasive::breadth(const float depth) const -> float { retur
     const auto torn = [&] {
         const bool strewn = share < 1.0F;
         const Dual<2> field = strewn ? undulation(stock, run * width, branch(passes.first[0].seed, 1U)) + normal_quantile(share) : Dual<2>(1.0F);
-        const Dual<2> opening = strewn ? Profile<Ramp_shape>{}.averaged(field) : field;
+        const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
         const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
                               : contact.distinct    ? splintered(contact.edge / width, opening)
                                                     : Profile<Splintered_border>{{0.5F * contact.breadth / width}}.averaged(field);

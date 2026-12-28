@@ -33,7 +33,7 @@ public enum ImageEdges: Sendable {
     }
 
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireMatchingExtent([source], target)
+        try RenderingError.requireMatchingExtent([source], target)
         let bank = ImageConvolution.sharingWindow(operators)
         let weights = bank.flatMap(\.weights)
         try RenderingError.require(gain.isFinite && operators.dropFirst().allSatisfy { held in held.across == operators[0].across && held.down == operators[0].down }, .parameters)
@@ -59,8 +59,8 @@ public enum ImageEdges: Sendable {
         coverage: (any MTLTexture)? = nil, least: Float = 0, widthByStrength: Float = 0, strength: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         let reads = coverage.map { [$0] } ?? []
-        try ImageGPU.requireMatchingExtent([edges, strength ?? edges], target)
-        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.requireMatchingExtent([edges, strength ?? edges], target)
+        try RenderingError.requireDisjoint(reads, from: target)
         try RenderingError.require(width.isFinite && width >= 0 && least.isFinite && threshold.isFinite && (0...1).contains(minimumOpacity) && (0...1).contains(widthByStrength), .parameters)
         let sites = try ImageGPU.surface(target, format: .rgba16Unorm)
         let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
@@ -69,8 +69,8 @@ public enum ImageEdges: Sendable {
             faded: 1 - minimumOpacity, reserved: 0)
         return try imaging_distance_transform(threshold: threshold, first: 0b0111).passes(from: edges, sites: sites) + [
             ImageGPU.kernel(
-                "imaging_outlines", into: target, reading: [sites, nil, colors[0], nil, nil, strength ?? edges, colors[1]],
-                buffers: [.value(ImageGPU.attach(record, [(\.pixels.coverage, coverage)]))], indirectReads: reads)
+                "imaging_outlines", into: target, reading: [sites, nil, colors[0], nil, nil, strength ?? edges, colors[1]], buffers: [.value(Pass.attach(record, [(\.pixels.coverage, coverage)]))],
+                indirectReads: reads)
         ]
     }
 }
@@ -118,7 +118,7 @@ public enum ImageContours: Sendable {
     }
 
     public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireMatchingExtent([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target)
+        try RenderingError.requireMatchingExtent([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target)
         try RenderingError.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, .parameters)
         let bound = strokes.map { stroke in Self.sharingPasses(stroke.marks) }
         let most = bound.reduce(0) { count, passes in max(count, passes.count) }
@@ -128,20 +128,19 @@ public enum ImageContours: Sendable {
         let layers = try (0..<min(2, strokes.count - 1)).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             try RenderingError.require(
-                stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite && (-1...1).contains(stroke.width.alignment)
-                    && stroke.width.meters.isFinite && stroke.width.meters >= 0 && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true) && stroke.width.wobble.isFinite
-                    && stroke.width.wobble >= 0 && (0...1).contains(stroke.width.breaks)
-                    && ((stroke.width.wobble == 0 && stroke.width.breaks == 0) || (stroke.width.spacing.isFinite && stroke.width.spacing > 0)), .parameters)
+                stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite && (-1...1).contains(stroke.width.alignment) && stroke.width.meters.isFinite
+                    && stroke.width.meters >= 0 && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true) && stroke.width.wobble.isFinite && stroke.width.wobble >= 0
+                    && (0...1).contains(stroke.width.breaks) && ((stroke.width.wobble == 0 && stroke.width.breaks == 0) || (stroke.width.spacing.isFinite && stroke.width.spacing > 0)), .parameters)
             let markPasses = try bound[index].enumerated().map { place, guides throws(RenderingError) in
                 try Self.mark(guides, depth: depth, prior: place == 0 ? nil : marks[(place - 1) % 2], into: marks[place % 2])
             }
             let mask = marks[(bound[index].count - 1) % 2]
             let claim = claims[index % 2]
             let light = try Self.ink(stroke.color, on: target.device)
-            let width = ImageGPU.attach(stroke.width, [(\.pixels.coverage, stroke.widthCoverage)])
+            let width = Pass.attach(stroke.width, [(\.pixels.coverage, stroke.widthCoverage)])
             let result = index == strokes.count - 1 ? target : layers[index % 2]
             let reads = stroke.widthCoverage.map { [$0] } ?? []
-            try ImageGPU.requireDisjoint(reads, from: result)
+            try RenderingError.requireDisjoint(reads, from: result)
             let previous = index == 0 ? nil : layers[(index - 1) % 2]
             let claimed = ImageGPU.kernel("imaging_outline_claim", into: claim, reading: [mask, index == 0 ? nil : claims[(index - 1) % 2]])
             let nearest = try imaging_distance_transform(first: 0b0001, second: 0b0010).passes(from: claim, sites: sites)

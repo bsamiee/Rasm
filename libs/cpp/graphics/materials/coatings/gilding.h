@@ -70,7 +70,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Application_sample hand = burnishing.laid(held.site, 0.0F, 0.0F, held.period, Application_ground::under(held));
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
         const auto smooth = dielectric_surface(float3(1.0F), metal::mix(ground, roughness, hand.closed.value));
-        const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal, .tarnish = tarnish};
+        const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal} >> tarnish;
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
         const float3 passed = metal::mix(observed(visible_light, illuminant_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));

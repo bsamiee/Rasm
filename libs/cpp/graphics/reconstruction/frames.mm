@@ -436,22 +436,23 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .control = "motion_jittered"}});
         };
         return runs().and_then([&] { return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
-            Key key{
+            std::array<MTLPixelFormat, most_inputs> formats{};
+            std::ranges::transform(form.inputs, formats.begin(), [&](const auto& input) {
+                const id<MTLTexture> image = input.read(frame);
+                return image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
+            });
+            return Key{
                 .effect = effect,
                 .commands = commands,
                 .rendered = rendered,
                 .shown = shown,
+                .formats = formats,
                 .output = output.pixelFormat,
                 .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
                 .jittered_motion = frame.motion_jittered != 0U,
                 .enlarged_motion = enlarged_motion,
                 .resizes = effect == Effect::temporal && region.width != 0U
             };
-            std::ranges::transform(form.inputs, key.formats.begin(), [&](const auto& input) {
-                const id<MTLTexture> image = input.read(frame);
-                return image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
-            });
-            return key;
         });
     });
 }

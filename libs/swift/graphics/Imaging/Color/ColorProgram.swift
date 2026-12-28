@@ -25,7 +25,7 @@ struct ImageRecord: Sendable {
         let stride = records.reduce((prefixed ? alignment : 0) + MemoryLayout<T>.size + padding) { total, record in total + record.bytes.count }
         var bytes: [UInt8] = prefixed ? withUnsafeBytes(of: metal_step_header(stride: UInt32(stride), reserved: (0, 0, 0))) { header in unsafe Array(header) } : []
         bytes.reserveCapacity(stride)
-        withUnsafeBytes(of: ImageGPU.attach(parameters, resources)) { payload in unsafe bytes.append(contentsOf: payload) }
+        withUnsafeBytes(of: Pass.attach(parameters, resources)) { payload in unsafe bytes.append(contentsOf: payload) }
         bytes.append(contentsOf: repeatElement(0, count: padding))
         bytes.append(contentsOf: records.lazy.flatMap(\.bytes))
         self.bytes = bytes
@@ -76,7 +76,7 @@ public struct ImageColorProgram: Sendable {
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
-        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return [Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))]
     }

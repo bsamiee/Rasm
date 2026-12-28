@@ -273,7 +273,7 @@ inline auto Tool_path::gathered(const Dual<2> marks, const Surface_location at) 
 static inline auto rolled(const Surface_location at, const material_lay lay) -> Surface_location {
     const float3 heading(bearing(lay.direction), 0.0F);
     const float turns = lay.repeat > 0.0F ? metal::floor(metal::dot(at.point, heading) / lay.repeat) : 0.0F;
-    return {at.point - heading * (turns * lay.repeat), at.dx, at.dy};
+    return at.shifted(-heading * (turns * lay.repeat));
 }
 
 MEANING("Steps the cuts, lanes or spots of a tool come round at. A set of cuts alone steps across the lay, in a frame a quarter turn from it")
@@ -301,7 +301,7 @@ inline auto material_tool_marks::steps() const -> Pattern_steps { return share >
         const auto leant = [&] { return plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y) * seen) + at.hidden(0.5F * lay.tilt * lay.tilt, seen); };
         return lay.tilt > 0.0F ? leant() : Dual<2>();
     };
-    const auto beside = [](const Surface_location from, const float2 middle) -> Surface_location { return {from.point - float3(middle, 0.0F), from.dx, from.dy, from.curvature}; };
+    const auto beside = [](const Surface_location from, const float2 middle) { return from.shifted(-float3(middle, 0.0F)); };
     const auto spotted = [&]() -> Tool_path {
         struct Spot {
             float2 cell;

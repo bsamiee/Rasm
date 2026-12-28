@@ -53,7 +53,7 @@ public struct ImageConvolution: Sendable {
 
     func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
         let taps = Int(size.x) * Int(size.y)
-        try ImageGPU.requireDisjoint([source], from: target)
+        try RenderingError.requireDisjoint([source], from: target)
         try RenderingError.require(taps <= Convolution.tapLimit, .capacity(taps, limit: Convolution.tapLimit))
         try ImageGPU.requireWork(weights.length / MemoryLayout<Float>.stride, into: target)
         try RenderingError.require(Int(origin.x) + target.width + Int(size.x) - 1 <= Int(Int32.max) && Int(origin.y) + target.height + Int(size.y) - 1 <= Int(Int32.max), .parameters)
@@ -129,8 +129,7 @@ public struct ImageConvolution: Sendable {
     public static func adaptiveSharpen(
         _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
     ) throws(RenderingError) -> [Pass] {
-        try Adaptive_sharpen_parameters(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
-            .passes(from: source, into: target)
+        try Adaptive_sharpen_parameters(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound).passes(from: source, into: target)
     }
 }
 

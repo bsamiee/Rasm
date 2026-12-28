@@ -1,7 +1,7 @@
-internal import ImagingLayout
+internal import CustomDump
 internal import Metal
+internal import ShadingLayout
 internal import Testing
-internal import VectorLayout
 
 @testable internal import Rendering
 
@@ -40,14 +40,11 @@ private struct Table: BitwiseCopyable {
 
 struct RecordLayoutTests {
     @Test func readsTheOffsetsTheCompilerGaveEachField() throws {
-        let filter = RecordLayout(of: Defocus_radius.self)
-        let shape = RecordLayout(of: vector_shape.self)
-        let expected = [
-            (filter, "lens.focus.focal_length", MemoryLayout<Defocus_radius>.offset(of: \.lens.focus)), (filter, "limit", MemoryLayout<Defocus_radius>.offset(of: \.limit)),
-            (shape, "fill_rule", MemoryLayout<vector_shape>.offset(of: \.fill_rule)), (shape, "blend_mode", MemoryLayout<vector_shape>.offset(of: \.blend_mode))
-        ]
-        expected.forEach { layout, name, offset in #expect(layout.fields.first { $0.name == name }?.offset == offset, "\(name)") }
-        #expect(shape.stride == MemoryLayout<vector_shape>.stride)
+        let lens = try #require(MemoryLayout<shading_camera_pose>.offset(of: \.lens))
+        let places: [(name: String, field: PartialKeyPath<shading_camera_lens>)] = [("kind", \.kind), ("height", \.height), ("sweep", \.sweep), ("distortion.fold", \.distortion.fold)]
+        let expected = places.map { name, field in MemoryLayout<shading_camera_lens>.offset(of: field).map { offset in lens + offset } }
+        let fields = RecordLayout(of: shading_camera_pose.self).fields
+        expectNoDifference(places.map { name, _ in fields.first { $0.name == "lens.\(name)" }?.offset }, expected)
     }
 
     @Test func readsAFieldBehindAnArrayOfMoreThan256Bytes() {

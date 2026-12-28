@@ -23,9 +23,9 @@
 #include "evaluation.h"
 #include "field.h"
 #include "figures.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "paths.h"
 #include "pictures.h"
 #include "preparation.h"
 #include "pressing.h"
@@ -99,9 +99,7 @@ auto stored_at(std::span<const std::byte> bytes, std::size_t offset) -> Value {
 }
 
 template <typename Record>
-auto loaded(const void* record) -> Record {
-    return stored_at<Record>(bytes_at(record, sizeof(Record)), 0UZ);
-}
+constexpr auto loaded = [](const void* record) static -> Record { return stored_at<Record>(bytes_at(record, sizeof(Record)), 0UZ); };
 
 template <typename Value>
 auto append(std::vector<std::byte>& bytes, const Value& value) -> void {

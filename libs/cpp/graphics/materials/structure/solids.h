@@ -116,6 +116,7 @@ typedef struct ROLE(finish, 0.2F) material_clefts {
     float fraying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth over which a crack ends in tongues");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of that share between open and healed places");
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of the cut where a crack meets the face");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of its walls, 0 for a clean break that mirrors what stands behind it") USUAL(0.0F, 0.3F);
 #ifdef __METAL_VERSION__
     template <typename Older>
     auto over(const Surface_state held, const material_constituent host, const Older older) const -> Surface_state;
@@ -215,10 +216,10 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     constexpr float finest = 0x1p-4F;
     const float side = metal::max(-held.edge.value, 0.0F);
     const float reach = metal::min(thickness, safe_div(1.0F, metal::dot(first.extinction(), float3(1.0F / 3.0F)), thickness));
-    const float3 pole = held.stock.normal();
+    const float3 pole = -held.stock.normal();
     const float broad = metal::max(1.0F, safe_div(finest * metal::min(reach, content.clouds.size), held.stock.footprint()));
     const auto load = [&](const float depth) {
-        const Surface_location at{held.stock.point + depth * pole, held.stock.dx * broad, held.stock.dy * broad};
+        const Surface_location at = held.stock.widened(broad).shifted(depth * pole);
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
         return smootherstep(skin, skin + onset, front) * content.content(layers, layers.restored(at), held.strain.field(), seed).value;
@@ -281,12 +282,8 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
                 over.scattering + met / body * stopping * shown
             };
         };
-        const Suspension found = boolean_fold<2>(Boolean_model{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades},
-            at,
-            branch(seed, 4U),
-            Suspension{},
-            swallowed,
-            sifted);
+        const Suspension found = boolean_fold<2>(
+            Boolean_model{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades}, at, branch(seed, 4U), Suspension{}, swallowed, sifted);
         const auto clouded = [&] {
             const material_constituent clean = host.medium.solved();
             const auto mixture = clean.attenuating(float3(clean.absorption) + found.absorption, (1.0F - clean.asymmetry) * float3(clean.scattering) + found.scattering, 0.0F);
@@ -311,7 +308,7 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         const float ragged = fraying / farthest_deviation;
         const float reach = depth * (1.0F + fraying);
         const Fracture_frame frame = framed(cracks, held, reach);
-        const float3 pole = held.stock.normal();
+        const float3 pole = -held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
         const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
             const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
@@ -342,7 +339,9 @@ inline auto material_clefts::over(const Surface_state held, const material_const
     };
     const Veiled split = active ? cracked() : Veiled{.face = {.stock = held.stock}};
     const bool parts = active && cracks.network.divides() && !cracks.filling.healed();
-    const Surface_pieces pieces = parts ? held.pieces.parted(with<&Surface_piece::depth>(split.face.shape, depth)) : held.pieces;
+    const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
+    const Surface_pieces opened_up = active && !cracks.filling.healed() ? held.pieces.cracked(broken(split.face.nearest), metal::min(depth, split.face.deep)) : held.pieces;
+    const Surface_pieces pieces = parts ? opened_up.parted(with<&Surface_piece::depth, &Surface_piece::wall>(split.face.shape, depth, broken(split.face.shape.wall))) : opened_up;
     const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;

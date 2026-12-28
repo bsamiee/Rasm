@@ -2,7 +2,6 @@
 
 #include "copying.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -74,23 +73,34 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
 [[kernel]] void imaging_scan(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
-    constant Imaging_scan& scan [[buffer(0)]]) {
+    const device Imaging_scan& scan [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
     const uint field = seeded(scan.seed);
-    const metal::float2x2 straightened = rotation(-scan.skew);
+    const uint machine = machine_field(scan.seed);
+    const auto keyed = [&](const float row) {
+        const device Scan_key* const keys = reinterpret_cast<const device Scan_key*>(&scan + 1);
+        const auto posed = [&](const uint index) { return float4(float2(keys[index].slip), keys[index].turn, keys[index].travel); };
+        return fold(Steps<scan_key_limit>(scan.key_count), float3(0.0F), [&](const uint index, const float3 held) {
+            const float4 next = posed(index);
+            const float4 last = posed(metal::max(index, 1U) - 1U);
+            return index == 0U || row >= last.w ? metal::mix(last.xyz, next.xyz, metal::smoothstep(0.0F, 1.0F, safe_div(row - last.w, next.w - last.w))) : held;
+        });
+    };
+    const float3 pose = keyed(point.y);
+    const metal::float2x2 straightened = rotation(-scan.skew - pose.z);
 
-    const float from_spine = point.x - scan.spine;
+    const float from_spine = point.x - scan.spine * float2(scan.size).x;
     const float reach = metal::abs(from_spine) / scan.gutter_reach;
     const float lifted = scan.gutter * metal::exp(-reach * reach);
     const float rise = -2.0F * from_spine / (scan.gutter_reach * scan.gutter_reach) * lifted;
     const float hidden = 0.5F * scan.gutter * scan.gutter / scan.gutter_reach * metal::copysign(metal::saturate(reach), from_spine);
 
-    const bool slips = scan.drag > 0.0F || scan.sway > 0.0F;
+    const bool wavers = scan.drag > 0.0F || scan.sway > 0.0F;
     const auto slipped = [&](const float row) {
         const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)) / noise_deviation; };
-        return slips ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F);
+        return keyed(row).xy + (wavers ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F));
     };
     const auto placed = [&](const float row) { return (straightened * (point + float2(hidden, 0.0F) + slipped(row))) / float2(scan.size) + 0.5F; };
     const float2 middle = placed(point.y);
@@ -103,7 +113,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
         const float4 center = seen(middle);
         return float4(seen(placed(point.y - scan.split)).r, center.g, seen(placed(point.y + scan.split)).b, center.a);
     };
-    const float4 paper = scan.split > 0.0F && slips ? parted() : seen(middle);
+    const float4 paper = scan.split > 0.0F && (wavers || scan.key_count > 0U) ? parted() : seen(middle);
 
     const float2 slope = float2(rise, 0.0F) + metal::transpose(straightened) * form.yz;
     const float level = metal::rsqrt(1.0F + metal::length_squared(slope));
@@ -119,7 +129,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const auto line = [&](const float at, const float width, const uint stream) {
         const auto octave = [&](const uint index) {
             const float finer = metal::exp2(2.0F * float(index));
-            return gradient_noise(at * finer / width, branch(field, stream + index)) * frequency_clamp(texel * finer / width) / noise_deviation;
+            return gradient_noise(at * finer / width, branch(machine, stream + index)) * frequency_clamp(texel * finer / width) / noise_deviation;
         };
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
@@ -132,7 +142,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
         return wipes.amount * patch * metal::max(0.0F, varied(wipes, point + arc, texel, branch(field, 15U)));
     };
     const float smear = scan.wipes.amount > 0.0F ? smeared() : 0.0F;
-    const float3 light = metal::mix(surface * gain + smear, float3(scan.debris.color), dirt);
+    const float3 light = metal::mix((surface + float3(scan.veil)) * gain + smear, float3(scan.debris.color), dirt);
     output.write(float4(metal::max((light - scan.black) / (scan.white - scan.black), 0.0F), 1.0F), position);
 }
 
@@ -144,7 +154,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     constant Imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 extent(texture_extent(output));
-    const Open_page page{photograph.spine, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
+    const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
     const Sheet_light light = photograph.light;
     const Page_shadow shade = photograph.shadow;
 
@@ -260,15 +270,15 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float supplied = copier.supply + fading.amount * varied(fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
 
-    const Boolean_model spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};
-    const Boolean_model thick = with<&Boolean_model::spacing>(spilled, 0.5F * copier.stray_spacing);
-    const Boolean_model damage{.size = 2.0F * copier.scar_size, .least = 0.25F, .spacing = copier.scar_spacing};
-    const float stray = copier.stray_spacing > 0.0F ? specks(spilled, point, texel, branch(field, 3U)) : 0.0F;
-    const auto thrown = [&] { return specks(thick, point, texel, branch(field, 4U)) * metal::smoothstep(0.04F, 0.2F, spread(copier.stray_reach)); };
-    const float scattered = copier.stray_spacing > 0.0F && copier.stray_reach > 0.0F ? thrown() : 0.0F;
+    const float stray = scattered(copier.stray, point, texel, branch(field, 3U)).covered;
+    const auto thrown = [&] {
+        const Scattered_marks thick = with<&Scattered_marks::spacing>(copier.stray, 0.5F * copier.stray.spacing);
+        return scattered(thick, point, texel, branch(field, 4U)).covered * metal::smoothstep(0.04F, 0.2F, spread(copier.stray_reach));
+    };
+    const float gathered = copier.stray.spacing > 0.0F && copier.stray_reach > 0.0F ? thrown() : 0.0F;
     const float turn = point.y + float(copier.seed.draw) * extent.y * texel;
     const float2 drum(point.x, turn - copier.drum_length * metal::floor(turn / copier.drum_length));
-    const float scars = copier.scar_spacing > 0.0F ? specks(damage, drum, texel, branch(machine_field(copier.seed), 2U)) : 0.0F;
-    const float light = (1.0F - toner) * (1.0F - metal::max3(stray, scattered, scars));
+    const float scars = scattered(copier.scars, drum, texel, branch(machine_field(copier.seed), 2U)).covered;
+    const float light = (1.0F - toner) * (1.0F - metal::max3(stray, gathered, scars));
     output.write(float4(float3(light * light), 1.0F), position);
 }

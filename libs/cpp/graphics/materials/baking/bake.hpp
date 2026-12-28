@@ -23,12 +23,10 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "memory.hpp"
-#include "placement.hpp"
 #include "seams.hpp"
 #include "stages.hpp"
 #include "steps.hpp"
 #include "surveys.hpp"
-#include "windows.hpp"
 
 #pragma clang assume_nonnull begin
 

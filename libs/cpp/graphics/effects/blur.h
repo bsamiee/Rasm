@@ -53,7 +53,6 @@ static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) =
 #endif
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/filter.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
@@ -89,7 +88,7 @@ static inline auto blur_budget(const float taps) -> float { return metal::min(ta
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_disc(const Tap tap, const Blur_footprint footprint, const float texel, const uint frame = 0U) -> float4 {
-    const uint count = uint(footprint_taps(disc_texels(footprint.radius, texel), blur_budget(footprint.taps)));
+    const uint count = uint(metal::max(1.0F, metal::min(disc_texels(footprint.radius, texel), metal::floor(blur_budget(footprint.taps)))));
     const auto sequence = pixel_sequence(footprint.position, texel, count, frame);
     const float sigma = metal::min(footprint.sigma, level_deviation);
     const float held = 1.0F - gaussian_weight(1.0F, sigma);
@@ -99,7 +98,8 @@ template <typename Tap>
         const float squared = -2.0F * sigma * sigma * metal::log(metal::max(metal::fma(-inside, held, 1.0F), FLT_EPSILON));
         return sum + tap(footprint.position + footprint.radius * metal::sqrt(safe_div(squared, inside, 1.0F)) * across, 1.0F);
     };
-    return blur_average(footprint.radius > 0.0F ? fold(Steps<shader_blur_most_taps>(count), metal::float2x4(0.0F), gathered) : tap(footprint.position, 1.0F));
+    const metal::float2x4 sum = footprint.radius > 0.0F ? fold(Steps<shader_blur_most_taps>(count), metal::float2x4(0.0F), gathered) : tap(footprint.position, 1.0F);
+    return safe_div(float4(sum[0]), float4(sum[1]));
 }
 
 #endif

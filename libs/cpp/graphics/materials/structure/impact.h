@@ -26,9 +26,9 @@ typedef struct material_star {
     float concentric PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shards beside the blow a concentric crack crosses") USUAL(0.2F, 0.9F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance over which concentric cracks and loose shards thin out by 2.72") USUAL(0.03F, 1.0F);
     float chord PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Concentric cracks run round at 0 and straight from one radial crack to the next at 1");
-    float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely a concentric crack keeps its radius and runs on from one shard to the next, each shard cracked for itself at 0")
-        USUAL(0.6F, 0.95F);
-    float arc PARAMETER(parameter_unit_radian, 0.0F, 6.2832F, "Turn about the blow over which such a crack runs on before it ends") USUAL(0.5F, 2.5F);
+    float arc PARAMETER(parameter_unit_radian, 0.0F, 6.2832F, "Turn about the blow over which a concentric crack runs on before it ends, 0 for one cracked anew in each shard") USUAL(0.8F, 3.0F);
+    float drift PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Radius such a crack gains or loses over a whole turn, over its radius") USUAL(0.2F, 1.5F);
+    float stepping PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Median step it takes where it meets a radial crack, over its radius, one in ten reaching six times that") USUAL(0.01F, 0.05F);
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min(first, reach) > 0.0F && growth > 1.0F; }
 
@@ -47,6 +47,7 @@ typedef struct material_star {
     auto radial(const material_blow blow, const uint key, const int index, const Dual<2> octave) const -> struct Radial_crack;
     auto kinked(const uint crack, const Dual<2> octave) const -> Dual<2>;
     auto offset(const thread struct Crack_sector& sector) const -> float;
+    auto passing(const thread struct Crack_sector& sector, const uint ring) const -> struct Ring_run;
     auto crossing(const thread struct Crack_sector& sector, const int band) const -> struct Concentric_crack;
     auto standing(const thread struct Crack_sector& sector, const int band, const int way) const -> int;
     auto addressed(const material_blow blow, const uint key, const struct Shard_address address, const float distance) const -> struct Crack_sector;
@@ -58,7 +59,6 @@ typedef struct material_star {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gathering.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -87,6 +87,11 @@ struct Forked_crack {
     Radial_crack crack;
     bool stands;
     bool reached;
+};
+
+struct Ring_run {
+    uint key;
+    float place MEANING("Turns from its middle");
 };
 
 struct Concentric_crack {
@@ -228,17 +233,30 @@ template <typename Side>
 
 // --- [CONCENTRIC_CRACKS]
 
-inline auto material_star::offset(const thread Crack_sector& sector) const -> float { return metal::mix(unit_draws(sector.key, 5U).x, unit_draws(sector.star, 5U).x, hold); }
+inline auto material_star::offset(const thread Crack_sector& sector) const -> float { return unit_draws(arc > 0.0F ? sector.star : sector.key, 5U).x; }
+
+inline auto material_star::passing(const thread Crack_sector& sector, const uint ring) const -> Ring_run {
+    constexpr float uneven_ends = 0.8F;
+    const float count = metal::max(metal::rint(math_tau / arc), 1.0F);
+    const float at = (sector.middle + unit_draws(ring, 6U).x) * count;
+    const auto wrapped = [&](const float index) { return uint(index - count * metal::floor(index / count)); };
+    const auto end = [&](const float index) { return index + uneven_ends * (unit_draws(ring, wrapped(index), 7U).x - 0.5F); };
+    const float whole = metal::floor(at);
+    const float index = whole - float(at < end(whole)) + float(at >= end(whole + 1.0F));
+    return {branch(ring, wrapped(index)), (at - 0.5F * (end(index) + end(index + 1.0F))) / count};
+}
 
 inline auto material_star::crossing(const thread Crack_sector& sector, const int band) const -> Concentric_crack {
     const uint row = as_type<uint>(band);
-    const uint ring = branch(sector.star, row);
-    const float2 own = unit_draws(sector.key, row, 4U).xy;
+    const Ring_run run = arc > 0.0F ? passing(sector, branch(sector.star, row)) : Ring_run{branch(sector.key, row), 0.0F};
+    const float3 draw = unit_draws(run.key, 4U).xyz;
+    const float turned = metal::copysign(metal::log(1.0F + drift), draw.z - 0.5F) * run.place;
+    const float stepped = 0.5F * stepping * metal::tan(M_PI_F * (unit_draws(sector.key, row, 4U).x - 0.5F));
+    const float strayed = unevenness * (draw.x - 0.5F) + (turned + stepped) / metal::log(growth);
+    const float order = float(band) + strayed * metal::rsqrt(1.0F + 4.0F * strayed * strayed);
     const float shift = offset(sector);
-    const float order = float(band) + unevenness * (metal::mix(own.x, unit_draws(ring, 4U).x, hold) - 0.5F);
     const float distance = first * metal::powr(growth, metal::max(order - shift, 0.0F));
-    const float drawn = gathered_draw(own.y, bearing(math_tau * sector.middle), float2(arc), hold, float2(0.0F), ring);
-    return {order, distance, order > shift && drawn < concentric * metal::exp(-distance / reach)};
+    return {order, distance, order > shift && draw.y < concentric * metal::exp(-distance / reach)};
 }
 
 inline auto material_star::standing(const thread Crack_sector& sector, const int band, const int way) const -> int {

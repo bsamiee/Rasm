@@ -4,10 +4,7 @@
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 },
         "comb": { "source": "Steel comb of a scratch coat, eight teeth 15 mm apart on a tool of 120 mm, drawn through the whole pass. An estimate", "length": 3.0, "width": 0.006, "depth": -0.004, "depth_spread": 0.4, "density": 1.0, "pitch": 0.015, "wander": 0.1, "taper": 0.01, "displaced": 0.4, "seed": 8 }
     },
-    "material_application": {
-        "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22 },
-        "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62, "peaking": 0.3 }
-    },
+    "material_application": { "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22 }, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69, "peaking": 0.3 } },
     "material_stones": {
         "thrown_pebbles": {
             "source": "studies/evidence/masonry/cement.md, Stone of 6 to 14 mm thrown on wet mortar and left bare and clean",
@@ -310,25 +307,7 @@
                 }
             },
             "fibers": { "base": "chopped_straw", "strands": { "orientation_spread": 1.1 } },
-            "tool": {
-                "marks": "trowel_edge",
-                "pass": [0.4, 0.18],
-                "overlap": 0.3,
-                "swing": 1.4,
-                "bow": 3.0,
-                "feather": 0.025,
-                "bead": 0.0004,
-                "load": 0.25,
-                "stipple": [0.16, 0.1],
-                "relief": 0.0014,
-                "persistence": 0.5,
-                "burnish": 0.12,
-                "darkening": -0.05,
-                "push": 0.03,
-                "pressed": 0.25,
-                "returned": [0.5, 0.5],
-                "seed": 152
-            },
+            "tool": { "marks": "trowel_edge", "pass": [0.4, 0.18], "overlap": 0.3, "swing": 1.4, "bow": 3.0, "feather": 0.025, "bead": 0.0004, "load": 0.25, "stipple": [0.16, 0.1], "relief": 0.0014, "hurst": 1.0, "burnish": 0.12, "darkening": -0.05, "push": 0.03, "pressed": 0.25, "returned": [0.5, 0.5], "seed": 152 },
             "drying": { "base": "gripped_coat", "pattern": { "network": { "spread": 0.85, "seed": 153 } }, "loss": 0.008, "curl": 0.1 },
             "thickness": 0.04,
             "leveling": 0.85,
@@ -476,7 +455,8 @@
                         "push": 0.03,
                         "pressed": 0.25,
                         "returned": [0.5, 0.5],
-                        "seed": 42
+                        "seed": 42,
+                        "hurst": 4.0
                     },
                     "thickness": 0.004,
                     "struck": 1.5,
@@ -744,9 +724,9 @@
                             { "opening": 0.09, "passing": 1.0 },
                             { "opening": 0.055, "passing": 0.55 },
                             { "opening": 0.03, "passing": 0.25 },
-                            { "opening": 0.016, "passing": 0.08 }
-                        ],
-                        "finest": 0.01
+                            { "opening": 0.016, "passing": 0.08 },
+                            { "opening": 0.01, "passing": 0.0 }
+                        ]
                     },
                     "shape": { "flatness": 0.55, "flatness_spread": 0.2, "elongation": 0.62, "elongation_spread": 0.2, "roundness": 0.55, "roundness_spread": 0.2, "facets": 0.12, "facets_spread": 0.1, "breakage": 0.2 },
                     "volume": 0.78,
@@ -759,73 +739,36 @@
                 "parts": [
                     {
                         "name": "rose",
-                        "kind": {
-                            "body": { "color": [0.42, 0.17, 0.115], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "figure": { "color": [0.231, 0.0935, 0.0633], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "variety": 0.18,
-                            "clouding": 0.25,
-                            "veining": 0.03,
-                            "pitch": 0.018,
-                            "stretch": 3.0,
-                            "abrasion": 1.0
-                        },
+                        "kind": { "body": { "color": [0.42, 0.17, 0.115], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "figure": { "color": [0.231, 0.0935, 0.0633], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "variety": 0.18, "clouding": 0.25, "veining": 0.03, "pitch": 0.018, "stretch": 3.0 },
                         "share": 0.5
                     },
                     {
                         "name": "ochre",
-                        "kind": {
-                            "body": { "color": [0.55, 0.33, 0.13], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "figure": { "color": [0.3025, 0.1815, 0.0715], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "variety": 0.18,
-                            "clouding": 0.25,
-                            "veining": 0.03,
-                            "pitch": 0.018,
-                            "stretch": 3.0,
-                            "abrasion": 1.0
-                        },
+                        "kind": { "body": { "color": [0.55, 0.33, 0.13], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "figure": { "color": [0.3025, 0.1815, 0.0715], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "variety": 0.18, "clouding": 0.25, "veining": 0.03, "pitch": 0.018, "stretch": 3.0 },
                         "share": 0.2
                     },
                     {
                         "name": "cream",
-                        "kind": {
-                            "body": { "color": [0.66, 0.58, 0.44], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "figure": { "color": [0.363, 0.319, 0.242], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "variety": 0.18,
-                            "clouding": 0.25,
-                            "veining": 0.03,
-                            "pitch": 0.018,
-                            "stretch": 3.0,
-                            "abrasion": 1.0
-                        },
+                        "kind": { "body": { "color": [0.66, 0.58, 0.44], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "figure": { "color": [0.363, 0.319, 0.242], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "variety": 0.18, "clouding": 0.25, "veining": 0.03, "pitch": 0.018, "stretch": 3.0 },
                         "share": 0.2
                     },
                     {
                         "name": "gray",
-                        "kind": {
-                            "body": { "color": [0.21, 0.2, 0.19], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "figure": { "color": [0.1155, 0.11, 0.1045], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
-                            "variety": 0.18,
-                            "clouding": 0.25,
-                            "veining": 0.03,
-                            "pitch": 0.018,
-                            "stretch": 3.0,
-                            "abrasion": 1.0
-                        },
+                        "kind": { "body": { "color": [0.21, 0.2, 0.19], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "figure": { "color": [0.1155, 0.11, 0.1045], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 }, "variety": 0.18, "clouding": 0.25, "veining": 0.03, "pitch": 0.018, "stretch": 3.0 },
                         "share": 0.1
                     }
                 ]
             }
         }
     },
-    "material_terrazzo": { "scagliola": { "source": "A slab of kneaded gypsum with nothing between its lumps but the color they were rolled in", "mixes": [{ "name": "slab", "base": "scagliola_dough" }], "exposure": { "hold": 0.0 } } },
     "chains": {
         "scagliola": {
             "source": "buildingconservation.com on scagliola, by a search summary: ground and polished with pumice, then oiled. How much each step takes is an estimate",
             "width": 0.6,
             "synonyms": ["imitation marble", "stucco marble", "stuccomarmo"],
             "stages": [
-                { "stage": "material_terrazzo", "base": "scagliola" },
-                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.004 }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
+                { "stage": "material_terrazzo", "mixes": [{ "name": "slab", "base": "scagliola_dough" }] },
+                { "stage": "material_abrasion", "passes": ["first_grind", "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
             ]
         },
         "kahgel_on_rammed_earth": {

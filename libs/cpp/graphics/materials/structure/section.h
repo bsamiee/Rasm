@@ -42,6 +42,7 @@ struct Section_sample {
     float stretch MEANING("Outline over the distance it covers") = 1.0F;
     float place MEANING("Share of the way across the flat in view");
     float flat MEANING("Meters across that flat, 0 on a bend");
+    uint piece MEANING("Number of that flat or bend along the outline, the same in every repeat");
 };
 
 struct Outline_arc {
@@ -159,6 +160,8 @@ struct Outline_section {
         float girth = 0.0F;
         float2 flat = 0.0F;
         float travelled = 0.0F;
+        uint piece = 0U;
+        uint passed = 0U;
     };
 
     static auto of(const uint count, const Corners listed, const bool doubled, const bool joined, const float period) -> Outline_section {
@@ -247,9 +250,18 @@ struct Outline_section {
                 const float length = arc.length(width);
                 const auto shown = [&]() -> Seen {
                     const float ahead = arc.length(along);
-                    return {arc, along, level, held.travelled + (piece.way() > 0.0F ? ahead : length - ahead), arc.bent == 0.0F ? float2(along / width, width) : float2(0.0F), held.travelled + length};
+                    return {
+                        arc,
+                        along,
+                        level,
+                        held.travelled + (piece.way() > 0.0F ? ahead : length - ahead),
+                        arc.bent == 0.0F ? float2(along / width, width) : float2(0.0F),
+                        held.travelled + length,
+                        held.passed,
+                        held.passed + 1U
+                    };
                 };
-                return level > held.crest ? shown() : with<&Seen::travelled>(held, held.travelled + length);
+                return level > held.crest ? shown() : with<&Seen::travelled, &Seen::passed>(held, held.travelled + length, held.passed + 1U);
             };
             return width > apart() ? passed() : with<&Seen::travelled>(held, held.travelled + metal::abs(piece.to.y - piece.from.y));
         });
@@ -324,7 +336,8 @@ static inline auto outlined(const uint count, const Corners corner_of, const boo
             .girth = size * girth(place.value),
             .stretch = width < 32.0F * outline.apart() ? metal::sqrt(1.0F + slope * slope) : (girth(place.value + 0.5F * width) - girth(place.value - 0.5F * width)) / width,
             .place = shown.flat.x,
-            .flat = size * shown.flat.y
+            .flat = size * shown.flat.y,
+            .piece = shown.piece
         };
     };
     return size > 0.0F && Outline_section<Corners>::drawn(count, corner_of, doubled) ? formed() : Section_sample{.girth = across.value};

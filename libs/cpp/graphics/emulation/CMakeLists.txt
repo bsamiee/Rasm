@@ -36,6 +36,11 @@ target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi PRIVATE rasm-ou
 
 add_library(${PROJECT_NAME}-scheduling STATIC host/objects.cpp host/scheduling.cpp)
 target_sources(${PROJECT_NAME}-scheduling INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS ../.. FILES ${stand_ins})
-target_include_directories(${PROJECT_NAME}-scheduling SYSTEM BEFORE PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/host>")
+target_include_directories(
+    ${PROJECT_NAME}-scheduling
+    SYSTEM
+    BEFORE
+    PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/host>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/graphics/emulation/host>"
+)
 target_compile_options(${PROJECT_NAME}-scheduling PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:-fdeclspec>")
 target_link_libraries(${PROJECT_NAME}-scheduling PUBLIC ${PROJECT_NAME} rasm-outcomes rasm-scheduling-abi)

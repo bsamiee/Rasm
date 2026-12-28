@@ -27,7 +27,6 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 constexpr constant uint sheet_layers = 6U;
 constexpr constant float uniform_half_width = 1.7320508F;
 constexpr constant float uniform_box = 12.0F;
-constexpr constant float least_share = 1.0F / 256.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -198,6 +197,13 @@ struct Fracture_level {
 
     auto operator()(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(pole), distance); }
 
+    auto standing(const Surface_location at) const -> Surface_wall {
+        constexpr float flattest = 0x1p-6F;
+        const float upright = metal::dot(pole, at.normal());
+        const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
+        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::atan2(-upright, across)};
+    }
+
     auto stopping(const float open) const -> Fracture_level {
         const float shut = safe_div(1.0F, 1.0F - open);
         return open < 1.0F ? Fracture_level{distance * shut, pole * shut} : Fracture_level{};
@@ -362,7 +368,7 @@ struct Fractured {
     Dual<2> side;
     float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
     float worn MEANING("Meters later events take off at this place") = 0.0F;
-    Dual<2> nearest MEANING("Meters to the middle of the nearest crack that stands open") = INFINITY;
+    Surface_wall nearest MEANING("Middle of the nearest crack that stands open"){};
     Dual<2> unseen;
     float3 center = 0.0F;
     Dual<2> settled;
@@ -396,7 +402,7 @@ struct Fractured {
     auto joined(const Fractured& next, const float radius) const -> Fractured {
         const Dual<2> blend = radius * min(presence, next.presence);
         const bool nearer = next.edge.value < edge.value;
-        const Fractured face = with<&Fractured::altered, &Fractured::nearest, &Fractured::stock>(nearer ? next : *this, metal::max(altered, next.altered), min(nearest, next.nearest), next.stock);
+        const Fractured face = with<&Fractured::altered, &Fractured::nearest, &Fractured::stock>(nearer ? next : *this, metal::max(altered, next.altered), nearest.nearer(next.nearest), next.stock);
         const auto rounded = [&] {
             const Dual<2> share = contact_share(0.5F + 0.5F * (edge - next.edge) / blend);
             const Dual<2> level = mix(edge, next.edge, share.value) - blend * (share.value * (1.0F - share.value));
@@ -482,7 +488,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     const float pixel = stock.footprint();
     const float blur = metal::max(pixel, footprint);
     const float broad = safe_div(blur, pixel, 1.0F);
-    const Surface_location sample{stock.point, stock.dx * broad, stock.dy * broad, stock.curvature * (broad * broad)};
+    const Surface_location sample = stock.widened(broad);
     const metal::float2x2 step(1.0F / broad);
     const auto reciprocal = reciprocal_steps(stock);
     const float3 indoors = safe_normalize(reciprocal * -ground.edge.slope);
@@ -616,7 +622,9 @@ template <typename Resolved>
     const float remote = near.shut.distance < near.pinch ? near.shut.distance / near.pinch : 1.0F;
     const float left = remote * (2.0F - remote);
     const bool standing = open.value * left > 0.5F;
-    const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn, .nearest = standing ? near.wall(frame.stock) : Dual<2>(INFINITY)};
+    const Fractured sound{
+        .edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn, .nearest = standing ? near.wall.standing(frame.stock) : Surface_wall{}
+    };
     const float3 facing = near.line.pole * frame.axes;
     const float3 sliding = frame.axes * float3(facing.y, -facing.x, 0.0F) * safe_div(1.0F, metal::length(facing.xy));
     const float generation = metal::powr(near.extent, set.scaling);
@@ -1062,7 +1070,7 @@ template <typename State, typename Step>
             .depth = cracks.wall(),
             .middle = metal::packed_float2((placed(piece.center) - frame.stock.point) * reciprocal),
             .spread = piece.joined ? metal::packed_float3(float3(0.0F)) : metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
-            .wall = {piece.wall(frame.stock)}
+            .wall = piece.wall.standing(frame.stock)
         };
     };
     const auto finer = [&] {
@@ -1210,8 +1218,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto mineralized(const Surface_state& host, const Filled& vein, const uint2 kinds) -> Surface_state {
-    const auto kept = [&](const float4 color) { return float4(color.rgb * vein.kept, color.a); };
-    const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
+    const auto walls = metal::any(vein.kept < 1.0F) ? recolored(host.surface, host.surface.base.rgb * vein.kept) : host.surface;
     const auto altered = host.with<&Surface_state::surface>(walls);
     const auto grown = [&](const material_constituent mineral) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
     const auto laid = [&] {
@@ -1224,7 +1231,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found) -> Surface_pieces {
-    const auto opened_up = [&] { return pieces.cracked({found.nearest}, set.wall() > 0.0F ? set.wall() : INFINITY); };
+    const auto opened_up = [&] { return pieces.cracked(found.nearest, set.wall() > 0.0F ? set.wall() : INFINITY); };
     return set.filling.healed() ? pieces : set.network.divides() ? opened_up().parted(found.shape) : opened_up();
 }
 
@@ -1234,7 +1241,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const float2 steps = step * reciprocal;
         return held.site.dx * steps.x + held.site.dy * steps.y;
     };
-    const Surface_location moved{held.site.point + followed(found.stock.point - held.stock.point), followed(found.stock.dx), followed(found.stock.dy), held.site.curvature};
+    const Surface_location moved = with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(
+        held.site, held.site.point + followed(found.stock.point - held.stock.point), followed(found.stock.dx), followed(found.stock.dy));
     return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(moved, found.stock, parted_by(*this, held.pieces, found));
 }
 
