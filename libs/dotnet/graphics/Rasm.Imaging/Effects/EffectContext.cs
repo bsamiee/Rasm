@@ -31,6 +31,9 @@ namespace Rasm.Imaging.Effects;
 public sealed record EffectSupply {
     public Seq<VolumeGrid> Volumes { get; init; }
     public Seq<SeaRelief> Seas { get; init; }
+
+    [Description("Draws a scene of volumes over a picture in linear Rec.709 light with embers in it, which light the smoke around them and are lit and hidden by it in turn. A volume of the form Sprites asks for them")]
+    public Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>> Embers { get; init; }
 }
 
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {

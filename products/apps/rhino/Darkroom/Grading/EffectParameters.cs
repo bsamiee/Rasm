@@ -63,7 +63,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 Key.Named { Name: nameof(Volume.Density) or nameof(Volume.Temperature) or nameof(Volume.Burning) or nameof(Volume.Color) } => None,
                 Key.Named { Name: nameof(Volume.NoiseCells) } => Some(field with { Name = Wording.Write(LocalText.Culture, "Solved.Cells") }),
                 _ => Some(field),
-            });
+            })
+            .Rewritten(static (Field<Volume> field) => Some(field with { Shown = held => (held.Form is not VolumeForm.Sprites || field.Property.Key == new Key.Named(nameof(Volume.Form))) && field.Shown(held) }));
         Seq<Group<Effect>> solved = SolvedMatter.Switch(effect, Room).ToSeq().Map(static setting => new Group<Effect>(Row.Of(setting)));
         Seq<Key> chosen = Room.IsSome ? effect.Kind.Controls.Map(static control => control.Key).Strict() : [];
         (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : (

@@ -73,7 +73,8 @@ internal static class ViewportHandles {
                 Effect<Fog> { State: Fog.Depth } => Handles.Along(State<Fog, Fog.Depth>(effect.Id).Of(static depth => depth.Start),
                     new Ray3d(Frame.Camera.Frame.Origin, Frame.Camera.Target - Frame.Camera.Frame.Origin)),
                 Effect<VolumeScene> => Monoid.combine(State<VolumeScene, VolumeScene>(effect.Id)
-                    .Each(static scene => scene.Volumes, static (scene, volumes) => scene with { Volumes = volumes }).Map(VolumeBox)),
+                    .Each(static scene => scene.Volumes, static (scene, volumes) => scene with { Volumes = volumes })
+                    .Filter(static volume => volume.Value.Form is not VolumeForm.Sprites).Map(VolumeBox)),
                 Effect<Sky> => Monoid.combine(State<Sky, Sky>(effect.Id).Each(static sky => sky.Clouds, static (sky, decks) => sky with { Clouds = decks })
                     .Filter(static deck => deck.Value.Body is CloudVolume).Map(CloudBox)),
                 Effect<Sea> => Handles.Along(State<Sea, Sea>(effect.Id).Of(static sea => sea.Level), new Ray3d(new Point3d(Frame.Camera.Target.X, Frame.Camera.Target.Y, 0d), Vector3d.ZAxis)),

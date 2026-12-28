@@ -3,6 +3,7 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
@@ -45,6 +46,8 @@ internal static class SolvedMatter {
     private const float SourceDensity = 0.01f;
     private const float SmokeWarmth = 60f;
     private const float FlameWarmth = 900f;
+    private const double EmberRate = 700d;
+    private const double EmberLife = 12d;
     private const float CloudWarmth = 10f;
     private const float CloudEdge = 0.1f;
     private const float CloudSpacings = 3f;
@@ -73,7 +76,7 @@ internal static class SolvedMatter {
 
     private static Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Solving(Effect effect, EffectContext context) {
         return effect switch {
-            Effect<VolumeScene> { State: var scene } => Flowing(scene.Clock, scene.Volumes.Bind(volume => Read(volume, Interval(scene.Clock)))),
+            Effect<VolumeScene> { State: var scene } => scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? Some(Sparked(scene)) : Filled(scene),
             Effect<Sky> { State: var sky } => Flowing(sky.Clock, sky.Clouds.Choose(deck => deck.Body is CloudVolume body
                 ? Some(((int)body.Grid, FluidQuantity.Temperature, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
             Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(number => progress =>
@@ -83,12 +86,26 @@ internal static class SolvedMatter {
             _ => None,
         };
 
-        static Seq<(int, FluidQuantity, float, SolvedScene.Flow)> Read(Volume volume, NodaTime.Duration interval) {
+        static Seq<(int, FluidQuantity, float, SolvedScene.Flow)> Read(Volume volume, SolvedScene.Flow flow) {
             Seq<(Option<int> Number, FluidQuantity Quantity, float Gain)> numbers = [
                 (volume.Density, FluidQuantity.Smoke, volume.Burning.IsSome ? 1f : 1f / SourceDensity), (volume.Temperature, FluidQuantity.Temperature, 1f), (volume.Burning, FluidQuantity.Burning, 1f),
             ];
-            return numbers.Choose(row => row.Number.Map(number => (number, row.Quantity, row.Gain, Flow(volume, interval)))).Strict();
+            return numbers.Choose(row => row.Number.Map(number => (number, row.Quantity, row.Gain, flow))).Strict();
         }
+
+        Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Filled(VolumeScene scene) => Flowing(scene.Clock, scene.Volumes.Bind(volume => Read(volume, Flow(scene, volume))));
+
+        Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>> Sparked(VolumeScene scene)
+            => progress =>
+                from burning in IO.lift((from solve in Filled(scene) from fire in Burning(scene) select (Solve: solve, Fire: fire)).ToFin(Wording.Reason(LocalText.Culture, "Solved.NoFire")))
+                from given in burning.Solve(progress)
+                from scenes in IO.lift(static () => s_scenes.Value)
+                from embers in scenes.Sprites(Flow(scene, burning.Fire), [ParticleLook.Ember with { Emissivity = ParticleLook.Ember.Emissivity.Value / (float)scene.White.CandelasPerSquareMeter }],
+                    scene.Clock.At(context).Held, Some(progress))
+                select new Func<EffectContext, EffectSupply>(shown => {
+                    EffectSupply supply = given(shown);
+                    return supply with { Embers = Some<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>((drawn, over, at) => drawn.With(burning.Fire, embers, supply.Volumes, over, at)) };
+                });
 
         Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Flowing(
             EffectClock clock, Seq<(int Number, FluidQuantity Quantity, float Gain, SolvedScene.Flow Flow)> asked)
@@ -138,7 +155,10 @@ internal static class SolvedMatter {
 
     private static NodaTime.Duration Interval(EffectClock clock) => clock.Hold.Map(static hold => (NodaTime.Duration)hold).IfNone(static () => NodaTime.Duration.FromSeconds(1d / 24d));
 
-    private static Seq<SolvedScene.Flow> Flows(VolumeScene scene) => scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(volume => Flow(volume, Interval(scene.Clock))).Strict();
+    private static Seq<SolvedScene.Flow> Flows(VolumeScene scene) => scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(volume => Flow(scene, volume)).Strict();
+
+    [Description("The fire whose embers a scene shows, its first")]
+    private static Option<Volume> Burning(VolumeScene scene) => scene.Volumes.Find(static volume => volume.Burning.IsSome);
 
     private static Seq<SolvedScene.Flow> Decks(Sky sky) => sky.Clouds.Choose(deck => deck.Body is CloudVolume body ? Some(Flow(deck, body, Interval(sky.Clock))) : None).Strict();
 
@@ -155,6 +175,29 @@ internal static class SolvedMatter {
     [Description("A box about the middle of its floor, y up, closed below alone")]
     private static SimulationDomain Box(Vector3 size)
         => new(size) { Origin = new Vector3(-size.X / 2f, 0f, -size.Z / 2f), Lower = (DomainSide.Open, DomainSide.Closed, DomainSide.Open), Upper = (DomainSide.Open, DomainSide.Open, DomainSide.Open) };
+
+    private static SolvedScene.Flow Flow(VolumeScene scene, Volume volume)
+        => Flow(volume, Interval(scene.Clock)) with {
+            Carried = scene.Volumes.Exists(static held => held.Form is VolumeForm.Sprites) ? Burning(scene).Filter(fire => fire.Density == volume.Density).Map(Embers) : None,
+        };
+
+    [Description("Char that leaves the bed of a fire on its air, more of it the larger the bed")]
+    private static (ParticleDesign Design, uint Capacity) Embers(Volume fire) {
+        double rate = double.Clamp(EmberRate * double.Pow(fire.Flame.Width.Meters.ToDouble(), 2d), 1d, 1 << 12);
+        Vector3 weight = fire.Inward(new Vector3(0f, 0f, -Gravity));
+        return (ParticleDesign.Embers with {
+            Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, fire.Flame.Width / 2d), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(rate) }, ParticleBirth.Ember)],
+            Forces = ParticleDesign.Embers.Forces.Map<ParticleForce>(force => force switch {
+                ParticleGravity => new ParticleGravity {
+                    AccelerationX = UnitsNet.Acceleration.FromMetersPerSecondSquared(weight.X),
+                    AccelerationY = UnitsNet.Acceleration.FromMetersPerSecondSquared(weight.Y),
+                    AccelerationZ = UnitsNet.Acceleration.FromMetersPerSecondSquared(weight.Z),
+                },
+                ParticleAir => ParticleAir.Still,
+                _ => force,
+            }).Strict(),
+        }, BitOperations.RoundUpToPowerOf2((uint)double.Ceiling(EmberLife * rate) + 64u));
+    }
 
     private static SolvedScene.Flow Flow(Volume volume, NodaTime.Duration interval) {
         Vector3 size = Size(volume);
@@ -208,14 +251,14 @@ internal static class SolvedMatter {
     [Description("Turns the solve of an effect on and off. Turned on, it gets a box where none was placed, one state for each frame of the film, and a start at which its matter has formed")]
     internal static Option<Property<Effect, bool>> Switch(Effect effect, Option<Workspace> room) {
         return effect switch {
-            Effect<VolumeScene> { State.Volumes.IsEmpty: false } => Some(Of<VolumeScene>(static scene => scene.Volumes.ForAll(static volume => volume.Density.IsSome), (scene, on) => on
+            Effect<VolumeScene> { State.Volumes.IsEmpty: false } => Some(Of<VolumeScene>(static scene => scene.Volumes.ForAll(static volume => volume.Density.IsSome || volume.Form is VolumeForm.Sprites), (scene, on) => on
                 ? Started(scene with {
-                    Volumes = scene.Volumes.Fold((Made: Seq<Volume>(), Next: 1), (held, volume) => {
-                        Volume made = Numbered(volume, held.Next);
-                        return (held.Made.Add(made), held.Next + (made.Burning.IsSome ? 3 : 1));
-                    }).Made
+                    Volumes = Sparking(scene.Volumes.Fold((Made: Seq<Volume>(), Next: 1), (held, volume) => {
+                        Volume made = volume.Form is VolumeForm.Sprites ? volume : Numbered(volume, held.Next);
+                        return (held.Made.Add(made), held.Next + (made.Burning.IsSome ? 3 : made.Density.IsSome ? 1 : 0));
+                    }).Made)
                 })
-                : scene with { Volumes = scene.Volumes.Map(Freed).Strict(), Clock = Stopped(scene.Clock) })),
+                : scene with { Volumes = scene.Volumes.Filter(static volume => volume.Form is not VolumeForm.Sprites).Map(Freed).Strict(), Clock = Stopped(scene.Clock) })),
             Effect<Sky> => Some(Of<Sky>(static sky => sky.Clouds.Exists(static deck => deck.Body is CloudVolume), (sky, on) => on ? Clouded(sky) : sky with { Clouds = sky.Clouds.Map(Rising).Strict(), Clock = Stopped(sky.Clock) })),
             Effect<Sea> => Some(Of<Sea>(static sea => sea.Waves.IsSome, (sea, on) => sea with { Waves = Conversions.Present(on, 1), Clock = on ? Running(sea.Clock, s_seaStart, Setting.Of(room).Frame) : Stopped(sea.Clock) })),
             _ => None,
@@ -229,9 +272,12 @@ internal static class SolvedMatter {
 
         VolumeScene Started(VolumeScene scene)
             => scene with {
-                Clock = Running(scene.Clock, scene.Volumes.Map(static volume => volume.Burning.IsSome ? Risen(Size(volume), (float)volume.Flame.Width.Meters / 2f, FlameWarmth)
+                Clock = Running(scene.Clock, scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(static volume => volume.Burning.IsSome ? Risen(Size(volume), (float)volume.Flame.Width.Meters / 2f, FlameWarmth)
                     : Risen(Size(volume), SourceRadius(Size(volume)), SmokeWarmth)).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max), Setting.Of(room).Frame),
             };
+
+        static Seq<Volume> Sparking(Seq<Volume> volumes)
+            => volumes.Exists(static volume => volume.Burning.IsSome) && !volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? volumes.Add(Volume.Embers) : volumes;
 
         Volume Numbered(Volume volume, int number) {
             Volume placed = volume with { Floor = volume.Floor == Vector3.Zero ? Setting.Of(room).Surface.IfNone(volume.Floor) : volume.Floor, NoiseCells = volume.NoiseCells > 1 ? volume.NoiseCells : Cells };

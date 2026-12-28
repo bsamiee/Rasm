@@ -71,16 +71,17 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    [Description("A way of the world along the axes of its box, y up, as a scene solved for that box alone takes its wind and its weight")]
-    public Vector3 Inward(Vector3 way) {
-        Vector3 turned = Vector3.Transform(way, Quaternion.Conjugate(Turn));
-        return new(turned.X, turned.Z, -turned.Y);
-    }
+    [Description("From the world into the axes of its box, y up from the middle of its floor, where a scene is solved for that box alone. A camera seen from there is its own frame times this one")]
+    public Matrix4x4 Inside
+        => Matrix4x4.CreateTranslation(-Floor) * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(Turn)) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
+
+    [Description("A way of the world in those axes, as its wind and its weight")]
+    public Vector3 Inward(Vector3 way) => Vector3.TransformNormal(way, Inside);
 
     [Description("Numbers of the volumes it is read from")]
     internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
 
-    internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
+    internal bool Moves => !Grids.IsEmpty || Form is VolumeForm.Sprites || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
 // --- [MASKS]
@@ -150,7 +151,12 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     [Description("A picture seen through the scene by a camera")]
     internal Fin<Picture> Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => Given(context.Supply.Volumes.Count).Bind(_ => Lit(input, camera, depth, context)).Map(lit => context.Field(lit).Converted(s_light, context.Encoding));
+        => from given in Given(context.Supply.Volumes.Count)
+           from embers in Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? context.Supply.Embers.ToFin(Fault.Of(ImagingReason.Missing, nameof(Volume.Embers))).Map(Some) : Fin.Succ(Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>.None)
+           from drawn in embers.Match(
+               Some: draw => draw(this, input.Converted(context.Encoding, s_light), context with { Camera = camera }),
+               None: () => Lit(input, camera, depth, context).Map(lit => context.Field(lit)))
+           select drawn.Converted(s_light, context.Encoding);
 
     [Description("Picture of each mask, none for a dark card, by its file")]
     public Fin<Seq<Option<Picture>>> Pictured(Func<string, Fin<Picture>> file) => Masks.Traverse(mask => mask.Picture.Traverse(file).As()).As();
