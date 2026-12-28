@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <expected>
 #include <limits>
-#include <utility>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -32,7 +31,7 @@ auto planned(const Imaging_structure& structure, const scheduling_request& reque
             as_role(imaging_structure_role_form, plane(scheduling_format_rgba16_float, request.width, request.height)),
             structure,
             supplied(imaging_structure_role_outlines)));
-        return std::move(plan);
+        return plan;
     });
 }
 
