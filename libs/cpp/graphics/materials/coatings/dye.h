@@ -26,6 +26,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
@@ -40,7 +41,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
         return rim * bordering(held, -min(held.edge, 0.0F), rim_reach / frayed).value;
     };
     const float reached = (1.0F - flexing * held.wear) * (penetration > 0.0F ? metal::exp(-metal::max(held.surroundings.worn.value, 0.0F) / penetration) : 1.0F);
-    const float pooled = retention > 0.0F ? metal::saturate(held.pores.value) * -metal::expm1(-metal::max(held.pore_depth.value, 0.0F) / metal::max(penetration, FLT_EPSILON)) : 0.0F;
+    const float pooled = retention > 0.0F ? metal::saturate(held.pores.value) * -expm1(-metal::max(held.pore_depth.value, 0.0F) / metal::max(penetration, FLT_EPSILON)) : 0.0F;
     const float taken = reached * (1.0F - retention * (1.0F - pooled)) * (depth + (rim > 0.0F ? crept() : 0.0F)) * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
     const Band_spectrum own = metal::any(float3(ground) > 0.0F) ? Pigment::from(float3(ground)).absorption : Band_spectrum();
     const Band_spectrum bath = Pigment::from(float3(color)).absorption.mapped(own, [&](const float4 wanted, const float4 had) { return metal::fdim(wanted, had) * taken; });
