@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -59,7 +61,25 @@ public closed record ObjectTarget {
         };
     }
 
-    public sealed record Ids(Seq<Guid> Values) : ObjectTarget;
+    public sealed record Ids(Seq<Guid> Values) : ObjectTarget {
+        [Description("Where the objects stand: the middle of the box around them, in the axes of the world. A change moves them together, in one commit")]
+        public StateSource<Plane> Placement(RhinoDoc doc) {
+            IO<Seq<Plane>> read = IO.lift(Seq<Plane> () => Values.Choose(id => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted)).Strict() switch {
+                { IsEmpty: false } found when RhinoObject.GetTightBoundingBox(found, out BoundingBox box) => Seq(Plane.WorldXY with { Origin = box.Center }),
+                _ => [],
+            }).OnMainThread;
+            return StateSource.Of(read,
+                ((DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Choose(change => Touched(change.ObjectId))
+                    + DocumentEvents.ObjectReplaced.In(doc).Choose(change => Touched(change.Added.Id))).PerTurn().Signal().Feed,
+                commit => from frames in read
+                          from held in IO.lift(frames.Head.ToFin(Fault.Of(RhinoReason.Missing, Values)))
+                          from next in IO.lift(commit.Change(held))
+                          from moved in unless(held == next, Commits.Commit(doc, commit.Name, ObjectEdits.Transform(doc, this, Transform.PlaneToPlane(held, next))).Map(unit)).As()
+                          select unit);
+
+            Option<Unit> Touched(Guid id) => Conversions.Present(Values.Exists(value => value == id), unit);
+        }
+    }
 
     public sealed record Serials(Seq<uint> Values) : ObjectTarget;
 
