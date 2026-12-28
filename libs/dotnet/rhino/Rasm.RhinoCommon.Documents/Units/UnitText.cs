@@ -32,7 +32,8 @@ public static partial class UnitText {
 
     private static Fin<(double Value, Option<LengthUnit> Unit)> Parsed(string text, LengthUnit unit, Option<StringParserSettings> settings) {
         StringParserSettings parsing = settings.IfNone(static () => StringParserSettings.DefaultParseSettings);
-        string written = parsing.ParseIntegerDashFraction ? MixedNumber.Replace(text.Trim(), Dashed) : text.Trim();
+        string plain = Plain(text.Trim());
+        string written = parsing.ParseIntegerDashFraction ? MixedNumber.Replace(plain, Dashed) : plain;
         Option<string> suffix = LengthUnit.IsCustom(in unit)
             ? Seq(unit.DisplaySymbol, unit.Name).Find(name => name.Length > 0 && written.EndsWith(name, StringComparison.OrdinalIgnoreCase))
             : None;
@@ -52,6 +53,13 @@ public static partial class UnitText {
                 ? $"-{match.ValueSpan.TrimStart()}"
                 : match.Value;
     }
+
+    private static string Plain(string text)
+        => string.Concat(text.Select(static mark => (mark, Digit: CharUnicodeInfo.GetDecimalDigitValue(mark)) switch {
+            ('٫', _) => '.',
+            (_, >= 0 and var digit) => (char)('0' + digit),
+            _ => mark,
+        }));
 
     [GeneratedRegex("(?<=[0-9])\\s+(?<over>[0-9]+)/(?<under>[0-9]+)", RegexOptions.CultureInvariant)]
     private static partial Regex MixedNumber { get; }
@@ -77,7 +85,7 @@ public static partial class UnitText {
             StringParserSettings parsing = settings.IfNone(static () => StringParserSettings.DefaultParseSettings);
             StringParserSettings? results = null;
             AngleUnitSystem written = AngleUnitSystem.None;
-            int count = StringParser.ParseAngleExpession(text, 0, -1, parsing, AngleUnitSystem.Radians, out double radians, ref results, ref written);
+            int count = StringParser.ParseAngleExpession(Plain(text), 0, -1, parsing, AngleUnitSystem.Radians, out double radians, ref results, ref written);
             return from whole in Fault.Unless(count > 0 && count == text.Length && RhinoMath.IsValidDouble(radians), RhinoReason.Unreadable, text)
                    from exact in Quantities.TryExact(radians)
                    from system in Conversions.Known(written is AngleUnitSystem.None ? parsing.DefaultAngleUnitSystem : written)
