@@ -127,7 +127,18 @@
             "turns": 4,
             "seed": 26
         },
-        "fan_setts": { "bond": "fan", "size": [0.872, 0.752], "joint": [0.008, 0.008], "depth": 0.012, "tolerance": "molded", "edge": "handled", "cut": [1.0, 1.0, 1.0], "turns": 4, "seed": 5 },
+        "fan_setts": {
+            "source": "Setts of 100 mm lie in joints of 10 to 15 mm (studies/evidence/masonry/ground.md, Setts, cobbles and flags). A fan of setts of 75 to 110 mm has joints of 10 to 14 mm (Poly Haven patterned_cobblestone, CC0). The size of a fan, its depth and its wear are estimates",
+            "bond": "fan",
+            "size": [0.872, 0.752],
+            "joint": [0.012, 0.012],
+            "depth": 0.012,
+            "tolerance": "molded",
+            "edge": "handled",
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 4,
+            "seed": 5
+        },
         "fan_tesserae": {
             "source": "Bath floor of Homs, Metropolitan Museum 470267, public domain: fans 306 mm apart in rows of 142, a piece for every 12.4 to 13 mm squared, joints of about 2 mm, studies/evidence/references/stone-and-tile.md. Depth of the joints, tolerance and edges are estimates. The flowers in its fans are left out",
             "bond": {
