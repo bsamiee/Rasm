@@ -13,7 +13,6 @@
 #include "graphics/shading/textures.h"
 #include "measurement.h"
 #include "measurement.hpp"
-#include "sorting.h"
 
 struct Palette_sums {
     uint words[palette_lanes][2];

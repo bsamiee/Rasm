@@ -117,6 +117,13 @@ template <uint Halvings, uint Most, typename Read, typename Next, typename Gap, 
     return fold(Steps<Halvings>(crossed.met ? Halvings : 0U), crossed, halved);
 }
 
+// --- [FLOWS]
+
+MEANING("What a flow gives half a step on from a place, by which one step along a curved way ends where it should (the midpoint rule)") template <typename Point, typename Flow>
+[[gnu::always_inline]] static inline auto midway(const Point at, const float step, const Flow flow) {
+    return flow(at + 0.5F * step * flow(at));
+}
+
 // --- [PACKS]
 
 template <int From, int To, typename T, typename Step>

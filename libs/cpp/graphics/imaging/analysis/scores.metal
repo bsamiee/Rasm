@@ -8,7 +8,6 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "sorting.h"
 
 namespace {
 
