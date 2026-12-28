@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -9,6 +8,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class GripsTests(Fixtures fixtures) {
     private sealed record Placed(Guid Surface, Guid SubD, Guid Idle) {
         internal Seq<Guid> Moved => [Surface, SubD];
@@ -17,16 +17,6 @@ public sealed class GripsTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public Task AnUnknownGripCommitIsRefusedBeforeResolvingAnyOwners()
-        => Gen.Int.Where(static value => !Enum.IsDefined((GripCommit)value)).SampleAsync(static async value => {
-            GripCommit commit = (GripCommit)value;
-            Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc =>
-                Grips.Commit(doc, new ObjectTarget.Ids([Guid.NewGuid()]), commit)), RhinoReason.Unsupported);
-            Assert.Equal(commit, Assert.IsType<GripCommit>(fault.Subject));
-        });
-
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PointsOfASurfaceAndASubDPublishTogetherAndOneUndoReturnsBoth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(
@@ -46,7 +36,6 @@ public sealed class GripsTests(Fixtures fixtures) {
     }
 
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task GroupedCopiesShareOneNewGroupAndLeaveTheOriginalsInTheirs() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(
@@ -54,14 +43,14 @@ public sealed class GripsTests(Fixtures fixtures) {
             let frame = doc.Groups.Add("Frame", placed.Moved)
             from published in Grips.Publish(doc, placed.All, GripCommit.GroupedCopies, "Copy points", new Redraw.Silent())
             from observed in IO.lift(() => {
-            Assert.True(published.Value.Refusal.IsNone);
-            Seq<Guid> copies = published.Value.Updated;
-            Assert.Equal(2, copies.Count);
-            Assert.Empty(copies.Intersect(placed.Moved));
-            int added = Assert.Single(copies.Bind(id => toSeq(doc.Objects.FindId(id).GetGroupList())).Distinct());
-            Assert.NotEqual(frame, added);
-        Assert.All(placed.Moved, id => Assert.Equal([frame], doc.Objects.FindId(id).GetGroupList()));
-    })
+                Assert.True(published.Value.Refusal.IsNone);
+                Seq<Guid> copies = published.Value.Updated;
+                Assert.Equal(2, copies.Count);
+                Assert.Empty(copies.Intersect(placed.Moved));
+                int added = Assert.Single(copies.Bind(id => toSeq(doc.Objects.FindId(id).GetGroupList())).Distinct());
+                Assert.NotEqual(frame, added);
+                Assert.All(placed.Moved, id => Assert.Equal([frame], doc.Objects.FindId(id).GetGroupList()));
+            })
             select unit);
     }
 

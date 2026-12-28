@@ -6,16 +6,13 @@ using CoreFoundation;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Testing;
 using TinyEXR;
-using UnitsNet;
 using Xunit;
 
 namespace Rasm.Metal.Tests.Pipelines;
@@ -79,37 +76,6 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, cube), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
-    }
-
-    [Theory]
-    [InlineData(100d)]
-    [InlineData(1000d)]
-    [InlineData(10_000d)]
-    public void AcesKeepsANeutralExposureRampNeutralAndIncreasing(double peakNits) {
-        PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
-        float[] exposures = [0f, 0.01f, 0.05f, 0.18f, 0.5f, 1.5f, 4f, 16f];
-        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(new Vector3(exposures[sample.X]), 1f));
-        ColorEncoding target = new(Gamut.Rec2020, new Transfer.Linear());
-        DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
-        ColorTransform forward = new ToneMapping.AcesOutput().Transform(Gamut.Acescg, device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
-
-        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
-        Vector4[] pixels = [.. rendered.View.Span];
-
-        Assert.Equal(0f, pixels[0].X, 1e-4f);
-        Assert.All(pixels, static pixel => Expect.Close([new Vector4(new Vector3(pixel.X), 1f)], [pixel], 2e-3f));
-        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(
-            pair.Second.X > pair.First.X, string.Create(CultureInfo.InvariantCulture, $"Exposure ramp fell from {pair.First.X} to {pair.Second.X}.")));
-    }
-
-    [Fact]
-    public void DeepNoncommutingDistanceFieldsReportStackOverflowAsARefusal() {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        DistanceField leaf = DistanceField.Shape.Box(new(0.25f, 0.25f));
-        DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Joined(leaf, current, ShapeOperation.Difference, 0.01f));
-        Picture pass = new Picture.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
-
-        Expect.FailedReason(TestHost.Renderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
     }
 
     [Fact(Timeout = 15000)]

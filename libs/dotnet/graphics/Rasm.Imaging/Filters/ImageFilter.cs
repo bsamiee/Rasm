@@ -24,6 +24,10 @@ public closed record PointSpread {
     public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
         [Description("What stands in the opening beside the blades, each bending light its own way")]
         public LensGlass Glass { get; init; } = LensGlass.Default;
+        [Description("Wavelengths in micrometers in the middle of what red, green and blue record, as behind the filters of a telescope. 0 for daylight as the eye sees it")]
+        public Vector3 Bands { get; init; }
+        [Description("Width of such a band over its middle")] public float Bandwidth { get; init; }
+        [Description("Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for those daylight needs")] public int Samples { get; init; }
     }
     [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {

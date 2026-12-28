@@ -60,7 +60,7 @@ public sealed class QueueTests {
     public void RecheckingThePlanLeavesOutOnlyTheViewWithTheNewRefusal() {
         QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
         QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
-        RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Job = Some(0) };
+        RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Jobs = [0] };
         RunReading first = new(None, new RenderFindings([missing]), [roof.Id, gate.Id]);
         RunReading reordered = first with { Planned = [gate.Id, roof.Id] };
         RunReading repaired = reordered with { Findings = new RenderFindings([missing with { Grade = CheckGrade.Caution }]) };

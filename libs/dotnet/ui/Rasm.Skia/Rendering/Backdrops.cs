@@ -89,7 +89,7 @@ internal static class Backdrops {
                     return;
                 }
 
-                SKPaint ground = pass.Cache.Solid(pass.Resources, node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None);
+                SKPaint ground = pass.Cache.Solid(pass.Resources, node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f));
                 using SKShader? behind = held.backdrop is Backdrop.Solid
                     ? null
                     : held.source.Image.Bind(image => Mapped(pass, image, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
@@ -141,8 +141,7 @@ internal static class Backdrops {
 
     private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Paint.Image> slope) {
         Seq<Filter> filters = backdrop switch {
-            Backdrop.Blur blur => Filter.Css.Validated(FilterFunction.Blur, fill.Layout.Cascade.Theme.Points(blur.Radius))
-                .Map(static Filter (css) => css).ToOption().ToSeq() + blur.Effects,
+            Backdrop.Blur blur => Filter.Css.Chain((FilterFunction.Blur, fill.Layout.Cascade.Theme.Points(blur.Radius))) + blur.Effects,
             Backdrop.Glass glass => glass.Effects + (from sheet in glass.Sheet
                                                      from map in slope
                                                      let bend = sheet.Bend(fill.Layout.Corners.Largest)
@@ -151,7 +150,7 @@ internal static class Backdrops {
             Backdrop.Solid => [],
         };
         PaintInputs inputs = PaintInputs.Of(filters.Map(static filter => filter.Inputs));
-        return fill.Pass.Cache.BackdropFilters.GetOrAdd(fill.Pass.Resources, (fill.Key(inputs), backdrop, slope.Map(static map => map.Source.UniqueId)),
+        return fill.Pass.Cache.Filters.GetOrAdd(fill.Pass.Resources, (fill.Key(inputs), Some((backdrop, slope.Map(static map => map.Source.UniqueId)))),
             () => Filter.Chained(filters, fill.Target, Filter.ExpandInput(filters, fill.Frame), SKShaderTileMode.Clamp));
     }
 

@@ -297,9 +297,9 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
             let held = toSeq(doc.RenderTextures).Find(row => row.TypeId == texture.TypeId && row.RenderHash == texture.RenderHash
                 && string.Equals(row.Filename, texture.Filename, StringComparison.Ordinal)).IfNone(texture)
             let half = Meters(Relief * finish.Scale) / 2d
-            from laid in finish.IsMapped ? IO.pure(Option<TexturePlacement>.None)
-                : TexturePlacement.WorldBox(Quantities.As(finish.Width, doc.ModelUnits)).Map(mapping => Some(new TexturePlacement(channel, mapping)))
-            from assigned in Commits.Commit(doc, texture.Name, laid.ToSeq().IterM(placed => owners.IterM(placed.Assign)) >> new TextureDisplacement(channel, -half, half).Assign(doc, held, objects))
+            from laid in finish.IsMapped ? IO.pure(Seq<Option<TexturePlacement>>()) : owners.MapM(owner => TexturePlacement.Of(owner, channel: 0, Quantities.As(finish.Width, doc.ModelUnits)))
+            from assigned in Commits.Commit(doc, texture.Name, owners.Zip(laid).IterM(row => row.Second.Traverse(box => (box with { Channel = channel }).Assign(row.First)).As().Map(static _ => unit))
+                >> new TextureDisplacement(channel, -half, half).Assign(doc, held, objects))
             select unit).Bracket().OnMainThread;
 
     public Unit Written(Material target, RhinoDoc? doc, MaterialFinish finish, bool pictures = true) {

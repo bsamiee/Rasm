@@ -49,14 +49,15 @@ public sealed class MaterialMapsTests {
 
     [Fact]
     public void FacesLaidApartKeepTheirTexelsAndTheGapTakesTheirMean() {
-        static MaterialMaps Face(float age, float lot)
-            => MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [lot, 0f]), [PropertyPlane.Of(material_property.age, Row(new(age), new(age + 2f)))]).ThrowIfFail();
-        MaterialMaps even = MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [5f, 0f]).With(material_property.age, [6f])).ThrowIfFail();
+        static MaterialMaps Face(float age, float lot, float contact)
+            => MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [lot, 0f]).With(material_property.contact, [contact]), [PropertyPlane.Of(material_property.age, Row(new(age), new(age + 2f)))]).ThrowIfFail();
+        MaterialMaps even = MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [5f, 0f]).With(material_property.contact, [0.5f]).With(material_property.age, [6f])).ThrowIfFail();
         MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(8, 1).ThrowIfFail(), new MapPlacement.Unwrapped(),
-            [(new(0, 0, 2, 1), Face(0f, 3f)), (new(3, 0, 2, 1), Face(10f, 4f)), (new(6, 0, 2, 1), even)]).ThrowIfFail();
+            [(new(0, 0, 2, 1), Face(0f, 3f, 0.5f)), (new(3, 0, 2, 1), Face(10f, 4f, float.MaxValue)), (new(6, 0, 2, 1), even)]).ThrowIfFail();
 
         Assert.Equal([0f, 2f, 6f, 10f, 12f, 6f, 6f, 6f], Read(wall, material_property.age));
         Assert.Equal([3f, 3f, 0f, 4f, 4f, 0f, 5f, 5f], Read(wall, material_property.lot));
+        Assert.Equal([0.5f, 0.5f, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, 0.5f, 0.5f], Read(wall, material_property.contact));
     }
 
     // --- [SIZE]

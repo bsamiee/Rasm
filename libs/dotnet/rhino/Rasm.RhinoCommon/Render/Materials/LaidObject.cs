@@ -84,7 +84,8 @@ public sealed record LaidObject {
 
     private XxHash128 Stated(XxHash128 hash)
         => hash.Number(Measured.Surface.Texel.Meters.ToDouble()).Number(Scale).Integer(Strokes.Digest).Integer(Units.Seed.To()).Rows(Units.Rows, static (rows, row) =>
-            Placed(Placed(rows, row.Place), row.Drawn).Integer(row.Seed.To()).Rows(row.Lot.ToSeq(), static (lots, lot) => lots.Integer(lot.Number).Text(lot.Name.IfNone(""))));
+            Placed(rows, row.Place).Optional(row.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Number(drawn.Middle.Real).Number(drawn.Middle.Imaginary).Integer(drawn.Object))
+                .Optional(row.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(lot.Name.IfNone(""))));
 
     private static XxHash128 Placed(XxHash128 hash, LayoutPlace place) => hash.Integer(place.Along).Integer(place.Course).Integer(place.Leaf);
 

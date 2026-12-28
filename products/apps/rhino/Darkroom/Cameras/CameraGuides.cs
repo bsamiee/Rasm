@@ -135,7 +135,7 @@ internal static class CameraGuides {
 
     private static WidgetPart RailStroke(Seq<ScalarPoint> points, bool target, bool closed = false)
         => new(new Primitive.Path(points) { Closed = closed, End = closed || target ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.OpenArrow }) {
-            Role = target ? WidgetRole.Guide : WidgetRole.Rail,
+            Role = target ? WidgetRole.Guide : WidgetRole.Track,
             Style = new WidgetStyle { OccludedOpacity = 0.55d },
         };
 }

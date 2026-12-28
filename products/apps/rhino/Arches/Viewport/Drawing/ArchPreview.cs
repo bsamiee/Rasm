@@ -69,7 +69,7 @@ internal static class ArchPreview {
         => new(arch.Stood.Filter(static bay => bay.Ring.IsSome).Map(bay => Linework(style, Joints(bay))));
 
     private static Seq<Primitive> Joints(Arch bay)
-        => ArchStone.Shown(bay).Bind(static stone => stone.Beds).Distinct().Map<Primitive>(joint => new Primitive.Path(bay.At(joint.Intrados), bay.At(joint.Extrados))).Strict();
+        => ArchStone.Shown(bay).Bind(static stone => stone.Unit.Beds).Distinct().Map<Primitive>(joint => new Primitive.Path(bay.At(joint.Intrados), bay.At(joint.Extrados))).Strict();
 
     private static Primitive.Path Outline(Seq<Point3d> points, bool closed = true)
         => new(points.Map(static at => (ScalarPoint)at).Strict()) { Closed = closed };

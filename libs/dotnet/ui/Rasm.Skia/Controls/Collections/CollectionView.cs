@@ -228,11 +228,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Seq<Column<T>> Fields
         => Columns.IfNone(static () => {
-            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static field => new Column<T>(field)).Strict();
+            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static leaf => new Column<T>(leaf)).Strict();
 
             static Seq<Field<T>> Leaves(Row<T> row)
                 => row switch {
-                    Field<T> field => [field],
+                    Field<T> leaf => [leaf],
                     Group<T> group => group.Rows.Bind(Leaves),
                     Command<T> or Display<T> => [],
                 };
@@ -278,7 +278,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<View> Heading(CollectionSection<T> section, CultureInfo culture)
         => section.Heading.Map<View>(heading => new Flex(PhysicalAxis.Horizontal, [
-            .. heading.Group.Map(key => DisclosureState.Of(section.Open).Drawn(Toggling(key).Filter(_ => Asked.Terms.IsEmpty), key, heading.Name)).ToSeq(),
+            .. heading.Group.Map(key => Buttons.Disclosure(section.Open, Toggling(key).Filter(_ => Asked.Terms.IsEmpty), key, heading.Name)).ToSeq(),
             .. (from key in heading.Group from draw in GroupFace select Seq(draw(key, section.Found))).IfNone(() => [
                 new Text(heading.Name) { Role = TypeRole.Label, MaxLines = 1 },
                 CommandAppearance.Badge(culture.Figure(section.Found.Count, "N0")),

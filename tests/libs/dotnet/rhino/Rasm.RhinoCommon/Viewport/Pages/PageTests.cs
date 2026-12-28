@@ -4,6 +4,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -132,6 +133,33 @@ public sealed class PageTests(Fixtures fixtures) {
         Assert.Equal(Some(fifth), sill.Scale);
         Assert.Equal(Some(false), sill.ProjectionLocked);
         Assert.Equal(Some(HashMap<Guid, LayerViewportOverride>()), sill.Layers);
+    }
+
+    [Fact]
+    public async Task ARefusedEditGivesADetailItsScaleAndFrameBackWithoutTakingItOffTheSheet() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        DrawingScale twentieth = DrawingScale.FromTerms(1, 20).ThrowIfFail();
+        DrawingScale fifth = DrawingScale.FromTerms(1, 5).ThrowIfFail();
+        Error refusal = Error.New(nameof(ARefusedEditGivesADetailItsScaleAndFrameBackWithoutTakingItOffTheSheet));
+        Atom<int> returned = Atom(0);
+        (Fin<Unit> outcome, DetailState state, double width) = await RhinoHost.RunAsync((
+            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 594d, 420d, setActive: true)), static held => held.Close())
+            from detail in Details.Add(page, "Elevation", new BoundingBox(20, 20, 0, 270, 400, 0), DefinedViewportProjection.Front, new DetailState(Scale: twentieth))
+            from narrow in use(static () => new Rectangle3d(Plane.WorldXY, new Interval(20, 120), new Interval(20, 100)).ToNurbsCurve())
+            from watched in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(_ => returned.Swap(static count => count + 1))
+            from refused in Commits.Commit(doc, "Sheet", Commits.Commit(doc, "Refused",
+                from written in Details.Write(doc, detail, new DetailState(Scale: fifth), narrow)
+                from failed in IO.fail<Unit>(refusal)
+                select failed).Try().Run().As())
+            from rows in Details.Read(new DetailSource.Page(page))
+            let row = Assert.Single(rows)
+            select (refused, row.State, row.Boundary.GetBoundingBox(accurate: true).Diagonal.X)).Bracket().OnMainThread);
+
+        Assert.Same(refusal, outcome.RequireFailure());
+        Assert.Equal((Some(twentieth), Some(true)), (state.Scale, state.ProjectionLocked));
+        Assert.Equal(250d, width, RhinoMath.SqrtEpsilon);
+        Assert.Equal(0, returned.Value);
     }
 
     // --- [PRINTS]

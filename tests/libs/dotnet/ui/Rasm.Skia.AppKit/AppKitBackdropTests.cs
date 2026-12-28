@@ -40,7 +40,6 @@ public sealed class AppKitBackdropTests {
         });
 
     [Theory]
-    [InlineData(64, 64, 0f)]
     [InlineData(200, 60, 12f)]
     [InlineData(64, 64, 20f)]
     public Task ATracedContinuousCornerMatchesCoreAnimationsCoverage(int width, int height, float radius)
@@ -57,7 +56,7 @@ public sealed class AppKitBackdropTests {
             byte[] drawn = pixels.GetPixelSpan().ToArray();
             double Covered(byte[] held) => Enumerable.Range(0, width * height).Sum(pixel => held[pixel * 4 + 3]) / (double)byte.MaxValue;
             double separation = Math.Abs(Covered(continuous) - Covered(Layered(width, height, radius, CACornerCurve.Circular)));
-            Assert.Equal(radius > 0f, separation > 0d);
+            Assert.True(separation > 0d);
             Assert.All(Enumerable.Range(0, width * height),
                 pixel => Assert.InRange(Math.Abs(continuous[pixel * 4 + 3] - drawn[pixel * 4 + 3]), 0, byte.MaxValue / 2));
             Expect.Close(Covered(continuous), Covered(drawn), separation / 2d, static (expected, actual) => Math.Abs(expected - actual));

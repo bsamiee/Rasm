@@ -156,9 +156,10 @@ public closed record VectorDrawing {
         Colors, masks and patterns have no part in them. The outlines of one fill may hold each other and may not cross
         """)]
     public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
-        => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills).Map(static lines => lines
-            .Zip(lines.Scan(0, static (sum, line) => sum + line.Count))
-            .Bind(static row => row.First.Map((place, index) => place with { from = index is 0 ? ShadingTypes.field_none : (uint)(row.Second + index - 1) })).Strict());
+        => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills)
+            .Bind(lines => Fault.Unless(!lines.IsEmpty, ImagingReason.Missing, fills ? nameof(VectorInk.Fill) : nameof(VectorInk.Stroke)).Map(_ => lines
+                .Zip(lines.Scan(0, static (sum, line) => sum + line.Count))
+                .Bind(static row => row.First.Map((place, index) => place with { from = index is 0 ? ShadingTypes.field_none : (uint)(row.Second + index - 1) })).Strict()));
 
     private Fin<Seq<Seq<field_waypoint>>> Lines(Matrix3x2 around, UnitsNet.Length unit, double tolerance, bool fills) {
         (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
@@ -166,15 +167,25 @@ public closed record VectorDrawing {
         double scale = double.Sqrt(double.Abs(placed.GetDeterminant()));
         return this switch {
             Shape shape => shape.Path.Transformed(placed).Subpaths.Filter(static subpath => !subpath.Segments.IsEmpty)
-                .Traverse(subpath => (subpath with { Closed = fills || subpath.Closed }).Curve().Bind(curve => curve.Sample(tolerance)).Map(static points => points.Map(static at => at.Position.Planar).Strict())).As()
+                .Traverse(subpath => Sampled(subpath with { Closed = fills || subpath.Closed }, tolerance)).As().Map(static lines => lines.Filter(static line => line.Count > 1).Strict())
                 .Map(lines => shape.Inks.Bind(ink => ink switch {
-                    VectorInk.Fill fill => fills ? Enclosing(lines, fill.Rule).Map(static line => Followed(line, static (_, _) => (0d, 0d, 1d))) : [],
-                    VectorInk.Stroke stroke => fills ? [] : lines.Map(line => Followed(line, Pen(stroke, stroke.Measure is VectorMeasure.Drawing
+                    VectorInk.Fill fill => fills ? Enclosing(lines, fill.Rule).Map(line => Followed(line, tolerance, static (_, _) => (0d, 0d, 1d))) : [],
+                    VectorInk.Stroke stroke => fills ? [] : lines.Map(line => Followed(line, tolerance, Pen(stroke, stroke.Measure is VectorMeasure.Drawing
                         ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters))),
                 }).Strict()),
             Group group => group.Drawings.Traverse(inner => inner.Lines(placed, one, tolerance, fills)).As().Map(static lines => lines.Flatten().Strict()),
         };
     }
+
+    private static Vector2 Stored(Complex at) => new((float)at.Real, (float)at.Imaginary);
+
+    [Description("Places that differ once stored, the last of a closed line the same as its first")]
+    private static Fin<Seq<Complex>> Sampled(VectorSubpath subpath, double tolerance)
+        => subpath.Curve().Bind(curve => curve.Sample(tolerance)).Map(points => {
+            Seq<Complex> line = points.Map(static at => at.Position.Planar).Strict();
+            Seq<Complex> apart = line.Zip(line.Tail).Filter(static side => Stored(side.First) != Stored(side.Second)).Map(static side => side.First).Strict();
+            return apart + (subpath.Closed || subpath.Segments[^1].End == subpath.Start ? apart.Head : line.Last).ToSeq();
+        });
 
     [Description("Outlines with what the rule covers on their left, without those that have it on both sides")]
     private static Seq<Seq<Complex>> Enclosing(Seq<Seq<Complex>> outlines, VectorFillRule rule) {
@@ -196,19 +207,21 @@ public closed record VectorDrawing {
             });
     }
 
-    private static Seq<field_waypoint> Followed(Seq<Complex> line, Func<double, double, (double Aside, double Half, double Pressure)> pen) {
+    private static Seq<field_waypoint> Followed(Seq<Complex> line, double tolerance, Func<double, double, (double Aside, double Half, double Pressure)> pen) {
         Seq<Complex> sides = line.Zip(line.Tail).Map(static side => side.Second - side.First).Strict();
         Seq<double> along = sides.Scan(0d, static (sum, side) => sum + Complex.Abs(side)).Strict();
         bool closed = line[0] == line[^1];
         return line.Map((at, index) => {
             Complex before = sides[index > 0 ? index - 1 : closed ? sides.Count - 1 : 0];
             Complex after = sides[index < sides.Count ? index : closed ? 0 : sides.Count - 1];
+            (double arriving, double leaving) = (Complex.Abs(before), Complex.Abs(after));
             double turn = (after / before).Phase;
+            double bow = double.Abs(turn) * double.Pow(double.Max(arriving, leaving), 2d) / (arriving + leaving) / 4d;
             (double aside, double half, double pressure) = pen(along[index], along[^1]);
             Complex place = at + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
             return new field_waypoint {
-                position = new Vector3((float)place.Real, (float)place.Imaginary, 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
-                smoothness = double.Abs(turn) > Corner ? 0f : 1f,
+                position = new Vector3(Stored(place), 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
+                smoothness = double.Abs(turn) <= Corner && bow <= tolerance ? 1f : 0f,
             };
         }).Strict();
     }

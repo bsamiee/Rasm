@@ -129,7 +129,7 @@ public sealed record MaterialMaps {
                select Holding(shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel().Select(property => Covering(property).With(part.Covering(property)))]);
     }
 
-    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
+    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, the largest number where a part holds it, and an identity names nothing")]
     public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
         Seq<MaterialMaps> laid = parts.Map(row => new MaterialMaps(extent, row.Window, row.Part.Values, toSeq(row.Part.Planes).Map(plane => plane.At(extent, row.Window.Location)).Strict(), placement)).Strict();
         return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
@@ -140,9 +140,14 @@ public sealed record MaterialMaps {
                from maps in laid.FoldM(ground, static (held, part) => held.With(part)).As()
                select maps;
 
-        Vector4 Between(material_property property)
-            => property.Channel.Transform is material_transform.identity ? Vector4.Zero
-                : laid.Fold(Vector4.Zero, (sum, part) => sum + ((float)part.Window.Width * part.Window.Height * part.Covering(property).Mean)) / laid.Sum(static part => (float)part.Window.Width * part.Window.Height);
+        Vector4 Between(material_property property) => property.Channel.Transform is material_transform.identity ? Vector4.Zero : Open(laid.Map(part => part.Covering(property)).Strict());
+
+        static Vector4 Open(Seq<PropertyPlane> faces) {
+            LaneRange range = faces.Tail.Fold(faces[0].Range, static (held, face) => held.Joined(face.Range));
+            Vector4 mean = faces.Fold(Vector4.Zero, static (sum, face) => sum + ((float)face.Window.Width * face.Window.Height * face.Mean)) / faces.Sum(static face => (float)face.Window.Width * face.Window.Height);
+            return Vector4.ConditionalSelect(Vector4.Equals(range.Most, new Vector4(float.MaxValue)), range.Most,
+                Vector4.ConditionalSelect(Vector4.Equals(range.Least, new Vector4(-float.MaxValue)), range.Least, mean));
+        }
     }
 
     private PropertyPlane Covering(material_property property) => Plane(property).IfNone(() => PropertyPlane.Even(property, Extent, Window, Values.Texel.Values(property)));

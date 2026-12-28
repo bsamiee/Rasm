@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
@@ -42,12 +43,14 @@ public sealed record Grid(
     public Option<ShortSideLength> LineWidth { get; init; }
 
     [Description("Offset every N rows, 0 keeps all rows aligned")]
+    [Range(0, 16)]
     public int OffsetPeriod { get; init; } = 2;
 
     [Description("Width multiplier for shortened rows")]
     public Factor Squash { get; init; } = Factor.Unit;
 
     [Description("Shorten every N rows, 0 keeps all rows the same width")]
+    [Range(0, 16)]
     public int SquashPeriod { get; init; }
 
     [Description("Share of alternate color available to a randomly colored cell")]

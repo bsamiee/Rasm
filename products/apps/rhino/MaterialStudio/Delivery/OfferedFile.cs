@@ -69,7 +69,7 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         };
 
     internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
-        => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
+        => (Format.IsNone || (OnObject && FormedMaterial.Forming.IsFail) ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
             (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Rasm.Materials.Interchange.Fidelity.Dropped)))
                 .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Rasm.Materials.Interchange.Fidelity.Kept).Strict()).As();
 

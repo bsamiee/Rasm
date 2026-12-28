@@ -70,10 +70,10 @@ private:
         rhino_widget_burst_fragment,
         rhino_widget_surface_vertex,
         rhino_widget_inset_fragment,
-        present_placed_vertex,
-        present_projected_vertex,
-        present_fragment,
-        present_sectioned_fragment
+        imaging_present_placed_vertex,
+        imaging_present_projected_vertex,
+        imaging_present_fragment,
+        imaging_present_sectioned_fragment
     };
 
     Shaders(id<MTLDevice> _Nonnull device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions);

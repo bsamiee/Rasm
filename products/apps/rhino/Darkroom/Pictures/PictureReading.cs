@@ -26,7 +26,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;

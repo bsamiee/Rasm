@@ -8,6 +8,7 @@ public sealed partial class MasonryReason : IFaultReason {
 
     // --- [PROFILES]
 
+    public static readonly MasonryReason NameUnknown = new("No arch goes by that name");
     public static readonly MasonryReason Sunk = new("An arch has to rise above its springing line");
     public static readonly MasonryReason HalfCirclePassed = new("Past the half circle an arch is a horseshoe");
     public static readonly MasonryReason HalfCircleMissed = new("Lower than a half circle an arch is segmental");
@@ -37,6 +38,7 @@ public sealed partial class MasonryReason : IFaultReason {
 
     // --- [RINGS]
 
+    public static readonly MasonryReason RingClosed = new("Thinner and it is no ring");
     public static readonly MasonryReason HollowPassed = new("Thicker and the ring passes the center of a hollow arc");
     public static readonly MasonryReason FootBreaks = new("Thinner than a quarter of the crown and the foot breaks");
     public static readonly MasonryReason NoStone = new("One stone is the least");
@@ -44,6 +46,7 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason RingsThin = new("More and a ring is thinner than the joint around it");
     public static readonly MasonryReason StonesThin = new("More and a stone is thinner than its joints");
     public static readonly MasonryReason CamberExposed = new("The ring crown must stand above the camber");
+    public static readonly MasonryReason JointClosed = new("Narrower and the stones run into each other");
     public static readonly MasonryReason JointsWide = new("Wider and a joint is thicker than its stones");
     public static readonly MasonryReason KeystoneSunk = new("A keystone ends level with the ring");
     public static readonly MasonryReason KeystoneNarrow = new("Half a stone is the narrowest keystone");
@@ -51,9 +54,10 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason AbutmentFlat = new("Flatter and the end stones break off");
     public static readonly MasonryReason AbutmentSteep = new("Steeper and the stones slide down");
 
-    // --- [LOADS]
+    // --- [STABILITY]
 
     public static readonly MasonryReason GravityOutsideSection = new("Gravity acts across the arch face");
     public static readonly MasonryReason WallGravityOutsideSection = new("Wall load requires gravity toward the ring in its plane");
     public static readonly MasonryReason LoadBroken = new("The wall load has no finite height or thickness");
+    public static readonly MasonryReason Unstable = new("No line of thrust fits in the ring, so it cannot stand");
 }

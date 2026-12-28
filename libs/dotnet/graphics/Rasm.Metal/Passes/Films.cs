@@ -53,33 +53,24 @@ internal static class Films {
     // --- [PROCESSES]
 
     internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
-        Film_tables stages = Stages(table.Process, table.Working);
+        Film_process process = table.Process.Parameters(table.Working);
         return Work.Draw((table, extent), extent, (scope, _, destination) =>
             scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
-                pins => (nint)pins.Of<Film_tables>(new[] { stages }), extent,
+                pins => (nint)pins.Of<Film_process>(new[] { process }), extent,
                 [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit));
     }
 
-    private static Film_tables Stages(FilmProcess process, Gamut working) => new() {
-        camera = process.Camera.Parameters(working), print = process.Print.Map(stage => stage.Parameters(working)).IfNone(default(Film_stage)),
-        printing = process.Printing.Parameters(), projection = process.Projection.Parameters(), working = working.Parameters(),
-    };
-
-    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain) {
-        return KernelRecord.Of(bind => new Picture_grain {
+    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
+        => KernelRecord.Of(bind => new Picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), chroma = grain.Chroma,
-            crystals = grain.Stock.Grain.Parameters(), image = (film_image_code)grain.Stock.Image, ceiling = new Vector4(Ceiling(0), Ceiling(1), Ceiling(2), Ceiling(3)),
             grain = new Film_grain {
                 frame = new Film_frame {
                     stage = film_stage_code.camera, index = unchecked((int)grain.Seed.Draw), reel = unchecked((uint)grain.Seed.Seed) ^ grain.Seed.Stream,
                     pixel = (float)grain.Pixel.Micrometers, origin = grain.Origin.Parameters(),
                 },
-                amount = grain.Amount,
+                amount = grain.Amount, crystals = FilmTypes.film_crystals(grain.Stage.Parameters(Gamut.StandardRgb)),
             },
-        });
-
-        float Ceiling(int layer) => grain.Stock.Layers.At(layer).Map(static held => held.Curve.Contrast * (held.Curve.Shoulder - held.Curve.Toe)).IfNone(0f);
-    }
+        }).Called(ShaderFunction.ImagingPictureGrain);
 
     // --- [FRAMES]
 
@@ -158,13 +149,13 @@ internal static class Films {
                     KernelRecord.Rows<uint>((uint)film.Leaks.Count),
                 ],
             }),
-            (film.Wear.Wears, rows.Behind(film.Wear.Damage.Parameters(placed, marks, events), ShaderFunction.ImagingFilmDamage)),
+            (film.Wear.Wears, rows.Behind(film.Wear.Damage.Parameters(placed, marks, events, FilmTypes.film_dye_depths(film.Stock.Parameters()), pictured: 1u), ShaderFunction.ImagingFilmDamage)),
             .. film.Wear.Gate.ToSeq().Map(gate => (Drawn: true, Record: rows.Behind(Gated(worn, gate, marks, events), ShaderFunction.ImagingFilmGate))),
         ];
         Seq<KernelRecord> drawn = steps.Filter(static step => step.Drawn).Map(static step => step.Record).Strict();
         return (from valid in IO.lift(Fault.Unless(
                     film.Leaks.Count <= (int)Light_leak_limit.leaks && film.Wear.Marks.Count <= (int)Film_damage_limit.populations && film.Wear.Events.Count <= (int)Film_damage_limit.events
-                        && film.Wear.Marks.ForAll(static held => held.Points.Count <= (int)Film_damage_limit.points) && (!film.Wear.Wears || film.Wear.Damage.Stock is not FilmStockCode.None),
+                        && film.Wear.Marks.ForAll(static held => held.Points.Count <= (int)Film_damage_limit.points),
                     ImagingReason.Range, (film.Leaks.Count, film.Wear)))
                 from guide in worn.Run.Guide.Traverse(target.Scope.Image).As()
                 from drawings in Drawings(target.Scope, worn.Run.Drawings)
@@ -194,7 +185,7 @@ internal static class Films {
         (FilmPhotograph film, FilmRun run) = (pass.Film, pass.Run);
         Film_frame negative = Placed(film.Gauge, run, Running(film.Sticks, run.Time), film.First, film_stage_code.camera);
         return new() {
-            process = Stages(film.Process, pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
+            process = film.Process.Parameters(pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
             exposure = new Film_exposure {
                 light = pass.Layered ? film_light_code.layers : film_light_code.color,
                 flicker = film.Flicker * FilmTypes.imaging_film_drift(negative, Exposing, float.Abs(negative.gauge.rate)),
@@ -211,7 +202,7 @@ internal static class Films {
     private static unsafe Film_strip Strip(PinnedMemory pins, FilmWear wear, Vector3 grain, uint reel)
         => new() {
             grain = grain, reel = reel, wear = MarkRows.Of(wear).Pinned(pins),
-            damage = Pinned(pins, Some(wear).Filter(static held => held.Wears).Map(static held => held.Damage.Parameters(default(Film_frame), 0u, 0u))),
+            damage = Pinned(pins, Some(wear).Filter(static held => held.Wears).Map(static held => held.Damage.Parameters(default(Film_frame), 0u, 0u, Vector3.Zero, pictured: 0u))),
         };
 
     private static unsafe Film_passage Passage(PinnedMemory pins, FilmWear wear)

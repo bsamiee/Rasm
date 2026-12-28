@@ -160,7 +160,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     private static CheckIndex Indexed(RenderFindings findings, Seq<Guid> planned) {
         Seq<(Guid Entry, RenderFinding Finding)> rows = findings.Found
-            .Choose(finding => finding.Job.Bind(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
+            .Bind(finding => finding.Jobs.Choose(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
         return new CheckIndex(
             toHashMap(rows.Filter(static row => row.Finding.Grade is CheckGrade.Refusal)
                 .GroupBy(static row => row.Entry, static row => row.Finding).Select(static group => (group.Key, toSeq(group).Strict()))),

@@ -5,7 +5,7 @@ using Arches.Viewport.Controls;
 using Arches.Walls;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -66,7 +66,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public ArchRing Walled(ArchRing ring) => ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
 
-    public Option<Arch> Other(Landmark mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
+    public Option<Arch> Other(Detent mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
 
     // --- [CHANGES]
 

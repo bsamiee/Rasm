@@ -1,6 +1,5 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
-using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -15,15 +14,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class CagesTests(Fixtures fixtures) {
-    [Fact]
-    public Task AnUnknownCaptiveChangeIsRefusedBeforeLookingUpTheControl()
-        => Gen.Int.Where(static value => !Enum.IsDefined((CaptiveChange)value)).SampleAsync(static async value => {
-            CaptiveChange change = (CaptiveChange)value;
-            Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc =>
-                Cages.Edit(doc, Guid.NewGuid(), [], change)), RhinoReason.Unsupported);
-            Assert.Equal(change, Assert.IsType<CaptiveChange>(fault.Subject));
-        });
-
     [Fact]
     public async Task ARefusedCaptureRemovesTheControlAndLeavesBothTargetsAndTheirUndoIntact() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

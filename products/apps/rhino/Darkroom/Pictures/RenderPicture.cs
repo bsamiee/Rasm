@@ -114,7 +114,7 @@ internal static class RenderPicture {
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
                from renderer in MetalRenderer.Default
-               let styled = capture with { Style = draft.Map<CaptureStyle>(static held => new CaptureStyle.Owned(held.Owner, held.Style)) }
+               let styled = capture with { Style = draft.Map(static held => (held.Style, Some(held.Owner))) }
                from pixels in styled.Whole(workspace.Document, tile => tile.Picture((view, _) => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)

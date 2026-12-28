@@ -49,14 +49,18 @@ internal static class Storms {
             ])
             select drawn);
 
-    internal static Work Encode(ProceduralField.WetPane pane, PixelExtent extent)
-        => Work.Draw((pane, extent), extent, static (scope, held, destination) =>
-            from scene in scope.Image(held.pane.Scene)
-            from stream in held.pane.Step > NodaTime.Duration.Zero ? scope.Kept(typeof(ProceduralField.WetPane)).Map(static kept => Some(kept)) : IO.pure(Option<GraphicsStream>.None)
-            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(held.pane, pins), held.extent, ((uint)effect_drops_role.picture, destination), [
-                ((uint)effect_drops_role.scene, Some(scene)),
+    internal static Work Encode(ProceduralField.WetPane pane, PixelExtent extent) {
+        bool runs = pane.Step > NodaTime.Duration.Zero && pane.Form.IsNone;
+        return Work.Draw((Pane: pane, Extent: extent, Runs: runs), extent, static (scope, held, destination) =>
+            from scene in scope.Image(held.Pane.Scene)
+            from whole in held.Pane.Whole.Traverse(scope.Image).As()
+            from form in held.Pane.Form.Traverse(scope.Image).As()
+            from stream in held.Runs ? scope.Kept(typeof(ProceduralField.WetPane)).Map(static kept => Some(kept)) : IO.pure(Option<GraphicsStream>.None)
+            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(held.Pane, held.Extent, pins), held.Extent, ((uint)effect_drops_role.picture, destination), [
+                ((uint)effect_drops_role.scene, Some(scene)), ((uint)effect_drops_role.whole, whole), ((uint)effect_drops_role.form, form),
             ], stream)
-            select drawn, stable: pane.Step == NodaTime.Duration.Zero);
+            select drawn, stable: !runs);
+    }
 
     private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins)
         => new() {
@@ -65,9 +69,16 @@ internal static class Storms {
             surroundings = new metal_environment { turn = Quaternion.Identity }, travel = Atmospheres.Upright(weather.Settings.Travel), view = Atmospheres.Upright(weather.Camera),
         };
 
-    private static unsafe effect_drops_scene Struck(ProceduralField.WetPane pane, PinnedMemory pins)
-        => new() {
-            time = pane.Time, storm = pane.Settings.Storm.Parameters(), drops = pane.Settings.Pane.Parameters(), elapsed = (float)pane.Step.TotalSeconds,
+    private static unsafe effect_drops_scene Struck(ProceduralField.WetPane pane, PixelExtent extent, PinnedMemory pins) {
+        effect_drops drops = pane.Settings.Pane.Parameters();
+        return new() {
+            time = pane.Time, storm = pane.Settings.Storm.Parameters(), drops = drops, elapsed = (float)pane.Step.TotalSeconds,
+            part = pane.Window.Map(whole => {
+                Vector2 canvas = new(whole.Extent.Width, whole.Extent.Height);
+                Vector2 sides = new Vector2(extent.Width, extent.Height) / canvas * drops.size;
+                return new Vector4(new Vector2(whole.Origin.X, whole.Origin.Y) / canvas * drops.size, sides.X, sides.Y);
+            }).IfNone(Vector4.Zero),
             strokes = pins.Of<effect_drops_stroke>(pane.Settings.Strokes.Map(static stroke => stroke.Parameters()).ToArray()), stroke_count = (uint)pane.Settings.Strokes.Count,
         };
+    }
 }

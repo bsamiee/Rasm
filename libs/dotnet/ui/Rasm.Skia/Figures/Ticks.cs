@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using MathNet.Numerics;
 using NodaTime;
@@ -12,7 +13,12 @@ namespace Rasm.Skia.Figures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct Tick(float Value, bool Major);
+public readonly record struct Tick(float Value, bool Major) {
+    [Description("Multiples of an interval through an extent, every nth of them major, as the contour lines of a map are stated")]
+    public static Seq<Tick> Every(float interval, int nth, DataExtent extent)
+        => extent.Range.Map(range => toSeq(ScaleTicks.Ranks(Math.Ceiling((double)range.Low / interval), Math.Floor((double)range.High / interval))
+            .Select(rank => new Tick(Samples.Canonical((float)(rank * interval)), rank % int.Max(1, nth) is 0d))).Strict()).IfNone([]);
+}
 
 internal sealed class ScaleTicks(Axis axis, Scale scale) {
     private const double Densest = 1e6d;
@@ -115,7 +121,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         }, least);
 
     private Seq<Tick> Marked(Seq<Tick> ticks, float least) {
-        Seq<float> marks = scale.Landmarks.Bind(mark => scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
+        Seq<float> marks = scale.Detents.Bind(mark => scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
             .Map(static at => Samples.Canonical((float)at)).Filter(axis.Domain.Contains).Distinct().Strict();
         return marks.IsEmpty ? ticks : toSeq((marks.Map(static at => new Tick(at, Major: true)) + ticks.Filter(Clears))
             .DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value).ToArray());
@@ -189,7 +195,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         bool stated = least.IsNone && (Pitch > 0d || (scale.Notation is Notation.Number && !plain));
         Notation even = stated ? scale.Notation : Interval(least.IfNone(Axis.Resolution)).Map(nice => scale.Stepped(nice.Step / Unit).Notation).IfNone(scale.Notation);
         bool leads = !stated && (scale.Curve is ScaleCurve.Log or ScaleCurve.SymmetricLog);
-        return value => (scale.LandmarkAt(value).Map(static mark => mark.Title) || Exponent(value))
+        return value => (scale.DetentAt(value).Map(static mark => mark.Title) || Exponent(value))
             .IfNone(() => grouped.Write(leads ? Leading(Math.Abs((double)value) / Unit) : even, Samples.Canonical(value)));
 
         Notation Leading(double size)

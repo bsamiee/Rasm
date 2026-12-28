@@ -61,7 +61,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
 
     private MaterialSampler(MaterialSession session) => _session = session;
 
-    internal static IO<MaterialSampler> Of(MaterialProgram program, MaterialDomain.Tile domain, ulong memory, GpuPace pace)
+    internal static IO<MaterialSampler> Of(MaterialProgram program, MaterialDomain.Tile domain, ulong memory, WorkPace pace)
         => IO.lift(() => {
             material_domain planned = domain.Parameters(program.Domain);
             return MaterialSession.Of(program, domain, (form, instance, error) => {

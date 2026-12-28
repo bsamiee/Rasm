@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;

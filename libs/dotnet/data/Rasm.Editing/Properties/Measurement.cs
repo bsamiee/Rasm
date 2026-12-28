@@ -27,17 +27,17 @@ public sealed record Measurement<T> where T : notnull {
     // --- [READINGS]
 
     public Option<string> Text
-        => (Value.Value.Bind(held => Values.Map(numbers => (numbers is [var only] ? Scale.LandmarkAt(only).Map(static mark => mark.Title) : None)
+        => (Value.Value.Bind(held => Values.Map(numbers => (numbers is [var only] ? Scale.DetentAt(only).Map(static mark => mark.Title) : None)
                 .IfNone(() => Domain<T>.Displayed(held, Scale.Notation, Format, numbers)))))
             || Range.Map(ends => $"{Format.Write(Scale.Notation, ends.Low)}\u2013{Format.Write(Scale.Notation, ends.High)}");
 
     public string Written(double number)
-        => (Scale.LandmarkAt(number).Map(static mark => mark.Title)
+        => (Scale.DetentAt(number).Map(static mark => mark.Title)
                 || Value.Value.Filter(_ => Values.Exists(static held => held.Count is 1)).Map(held => Domain<T>.Displayed(held, Scale.Notation, Format, [number])))
             .IfNone(() => Format.Write(Scale.Notation, number));
 
     public Seq<double> Stops
-        => (Scale.Landmarks.Map(static mark => mark.At) + Neutral.ToSeq() + (Scale.Endless ? [] : Seq(Scale.Ends.Low, Scale.Ends.High))).Filter(Shows).Distinct().Strict();
+        => (Scale.Detents.Map(static mark => mark.At) + Neutral.ToSeq() + (Scale.Endless ? [] : Seq(Scale.Ends.Low, Scale.Ends.High))).Filter(Shows).Distinct().Strict();
 
     public bool Shows(double number) => double.IsFinite(number) && number >= Scale.Ends.Low && number <= Scale.Ends.High;
 

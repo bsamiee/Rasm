@@ -42,6 +42,6 @@
         <PropertyGroup>
             <_RecordNamespace>%(_RecordSpace.Identity)</_RecordNamespace>
         </PropertyGroup>
-        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;$(_RecordNamespace)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;$(_RecordNamespace).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" />
+        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;$(_RecordNamespace)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;$(_RecordNamespace).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" />
     </Target>
 </Project>

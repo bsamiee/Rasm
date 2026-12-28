@@ -56,8 +56,8 @@ internal static class LitVolumes {
         effect_volume placed = volume.Parameters(
             working: Gamut.StandardRgb, density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color),
             place: new field_placement { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) },
-            drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(turn)), turnover: time * volume.Change,
-            seed: new HashSeed(volume.Seed, 0u, held.Stream).Parameters(), flame_seed: new HashSeed(volume.Flame.Seed, 0u, held.Stream).Parameters());
+            drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(turn)), turnover: time,
+            flame_seed: new HashSeed(volume.Flame.Seed, 0u, held.Stream).Parameters());
         return placed with { flame = placed.flame with { climb = placed.flame.climb + time * volume.Rise } };
 
         field_picture Read(Option<int> number)

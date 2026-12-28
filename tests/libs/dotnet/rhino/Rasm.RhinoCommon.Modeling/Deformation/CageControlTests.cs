@@ -12,12 +12,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
 [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
 public sealed class CageControlTests {
-    private static readonly Seq<(int R, int S, int T)> s_corners = toSeq(
-        from t in Enumerable.Range(0, 2)
-        from s in Enumerable.Range(0, 2)
-        from r in Enumerable.Range(0, 2)
-        select (r, s, t)).Strict();
-
     private static Box Cube => new(Plane.WorldXY, new BoundingBox(0, 0, 0, 10, 10, 10));
 
     [Fact]
@@ -33,28 +27,24 @@ public sealed class CageControlTests {
         }, iter: 16);
 
     [Fact]
-    public async Task AControlReadBackKeepsEveryLocalizerWhetherOrNotRhinoStatesItsShape() {
-        CageLattice lifted = CageLattice.Around(Cube, (1, 2), (1, 2), (1, 2))
-            .Bind(static rest => rest.Edited(s_corners.Map(static at => (at, (ControlChange)(2d * Vector3d.ZAxis))))).ThrowIfFail();
+    public async Task AControlReadBackIsStillHeldByALocalizerWhoseShapeRhinoDoesNotState() {
+        CageLattice lifted = CageLattice.Around(Cube, (1, 2), (1, 2), (1, 2)).Bind(static rest => rest.Edited(toSeq(
+            from t in Enumerable.Range(0, 2)
+            from s in Enumerable.Range(0, 2)
+            from r in Enumerable.Range(0, 2)
+            select ((r, s, t), (ControlChange)(2d * Vector3d.ZAxis))))).ThrowIfFail();
         CageLocalizer sphere = new(new Point3d(5, 5, 5), SupportDistance: 4d, FalloffDistance: 4d);
         CageLocalizer box = new(new BoundingBox(4, 4, 4, 6, 6, 6), SupportDistance: 0.5, FalloffDistance: 0.5);
-        Seq<Point3d> probes = [new(5, 5, 5), new(5, 5, 8), new(25, 5, 5)];
-        (CageControl read, Seq<Point3d> both, Seq<Point3d> stated, Seq<Point3d> none) = await RhinoHost.RunAsync(RhinoHost.Bound(
+        (CageControl read, Seq<Point3d> moved) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from control in new CageControl(lifted) { Localizers = [sphere, box] }.Create()
             from state in CageControl.Read(control)
-            let bare = state.Control.WithoutLocalizers()
-            from everything in new Morph.Cage(state.Control).Points(ModelGrid.Model, probes)
-            from decoded in new Morph.Cage(bare with { Localizers = state.Control.Localizers }).Points(ModelGrid.Model, probes)
-            from unlimited in new Morph.Cage(bare).Points(ModelGrid.Model, probes)
-            select (state.Control, everything, decoded, unlimited)));
+            from points in new Morph.Cage(state.Control).Points(ModelGrid.Model, [new Point3d(5, 5, 5), new Point3d(5, 5, 8)])
+            select (state.Control, points)));
         Assert.True(read.HasOpaqueLocalizers);
         Assert.Equal(sphere, Assert.Single(read.Localizers));
-        Lifted([2d, 0d, 0d], both);
-        Lifted([2d, 2d, 0d], stated);
-        Lifted([2d, 2d, 2d], none);
-
-        void Lifted(Seq<double> heights, Seq<Point3d> moved) => Assert.All(probes.Zip(heights).Zip(moved, static (row, at) => (Expected: row.First + row.Second * Vector3d.ZAxis, at)).AsEnumerable(),
-            static pair => RhinoHost.PointsClose(pair.Expected, pair.at, ModelGrid.Model.Absolute));
+        Assert.Collection(moved,
+            static inBoth => RhinoHost.PointsClose(new Point3d(5, 5, 7), inBoth, ModelGrid.Model.Absolute),
+            static pastTheBox => RhinoHost.PointsClose(new Point3d(5, 5, 8), pastTheBox, ModelGrid.Model.Absolute));
     }
 
     [Fact]

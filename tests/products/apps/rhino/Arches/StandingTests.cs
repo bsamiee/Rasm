@@ -66,7 +66,7 @@ public sealed class StandingTests {
         ArchState state = new(arch, [], 1d);
         _ = await ThrustSolutions.Places(state).RunAsync(TestContext.Current.CancellationToken);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
-        Landmark least = Assert.Single(scale.Landmarks, static mark => mark.Name is "Thinnest that stands");
+        Detent least = Assert.Single(scale.Detents, static mark => mark.Name is "Thinnest that stands");
         Assert.Equal(0.0568, least.At / arch.Length, 0.0001);
         Arch thin = ArchParameters.Ring.Written(state, 0.0566 * arch.Length).ThrowIfFail().Arch;
         Arch thick = ArchParameters.Ring.Written(state, 0.057 * arch.Length).ThrowIfFail().Arch;
@@ -89,7 +89,7 @@ public sealed class StandingTests {
         }, [], 1d);
         _ = await ThrustSolutions.Places(state).RunAsync(TestContext.Current.CancellationToken);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
-        Landmark middle = Assert.Single(scale.Landmarks, static mark => mark.Name is "Middle third");
+        Detent middle = Assert.Single(scale.Detents, static mark => mark.Name is "Middle third");
         Arch arch = ArchParameters.Ring.Written(state, middle.At).ThrowIfFail().Arch;
         RingStability standing = (await SolvedAsync(arch)).ThrowIfFail();
         Assert.Equal("Stands, line in the middle third", ThrustSolutions.Sentence(arch, standing));
@@ -142,8 +142,8 @@ public sealed class StandingTests {
         ArchState loaded = new(arch, [], 1d);
         ArchState bare = new(arch with { Wall = None }, [], 1d);
         CancellationToken token = TestContext.Current.CancellationToken;
-        Landmark dry = Assert.Single(await ThrustSolutions.Places(bare).RunAsync(token), static mark => mark.Name is "Thinnest that stands");
-        Landmark walled = Assert.Single(await ThrustSolutions.Places(loaded).RunAsync(token), static mark => mark.Name is "Thinnest that stands");
+        Detent dry = Assert.Single(await ThrustSolutions.Places(bare).RunAsync(token), static mark => mark.Name is "Thinnest that stands");
+        Detent walled = Assert.Single(await ThrustSolutions.Places(loaded).RunAsync(token), static mark => mark.Name is "Thinnest that stands");
         Assert.NotEqual(dry.At, walled.At, 4);
         Arch less = ArchParameters.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
         Arch more = ArchParameters.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;

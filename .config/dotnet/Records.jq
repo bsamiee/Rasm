@@ -15,7 +15,7 @@ def pairs: split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (
 
 def spoken: gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:];
 
-def plain: sub("^(imaging|effect|shading|metal)_"; ""; "i") | sub("_parameters$"; "");
+def plain: sub("^(imaging|effect|shading|metal|simulation)_"; ""; "i") | sub("_parameters$"; "");
 
 def bare: plain as $name | ($name | sub("_code$"; "") | pascal) as $short | if ($name | endswith("_code")) and any($records[]; .name | plain | pascal == $short) then $name | pascal else $short end;
 
@@ -55,7 +55,7 @@ def given: .supplied or gamut or (.kind | IN("picture", "guide", "response", "fi
 
 def shape: quantity as $quantity | (.part // .enumeration) as $stated
     | if seeded then {type: "int", form: "seed"}
-      elif $stated != null then {type: ($stated | typed), form: (if $types[$stated] != null then "stated" else .kind end)}
+      elif $stated != null then {type: ($stated | typed), form: (if .kind == "part" and $types[$stated] != null then "stated" else .kind end)}
       elif .kind == "color" then {type: "Wacton.Unicolour.Unicolour", form: "color"}
       elif .scalar == "float32" and .lanes > 1 and .lane_names == null and $quantity == null then {type: "System.Numerics.Vector\(.lanes)", form: "vector"}
       elif $quantity != null then {type: $quantity.type, form: "quantity", $quantity}
@@ -66,6 +66,10 @@ def shape: quantity as $quantity | (.part // .enumeration) as $stated
 
 def choices: [.parameters[].when.path // empty] | unique;
 
+def follows($record): $form == "Followed" and ($record.name | IN($fixed | split(";")[]) | not) and .member.count == null and (.member.kind | IN("number", "color")) and (.shape.form | IN("color", "float", "quantity", "share", "vector"));
+
+def optional: .kind == "rows" and .pointer == true and .count == 1;
+
 def cased($record): .path as $path | [.cases[].name as $case | first($record.parameters[] | select(.when.path == $path and .when.case == $case)) // error("\($record.name).\($path) gives \($case) no member, which no union states")];
 
 def lanes: .lane_names // ["x", "y", "z", "w"][:.lanes];
@@ -73,24 +77,26 @@ def lanes: .lane_names // ["x", "y", "z", "w"][:.lanes];
 def properties: . as $record | choices as $choices | .parameters[] | select((given or .counts != null or .when != null) | not) | . as $member
     | (if IN(.path; $choices[]) then {type: (.enumeration | typed), form: "union", cases: cased($record)} else shape end) as $shape | (.path | pascal) as $name
     | {$name, $member, $shape, lane: 0, type: $shape.type, title: (if .title == (.path | spoken) then null else .title end)}
-    | if $member.kind == "rows" then .type = "Seq<\($shape.type)>" elif $member.count != null then .type = "Seq<\($shape.type)>" | .counter = (first($record.parameters[] | select(.counts == $member.path) | .path) // null) else . end
+    | if $member | optional then .type = "Option<\($shape.type)>" elif $member.kind == "rows" then .type = "Seq<\($shape.type)>" elif $member.count != null then .type = "Seq<\($shape.type)>" | .counter = (first($record.parameters[] | select(.counts == $member.path) | .path) // null) else . end
     | if ($member.lanes // 1) == 1 or ($shape.form | IN("color", "vector")) then .
       elif $member.count != null then error("\($record.name).\($member.path) lists vectors of \($shape.type), which no property states")
-      else ($member | lanes | to_entries[]) as $lane | .name = $name + ($lane.value | pascal) | .lane = $lane.key | .title = null end;
+      else ($member | lanes | to_entries[]) as $lane | .name = $name + ($lane.value | pascal) | .lane = $lane.key | .title = null end
+    | if follows($record) then .follows = true | .type = "Followed<\(.type)>" else . end;
 
 # --- [VALUES]
 
-def figure($suffix): "\(. + 0 | tojson)\($suffix)";
+def figure($suffix): if . == null or . == infinite then {d: "double.PositiveInfinity", f: "float.PositiveInfinity"}[$suffix] else "\(. + 0 | tojson)\($suffix)" end;
 
 def bound($quantity): if . == null then null elif $quantity == null then figure("d")
     else (. + 0 | tojson) as $text | if $quantity.power != "" and ($text | test("[eE]")) then "\($text)d * 1\($quantity.power)d" else "\($text)\($quantity.power)d\($quantity.factor)" end end;
 
 def literal($values; $at): .member as $member | .shape as $shape
-    | [range($member.lanes // 1) as $lane | $values[$at][$lane]? // 0 | if . < ($member.least // .) then $member.least elif . > ($member.most // .) then $member.most else . end] as $lanes
-    | $lanes[.lane] as $value
+    | ($values[$at] | arrays // []) as $stated | [range($member.lanes // 1) as $lane | if $lane < ($stated | length) then $stated[$lane] // infinite else 0 end | if . < ($member.least // .) then $member.least elif . > ($member.most // .) then $member.most else . end] as $lanes
+    | $lanes[.lane] as $value | (if .follows then " \($shape.type)" else "" end) as $named
     | if $shape.form == "seed" then $values["\($at).seed"][0]? // 0 | tojson
-      elif $shape.form == "color" then "new(Rasm.Imaging.Color.Gamut.StandardRgb.Configuration, Wacton.Unicolour.ColourSpace.RgbLinear, \($lanes | map(figure("d")) | join(", ")))"
-      elif $shape.form == "vector" then "new(\($lanes | map(figure("f")) | join(", ")))"
+      elif $shape.form == "color" then "new\($named)(Rasm.Imaging.Color.Gamut.StandardRgb.Configuration, Wacton.Unicolour.ColourSpace.RgbLinear, \($lanes | map(figure("d")) | join(", ")))"
+      elif $shape.form == "vector" then "new\($named)(\($lanes | map(figure("f")) | join(", ")))"
+      elif $shape.type == "NodaTime.Duration" and $value == infinite then "NodaTime.Duration.MaxValue"
       elif $shape.form == "quantity" then "\($shape.quantity.from)(\($value | figure("d")))"
       elif $shape.form == "float" then $value | figure("f")
       elif $shape.form == "share" then "\($shape.type).Create(\($value | figure("f")))"
@@ -114,7 +120,8 @@ def texts($look; $prefix): def changed($look; $prefix): . as $record | ([texts(.
         | {member: ., shape: shape} | "\($prefix)\(.member.path)" as $at | .shape.type as $type | part($look; "\($at)."; $at) | if startswith("new()") then "new \($type)()\(.[5:])" else . end;
     def stated($at): .shape.type as $type | if any($look.values | keys[]; startswith("\($at).")) then $records[.member.part] | "\($type).Of(\(native($look; "\($at).")))" else "\($type).Default" end;
     def one($at): if .shape.form == "part" then part($look; "\($at)."; $at) elif .shape.form == "union" then chosen elif .shape.form == "stated" then stated($at) else literal($look.values; $at) end;
-    properties | . as $property | "\($prefix)\(.member.path)" as $at | {name, text: (if .shape.form == "rows" then "[\([$look.rows[$at]?[]? as $entry | $property | part($entry; ""; "")] | join(", "))]"
+    properties | . as $property | "\($prefix)\(.member.path)" as $at | {name, text: (if .member | optional then first(($look.rows[$at]?[]? as $entry | part($entry; ""; "") | if startswith("new()") then "new \($property.shape.type)()\(.[5:])" else . end | "Some(\(.))"), "None")
+        elif .shape.form == "rows" then "[\([$look.rows[$at]?[]? as $entry | $property | part($entry; ""; "")] | join(", "))]"
         elif .member.count == null then one($at)
         else (if .counter != null then $look.values["\($prefix)\(.counter)"][0]? // 0 else [$look.values | keys[] | select(startswith("\($at)[")) | ltrimstr("\($at)[") | split("]")[0] | tonumber + 1] | max // 0 end) as $count
             | "[\([range($count) as $index | $property | one("\($at)[\($index)]")] | join(", "))]" end)};
@@ -147,7 +154,7 @@ def record: . as $record | (.name | bare) as $name | [properties] as $properties
               + ([(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")] | if . == [] then "" else " { \(join(", ")) }" end) + ","),
           "    ];" end),
       "",
-      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), limits, (.member.count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
+      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), limits, (.member | select(optional | not) | .count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
       "}", "";
 
 def union($record): "public readonly union \(.enumeration | bare)(\(cased($record) | map(shape.type) | join(", ")));", "";
@@ -164,6 +171,7 @@ def supplied_type: if .type | test("^(packed|simd)_") then "System.Numerics.Vect
 
 def arguments: [.parameters[] | if gamut or .kind == "color" then {name: "working", type: "Rasm.Imaging.Color.Gamut"}
     elif given or seeded then {name: .path, type: supplied_type}
+    elif optional then {name: "pins", type: "PinnedMemory"}, (.path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else .name = "\($path)_\(.name)" end)
     elif .kind == "rows" then {name: "pins", type: "PinnedMemory"}, (.path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else error("\($path) lists records of which a draw supplies \(.name)") end)
     elif .kind == "part" and $types[.part] == null then .path as $path | $records[.part] | arguments[] | if IN(.name; "working", "pins") then . else .name = "\($path)_\(.name)" end
     else empty end] | reduce .[] as $argument ([]; if any(.[]; .name == $argument.name) then . else . + [$argument] end);
@@ -176,17 +184,30 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
       else shape as $shape | integers[.scalar // ""] as $scalar
           | def read($value): if $shape.form == "quantity" then "(float)\($value).\($shape.quantity.to)"
                 elif $shape.form == "color" then "working.Linear(\($value)).AsVector3()"
-                elif $shape.form == "stated" then "\($value).\(if $member.kind == "choice" then "Code" else "Parameters" end)()"
+                elif $shape.form == "stated" then "\($value).Parameters()"
                 elif $shape.form | IN("part", "rows") then $member | called($value)
                 elif $shape.form == "choice" then "(\($member.enumeration))\($value)"
                 elif $shape.form == "share" then "(float)\($value)"
                 elif $shape.form == "truth" then "\($value) ? (\($scalar))1 : (\($scalar))0"
                 elif $shape.form == "whole" and $shape.type != $scalar then "(\($scalar))\($value)"
                 else $value end;
-            if $shape.form == "rows" then "new() { first = pins.Of<\(.part)>(source.\($name).Map(held => \(read("held"))).ToArray()), count = (uint)source.\($name).Count }"
+            if optional then "pins.Of<\(.part)>(source.\($name).Map(held => (ReadOnlyMemory<\(.part)>)new[] { \(read("held")) }).IfNone(default(ReadOnlyMemory<\(.part)>)))"
+            elif $shape.form == "rows" then "new() { first = pins.Of<\(.part)>(source.\($name).Map(held => \(read("held"))).ToArray()), count = (uint)source.\($name).Count }"
             elif .count != null then read("held") as $read | if $read == "held" then "source.\($name).ToArray()" else "source.\($name).Map(held => \($read)).ToArray()" end
             elif (.lanes // 1) > 1 and ($shape.form | IN("color", "vector") | not) then "new(\([lanes[] | read("source.\($name)\(pascal)")] | join(", ")))"
             else read("source.\($name)") end end;
+
+def stated: . as $record | [properties | select(.follows) | .local = (.name | (.[:1] | ascii_downcase) + .[1:])] as $numbers
+    | "    internal static (\(.name) Record, Seq<FollowedNumber> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
+      ($numbers[] | (if .shape.form | IN("color", "vector") then .member.lanes else 1 end) as $lanes
+          | ({color: "held => new(working.Linear(held).AsVector3(), 0f)", vector: "static held => new(held\([range($lanes; 4) | ", 0f"] | add // ""))", quantity: "static held => new((float)held.\(.shape.quantity.to? // ""))", share: "static held => new((float)held)"}[.shape.form] // "static held => new(held)") as $native
+          | "        StatedNumber \(.local | escaped) = source.\(.name).Stated(\(.member.offset + 4 * .lane), \($lanes)u, \($native));"),
+      "        return (new() {",
+      (.parameters[] | . as $member | [$numbers[] | select(.member.path == $member.path)] as $held | "            \(.path | escaped) = \(if $held == [] then filled
+          elif $held | length > 1 then "new(\($held | map("\(.local | escaped).Value.X") | join(", ")))"
+          else $held[0] | "\(.local | escaped).Value\(if .shape.form | IN("color", "vector") then ".AsVector\(.member.lanes)()" else ".X" end)" end),"),
+      "        }, \(if $numbers == [] then "[]" else $numbers | map("\(.local | escaped).Follows") | join(" + ") end));",
+      "    }";
 
 def selected($record; $anonymous): (.path | escaped) as $path | (.path | pascal) as $name | .enumeration as $enumeration | cased($record)
     | "            \($path) = source.\($name) switch { \(map("\(shape.type) => \($enumeration).\(.when.case | escaped)") | join(", ")) },",
@@ -203,11 +224,12 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
 (def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
     reduce ($records[] | select((.presets // []) != []) | .name) as $name ({}; authored($name))) as $authored
 | [$records[] | select($authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
-| if $form == "Records" then
-    "using System.ComponentModel;", "using System.ComponentModel.DataAnnotations;", "using Rasm.Editing.Properties;", "using Rasm.Imaging;", "", "namespace \($space);", "",
-    ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
-    ([$listed[] | choices as $choices | .parameters[] | select(.enumeration != null and (IN(.path; $choices[]) | not) and (given | not) and $types[.enumeration] == null and $spaces[.enumeration] == $space)] | unique_by(.enumeration)[] | enumeration),
-    ($listed[] | record)
-  else
-    "using System.Numerics;", "using Rasm.ClangSharp;", ($usings | split(";")[] | "using \(.);"), "", "namespace \($namespace);", "", "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | filling), "}"
-  end
+| def declared: ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
+      ([$listed[] | choices as $choices | .parameters[] | select(.enumeration != null and (IN(.path; $choices[]) | not) and (given | not) and $types[.enumeration] == null and $spaces[.enumeration] == $space)] | unique_by(.enumeration)[] | enumeration),
+      ($listed[] | record);
+  def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
+  ["System.ComponentModel", "System.ComponentModel.DataAnnotations", "Rasm.Editing.Properties", "Rasm.Imaging"] as $declaring
+| ["System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != ""))] as $filling
+| if $form == "Records" then ($declaring[] | "using \(.);"), "", "namespace \($space);", "", declared
+  elif $form == "Followed" then ($declaring + $filling | unique[] | "using \(.);"), "", "namespace \($space);", "", declared, filled(if [properties | select(.follows)] == [] then filling else stated end)
+  else ($filling[] | "using \(.);"), "", "namespace \($namespace);", "", filled(filling) end

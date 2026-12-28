@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Meziantou.Framework;
 using Rasm.Traversals;
+using Rasm.Unicode;
 using SkiaSharp;
 using SuperLinq;
 
@@ -20,12 +21,6 @@ public enum TextAlignment {
     JustifiedAll,
 }
 
-public enum TextDirection {
-    Auto,
-    LeftToRight,
-    RightToLeft,
-}
-
 public sealed record ParagraphStyle {
     [Description("Auto stands at the start of the line and End at its end, by the direction of the paragraph. JustifiedAll fills the last line and a single line too")]
     public TextAlignment Alignment { get; init; }
@@ -39,70 +34,6 @@ public sealed record ParagraphStyle {
     public float Truncation { get; init => field = float.MinNumber(1f, float.MaxNumber(0f, value)); } = 1f;
 }
 
-internal sealed record CasedText(string Written, Seq<(int Start, int Length, TextStyle Style)> WrittenStyles,
-    string Shown, Seq<(int Start, int Length, TextStyle Style)> ShownStyles) {
-    private Option<(int[] ToShown, int[] ToWritten)> Offsets { get; init; }
-
-    internal int ToShown(int written) => Mapped(int.Clamp(written, 0, Written.Length), static offsets => offsets.ToShown);
-
-    internal int ToWritten(int shown) => Mapped(int.Clamp(shown, 0, Shown.Length), static offsets => offsets.ToWritten);
-
-    private int Mapped(int offset, Func<(int[] ToShown, int[] ToWritten), int[]> side) => Offsets.Map(offsets => side(offsets)[offset]).IfNone(offset);
-
-    internal static CasedText Of(TextStyle plain, Seq<(string Text, TextStyle Style)> runs, CultureInfo culture) {
-        string written = string.Concat(runs.Map(static run => run.Text));
-        Option<(int Columns, float Column)> tab = plain.Tab.Filter(_ => written.Contains('\t', StringComparison.Ordinal));
-        Seq<(string Text, TextStyle Style)> faces = runs.Filter(static run => run.Text.Length > 0)
-            .Map(run => (run.Text, run.Style with { Tab = run.Style.Mask.IsNone ? tab : None })).Strict();
-        Seq<(int Start, int Length, TextStyle Style)> writtenStyles = Located(faces);
-        if (faces.ForAll(static face => face.Style.Case is TextCase.Written))
-            return new(written, writtenStyles, written, writtenStyles);
-        Seq<(string Written, string Shown, TextStyle Style, CultureInfo Culture)> rows = faces.Map(face => {
-            CultureInfo language = face.Style.Language.IfNone(culture);
-            return (face.Text, Cased(face.Text, face.Style.Case, language), face.Style, language);
-        }).Strict();
-        string shown = string.Concat(rows.Map(static row => row.Shown));
-        CasedText cased = new(written, writtenStyles, shown, Located(rows.Map(static row => (row.Shown, row.Style))));
-        Seq<(int Written, int Shown)> spans = rows.Bind(static row => {
-            if (ReferenceEquals(row.Written, row.Shown) || !row.Written.AsSpan().ContainsAnyExceptInRange('\0', '\u007f'))
-                return Seq((row.Written.Length, row.Shown.Length));
-            Seq<int> edges = TextBoundaries.Graphemes(row.Written);
-            return edges.Zip(edges.Tail, (first, last) => (last - first, Cased(row.Written[first..last], row.Style.Case, row.Culture).Length));
-        }).Strict();
-        return spans.ForAll(static span => span.Written == span.Shown) ? cased : cased with { Offsets = Some(Matched(spans, written.Length, shown.Length)) };
-    }
-
-    private static (int[] ToShown, int[] ToWritten) Matched(Seq<(int Written, int Shown)> spans, int written, int shown) {
-        (int[] toShown, int[] toWritten) = (new int[written + 1], new int[shown + 1]);
-        (int writtenAt, int shownAt) = (0, 0);
-        foreach ((int source, int display) in spans) {
-            if (source == display)
-                for (int index = 0; index < source; index++)
-                    (toShown[writtenAt + index], toWritten[shownAt + index]) = (shownAt + index, writtenAt + index);
-            else {
-                toShown.AsSpan(writtenAt, source).Fill(shownAt);
-                toWritten.AsSpan(shownAt, display).Fill(writtenAt);
-            }
-
-            (writtenAt, shownAt) = (writtenAt + source, shownAt + display);
-        }
-
-        (toShown[written], toWritten[shown]) = (shown, written);
-        return (toShown, toWritten);
-    }
-
-    private static Seq<(int Start, int Length, TextStyle Style)> Located(Seq<(string Text, TextStyle Style)> runs)
-        => runs.Filter(static run => run.Text.Length > 0)
-            .Offsets(0, static (offset, run) => offset + run.Text.Length, static (run, start) => (start, run.Text.Length, run.Style)).Strict();
-
-    private static string Cased(string text, TextCase textCase, CultureInfo culture)
-        => textCase switch {
-            TextCase.Written => text,
-            TextCase.Upper => UnicodeCaseMapping.ToUpper(text, culture.Name),
-            TextCase.Lower => UnicodeCaseMapping.ToLower(text, culture.Name),
-        };
-}
-
 internal sealed class Paragraph {
     private sealed record Chunk(int Start, int End, Seq<GlyphRun> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
         internal float Width { get; } = TextRuns.Width(Runs);
@@ -110,6 +41,7 @@ internal sealed class Paragraph {
     }
 
     private readonly CasedText _text;
+    private readonly Seq<(int Start, int Length, TextStyle Style)> _styles;
     private readonly TextStyle _style;
     private readonly Bidi _bidi;
     private readonly GlyphRun[] _runs;
@@ -140,14 +72,20 @@ internal sealed class Paragraph {
         (Fonts, Runs, Face, Culture, Style) = (fonts, runs, face, culture, style);
         using FontCollection.Scope scope = fonts.Borrow();
         _style = TextStyle.Of(fonts, face);
-        _text = CasedText.Of(_style, runs.Map((run, index) => (run.Text,
-            run.Face.Map(stated => TextStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index })).Strict(), culture);
-        _bidi = new Bidi(DisplayText, _style.Direction, culture, _text.ShownStyles);
-        _words = new(() => TextBoundaries.Words(Text, culture));
+        Seq<(string Text, TextStyle Style)> written = runs.Map((run, index) => (run.Text,
+            Style: run.Face.Map(stated => TextStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
+            .Filter(static run => run.Text.Length > 0).Strict();
+        _text = CasedText.Of(written.Map(run => (run.Text, run.Style.Case, run.Style.Language.IfNone(culture))));
+        Option<(int Columns, float Column)> tab = _style.Tab.Filter(_ => Text.Contains('\t', StringComparison.Ordinal));
+        _styles = written.Offsets(0, static (offset, run) => offset + run.Text.Length,
+            (run, start) => (start, run.Text.Length, run.Style with { Tab = run.Style.Mask.IsNone ? tab : None })).Strict();
+        Seq<(int Start, int Length, TextStyle Style)> shown = _styles.Map(run => (ToDisplay(run.Start), ToDisplay(run.Start + run.Length) - ToDisplay(run.Start), run.Style)).Strict();
+        _bidi = Directed(DisplayText, _style.Direction, shown);
+        _words = new(() => TextBoundaries.Words(Text));
         _graphemes = new(() => TextBoundaries.Graphemes(Text));
         _shownGraphemes = new(() => [.. GraphemeBoundaries.Map(_text.ToShown).AsEnumerable().Distinct()]);
         (EmptyLineMetrics, CapHeight) = PrimaryMetrics(fonts, _style);
-        _runs = [.. Shaped(TextRuns.Itemize(fonts, DisplayText, _text.ShownStyles, _bidi, culture))];
+        _runs = [.. Shaped(TextRuns.Itemize(fonts, DisplayText, shown, _bidi, culture))];
         _ends = System.Array.ConvertAll(_runs, static run => run.End);
         _reach = new(() => {
             float[] reach = new float[DisplayText.Length + 1];
@@ -177,11 +115,11 @@ internal sealed class Paragraph {
     internal float MinContentWidth => Fonts.Read(_minContent);
     internal float Lean => LeanAt(0);
     internal float LeanAt(int offset) => TextRuns.Alignment(Style.Alignment, DirectionAt(offset));
-    internal TextDirection DirectionAt(int offset) => Bidi.Direction(_bidi.LevelAt(offset));
+    internal TextDirection DirectionAt(int offset) => _bidi.ParagraphDirection(offset);
     private bool SingleLine => Style.MaxLines.Exists(static max => max is 1);
 
     internal Option<int> GroupAt(int offset)
-        => _text.WrittenStyles.Find(run => offset >= run.Start && offset < run.Start + run.Length).Bind(static run => run.Style.Group);
+        => _styles.Find(run => offset >= run.Start && offset < run.Start + run.Length).Bind(static run => run.Style.Group);
 
     internal int ToDisplay(int sourceOffset) => _text.ToShown(sourceOffset);
 
@@ -198,6 +136,12 @@ internal sealed class Paragraph {
     }
 
     // --- [RUNS]
+
+    private Bidi Directed(string text, TextDirection direction, Seq<(int Start, int Length, TextStyle Style)> styles)
+        => new(text, Culture, direction, toSeq(styles
+            .Filter(run => run.Style.Direction is not TextDirection.Auto && run.Style.Direction != direction).AsEnumerable()
+            .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.Direction != before.Style.Direction || run.Style.Group != before.Style.Group)
+            .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.Direction))).Strict());
 
     private List<GlyphRun> Shaped(Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> items) {
         List<GlyphRun> runs = [];
@@ -295,7 +239,7 @@ internal sealed class Paragraph {
             : broken;
         bool rtl = DirectionAt(plan.Start) is TextDirection.RightToLeft;
         Seq<(int Order, GlyphRun Run)> indexed = plan.Runs.Map(static (run, order) => (order, run));
-        Seq<(int Order, GlyphRun Run)> visual = _bidi.IsLeftToRight ? indexed : Bidi.VisualOrder(indexed, static held => held.Run.BidiLevel);
+        Seq<(int Order, GlyphRun Run)> visual = VisualOrder.Of(indexed, static held => held.Run.BidiLevel);
         float hanging = rtl ? plan.Runs.Filter(static run => run.Kind is RunKind.TrailingWhitespace).Sum(static run => run.Width) : 0f;
         float left = LeanAt(plan.Start) * (box - plan.Width) - hanging;
         float x = left;
@@ -348,7 +292,7 @@ internal sealed class Paragraph {
 
     private Chunk Ranged(int first, int last, int measure) {
         bool hyphenated = first < last && last < DisplayText.Length && DisplayText[last - 1] is '\u00ad';
-        byte[]? lineLevels = _bidi.IsLeftToRight ? null : _bidi.LineLevels(first, last);
+        Bidi line = _bidi.Line(first, last);
         Lazy<string> lineText = new(() => hyphenated ? $"{DisplayText.AsSpan(first, last - first - 1)}-" : DisplayText[first..last]);
         Seq<GlyphRun> built = toSeq(
             from run in _runs.Skip(_ends.UpperBound(first)).TakeWhile(run => run.Start < last)
@@ -357,7 +301,7 @@ internal sealed class Paragraph {
             let cut = int.Clamp(measure, start, stop)
             from piece in new[] { (Start: start, End: cut, Kind: RunKind.Normal), (Start: cut, End: stop, Kind: RunKind.TrailingWhitespace) }
             where piece.Start < piece.End
-            from segment in lineLevels is null ? Seq((piece.Start, piece.End, Level: (byte)0)) : Bidi.Segments(lineLevels.AsSpan(piece.Start - first, piece.End - piece.Start), piece.Start)
+            from segment in line.Runs(piece.Start, piece.End)
             let joinsLine = (segment.Start == first && first > 0 && run.Start == first && !EndsWithHardBreak(first))
                 || (segment.End == last && last < DisplayText.Length && run.End == last && !EndsWithHardBreak(last))
             select !joinsLine && !(hyphenated && segment.End == last) && segment.Level == run.BidiLevel && run.Cuts(segment.Start) && run.Cuts(segment.End)
@@ -371,11 +315,8 @@ internal sealed class Paragraph {
     private GlyphRun Mark(TextDirection direction) {
         using FontCollection.Scope scope = Fonts.Borrow();
         TextStyle plain = _style with { Face = Face with { Variant = None, Replacement = None, Case = None } };
-        Bidi ellipsisBidi = new(Ellipsis, direction, Culture);
-        (TextStyle style, SKTypeface typeface) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], ellipsisBidi, Culture).Head
-            .Map(static item => (item.Style, item.Typeface))
-            .IfNone(() => (plain, Fonts.Instance(Fonts.Typeface(plain), plain)));
-        return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, ellipsisBidi.BaseLevel, Culture, RunKind.Ellipsis);
+        (_, _, TextStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
+        return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, level, Culture, RunKind.Ellipsis);
     }
 
     private Seq<Chunk> Elided(Seq<Chunk> chunks, float available)
@@ -418,10 +359,9 @@ internal sealed class Paragraph {
         Seq<(GlyphRun Run, int Start, int Length, int Offset)> pieces = Sections(head)
             .Add((marker, 0, Ellipsis.Length, head.End - head.Start)) + Sections(tail, head.End - head.Start + Ellipsis.Length);
         string displayed = string.Concat(DisplayText.AsSpan(head.Start..head.End), Ellipsis, DisplayText.AsSpan(tail.Start..tail.End));
-        Bidi displayBidi = new(displayed, direction, Culture,
-            pieces.Map(static piece => (piece.Offset, piece.Length, piece.Run.Style)));
+        Bidi directions = Directed(displayed, direction, pieces.Map(static piece => (piece.Offset, piece.Length, piece.Run.Style)));
         return toSeq(from piece in pieces
-                     from segment in Bidi.Segments(displayBidi.Levels.Span.Slice(piece.Offset, piece.Length), piece.Offset)
+                     from segment in directions.Runs(piece.Offset, piece.Offset + piece.Length)
                      select Reshaped(piece.Run, displayed, segment.Start, piece.Start + segment.Start - piece.Offset, segment.End - segment.Start,
                          segment.Level, piece.Run.Kind)).Strict();
 

@@ -1,7 +1,9 @@
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -62,6 +64,47 @@ public sealed class CommitsTests {
         Assert.Equal(record, current);
         Assert.Equal([kept], present);
         Assert.Equal((new Point3d(2, 3, 5), (string?)null, 0, false), (location, stroke, layer, added));
+    }
+
+    [Theory]
+    [InlineData(ObjectType.InstanceReference)]
+    [InlineData(ObjectType.ClipPlane)]
+    [InlineData(ObjectType.Light)]
+    public async Task ARefusedMoveOfALockedObjectSwapsItBackAndNeverTakesItOutOfTheDocument(ObjectType kind) {
+        Error refusal = Error.New(nameof(ARefusedMoveOfALockedObjectSwapsItBackAndNeverTakesItOutOfTheDocument));
+        Atom<int> returned = Atom(0);
+        (Fin<Unit> result, Point3d moved, Point3d place, bool locked) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in IO.lift(() => Standing(doc))
+            from held in Calls.Accepted(() => doc.Objects.Lock(id, ignoreLayerMode: true))
+            from watched in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(_ => returned.Swap(static count => count + 1))
+            let reached = Atom(Point3d.Unset)
+            from outcome in Commits.Commit(doc, "Survey", Commits.Commit(doc, "Refused",
+                from shifted in ObjectEdits.Transform(doc, new ObjectTarget.Ids([id]), Transform.Translation(3, 5, 0), modes: ObjectModes.Ignored)
+                from noted in IO.lift(() => reached.Swap(_ => Place(doc, id)))
+                from refused in IO.fail<Unit>(refusal)
+                select refused).Try().Run().As())
+            select (outcome, reached.Value, Place(doc, id), doc.Objects.FindId(id).IsLocked)));
+
+        Assert.Same(refusal, result.RequireFailure());
+        Assert.Equal((new Point3d(4, 7, 3), new Point3d(1, 2, 3), true, 0), (moved, place, locked, returned.Value));
+
+        Guid Standing(RhinoDoc doc) {
+            using Point mark = new(Point3d.Origin);
+            using Light lamp = new() { LightStyle = LightStyle.WorldPoint, Location = new Point3d(1, 2, 3) };
+            return kind switch {
+                ObjectType.InstanceReference => doc.Objects.AddInstanceObject(doc.InstanceDefinitions.Add("Pane", "", Point3d.Origin, [mark]), Transform.Translation(1, 2, 3)),
+                ObjectType.ClipPlane => doc.Objects.AddClippingPlane(new Plane(new Point3d(1, 2, 3), Vector3d.ZAxis), 1, 1, Guid.NewGuid()),
+                _ => doc.Lights[doc.Lights.Add(lamp)].Id,
+            };
+        }
+
+        static Point3d Place(RhinoDoc doc, Guid id)
+            => doc.Objects.FindId(id).Geometry switch {
+                InstanceReferenceGeometry { Xform: var xform } => xform * Point3d.Origin,
+                ClippingPlaneSurface { Plane.Origin: var origin } => origin,
+                Light { Location: var location } => location,
+                _ => Point3d.Unset,
+            };
     }
 
     [Fact]

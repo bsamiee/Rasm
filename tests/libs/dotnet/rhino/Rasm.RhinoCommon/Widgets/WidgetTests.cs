@@ -129,7 +129,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from box in use(static () => new BoundingBox(0d, 0d, 0d, 2d, 1d, 3d).ToBrep())
             from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
                 Frame = new PartFrame.Model(plane),
-                Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
+                Motions = [new PartMotion.Scale(factor, Plane.WorldXY, Axes.XY)],
             }).Show(doc, StateSource.Held(unit))
             from measured in shown.Bounds
             select measured));

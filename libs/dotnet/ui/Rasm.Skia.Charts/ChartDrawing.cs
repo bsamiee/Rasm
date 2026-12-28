@@ -132,7 +132,8 @@ internal sealed class ChartDrawing {
     private bool HasAxes
         => _layers.IsEmpty || _layers.Exists(layer => layer.Series.Placement.Match(
             Some: static placement => placement.Measured,
-            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)));
+            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)
+                || _chart.Tools.Exists(static tool => tool is Interaction.Navigate { Plane: { Value.IsSome: true } or { Default.IsSome: true } })));
 
     private StyleSheet Rules => _color.Map(static color => color.Rules).IfNone(StyleSheet.Empty);
 
@@ -200,8 +201,8 @@ internal sealed class ChartDrawing {
         return _color.Map(color => color.Placed(data)).IfNone(data);
     }
 
-    private View.Mark Traced(Layer layer, Figure figure, HashSet<StyleState> states, Option<double> value)
-        => new(figure) { Inspect = false, Style = new(layer.Series.Role | Some(StyleRole.Series)) { Series = Data(layer, value), States = states } };
+    private View.Mark Traced(Layer layer, Figure figure, HashSet<StyleState> states, Option<double> value, Option<StyleRole> role = default)
+        => new(figure) { Inspect = false, Style = new(role | layer.Series.Role | Some(StyleRole.Series)) { Series = Data(layer, value), States = states } };
 
     private View Faced(Layer layer, Observation held, HashSet<StyleState> states) {
         View face = held.Face switch {
@@ -213,7 +214,7 @@ internal sealed class ChartDrawing {
             Key = held.Key,
             Accessibility = face.Accessibility with { Label = face.Accessibility.Label || held.Name },
             Style = (face.Style with {
-                Role = face.Style.Role | layer.Series.Role | Some(StyleRole.Series),
+                Role = face.Style.Role | held.Role | layer.Series.Role | Some(StyleRole.Series),
                 States = face.Style.States + states,
                 Series = Data(layer, held.Value || layer.Series.Value),
             }).Combine(layer.Series.Styled(held)),
@@ -345,7 +346,7 @@ internal sealed class ChartDrawing {
     // --- [PANELS]
 
     private Seq<View> Panels(BuildContext context, Option<Nearest> cursor) {
-        Seq<(UnitPoint At, View View)> legend = _chart.Legend.Map(at => Legends.Map(view => (at, view))).IfNone([]);
+        Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (at, view)).ToSeq();
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (at, navigation.Zooms)).ToSeq()
             + _chart.Controls
             + (Saved.ToSeq() + Progress).Map(static view => (UnitPoint.Start, view))
@@ -360,7 +361,7 @@ internal sealed class ChartDrawing {
         }).Strict();
     }
 
-    private Seq<View> Legends {
+    private Option<View> Listing {
         get {
             Seq<LegendEntry> entries = toSeq(_layers.Filter(layer => Listed(layer.Series)).OrderBy(static layer => layer.Ordinal)).Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
                 Figure = (layer.Series.Legend || layer.Marks.Traced).IfNone(static () => new Figure.Region()),
@@ -368,10 +369,10 @@ internal sealed class ChartDrawing {
                 Color = layer.Series.Color,
                 Value = layer.Series.Value.Filter(_ => _color.IsNone),
             }).Strict();
-            return _chart.Color.Map<View>(static color => new Legend.Ramp(color)).ToSeq()
-                + Some(entries).Filter(listed => listed.Count > 1 || (_chart.Shown.IsSome && !listed.IsEmpty)).Map<View>(listed => new Legend.Swatches(listed) {
-                    Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
-                }).ToSeq();
+            return Some(new Legend(entries.Count > 1 || _chart.Shown.IsSome ? entries : []) {
+                Color = _chart.Color,
+                Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
+            }).Filter(static legend => legend.Color.IsSome || !legend.Entries.IsEmpty).Map<View>(static legend => legend);
         }
     }
 
@@ -411,7 +412,7 @@ internal sealed class ChartDrawing {
         return (layer.Marks.Traced || layer.Series.Overview.Filter(_ => !rows.IsEmpty).Map(draw => draw(rows.Map(static row => row.Of))))
             .Map(figure => Seq(Traced(layer, figure, [], layer.Series.Value)))
             .IfNone(() => rows.ForAll(static row => row.Of.Traced.IsSome)
-                ? rows.Choose(row => row.Of.Traced.Map(figure => Traced(layer, figure, row.States, row.Of.Value)))
+                ? rows.Choose(row => row.Of.Traced.Map(figure => Traced(layer, figure, row.States, row.Of.Value, row.Of.Role)))
                 : toSeq(rows.GroupBy(static row => row.States).OrderBy(static group => group.Key.Contains(StyleState.Chosen)))
                     .Bind(group => Summarized(group.Key, toSeq(group).Map(static row => row.Of).Strict())));
 
@@ -443,17 +444,15 @@ internal sealed class ChartDrawing {
 
     // --- [DESCRIPTION]
 
-    internal Seq<(Series Series, SeriesSummary Summary, Seq<TabularDatum> Rows)> Table
-        => _shown.Map(layer => (layer.Series,
-            layer.Marks.Traced.IsSome ? Statistics(layer) : Statistics(layer) with {
-                Distribution = FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
-            },
+    internal Seq<(Series Series, string Summary, Option<FiveNumberSummary> Distribution, Seq<TabularDatum> Rows)> Table
+        => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
+            layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description,
+            layer.Marks.Traced.IsSome ? layer.Spoken.Distribution
+                : FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
             layer.Marks.Traced.Map(figure => figure.Tabular(layer.Plane, _format).Map(row => row with { Key = layer.Series.Keys.At(row.Index) }))
                 .IfNone(() => layer.Marks.Observations.Map(static (held, index) => (Of: held, Index: index)).Choose(row => row.Of.Center.Map(at => new TabularDatum(row.Index, at,
                     row.Of.Value.Map(static value => (float)value), row.Of.Value.Map(value => Written(value)).IfNone(() => layer.Plane.Spoken(at, _format))) { Key = row.Of.Key })))
                 .Strict())).Strict();
-
-    private SeriesSummary Statistics(Layer layer) => layer.Spoken.Summarize(layer.Series.Name, layer.Plane, _format);
 
     private ChartDescription Described(Seq<Guide> guides, Option<Nearest> cursor) {
         Seq<(PhysicalAxis Along, Axis Axis, Option<string> Title)> axes = _plane.Dimensions.Map(held => (held.Along, held.Axis,

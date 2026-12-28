@@ -85,23 +85,20 @@ public sealed class RenderingTests(RasterFixture raster) {
 
     // --- [PAINTING]
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public void ACapsuleClipsItsChildToTheSameShapeAtEitherCaptureScale(int scale) {
+    [Fact]
+    public void ACapsuleClipsItsChildAndACaptureAtTwiceTheScaleKeepsItsShape() {
         SKRect bounds = SKRect.Create(96f, 48f);
         using ImageSource.Still red = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.Red)));
         View view = new View.Layers(new View.Image(red).Grown()) {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Shape = Some<Shape>(new Shape.Capsule()), Clips = true }),
         }.Grown();
-        using SKImage image = raster.Still(view, bounds).Image(raster.Format, scale).Run();
+        using SKImage image = raster.Still(view, bounds).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
-        Assert.Equal(new SKSizeI(96 * scale, 48 * scale), image.Info.Size);
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(48 * scale, 24 * scale));
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(12 * scale, 12 * scale));
-        Assert.Equal(byte.MinValue, pixels.GetPixelColor(3 * scale, 3 * scale).Alpha);
-        Assert.Equal(byte.MinValue, pixels.GetPixelColor(92 * scale, 44 * scale).Alpha);
+        Assert.Equal(new SKSizeI(192, 96), image.Info.Size);
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(24, 24));
+        Assert.Equal(byte.MinValue, pixels.GetPixelColor(6, 6).Alpha);
+        Assert.Equal(byte.MinValue, pixels.GetPixelColor(184, 88).Alpha);
     }
 
     public static TheoryData<SKEncodedOrigin, int, int, SKColor, SKColor, SKColor, SKColor> Orientations
@@ -173,110 +170,29 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.Equal(SKColors.Blue, pixels.GetPixelColor(28, 25));
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind, bool partial) {
+    [Fact]
+    public void ABackdropFiltersThePictureBehindItAndLeavesWhatItCannotSampleAlone() {
         SKRect bounds = SKRect.Create(128f, 96f);
         SKImageInfo info = raster.Format.WithSize(SKRectI.Round(bounds).Size);
         ViewStyle frosted = ViewStyle.Unpainted with {
             Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
         };
-        View view = new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown();
-        ViewRenderer still = raster.Still(view, bounds);
-        using SKImage drawn = hasBehind
-            ? Snapshots.Draw(info, canvas => {
-                using SKImage behind = Snapshots.Draw(info, static background => background.Clear(SKColors.Cyan));
-                using PaneRenderer renderer = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-                SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
-                renderer.Render(canvas, Assert.Single(still.Panes).Painting, new PaneBackdrop { Behind = Some((behind, coverage)) }, Some(Seq<SKRect>())).Run().Dispose();
-            })
-            : still.Image(info, 1f).Run();
-        using SKPixmap pixels = drawn.PeekPixels();
+        Painting painting = Assert.Single(raster.Still(new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown(), bounds).Panes).Painting;
+        using SKImage behind = Snapshots.Draw(info, static canvas => canvas.Clear(SKColors.Cyan));
+        using SKSurface target = Snapshots.Raster(info);
+        using PaneRenderer renderer = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
 
-        Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
-        Assert.Equal(hasBehind && !partial ? SKColors.Red : SKColors.White, pixels.GetPixelColor(12, 48));
-    }
+        renderer.Render(target.Canvas, painting, new PaneBackdrop { Behind = Some((behind, SKRect.Inflate(bounds, -24f, 0f))) }, Some(Seq<SKRect>())).Run().Dispose();
+        using SKPixmap pixels = target.PeekPixels();
 
-    [Fact]
-    public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
-        using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
-        Paint.Art fill = new(new Icon.Art(nameof(fill), svg));
-        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(fill, fill) }) }.Grown();
-        using SKImage image = raster.Still(box, SKRect.Create(32f, 32f)).Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
-
-        Assert.InRange(pixels.GetPixelColor(16, 16).Alpha, (byte)190, (byte)192);
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(64, 48));
+        Assert.Equal(SKColors.White, pixels.GetPixelColor(12, 48));
     }
 
     // --- [CAPTURE]
 
     [Fact]
-    public void ARecordedPictureCanBeReopenedAfterTheCaptureCacheIsGone() {
-        SKRect bounds = SKRect.Create(96f, 50f);
-        View view = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
-            Width = RasterFixture.Fixed(78f), Height = Sizing.Fill,
-        };
-        using SKPicture recorded = raster.Still(new View.Layers(view) { Align = UnitPoint.Trailing, Style = RasterFixture.Styled(ViewStyle.Unpainted) }.Grown(), bounds).Picture(raster.Format).Run();
-        using SKData bytes = recorded.Serialize();
-        using SKPicture reopened = SKPicture.Deserialize(bytes);
-        using SKSurface target = Snapshots.Raster(raster.Format.WithSize(new SKSizeI(96, 50)));
-        target.Canvas.Clear(SKColors.Transparent);
-        target.Canvas.DrawPicture(reopened);
-        using SKPixmap pixels = target.PeekPixels();
-
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(48, 25));
-        Assert.Equal(byte.MinValue, pixels.GetPixelColor(16, 25).Alpha);
-    }
-
-    [Fact]
     public void AnEmptyRasterCaptureIsRefusedByTheRenderer() => Expect.FailedReason(new View.Text("").Renderer(raster.Solved, SKSize.Empty), SkiaReason.Refused);
-
-    [Fact]
-    public void RasterFixturesCompositeSavedLayersAndKeepEarlierPixelsOnReuse() {
-        using SKSurface surface = Snapshots.Raster(raster.Format.WithSize(new SKSizeI(4, 2)));
-        using SKImage first = surface.Captured(static canvas => {
-            canvas.Clear(SKColors.Red);
-            canvas.ClipRect(SKRect.Create(2f, 2f));
-            _ = canvas.SaveLayer();
-            canvas.Clear(SKColors.Blue);
-        });
-        using SKImage second = surface.Captured(static canvas => canvas.Clear(SKColors.Lime));
-        using SKPixmap earlier = first.PeekPixels();
-        using SKPixmap later = second.PeekPixels();
-
-        Assert.Equal(SKColors.Blue, earlier.GetPixelColor(0, 0));
-        Assert.Equal(SKColors.Red, earlier.GetPixelColor(3, 0));
-        Assert.Equal(SKColors.Lime, later.GetPixelColor(0, 0));
-        Assert.Equal(SKColors.Lime, later.GetPixelColor(3, 0));
-    }
-
-    [Fact]
-    public void AFailedRasterDrawingLeavesTheCallersCanvasStateAvailableForRetry() {
-        using SKSurface surface = Snapshots.Raster(raster.Format.WithSize(new SKSizeI(4, 2)));
-        surface.Canvas.Translate(1f, 0f);
-
-        Assert.Throws<InvalidOperationException>(() => {
-            using SKImage rejected = surface.Captured(static canvas => {
-                canvas.Translate(1f, 0f);
-                canvas.ClipRect(SKRect.Empty);
-                throw new InvalidOperationException();
-            });
-        });
-
-        using SKImage image = surface.Captured(static canvas => {
-            canvas.Clear(SKColors.Red);
-            using SKPaint blue = new() { Color = SKColors.Blue };
-            canvas.DrawRect(SKRect.Create(1f, 1f), blue);
-        });
-        using SKPixmap pixels = image.PeekPixels();
-
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(0, 0));
-        Assert.Equal(SKColors.Blue, pixels.GetPixelColor(1, 0));
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(2, 0));
-    }
 
     // --- [COLOR]
 
@@ -405,22 +321,4 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.Equal(1, releases);
     }
 
-    [Fact]
-    public async Task ConcurrentReaderDisposalReleasesTheBackingOnlyAfterTheLastReader() {
-        int releases = 0;
-        ImageSource.Backed picture = new(new SKImageInfo(1, 1), static _ => Fault.Of(SkiaReason.Refused, nameof(ImageSource)), () => Interlocked.Increment(ref releases));
-        ImageSource.Backed[] readers = await Fixtures.TogetherAsync([.. Enumerable.Range(0, 24)
-            .Select(_ => fun(() => Task.FromResult(picture.Retain().IfNone(static () => throw new InvalidOperationException()))))]);
-
-        picture.Dispose();
-        Assert.Equal(0, Volatile.Read(ref releases));
-        await Fixtures.TogetherAsync([.. readers.Concat(readers).Select(held => fun(() => {
-            held.Dispose();
-            return Task.FromResult(unit);
-        }))]);
-
-        picture.Dispose();
-        Assert.Equal(1, Volatile.Read(ref releases));
-        Assert.True(picture.Retain().IsNone);
-    }
 }

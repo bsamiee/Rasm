@@ -86,10 +86,18 @@ public readonly union CurveShape(
         Option<Seq<CircularArc>> Struck(Curve piece)
             => piece is PolyCurve whole
                 ? toSeq(Enumerable.Range(0, whole.SegmentCount)).Traverse(at => Optional(whole.SegmentCurve(at)).Bind(Struck)).As().Map(static parts => parts.Flatten().Strict())
+                : piece.IsLinear(tolerances.Absolute) ? Some(Seq(Flat(piece.PointAtStart, piece.PointAtEnd)))
+                : piece.TryGetPolyline(out Polyline sides) ? Some(toSeq(sides.GetSegments()).Map(static side => Flat(side.From, side.To)).Strict())
                 : piece.TryGetArc(Plane.WorldXY, out Arc arc, tolerances.Absolute) && piece.PointAt(piece.Domain.Mid) is var middle
                     ? Some(Seq(new CircularArc(arc.Center.ToComplex(Plane.WorldXY), piece.PointAtStart.ToComplex(Plane.WorldXY),
                         double.CopySign(arc.Angle, Vector3d.CrossProduct(middle - piece.PointAtStart, piece.PointAtEnd - middle).Z))))
                     : None;
+
+        static CircularArc Flat(Point3d first, Point3d last) {
+            const double Reach = 1e7d;
+            (System.Numerics.Complex start, System.Numerics.Complex end) = (first.ToComplex(Plane.WorldXY), last.ToComplex(Plane.WorldXY));
+            return new(start + (end - start) * new System.Numerics.Complex(0.5d, -Reach), start, -2d * double.Atan(0.5d / Reach));
+        }
     }
 
     // --- [DRAWING]
@@ -106,7 +114,7 @@ public readonly union CurveShape(
                 () => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles))),
             Parabola { Focus: var focus, Start: var start, End: var end } => Moved(place, () => NurbsCurve.CreateParabolaFromFocus(focus, start, end)),
             Hyperbola hyperbola => IO.lift(hyperbola.Spline).Bind(spline => Drawn(conditions, spline, place)),
-            ArcChain { Arcs: var arcs } => Placed(place, CurveCombination.Appended(arcs.Map(static arc => Calls.Of<Curve>(() => new ArcCurve(Turned(arc)))))),
+            ArcChain { Arcs: var arcs } => Placed(place, CurveCombination.Appended(arcs.Map(arc => Calls.Of<Curve>(() => Piece(arc, place, conditions.Tolerances.Absolute))))),
             ParametricCurve curve => Drawn(conditions, curve, place),
             null => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveShape))),
         };
@@ -122,6 +130,13 @@ public readonly union CurveShape(
             ParametricCurve.Harmonic or ParametricCurve.Trochoid or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function or ParametricCurve.Offset
                 => CurveForm.Traced(conditions, t => place * curve.At(t).ToPoint3d(), curve.Joins).Map(static Curve (traced) => traced),
         };
+
+    private static Curve Piece(CircularArc arc, Transform place, double tolerance) {
+        System.Numerics.Complex rise = arc.At(0.5d) - (arc.Start + arc.End) / 2d;
+        return (place * new Vector3d(rise.Real, rise.Imaginary, 0d)).Length <= tolerance
+            ? new LineCurve(arc.Start.Raised.ToPoint3d(), arc.End.Raised.ToPoint3d())
+            : new ArcCurve(Turned(arc));
+    }
 
     private static Arc Turned(CircularArc arc) {
         double turn = double.CopySign(1d, arc.Sweep);

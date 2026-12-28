@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Metal;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
@@ -63,6 +64,22 @@ public sealed class MaterialProgramTests : IDisposable {
         Assert.Equal((16, 8), (picture.Extent.Width, picture.Extent.Height));
         Assert.Equal((0.375f, 0.625f), (picture.View.Span[1, 2].X, picture.View.Span[6, 13].X));
         Assert.Equal(1.75f, planes.Measure.Constants.Texel.surface.ior);
+    }
+
+    [Fact]
+    public async Task UnitsDrawnAsPathsKeepExactDistancesToTheirEdges() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using MaterialProgram program = await _library.Compile(MaterialDesign.Empty(_library).ThrowIfFail()).RunAsync(token);
+        GivenOutline.Drawing slabs = new(Slab(2, -12, 14, -2), Slab(18, -14, 30, -2));
+
+        MaterialMaps maps = await program.Bake(s_panel with { Surroundings = new() { Outline = slabs } }, [material_property.edge_distance]).RunAsync(token);
+
+        float[] millimeters = [.. new System.Drawing.Point[] { new(8, 8), new(16, 8), new(24, 8) }
+            .Select(texel => 1000f * maps.Sample(texel, material_property.edge_distance).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample))).X)];
+        Expect.Close([-3.5f, 1.5f, -5.5f], millimeters, 1e-3f);
+
+        static DrawnUnit Slab(double left, double bottom, double right, double top)
+            => new(VectorPath.Of(ArcPolygon.Rectangle(left / 1000d, bottom / 1000d, right / 1000d, top / 1000d)));
     }
 
     // --- [STEPS]

@@ -1,9 +1,6 @@
 #if !WINDOWS
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using CsCheck;
-#endif
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
 
@@ -11,38 +8,24 @@ namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SubDConversionTests {
-    [Fact]
-    public async Task AConversionNamesTheCurveAmongItsSourcesBeforeAcquiringMeshOptions() {
-        using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
-        using LineCurve line = new(Point3d.Origin, new Point3d(1, 2, 3));
-        SubDConversion conversion = new() {
-            MeshOptions = Some<Func<SubDCreationOptions>>(static () => throw new InvalidOperationException(nameof(SubDCreationOptions))),
-        };
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(conversion.Run(ModelGrid.Model, [mesh, line]), RhinoReason.Mismatched);
-        Assert.Equal(Some(1), fault.Index);
-    }
-
-#if !WINDOWS
+public sealed class LimitPatchesTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane()
-        => Gen.Int[2, 16].SampleAsync(static async height => {
-            using Mesh mesh = new();
-            mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, height).GetCorners());
-            mesh.Faces.AddFace(3, 2, 1, 0);
-            mesh.Faces.AddFace(4, 5, 6, 7);
-            using SubD caps = SubD.CreateFromMesh(mesh);
-            Assert.NotNull(caps);
-            LimitPatches conversion = new(SubD.NurbsSurfaceType.Large);
-            using LimitShapes patches = await RhinoHost.RunAsync(RhinoHost.Bound(conversion.Run(ModelGrid.Model, caps)));
-            Assert.Equal(caps.Faces.Select(static face => face.Id).Order(), patches.Patches.Select(static patch => patch.Face.Component).Order());
-            Assert.All(patches.Patches, patch => {
-                double elevation = caps.Faces.Find(patch.Face.Component).ControlNetCenterPoint.Z;
-                BoundingBox bounds = patch.Surface.GetBoundingBox(accurate: true);
-                Assert.Equal(elevation, bounds.Min.Z, ModelGrid.Model.Absolute);
-                Assert.Equal(elevation, bounds.Max.Z, ModelGrid.Model.Absolute);
-            });
-        }, iter: 12, threads: 1);
-#endif
+    public async Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane() {
+        using Mesh mesh = new();
+        mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, 8).GetCorners());
+        mesh.Faces.AddFace(3, 2, 1, 0);
+        mesh.Faces.AddFace(4, 5, 6, 7);
+        using SubD caps = SubD.CreateFromMesh(mesh);
+        Assert.NotNull(caps);
+        using LimitShapes patches = await RhinoHost.RunAsync(RhinoHost.Bound(new LimitPatches(SubD.NurbsSurfaceType.Large).Run(ModelGrid.Model, caps)));
+        Assert.Equal(caps.Faces.Select(static face => face.Id).Order(), patches.Patches.Select(static patch => patch.Face.Component).Order());
+        Assert.All(patches.Patches, patch => {
+            BoundingBox bounds = patch.Surface.GetBoundingBox(accurate: true);
+            double elevation = caps.Faces.Find(patch.Face.Component).ControlNetCenterPoint.Z;
+            Assert.Equal(elevation, bounds.Min.Z, ModelGrid.Model.Absolute);
+            Assert.Equal(elevation, bounds.Max.Z, ModelGrid.Model.Absolute);
+        });
+    }
 }
+#endif

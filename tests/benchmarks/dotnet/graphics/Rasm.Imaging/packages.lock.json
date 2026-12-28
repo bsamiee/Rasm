@@ -120,16 +120,6 @@
         "resolved": "1.22.0",
         "contentHash": "CeaiTnTfk\u002BUr9K4ulE6ugMRs/qL1FyhntJuBR0myBxYAUtptNjoMR1kZgMsSgfsWTXEPjUG7b2CJyGXMyuba4Q=="
       },
-      "ICU4N.Resources": {
-        "type": "Transitive",
-        "resolved": "60.1.0-alpha.440",
-        "contentHash": "imnVoq/5f\u002BB8ouQPohMiZwit79wa2eDPm8cy0ctzxN1gHF0TmwhKbnqsyb8uHrPFOUihGwVVdiQOgyUJcVsh4A=="
-      },
-      "J2N": {
-        "type": "Transitive",
-        "resolved": "2.1.0",
-        "contentHash": "Vooz1wbnnqWuS\u002Bu93tADXK5Owxo8vLJhSrZ9Ac\u002BKpgDF3GJq9TybXXTF1TFcWILgEtRThc8AOBENEzB0TQH1JA=="
-      },
       "linq2db.Analyzers": {
         "type": "Transitive",
         "resolved": "6.6.0",
@@ -187,14 +177,6 @@
         "type": "Transitive",
         "resolved": "14.0.1",
         "contentHash": "CllI2zw44GpE95eN09GSDZIG5pEg1WYp5NYq7eOh7JkGcdcOh9WtwLXK\u002B1KiqQLZ8NJoZSeKd57nSZObObrALA=="
-      },
-      "SkiaSharp.SceneGraph": {
-        "type": "Transitive",
-        "resolved": "4.159.0",
-        "contentHash": "kfQ37ql34uLjlbuD5sCRjAtCVOrL2rRay\u002BVh7LhlZX52A\u002BnIAwT0lfiTOOPDLp1YEV6X2rGGANc3xOEqxD41lw==",
-        "dependencies": {
-          "SkiaSharp": "4.159.0"
-        }
       },
       "System.IO.Pipelines": {
         "type": "Transitive",
@@ -296,6 +278,7 @@
           "BitFaster.Caching": "[2.6.1, )",
           "BitMiracle.LibTiff.NET": "[2.4.660, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "Egami": "[1.7.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "LanguageExt.Json": "[0.1.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -306,7 +289,6 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Rasm.Skia": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Sep": "[0.19.0, )",
@@ -322,48 +304,6 @@
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )",
-          "Wacton.Unicolour.Datasets": "[5.0.0, )"
-        }
-      },
-      "rasm.skia": {
-        "type": "Project",
-        "dependencies": {
-          "AngleSharp": "[1.11.4-beta.1105, )",
-          "BitFaster.Caching": "[2.6.1, )",
-          "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "DiffPlex": "[1.9.0, )",
-          "GraphShape": "[1.2.1, )",
-          "IconPacks.Lucide": "[1.0.9768.17-build, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
-          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "Markdig": "[1.8.0, )",
-          "MathNet.Numerics": "[6.0.0-beta2, )",
-          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
-          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
-          "NetTopologySuite": "[2.6.0, )",
-          "NodaTime": "[3.3.7, )",
-          "PolyType": "[2.0.0-rc.4, )",
-          "ProjNET": "[2.1.0, )",
-          "QuikGraph": "[2.5.0, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Editing": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "Rasm.Typography": "[0.1.0, )",
-          "SkiaSharp": "[4.159.0, )",
-          "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
-          "SkiaSharp.Resources": "[4.159.0, )",
-          "SkiaSharp.Skottie": "[4.159.0, )",
-          "SuperLinq": "[6.5.0, )",
-          "Svg.Animation": "[6.0.0, )",
-          "Svg.Custom": "[6.0.0, )",
-          "Svg.Model": "[6.0.0, )",
-          "Svg.Skia": "[6.0.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
-          "System.Reactive": "[8.0.0-preview.1, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
-          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
-          "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -398,30 +338,6 @@
           "QuikGraph": "[2.5.0, )"
         }
       },
-      "rasm.typography": {
-        "type": "Project",
-        "dependencies": {
-          "BitFaster.Caching": "[2.6.1, )",
-          "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "HarfBuzzSharp": "[15.0.0.100, )",
-          "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
-          "ICU4N": "[60.1.0-alpha.440, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
-          "Meziantou.Framework.Unicode": "[2.0.19, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "Singulink.Collections.Weak": "[3.0.3, )",
-          "SkiaSharp": "[4.159.0, )",
-          "SkiaSharp.HarfBuzz": "[4.159.0, )",
-          "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
-          "SuperLinq": "[6.5.0, )"
-        }
-      },
-      "AngleSharp": {
-        "type": "CentralTransitive",
-        "requested": "[1.11.4-beta.1105, )",
-        "resolved": "1.11.4-beta.1105",
-        "contentHash": "wqvfNQmxHDBEQvZBU91FJUDEdWfI7blPnIIgfMmTJkwtODEJ2ZIen2tG2FQ036uPRhNwnqOWTrKH\u002BgMfNBUy0Q=="
-      },
       "Azure.Identity": {
         "type": "CentralTransitive",
         "requested": "[1.21.0, )",
@@ -449,71 +365,17 @@
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
       },
-      "DiffPlex": {
+      "Egami": {
         "type": "CentralTransitive",
-        "requested": "[1.9.0, )",
-        "resolved": "1.9.0",
-        "contentHash": "Z4IDEH6iOb6d\u002BY2QUjsbq1Fp5I/kwZzNdr/evBTbCGq\u002BShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
-      },
-      "GraphShape": {
-        "type": "CentralTransitive",
-        "requested": "[1.2.1, )",
-        "resolved": "1.2.1",
-        "contentHash": "FOa1AGPTtYEcYV0JTa\u002BOHX0VvmMv3aJx0dnwto\u002BqpggFX8VUYqmjr1C2e2aCcINxAd6HZpurc22QbSNoMi\u002BULg==",
-        "dependencies": {
-          "QuikGraph": "2.3.0"
-        }
-      },
-      "HarfBuzzSharp": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "blOFQLDrOcoT5hdaimm2Nxm2CD0FZg52w\u002BnsnQnsxGuuydT8/sz0Xora9GrcBPul6jytMjybXCzKrLPgv56fSA==",
-        "dependencies": {
-          "HarfBuzzSharp.NativeAssets.Win32": "15.0.0.100",
-          "HarfBuzzSharp.NativeAssets.macOS": "15.0.0.100"
-        }
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "9I0aqynrvPmJ6Hr4tM9VABVKFogg0gZtnUbbKzawhpw0uAIUTxACEWQXRez3ZFYjmXIyQLTe7zM96zffnnUHVg=="
       },
       "HyperJet": {
         "type": "CentralTransitive",
         "requested": "[0.4.0, )",
         "resolved": "0.4.0",
         "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
-      },
-      "IconPacks.Lucide": {
-        "type": "CentralTransitive",
-        "requested": "[1.0.9768.17-build, )",
-        "resolved": "1.0.9768.17-build",
-        "contentHash": "45Hjllsze\u002B1tol71tBfDJAKLRaNu7oMBt7ccZsCbfz8ekQdYwbTwQ7GSgWXoh0XLH6L0u0MdNTBBjmlAAMDCsw=="
-      },
-      "ICU4N": {
-        "type": "CentralTransitive",
-        "requested": "[60.1.0-alpha.440, )",
-        "resolved": "60.1.0-alpha.440",
-        "contentHash": "o69Tpp8L3Mke6EGuWparSbUg5sNYmeNDbzaJjGD203T05GTPLMuOPubAtYi2MMHnAyDvJlOoynpgs/dEX58CZw==",
-        "dependencies": {
-          "ICU4N.Resources": "[60.1.0-alpha.440]",
-          "J2N": "[2.1.0, 3.0.0)",
-          "Microsoft.Extensions.Caching.Memory": "6.0.2"
-        }
       },
       "LanguageExt.Json": {
         "type": "CentralTransitive",
@@ -552,12 +414,6 @@
           "linq2db.Analyzers": "6.6.0"
         }
       },
-      "Markdig": {
-        "type": "CentralTransitive",
-        "requested": "[1.8.0, )",
-        "resolved": "1.8.0",
-        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
-      },
       "MathNet.Numerics": {
         "type": "CentralTransitive",
         "requested": "[6.0.0-beta2, )",
@@ -569,12 +425,6 @@
         "requested": "[8.0.1, )",
         "resolved": "8.0.1",
         "contentHash": "EUOS4aygMzagE5QE3NeEavtobCseSgiSFUEBL4GO3WM/CdqEcLYVFLhqkMKnQCarcjCse\u002Bhoi36jyr9Y36RCTw=="
-      },
-      "Meziantou.Framework.Unicode": {
-        "type": "CentralTransitive",
-        "requested": "[2.0.19, )",
-        "resolved": "2.0.19",
-        "contentHash": "1Wne0PAvY\u002BTcZ5d8W2D106LSdhfTVJPgIZN73i\u002Bm869Jd1ir/1wbHz7Y10Zh1pmmQHdrI\u002BgSv1qE6gBckqkvrg=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
@@ -635,28 +485,6 @@
         "dependencies": {
           "Microsoft.Diagnostics.NETCore.Client": "0.2.661903",
           "System.Reflection.TypeExtensions": "4.7.0"
-        }
-      },
-      "Microsoft.Extensions.Caching.Abstractions": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "uMFj2c8o/gsQKsz0XIaxfyYlg5NE4NzAlEjmhk3WtYTew9XiyiEO1Z4W1GXAqMkA8OjU67dPgKao8fAT2TRsGQ==",
-        "dependencies": {
-          "Microsoft.Extensions.Primitives": "10.0.16"
-        }
-      },
-      "Microsoft.Extensions.Caching.Memory": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "viKzE6iN6joioHKDTPClxsjoAqI6zSJ8vI9zBr1DrFueS1L01h\u002BS7cx8sTazsBGe5FCBLXUk92J4diAiNEQ1Vg==",
-        "dependencies": {
-          "Microsoft.Extensions.Caching.Abstractions": "10.0.16",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.16",
-          "Microsoft.Extensions.Options": "10.0.16",
-          "Microsoft.Extensions.Primitives": "10.0.16"
         }
       },
       "Microsoft.Extensions.Compliance.Abstractions": {
@@ -756,26 +584,11 @@
         "resolved": "26.0.11017",
         "contentHash": "LpFdOvwwe\u002BdvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "CentralTransitive",
-        "requested": "[18.13.4, )",
-        "resolved": "18.13.4",
-        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O\u002BSVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
-        }
-      },
       "Microsoft.VisualStudio.Validation": {
         "type": "CentralTransitive",
         "requested": "[18.7.19, )",
         "resolved": "18.7.19",
         "contentHash": "ZaICLLwt3batBvLfAkoko8/7GHQz8AiZfArOkAWPzmK7F3KcWhiycfgt8/61KYgRp1DlMuu8O\u002Bgjj7JhPwqK/A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
       },
       "NCalc.Core": {
         "type": "CentralTransitive",
@@ -833,12 +646,6 @@
         "resolved": "2.0.0-rc.4",
         "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI\u002ByOHDCianZBBewVZ3tDhZQ=="
       },
-      "ProjNET": {
-        "type": "CentralTransitive",
-        "requested": "[2.1.0, )",
-        "resolved": "2.1.0",
-        "contentHash": "4F0xEYe\u002BcQCgWgnf1UaDlRPFm9RxTaSFt4C/axNnCgSCNWU1AFDNvTyVdN/RwNmTYoGEWxo4sOYMQrW9kQtwpg=="
-      },
       "QuikGraph": {
         "type": "CentralTransitive",
         "requested": "[2.5.0, )",
@@ -857,12 +664,6 @@
         "resolved": "6.0.0",
         "contentHash": "Gbxvaq0f5/cNsk52/p39bd6beU6d6xlClT0oGDteBoL8m3SjwLxMktuAs3AUlGXt9U9ro7DrrZTuiXta3R7RAA=="
       },
-      "Singulink.Collections.Weak": {
-        "type": "CentralTransitive",
-        "requested": "[3.0.3, )",
-        "resolved": "3.0.3",
-        "contentHash": "b0fWcwuUB99tUxpgelnbjxIHR3PA0jor6/VfBEqquGtlmgmpf398e\u002B7S4KnGiv2KrEtT48E4tPdjEMA8u4FzGg=="
-      },
       "SixLabors.ImageSharp": {
         "type": "CentralTransitive",
         "requested": "[4.1.4, )",
@@ -872,81 +673,11 @@
           "System.IO.Hashing": "8.0.0"
         }
       },
-      "SkiaSharp": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "8vtRQYuOVdK9PzZ4R9bdyc9JCDclakO1JmMMSR90ODDaLnPRd1\u002B7R3nAjCNWMIBJfsmPZ9hJNK356o3TETE6RQ==",
-        "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "4.159.0",
-          "SkiaSharp.NativeAssets.macOS": "4.159.0"
-        }
-      },
-      "SkiaSharp.HarfBuzz": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "HfWqBYMtik\u002BFjrjGV83OyRO/srNJF3Q\u002BV2tiS9DzuwNuYTRGolu1vAcHjR75RqH3z6ca5K\u002BN2CRZRvrOZ7DgTQ==",
-        "dependencies": {
-          "HarfBuzzSharp": "15.0.0.100",
-          "SkiaSharp": "4.159.0"
-        }
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
-      },
-      "SkiaSharp.Resources": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "FOnLFV96XYlx0oo7JTfx3v9qnL4ZAREdmCI8sL4MjcV75u7y8W1V9sqDY9bXVx3wc7uLfCzz8Hxa2yWY\u002BykP2A==",
-        "dependencies": {
-          "SkiaSharp": "4.159.0"
-        }
-      },
-      "SkiaSharp.Skottie": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "WQ1mOadMQxUfvn4gEsdnib6t9HlhVB6cUKwNTuvbw4Ppirad3uG3Mz15g3qWaHHb8bIrJ\u002BDBqO/kLv2OsSHy/w==",
-        "dependencies": {
-          "SkiaSharp": "4.159.0",
-          "SkiaSharp.Resources": "4.159.0",
-          "SkiaSharp.SceneGraph": "4.159.0"
-        }
-      },
       "SuperLinq": {
         "type": "CentralTransitive",
         "requested": "[6.5.0, )",
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
-      },
-      "Svg.Animation": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0, )",
-        "resolved": "6.0.0",
-        "contentHash": "gfrPjB5KklmBGBJ/YLRyrjraJeC6Tmt8SIBoir/ajlc4eVxNL24P5gtXm4peyTUwd2cluLs97J/mbqUWmiWsEA==",
-        "dependencies": {
-          "ShimSkiaSharp": "6.0.0",
-          "SkiaSharp": "4.151.1",
-          "Svg.Custom": "6.0.0",
-          "Svg.Model": "6.0.0"
-        }
       },
       "Svg.Custom": {
         "type": "CentralTransitive",
@@ -978,23 +709,6 @@
           "Svg.Model": "6.0.0"
         }
       },
-      "Svg.Skia": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0, )",
-        "resolved": "6.0.0",
-        "contentHash": "vAS1Vu8wN7LXixIMSq4kMyy/z/Cd93Rhg67QmeToCiuGiXO81oYpMu4Xzu48sAbZ9d\u002BS2HD3Zm7r2jCmFk57RA==",
-        "dependencies": {
-          "HarfBuzzSharp": "14.4.0",
-          "HarfBuzzSharp.NativeAssets.Linux": "14.4.0",
-          "HarfBuzzSharp.NativeAssets.Win32": "14.4.0",
-          "HarfBuzzSharp.NativeAssets.macOS": "14.4.0",
-          "SkiaSharp": "4.151.1",
-          "Svg.Animation": "6.0.0",
-          "Svg.Custom": "6.0.0",
-          "Svg.Model": "6.0.0",
-          "Svg.SceneGraph": "6.0.0"
-        }
-      },
       "System.ClientModel": {
         "type": "CentralTransitive",
         "requested": "[1.18.0, )",
@@ -1024,12 +738,6 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
-      },
-      "System.Reactive": {
-        "type": "CentralTransitive",
-        "requested": "[8.0.0-preview.1, )",
-        "resolved": "8.0.0-preview.1",
-        "contentHash": "yIeyZm5QzKLRvODIhnay9XAKwbHj5sEhrEdCxNyy7I6oqu\u002Bga4gWv5sVp\u002BuMMuJyVW6ENnFMEXRHdoCdEP/MDg=="
       },
       "System.Security.Cryptography.ProtectedData": {
         "type": "CentralTransitive",
@@ -1104,48 +812,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ\u002Bh0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
       }
     },
     "net10.0/linux-x64": {
@@ -1158,48 +824,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ\u002Bh0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
       }
     },
     "net10.0/osx-arm64": {
@@ -1212,48 +836,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ\u002Bh0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
       }
     },
     "net10.0/win-arm64": {
@@ -1266,48 +848,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ\u002Bh0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
       }
     },
     "net10.0/win-x64": {
@@ -1320,48 +860,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ\u002Bh0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1pQm0g1M7sBXSv340PHH7xZgG2F3uLhIc9r4/cWYo6U1Kps7DFPHZ39lkAMdx9z7DmiAn/c3KisQHxv\u002BP9nCTg=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "1Of4DEIRrccHEuvuBkxJOMMkb9hg4AmU4jdJ4d37uaHDZ7gYETGdbHKe3zVKwGMro7yp9uhth5iMPy8giEu2fQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[15.0.0.100, )",
-        "resolved": "15.0.0.100",
-        "contentHash": "0\u002BbRoRf/lOApdxtABhwjSX\u002B8PP\u002BNxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
-      },
-      "Microsoft.Win32.SystemEvents": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
-      },
-      "SkiaSharp.NativeAssets.Linux": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd\u002BeZNuhougZTfUeMty1SqW4Zrafz5A=="
-      },
-      "SkiaSharp.NativeAssets.macOS": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "s3n/xJPxbEFISW9bd\u002BMJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
-      },
-      "SkiaSharp.NativeAssets.Win32": {
-        "type": "CentralTransitive",
-        "requested": "[4.159.0, )",
-        "resolved": "4.159.0",
-        "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
       }
     }
   }

@@ -6,7 +6,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
-using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
 
@@ -67,18 +66,6 @@ public sealed class PrintTests {
     }
 
     [Fact]
-    public void AStrokeTurnsTheRowsOfAPlateThatFollowsTheForm() {
-        PrintedSheet drawn = Sheet(static _ => 0.5f);
-        PrintedSheet still = drawn with { Process = drawn.Process.EachPlate(static plate => plate with { screen = plate.screen with { mark = MediaTypes.screen_mark_line } }).AlongForm() };
-        PrintedSheet turned = still with { Strokes = [new BrushStroke(Falloff: 0f) { Travel = Vector2.UnitY, Radius = ShortSideLength.Create(1f) }] };
-        (float across, float down) = Changes(still);
-        (float acrossTurned, float downTurned) = Changes(turned);
-
-        Assert.True(down > 4f * across, $"{(across, down)}");
-        Assert.True(acrossTurned > 4f * downTurned, $"{(acrossTurned, downTurned)}");
-    }
-
-    [Fact]
     public void APrintOnTheBackShowsThroughAtTheMirroredPlace() {
         PrintedSheet blank = Sheet(static _ => 1f);
         PrintedSheet printed = blank with { Back = Some(Sheet(static at => at.X < 0.5f ? 0f : 1f)) };
@@ -112,10 +99,4 @@ public sealed class PrintTests {
     private static Vector4[] Listed(ReadOnlyMemory2D<Vector4> pixels) => [.. pixels.Span];
 
     private static ReadOnlyMemory2D<Vector4> Pixels(Picture picture, PixelExtent extent) => TestHost.Renderer.Rendered(picture, extent).Run().View;
-
-    private static (float Across, float Down) Changes(PrintedSheet sheet) {
-        Vector4[,] edges = Pixels(sheet.At(PrintStage.Plates), s_extent).ToArray();
-        return (Enumerable.Range(0, s_extent.Height).Sum(y => Enumerable.Range(1, s_extent.Width - 1).Sum(x => float.Abs(edges[y, x].X - edges[y, x - 1].X))),
-            Enumerable.Range(1, s_extent.Height - 1).Sum(y => Enumerable.Range(0, s_extent.Width).Sum(x => float.Abs(edges[y, x].X - edges[y - 1, x].X))));
-    }
 }

@@ -34,7 +34,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     private readonly Pool<rhino_inset_layer> _insetLayers = rows.Pool<rhino_inset_layer>(rhino_display_pool.inset_layers);
     private readonly Pool<uint> _insetGeometry = rows.Pool<uint>(rhino_display_pool.inset_geometry);
 
-    private readonly Dictionary<DisplayPrograms.Located<Rail>, uint> _railed = rows.Cache<DisplayPrograms.Located<Rail>, uint>();
+    private readonly Dictionary<DisplayPrograms.Located<Track>, uint> _tracks = rows.Cache<DisplayPrograms.Located<Track>, uint>();
     private readonly Dictionary<Seq<LabelPlace>, rhino_range> _placed = rows.Cache<Seq<LabelPlace>, rhino_range>();
     private readonly Dictionary<uint, (Mesh Mesh, GrasshopperDisplayMaterial Material)> _patterns = rows.Cache<uint, (Mesh, GrasshopperDisplayMaterial)>();
     private readonly Dictionary<uint, CameraPicture> _pictures = rows.Cache<uint, CameraPicture>();
@@ -43,16 +43,16 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
 
     // --- [PLACEMENT]
 
-    internal rhino_range Motions(Seq<Motion> motions)
+    internal rhino_range Motions(Seq<PartMotion> motions)
         => _motions.Add(motions, motion => {
             Plane frame = motion.Frame;
             rhino_range components = programs.RangeOf(motion.By);
             (rhino_motion_kind kind, uint axes, uint rail, bool follows) = motion switch {
-                Motion.Translate { Axes.Mask: var mask } => (rhino_motion_kind.translate, mask, 0u, false),
-                Motion.Rotate { Axes.Mask: var mask } => (rhino_motion_kind.rotate, mask, 0u, false),
-                Motion.Scale { Axes.Mask: var mask } => (rhino_motion_kind.scale, mask, 0u, false),
-                Motion.Along along => (rhino_motion_kind.along, 0u, Rail(along.Rail), along.FollowsTangent),
-                Motion.Outward outward => (rhino_motion_kind.outward, Axes.Z.Mask, Rail(outward.Rail), outward.FollowsTangent),
+                PartMotion.Translate { Axes.Mask: var mask } => (rhino_motion_kind.translate, mask, 0u, false),
+                PartMotion.Rotate { Axes.Mask: var mask } => (rhino_motion_kind.rotate, mask, 0u, false),
+                PartMotion.Scale { Axes.Mask: var mask } => (rhino_motion_kind.scale, mask, 0u, false),
+                PartMotion.Along along => (rhino_motion_kind.along, 0u, Track(along.Track), along.FollowsTangent),
+                PartMotion.Outward outward => (rhino_motion_kind.outward, Axes.Z.Mask, Track(outward.Track), outward.FollowsTangent),
             };
             return new rhino_motion {
                 kind = kind,
@@ -78,12 +78,12 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     private rhino_range Position(Option<ScalarPoint> point)
         => point.IsSome ? programs.Lowered(point.ToSeq(), programs.Lowered) : default;
 
-    private uint Rail(Rail rail)
-        => DisplayRows.Intern(_railed, new DisplayPrograms.Located<Rail>(rail, programs.LocationOf), placed => _rails.Add((placed.Value.Shape switch {
-            RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = rows.Geometry(curve) },
-            RailShape.Path { Value.Through.Count: < 2 and var count } => rows.Failing(Fault.Of(RhinoReason.Missing, count), default(rhino_rail)),
-            RailShape.Path { Value: var path } => new rhino_rail { path = Curve(path) },
-            RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = rows.Geometry(placed.Value) },
+    private uint Track(Track track)
+        => DisplayRows.Intern(_tracks, new DisplayPrograms.Located<Track>(track, programs.LocationOf), placed => _rails.Add((placed.Value.Shape switch {
+            TrackShape.Geometry { Curve: var curve } => new rhino_rail { geometry = rows.Geometry(curve) },
+            TrackShape.Path { Value.Through.Count: < 2 and var count } => rows.Failing(Fault.Of(RhinoReason.Missing, count), default(rhino_rail)),
+            TrackShape.Path { Value: var path } => new rhino_rail { path = Curve(path) },
+            TrackShape.Circular or TrackShape.Stationed => new rhino_rail { geometry = rows.Geometry(placed.Value) },
         })
             with {
             from = programs.Lowered(placed.Value.From),
@@ -106,7 +106,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             joins = _joins.Add(drag.Joins, join => new rhino_join { when = programs.Lowered(join.When), component = programs.First(join.Of) }),
             snap_points = programs.Lowered(drag.SnapPoints, DisplayPrograms.At),
             snap_curves = _snapCurves.Add(drag.SnapCurves, curve => new rhino_snap_curve {
-                rail = Rail(curve.Rail),
+                rail = Track(curve.Track),
                 extent = curve.Extent.Lowered,
                 flags = (rhino_snap_curve_flags)curve.Snaps,
                 inference = (rhino_inference_flags)curve.Inference,
@@ -221,7 +221,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 at = at,
                 readout = styles.Readout(held.Readout, styles[style], environment),
                 along = held.Along.IsSome ? programs.Lowered(held.Along.ToSeq(), static along => DisplayPrograms.At((Point3d)along)) : default,
-                rail = DisplayRows.Indexed(held.Rail, Rail),
+                rail = DisplayRows.Indexed(held.Track, Track),
                 places = Places(held.Places),
                 most = held.Most,
                 priority = held.Priority,
@@ -339,7 +339,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
         }));
 
     private rhino_ruler Ruler(Primitive.Ruler ruler, uint label) {
-        (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Rail.Domain);
+        (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Track.Domain);
         (double reach, double length, double strength) = ruler.Proximity.IfNone((0d, 0d, 0d));
         (Plane plane, rhino_ruler_flags faces, Option<(Interval, double, double, double)> grid) = ruler.Facing switch {
             RulerFacing.View => (Plane.WorldXY, rhino_ruler_flags.none, None),
@@ -354,7 +354,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             graduations = _graduations.Add(ruler.Graduations, graduation => new rhino_graduation {
                 step = graduation.Step, marks = programs.Lowered(graduation.Marks), format = styles.Format(graduation.Format),
             }),
-            rail = Rail(ruler.Rail),
+            rail = Track(ruler.Track),
             label_style = label,
             spacing = ruler.Spacing,
             tick_spacing = ruler.TickSpacing,

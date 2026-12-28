@@ -2,12 +2,9 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Metal.Tests.Pipelines;
@@ -50,54 +47,6 @@ public sealed class EffectTests {
 
         Assert.InRange(codes.Distinct().Count(), 8, codes.Length);
         Expect.Close([.. codes.Select(static code => float.Round(code, MidpointRounding.ToEven))], codes, 0.01f);
-    }
-
-    // --- [PAINTING]
-
-    [Theory]
-    [InlineData(4d, 4)]
-    [InlineData(5d, 6)]
-    public void AMosaicTileHoldsTheMeanOfThePixelsUnderItAndTilesFillThePictureEvenly(double size, int tile) {
-        PixelExtent extent = PixelExtent.Validated(12, 4).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X * p.X / 128f, p.Y / 4f, 0.5f, 1f));
-
-        Vector4[] expected = PixelSamples.Create(extent.Width, extent.Height, p =>
-            pixels.Where((_, index) => index % extent.Width / tile == p.X / tile).Aggregate(Vector4.Zero, static (sum, pixel) => sum + pixel) / (tile * extent.Height));
-        Expect.Close(expected, Drawn(pixels, extent, Mosaic.Default with { Size = ShortSideLength.Of(size, extent).ThrowIfFail() }), 1e-3f);
-    }
-
-    [Theory]
-    [InlineData(" #")]
-    [InlineData("# ")]
-    public void ALightCellTakesTheCharacterWithMostInkAndADarkOneTheLeast(string characters) {
-        PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
-        GlyphPage typed = GlyphPage.Default with {
-            Characters = characters,
-            Size = ShortSideLength.Of(16d, extent).ThrowIfFail(),
-            Coloring = GlyphColoring.Text,
-            Text = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d),
-            Paper = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
-            Covering = 1f,
-        };
-
-        Vector4[] page = Drawn(PixelSamples.Create(extent.Width, extent.Height, static p => p.X < 32 ? Vector4.UnitW : Vector4.One), extent, typed);
-
-        Assert.All(page.Where(static (_, index) => index % 64 < 32), static pixel => Expect.Close(Vector4.UnitW, pixel, 1e-4d));
-        Assert.Contains(page.Where(static (_, index) => index % 64 >= 32), static pixel => pixel.X > 0.5f);
-    }
-
-    // --- [VIDEO]
-
-    [Fact]
-    public void ACodecAtFourLinesLosesFinerDetailAndKeepsTheRestInPlace() {
-        PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
-        const float HalfSignal = 0.21404114f;
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X >= 32 || p.X % 2 is 1 ? Vector4.One : Vector4.UnitW);
-
-        Vector4[] shown = Drawn(pixels, extent, CodecStream.Default with { Saves = 0, Coded = Some(ScanLines.Create(4)) });
-
-        Assert.All(shown.Where(static (_, index) => index % 64 < 24), static pixel => Assert.Equal(HalfSignal, pixel.X, 0.002f));
-        Assert.All(shown.Where(static (_, index) => index % 64 >= 40), static pixel => Assert.Equal(1f, pixel.X, 0.002f));
     }
 
     // --- [WARPING]

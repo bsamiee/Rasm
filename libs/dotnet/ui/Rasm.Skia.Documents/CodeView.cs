@@ -5,12 +5,13 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Skia.Documents;
@@ -154,8 +155,8 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                 + (structure.HasGlyphs ? Seq(marks.Find(static mark => mark.Glyph.IsSome)
                     .Map(static mark => (View)new Layers { Style = new(mark.Glyph) { States = mark.States } })
                     .IfNone(static () => new Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } })) : [])
-                + (structure.Folds.IsEmpty ? [] : Seq(line.Filter(structure.Folds.ContainsKey).Map(at => DisclosureState.Of(structure.Hidden.Find(at).IsNone)
-                    .Drawn(Toggled(LineKey(at)), LineKey(at), culture.Figure(at + 1))).IfNone(DisclosureState.Spacer)));
+                + (structure.Folds.IsEmpty ? [] : Seq(line.Filter(structure.Folds.ContainsKey).Map(at => Buttons.Disclosure(structure.Hidden.Find(at).IsNone,
+                    Toggled(LineKey(at)), LineKey(at), culture.Figure(at + 1))).IfNone(static () => Buttons.Disclosure(None))));
             return items.IsEmpty ? None : new Flex(PhysicalAxis.Horizontal, items) {
                 Style = new(StyleRole.Gutter) { States = selected ? [StyleState.Chosen] : [] },
                 BoxSizing = new(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },

@@ -31,6 +31,16 @@ public sealed class CurveFormTests {
         }, iter: 12);
 
     [Fact]
+    public async Task AStraightPieceOfAChainIsDrawnAsALineAndReadBackWithTheChain() {
+        ArcChain chain = ArcChain.About(new(-1, 0), [new ArcTurn.To(new(0, 0), new(0, 1)), new ArcTurn.To(new(1.5, 1d - 1e6), new(3, 1))], ModelGrid.Model.Absolute).ThrowIfFail();
+        using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(chain) { Scale = 4d }.Run(ModelGrid.Model, Plane.WorldXY));
+        _ = Assert.IsType<LineCurve>(Assert.IsType<PolyCurve>(path).SegmentCurve(1));
+        ArcChain read = Assert.IsType<ArcChain>(CurveShape.Of(ModelGrid.Model, path).ThrowIfFail().Value);
+        Assert.Equal(2, read.Arcs.Count);
+        Assert.Equal(4d * chain.Length, read.Length, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
     public Task EllipticTrimsPreserveTheSemiaxesAndAnglesInThePlacedFrame()
         => ModelGrid.Frame.Select(Gen.Int[5, 11], Gen.Int[1, 4], Gen.Int[1, 8], Gen.Int[2, 8])
             .SampleAsync(static async (frame, major, minor, start, sweep) => {

@@ -119,12 +119,8 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<Picture> Instrument, RampTable NebulaColors,
+        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, RampTable NebulaColors,
         Option<Picture> NebulaMask, Option<Picture> DustMask) : ProceduralField;
-
-    public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
-
-    public sealed record InstrumentReach(Picture Instrument) : ProceduralField;
 
     // --- [LIGHTS]
 
@@ -212,7 +208,17 @@ public closed record ProceduralField {
     }
 
     [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
-    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField;
+    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField {
+        [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Scene behind the whole pane at any size, with its smaller levels, for a part of a larger picture. Without it drops show that part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
+    }
+
+    [Description("A scene wetted, flooded or snowed under by a storm. Linear Rec.709")]
+    public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
+        public Option<Picture> Depth { get; init; }
+        [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+    }
 
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
     public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {

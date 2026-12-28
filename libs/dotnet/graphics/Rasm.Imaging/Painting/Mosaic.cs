@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Numerics.Tensors;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -17,6 +18,9 @@ public closed record Tiling : ProceduralField {
         public Option<Picture> Detail { get; init; }
         public Option<Picture> Glasses { get; init; }
         public Option<Picture> Borders { get; init; }
+
+        [Description("Number of the piece at each pixel, 0 between pieces, with the greatest of those numbers")]
+        public Option<(Picture Regions, uint Greatest)> Drawing { get; init; }
     }
 
     [Description("A picture set in the characters of a sheet")]
@@ -68,15 +72,21 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     [Description("Rendered plane that shows where tesserae shrink")]
     public Option<PlaneRole> DetailPlane { get; init; }
 
-    public EffectNeeds Needs => Clock.Reseeding with { Guides = DetailPlane.ToSeq() };
+    [Description("Plane of whole numbers whose regions the drawing arrangement sets as pieces, as the shapes of a drawing or the labels of a frame. 0 is the lead between them")]
+    public Option<PlaneRole> DrawingPlane { get; init; }
+
+    private Option<PlaneRole> Regions => DrawingPlane.Filter(_ => Arrangement is MosaicArrangement.Drawing);
+
+    public EffectNeeds Needs => Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from detail in DetailPlane.Traverse(context.Required).As()
+               from drawing in Regions.Traverse(role => context.Required(role).Bind(regions => Greatest(regions).Map(greatest => (Regions: regions, Greatest: greatest)))).As()
                from glasses in Table(Glasses)
                from borders in Table(Borders)
                let draw = Clock.At(context).Period
                select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
-                   Detail = detail, Glasses = glasses, Borders = borders,
+                   Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
                }));
 
         Fin<Option<Picture>> Table(Seq<Glass> held)
@@ -84,6 +94,16 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
                 ? Option<Picture>.None
                 : Picture.Table([.. held.Map(glass => context.Working.Linear(glass.Color) with { W = glass.Mirror })]).Map(Some);
     }
+
+    private static Fin<uint> Greatest(Picture regions)
+        => regions switch {
+            Picture.Generated { Field: DrawnVectors { Reading: VectorReading.Shape, Drawing: var drawing } }
+                => drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u),
+            Picture.Image { Source: ImageSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
+                => samples.Map(static held => Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))))
+                    .ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples))),
+            _ => Fault.Of(ImagingReason.Unsupported, regions.Content),
+        };
 }
 
 public sealed partial record GlyphPage : IEffect<GlyphPage> {

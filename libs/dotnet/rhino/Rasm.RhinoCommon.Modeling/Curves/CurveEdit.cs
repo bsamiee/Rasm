@@ -123,8 +123,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
         public bool Flip { get; init; }
     }
 
-    public sealed record Smooth(Smoothing Smoothing) : CurveEdit;
-
     public sealed record SoftMove(CurveAddress At, Vector3d Delta, double Falloff) : CurveEdit {
         public bool FixEnds { get; init; }
     }
@@ -225,7 +223,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                        from joined in new CurveCombination.Chained { Closed = curve.IsClosed, PreserveDirection = true }.Single(conditions, pieces)
                        select joined).Bracket()
                 select chamfered),
-            Smooth { Smoothing: var smoothing } => smoothing.Curves,
             SoftMove { At: var at, Delta: var delta, Falloff: var falloff, FixEnds: var fixEnds } =>
                 Step.Then<Curve>(curve => IO.lift(() => curve.Parameter(at)).Bind(t => Calls.Of(() => Curve.CreateSoftEditCurve(curve, t, delta, falloff, fixEnds)))),
             Knots { Change: var change } => Step.Then<Curve>(curve => change.Applied(conditions.Tolerances, curve)),
@@ -303,7 +300,7 @@ public closed record KnotChange {
     public sealed record Spaced(double Step, bool Periodic = false) : KnotChange;
     public sealed record Rational(bool Value) : KnotChange;
 
-    private sealed record Plain : KnotChange;
+    private sealed record Plain : KnotChange { public override string ToString() => nameof(Uniform); }
 
     internal const int MaximumDegree = 11;
 
@@ -373,7 +370,7 @@ public closed record KnotChange {
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
     public static CurveDivision Segments { get; } = new Plain();
 
-    private sealed record Plain : CurveDivision;
+    private sealed record Plain : CurveDivision { public override string ToString() => nameof(Segments); }
 
     public sealed record AtStations(Spacing Spacing) : CurveDivision;
 

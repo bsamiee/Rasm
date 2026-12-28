@@ -166,7 +166,7 @@ public sealed partial class ConcaveCriterion {
 public closed record PlanarBoundary : IOperation<PlanarFigure, Shapes<Curve>> {
     public static PlanarBoundary Convex { get; } = new Plain();
 
-    private sealed record Plain : PlanarBoundary;
+    private sealed record Plain : PlanarBoundary { public override string ToString() => nameof(Convex); }
 
     public sealed record Concave(ConcaveCriterion Criterion, double Limit) : PlanarBoundary {
         public bool Holes { get; init; }

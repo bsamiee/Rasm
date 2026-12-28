@@ -7,6 +7,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
+using Rasm.Unicode;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;

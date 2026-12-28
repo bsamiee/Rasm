@@ -16,25 +16,28 @@ public sealed record LayoutEntry(uint Number, Option<string> Name);
 [Description("Place of a unit: along its course, course from the level line up, and leaf into the wall")]
 public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0);
 
+[Description("Draw of one unit, which decides its lot, its color and its wear")]
+public sealed record LayoutDraw(
+    [property: Description("Place of that unit on its wall")] LayoutPlace Place,
+    [property: Description("Middle of that unit, as its piece on the front of its wall states it. It tells the pack the unit came out of")] Complex Middle,
+    [property: Description("Object it was drawn for")] uint Object);
+
 [Description("Unit a wall keeps, or takes from another place")]
 public sealed record LayoutChoice(LayoutPlace Place) {
-    [Description("Place whose unit lies here. Omit to keep its own")]
-    public Option<LayoutPlace> Taken { get; init; }
-
-    [Description("Object that unit was drawn for")]
-    public uint Object { get; init; }
+    [Description("Draw of the unit that lies here. Omit to leave the place its own")]
+    public Option<LayoutDraw> Drawn { get; init; }
 
     [Description("Lot it comes from, as a listed piece names it. Omit to leave it to the draw")]
     public Option<LayoutEntry> Lot { get; init; }
 
-    internal unsafe material_unit_choice Parameters {
-        get {
-            LayoutPlace taken = Taken.IfNone(Place);
-            material_unit_choice choice = new() { @object = Object, lot = Lot.Map(static lot => lot.Number).IfNone(0u) };
-            (choice.address[0], choice.address[1], choice.address[2]) = (Place.Along, Place.Course, Place.Leaf);
-            (choice.drawn[0], choice.drawn[1], choice.drawn[2]) = (taken.Along, taken.Course, taken.Leaf);
-            return choice;
-        }
+    internal unsafe material_unit_choice Parameters(uint wall) {
+        LayoutDraw drawn = Drawn.IfNone(() => new LayoutDraw(Place, Complex.Zero, wall));
+        material_unit_choice choice = new() {
+            @object = drawn.Object, middle = new((float)drawn.Middle.Real, (float)drawn.Middle.Imaginary), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
+        };
+        (choice.address[0], choice.address[1], choice.address[2]) = (Place.Along, Place.Course, Place.Leaf);
+        (choice.drawn[0], choice.drawn[1], choice.drawn[2]) = (drawn.Place.Along, drawn.Place.Course, drawn.Place.Leaf);
+        return choice;
     }
 }
 
@@ -52,8 +55,11 @@ public sealed record LayoutWall {
     [Description("Upper right corner at its back. An axis where the two corners are equal runs on")]
     public Vector3 High { get; init; }
 
-    [Description("Outline of its face with the openings in it, in meters on the wall. Omit for the whole box")]
-    public Option<ArcPolygon> Outline { get; init; }
+    [Description("""
+        Outline of each of its faces with the openings in it, in meters on the wall. Omit for the whole box.
+        Faces that meet at a corner stand side by side as the bond runs on, and overlap by what a unit shows on both. It is cut at each face and ordered once
+        """)]
+    public Seq<ArcPolygon> Outlines { get; init; }
 
     [Description("What stands on the plumb line")]
     public material_landing Along { get; init; }
@@ -67,8 +73,8 @@ public sealed record LayoutWall {
     public Seq<LayoutChoice> Choices { get; init; }
 
     internal unsafe material_unit_object Parameters(PinnedMemory pins) {
-        material_unit_choice[] choices = [.. Choices.Map(static choice => choice.Parameters)];
-        material_set_corner[] edges = [.. Outline.ToSeq().Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
+        material_unit_choice[] choices = [.. Choices.Map(choice => choice.Parameters(Object))];
+        material_set_corner[] edges = [.. Outlines.Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
         return new() {
             origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
             choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },

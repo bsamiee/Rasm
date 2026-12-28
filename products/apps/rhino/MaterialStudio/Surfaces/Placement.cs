@@ -39,19 +39,19 @@ internal static class Placement {
 
     private static readonly Field<StudioState, double> s_along = Start("First brick along", static held => held.Along, static (held, at) => held with { Along = at },
         static (state, held) => Within(held, 0d, held.Reach) with {
-            Landmarks = held.Uprights(Numbers(state, held)).Map(line => new Landmark(Meters(held, line.At), line.Name)).Strict(),
+            Detents = held.Uprights(Numbers(state, held)).Map(line => new Detent(Meters(held, line.At), line.Name)).Strict(),
         });
 
     private static readonly Field<StudioState, double> s_up = Start("First course up", static held => held.Up, static (held, at) => held with { Up = at },
         static (state, held) => Within(held, 0d, held.Height) with {
-            Landmarks = held.Ledges.Map(ledge => ledge.Below
-                ? new Landmark(Meters(held, ledge.At - Numbers(state, held).Map(static bond => bond.Brick.Height).IfNone(0d)), $"Course ends at {state.Units.Format(ledge.At)}")
-                : new Landmark(Meters(held, ledge.At), $"Course starts at {state.Units.Format(ledge.At)}")).Strict(),
+            Detents = held.Ledges.Map(ledge => ledge.Below
+                ? new Detent(Meters(held, ledge.At - Numbers(state, held).Map(static bond => bond.Brick.Height).IfNone(0d)), $"Course ends at {state.Units.Format(ledge.At)}")
+                : new Detent(Meters(held, ledge.At), $"Course starts at {state.Units.Format(ledge.At)}")).Strict(),
         });
 
     private static readonly Field<StudioState, double> s_return = Start("Shift at a corner", static held => held.Return, static (held, at) => held with { Return = at },
         static (state, held) => Numbers(state, held).Map(bond => Within(held, -bond.Joint.Beside, double.Max(bond.Brick.Length, held.Return)) with {
-            Landmarks = [new Landmark(Meters(held, -bond.Joint.Beside), "Bricks meet at the corner"), new Landmark(0d, "Straight on"), new Landmark(Meters(held, bond.Half), "Half a brick")],
+            Detents = [new Detent(Meters(held, -bond.Joint.Beside), "Bricks meet at the corner"), new Detent(0d, "Straight on"), new Detent(Meters(held, bond.Half), "Half a brick")],
         }).IfNone(Scale.Length)) with {
         Shown = static state => state.Bench.SettingOut.Exists(static held => held.Faces.Count > 1),
         Help = "Half a brick lets the end of each corner brick show as a header on the next wall.",
@@ -67,7 +67,7 @@ internal static class Placement {
             });
         })),
         static state => new Domain<double>.Measured(Beds(state).Map(bed => bed.Joint.Measure(bed.Finish.Design).IfNone(Scale.Length) with {
-            Landmarks = bed.Held.Ledges.Choose(ledge => bed.Held.Fitted(bed.Bond, ledge).Map(fit => new Landmark(Meters(bed.Held, fit.Joint) / bed.Finish.Scale,
+            Detents = bed.Held.Ledges.Choose(ledge => bed.Held.Fitted(bed.Bond, ledge).Map(fit => new Detent(Meters(bed.Held, fit.Joint) / bed.Finish.Scale,
                 $"{fit.Count} courses {(ledge.Below ? "to" : "under")} {state.Units.Format(ledge.At)}"))).Strict(),
         }).IfNone(Scale.Length))) with {
         Shown = static state => Beds(state).IsSome,
@@ -114,11 +114,20 @@ internal static class Placement {
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
+    internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached) {
+        return state.Bench.SettingOut.Filter(held => reached.ForAll(held.Covers)).Match(
+            Some: Started,
+            None: () => +(LaidRun.Worn(state.Document, state.Units, finish, reached) | @catch(static error => error.Only(RhinoReason.Missing), _ =>
+                from found in SettingOut.Read(state.Document, state.Units, reached.Bind(WallFace.Targets).Strict()).OnMainThread
+                from run in found.Traverse(Started).As()
+                select run.IfNone(new LaidRun([], [], 0d, 0d)))));
+
+        IO<LaidRun> Started(SettingOut held) => MaterialBake.InBackground(LaidBond.Read(finish, held.Units).Bind(bond => held.Laid(finish, bond)));
+    }
+
     internal static IO<Seq<MaterialOrder>> Ordered(StudioState state)
-        => from held in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)), None: () => Read(state))
-           from run in held.Bind(setting => state.Finish.Map(finish => (Setting: setting, Finish: finish))).Traverse(row => MaterialBake.InBackground(
-               LaidBond.Read(row.Finish, row.Setting.Units).Bind(bond => row.Setting.Laid(row.Finish, bond)))).As()
-           select run.Map(static laid => laid.Orders).IfNone([]);
+        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict()).Reached(state.Document)
+            .Bind(reached => Laid(state, finish, reached))).As().Map(static run => run.Map(static laid => laid.Orders).IfNone([]));
 
     private static string Counted(StudioState state, SettingOut held)
         => Finished(state.Shown).Match(
@@ -233,7 +242,7 @@ internal static class Placement {
         StudioState studio = state.Value;
         Plane at = held.Starting.Frame with { Origin = held.Point(held.Up) };
         Ray3d rise = new(held.Point(0d), at.YAxis);
-        Handle along = Handles.Of(new Motion.Along(state.Of(s_along.Member), new Rail(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
+        Handle along = Handles.Of(new PartMotion.Along(state.Of(s_along.Member), new Track(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
             .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d);
         Handle up = Handles.Along(state.Of(s_up.Member), rise).Arrowed(new Plane(rise.Position, rise.Direction), 20d);
         Seq<Widget> parts = [
@@ -281,7 +290,7 @@ internal static class Placement {
                     .Map(static ring => GeometryFactory.Default.CreateLinearRing([.. ring.Map(static at => new Coordinate(at.Real, at.Imaginary))])).Strict();
                 Geometry parts = PolygonTriangulator.Triangulate(GeometryFactory.Default.CreatePolygon(rings[0], [.. rings.Tail]));
                 return toSeq(Range(0, parts.NumGeometries)).Bind(part => toSeq(parts.GetGeometryN(part).Coordinates.Take(3)))
-                    .Map(corner => held.Placed(cut, corner.X / meters, corner.Y / meters, bond.Joint.Beside / 8d));
+                    .Map(corner => cut.Face.Standing * new Point3d(corner.X, corner.Y, -meters * bond.Joint.Beside / 8d));
             }).Strict();
             Mesh mesh = new();
             mesh.Vertices.AddVertices(corners);

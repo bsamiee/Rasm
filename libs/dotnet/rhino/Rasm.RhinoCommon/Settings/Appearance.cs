@@ -177,7 +177,9 @@ public static class Appearance {
     public static Preference<bool> SurfaceIndicators { get; } = Preference.Of(
         IO.lift(static () => ViewAids().Map(static held => held.uv_indicators)).OnMainThread, static shown => IO.lift(() => ViewAids(shown)).OnMainThread.Map(static _ => unit));
 
-    internal static unsafe Fin<rhino_view_aids> ViewAids(Option<bool> surfaceIndicators = default)
+    public static Fin<float> WorldAxesIconSize => ViewAids().Map(static aids => 2f * aids.axes_icon_length + 4f * aids.axes_icon_label_radius);
+
+    private static unsafe Fin<rhino_view_aids> ViewAids(Option<bool> surfaceIndicators = default)
         => Native.Value<rhino_view_aids>(nameof(ViewAids), prior => Native.Sent(surfaceIndicators, shown => HostNative.rhino_view_aids_exchange(shown, prior)));
 
     // --- [ICONS]

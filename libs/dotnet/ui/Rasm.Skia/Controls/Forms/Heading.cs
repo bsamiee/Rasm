@@ -8,7 +8,7 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Typography;
+using Rasm.Unicode;
 
 namespace Rasm.Skia.Controls.Forms;
 
@@ -34,9 +34,9 @@ public sealed record Heading(Option<string> Title) : View.Component {
         }).ToSeq() + Summary.Map<View>(static summary => new Text(summary) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq();
         Seq<View> caption = text switch {
             [] or [_] => text,
-            [var title, .. var rest] => [Along == PhysicalAxis.Vertical
+            [var title, ..] => [Along == PhysicalAxis.Vertical
                 ? new Flex(PhysicalAxis.Vertical, text) { Gap = Gap.Inner }
-                : new Flex(PhysicalAxis.Horizontal, title.Stretched(PhysicalAxis.Horizontal).Cons(rest)) { Align = UnitPoint.Center }],
+                : new Flex(PhysicalAxis.Horizontal, title.Stretched(PhysicalAxis.Horizontal).Cons(text.Tail)) { Align = UnitPoint.Center }],
         };
         Seq<View> face = (Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(), caption) switch {
             ([var glyph], [var titled]) => [new Flex(PhysicalAxis.Horizontal, glyph, titled.Stretched(PhysicalAxis.Horizontal)) { Align = UnitPoint.Center }],

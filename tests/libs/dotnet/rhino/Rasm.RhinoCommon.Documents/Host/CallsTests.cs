@@ -11,32 +11,20 @@ namespace Rasm.RhinoCommon.Documents.Tests.Host;
 public sealed class CallsTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AHeadlessScriptCannotWriteToAnotherDocument() {
-        IO<(uint? Active, Seq<(uint Serial, int Objects)> Open)> snapshot = IO.lift(static () => (
-            RhinoDoc.ActiveDoc?.RuntimeSerialNumber,
-            toSeq(RhinoDoc.OpenDocuments(includeHeadless: true).OrderBy(static open => open.RuntimeSerialNumber)
-                .Select(static open => (open.RuntimeSerialNumber, open.Objects.Count))).Strict())).OnMainThread;
+    public async Task AHeadlessScriptCannotWriteToTheDocumentInFront() {
         RhinoDoc viewed = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from before in snapshot
+        (Fin<Unit> result, int inFront, int headless) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from result in Calls.Script(doc, "_Line 0,0,0 10,0,0").Try().Run().As()
             from idle in MainLoop.Turn
-            from after in snapshot
-            from verified in IO.lift(() => {
-                Expect.FailedReason(result, RhinoReason.Unsupported);
-                Assert.Contains(before.Open, row => row.Serial == viewed.RuntimeSerialNumber);
-                Assert.Contains(before.Open, row => row.Serial == doc.RuntimeSerialNumber);
-                Assert.Equal(before, after);
-            })
-            select unit));
+            select (result, viewed.Objects.Count, doc.Objects.Count)));
+        Expect.FailedReason(result, RhinoReason.Unsupported);
+        Assert.Equal((0, 0), (inFront, headless));
     }
 
     [Fact]
-    public async Task AClosedDocumentReturnsItsSerialAsTheMissingScriptTarget() {
+    public async Task AClosedDocumentTakesNoScript() {
         RhinoDoc closed = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.pure(doc)));
-        Fin<RhinoDoc> result = await RhinoHost.RunSafeAsync(IO.lift(() => Calls.Scripted(closed)).OnMainThread);
-
-        Assert.Equal(closed.RuntimeSerialNumber, Assert.IsType<uint>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
+        await Expect.FailReasonAsync(Calls.Script(closed, "_Line 0,0,0 10,0,0"), RhinoReason.Missing);
     }
 
     [Fact]

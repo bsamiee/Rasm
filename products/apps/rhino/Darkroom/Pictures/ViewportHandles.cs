@@ -342,7 +342,7 @@ internal static class ViewportHandles {
             });
             LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
             double far = Quantities.As(depth.Far, workspace.Units.Length);
-            return new WidgetPart(new Primitive.Ruler(new Rail(rail, 0d, far), Graduation.Linear(workspace.Units)) { Ends = false }) { Role = WidgetRole.Tick }
+            return new WidgetPart(new Primitive.Ruler(new Track(rail, 0d, far), Graduation.Linear(workspace.Units)) { Ends = false }) { Role = WidgetRole.Tick }
                 + Handles.Along(within, rail)
                 + Caption(Wording.Write(culture, "Compare.WithinDistance", ("look", name),
                     ("distance", workspace.Units.Format(distance.Within))), 0.5d, 0.26d);

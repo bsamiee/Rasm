@@ -60,7 +60,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
     public TimeProvider? Clock { get; init; }
 
-    public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
+    public WidgetDefinition(Seq<PropertyHandle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
     // --- [SHOWING]
 

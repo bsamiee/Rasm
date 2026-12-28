@@ -528,7 +528,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     }
 
     private (Seq<Seq<Key>> Kept, float Opacity) Resting(Key pane, NodaTime.Duration now)
-        => Fading.Find(pane).Map(fade => (fade.Kept, (float)fade.Opacity.At(now))).IfNone((Kept: [], Opacity: 1f));
+        => Fading.Find(pane).Map(fade => (fade.Kept, Opacity: (float)fade.Opacity.At(now))).IfNone((Kept: [], Opacity: 1f));
 
     internal StageLayout Sampled(NodaTime.Duration now)
         => (Theme.Motion == MotionLevel.None, Tweens.Running || !Closing.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty) switch {

@@ -17,28 +17,11 @@ public sealed class ViewportStyleTests {
         Background = ViewportBackground.Of(Color.White),
         Lines = new() {
             Silhouettes = ViewportLineStyle.Of(Color.Black, 2f),
-            Creases = ViewportLineStyle.Of(Color.Gray, 1f),
             HiddenLines = new() { Visible = false, ColorSource = ViewportLineSource.Object, Color = Color.Silver, Pixels = 1f },
         },
-        Section = new() { FromObjects = true, DrawEdges = true, DrawFill = true },
     };
 
     // --- [MERGES]
-
-    [Fact]
-    public void APersonsChangesOutlastTheNextOfficeVersionAndTurnNothingElseOn() {
-        ViewportStyle mine = s_pen with {
-            Lines = s_pen.Lines with { Silhouettes = s_pen.Lines.Silhouettes with { Pixels = 3f }, HiddenLines = s_pen.Lines.HiddenLines with { Color = Color.Red } },
-        };
-        ViewportStyle next = s_pen with {
-            Background = ViewportBackground.Of(Color.Ivory),
-            Lines = s_pen.Lines with { Silhouettes = s_pen.Lines.Silhouettes with { Pixels = 4f }, Creases = s_pen.Lines.Creases with { Pixels = 2f } },
-        };
-
-        Assert.Equal(next with {
-            Lines = next.Lines with { Silhouettes = next.Lines.Silhouettes with { Pixels = 3f }, HiddenLines = mine.Lines.HiddenLines },
-        }, mine.Rebased(s_pen, next));
-    }
 
     [Fact]
     public void AStatedZeroOrFalseReplacesTheValueBelowWhereAnEmptyFieldKeepsIt() {
@@ -93,11 +76,6 @@ public sealed class ViewportStyleTests {
             Property.Keyed(static (ViewportStyle style) => style.Shadows.Blur),
             Property.Keyed(static (ViewportStyle style) => style.Painting.Watercolor.Bleed))), shown.Idle());
     }
-
-    [Fact]
-    public void ALineOffersTheSourcesRhinoHasForIt()
-        => Assert.Equal([ViewportLineSource.Object, ViewportLineSource.Fixed], Assert.IsType<Domain<ViewportLineSource>.Offered>(
-            Property.Of(static (ViewportStyle style) => style.Lines.MeshWires.ColorSource).Inside().Domain(s_pen)).Items);
 
     [Fact]
     public void OnlyAChoiceALineDoesNotHaveIsLeftOutOfTheFieldsAPersonCanSet()

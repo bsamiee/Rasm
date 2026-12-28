@@ -140,31 +140,48 @@ public static unsafe class ObjectEdits {
     public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes, bool preserveGrips = false)
         => (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
             from editable in IO.lift(() => Fault.Unless(!found.IsReference && modes.Admits(doc, found), RhinoReason.Declined, id))
+            let swapped = Calls.Accepted(() => Swapped(doc, id, geometry, modes.Ignores))
             from written in geometry switch {
-                Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
+                Light light => IO.lift(() => Conversions.Cast<LightObject>(found, id)).Bind(row => Lights.Modified(doc, row, light)).Map(_ => id),
                 _ => (preserveGrips && Native.Available
-                        ? IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace(
-                            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
-                        : Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)))
+                        ? +(IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace(
+                                new rhino_object { document = doc.RuntimeSerialNumber, id = id }, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
+                            | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped))
+                        : swapped)
                     .Map(_ => id)
-                    | @catch(static error => error.Only(RhinoReason.Declined), _ => Calls.Accepted(() => geometry switch {
-                        Brep brep => doc.Objects.Replace(id, brep),
-                        Extrusion extrusion => doc.Objects.Replace(id, extrusion),
-                        Surface surface => doc.Objects.Replace(id, surface),
-                        SubD subd => doc.Objects.Replace(id, subd),
-                        Mesh mesh => doc.Objects.Replace(id, mesh),
-                        Curve curve => doc.Objects.Replace(id, curve),
-                        TextEntity text => doc.Objects.Replace(id, text),
-                        Leader leader => doc.Objects.Replace(id, leader),
-                        TextDot dot => doc.Objects.Replace(id, dot),
-                        Hatch hatch => doc.Objects.Replace(id, hatch),
-                        Point point => doc.Objects.Replace(id, point),
-                        PointCloud cloud => doc.Objects.Replace(id, cloud),
-                        _ => false,
-                    }).Map(_ => id))
                     | @catch(static error => error.Only(RhinoReason.Declined), _ => Readded(doc, found, geometry, modes)),
             }
             select written).OnMainThread;
+
+    internal static bool Swapped(RhinoDoc doc, Guid id, GeometryBase geometry, bool ignoreModes) {
+        return geometry switch {
+            Light light => doc.Lights.Modify(id, light),
+            DetailView frame => doc.Objects.FindId(id) is DetailViewObject live && Framed(live, frame),
+            _ => doc.Objects.Replace(id, geometry, ignoreModes) || geometry switch {
+                Brep brep => doc.Objects.Replace(id, brep),
+                Extrusion extrusion => doc.Objects.Replace(id, extrusion),
+                Surface surface => doc.Objects.Replace(id, surface),
+                SubD subd => doc.Objects.Replace(id, subd),
+                Mesh mesh => doc.Objects.Replace(id, mesh),
+                Curve curve => doc.Objects.Replace(id, curve),
+                TextEntity text => doc.Objects.Replace(id, text),
+                Leader leader => doc.Objects.Replace(id, leader),
+                TextDot dot => doc.Objects.Replace(id, dot),
+                Hatch hatch => doc.Objects.Replace(id, hatch),
+                Point point => doc.Objects.Replace(id, point),
+                PointCloud cloud => doc.Objects.Replace(id, cloud),
+                _ => false,
+            },
+        };
+
+        static bool Framed(DetailViewObject live, DetailView frame) {
+            Edited(live) = frame;
+            return live.CommitChanges();
+        }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_edited_geometry")]
+    private static extern ref GeometryBase? Edited(RhinoObject target);
 
     private static IO<Guid> Readded(RhinoDoc doc, RhinoObject found, GeometryBase geometry, ObjectModes modes)
         => Commits.Write(doc,
@@ -237,12 +254,18 @@ public static unsafe class ObjectEdits {
 
     // --- [PLACEMENT]
 
-    public static IO<Seq<Guid>> Transform(RhinoDoc doc, ObjectTarget target, Transform transform, bool deleteOriginal = true, Option<ObjectModes> modes = default)
-        => IO.lift(() => Fault.Unless(transform.IsValid, RhinoReason.Invalid, transform))
-            .Bind(_ => Each(doc, target, found => Some(
-                IO.lift(() => Conversions.Present(doc.Objects.Transform(found, transform, deleteOriginal))
+    public static IO<Seq<Guid>> Transform(RhinoDoc doc, ObjectTarget target, Transform transform, bool deleteOriginal = true, Option<ObjectModes> modes = default) {
+        return IO.lift(() => Fault.Unless(transform.IsValid, RhinoReason.Invalid, transform))
+            .Bind(_ => Each(doc, target, found => Some(deleteOriginal && !ObjectModes.Respected.Admits(doc, found)
+                ? Protected(new ObjectTarget.Ids([found.Id])).Map(_ => found.Id)
+                : IO.lift(() => Conversions.Present(doc.Objects.Transform(found, transform, deleteOriginal))
                     .ToFin(Fault.Of(RhinoReason.Declined, found.Id)))), modes))
             .OnMainThread;
+
+        IO<Seq<Guid>> Protected(ObjectTarget held)
+            => Edit<GeometryBase>(doc, held, _ => [Step.Transformed<GeometryBase>(transform)], modes)
+                >> Attributes(doc, held, _ => [Step.Write<ObjectAttributes>(style => IO.lift(() => ignore(style.Transform(transform))))], modes);
+    }
 
     // --- [ANALYSIS]
 

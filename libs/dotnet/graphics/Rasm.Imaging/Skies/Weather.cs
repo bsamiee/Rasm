@@ -78,6 +78,6 @@ public sealed record WetPane : IEffect<WetPane> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(context.Field(
-            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero))
+            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero) { Window = context.Window })
             .Converted(s_light, context.Encoding));
 }

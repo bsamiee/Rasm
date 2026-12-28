@@ -83,15 +83,16 @@ internal static class Tilings {
     private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, PixelExtent extent, MPSImage shown)
         => from picture in scope.Image(laid.Input)
            from detail in laid.Detail.Traverse(scope.Image).As()
+           from drawing in laid.Drawing.Traverse(held => scope.Texture(held.Regions)).As()
            from glasses in laid.Glasses.Traverse(scope.Image).As()
            from borders in laid.Borders.Traverse(scope.Image).As()
            from drawn in scope.Record(nameof(Planners.imaging_mosaic_plan),
                _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-                   texels: default, numbers: 0u, origin: default, whole: default), extent,
+                   texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), extent,
                ((uint)imaging_mosaic_role.shown, shown), [
                    ((uint)imaging_mosaic_role.picture, picture), ((uint)imaging_mosaic_role.detail, detail),
                    ((uint)imaging_mosaic_role.glasses, glasses), ((uint)imaging_mosaic_role.borders, borders),
-               ])
+               ], textures: [((uint)imaging_mosaic_role.drawing, drawing)])
            select drawn;
 
     private static IO<Unit> Typeset(CommandScope scope, Tiling.Typeset page, PixelExtent extent, float aspect, MPSImage shown)

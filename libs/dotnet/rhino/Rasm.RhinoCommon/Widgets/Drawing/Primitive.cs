@@ -242,7 +242,7 @@ public closed record Primitive {
 
     public sealed record Samples(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along) : Primitive;
 
-    public sealed record Ruler(Rail Rail, Seq<Graduation> Graduations) : Primitive {
+    public sealed record Ruler(Track Track, Seq<Graduation> Graduations) : Primitive {
         private static readonly RulerFacing s_view = new RulerFacing.View();
 
         public Option<Gradient> Stroke { get; init; }
@@ -271,7 +271,7 @@ public closed record Primitive {
 
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
         public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
-        public Option<Rail> Rail { get; init; }
+        public Option<Track> Track { get; init; }
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
         public double Most { get; init; } = double.PositiveInfinity;
@@ -366,11 +366,11 @@ public closed record Primitive {
             Image { At: var at } => [at.Value(scope)],
             Grip { At: var at } => [at.Value(scope)],
             Geometry { Value: var geometry } => Bounded(geometry, None),
-            Ruler { Rail.Shape: var shape } => shape switch {
-                RailShape.Geometry { Curve: var curve } => Bounded(curve, curve is { Disposed: false, IsValid: true } ? Some(curve.PointAtStart) : None),
-                RailShape.Path { Value: var path } => PathPositions(path, scope),
-                RailShape.Circular { Arc: var arc } => Swept(arc),
-                RailShape.Stationed { Stations: var stations } => stations.Map(static station => station.Point),
+            Ruler { Track.Shape: var shape } => shape switch {
+                TrackShape.Geometry { Curve: var curve } => Bounded(curve, curve is { Disposed: false, IsValid: true } ? Some(curve.PointAtStart) : None),
+                TrackShape.Path { Value: var path } => PathPositions(path, scope),
+                TrackShape.Circular { Arc: var arc } => Swept(arc),
+                TrackShape.Stationed { Stations: var stations } => stations.Map(static station => station.Point),
             },
             Built or Samples or Shape or Object or CameraPicture => [],
         };

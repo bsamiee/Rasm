@@ -144,13 +144,13 @@ public static class CameraViewImaging {
 [SupportedOSPlatform("macos")]
 public static class ViewTileImaging {
     extension(ViewTile tile) {
-        public IO<(PixelFrame Frame, CapturedTone Tone)> Frame(Gamut gamut)
+        [Description("Light of the tile where it lies in the whole picture, with the samples a renderer took")]
+        public IO<(PixelFrame Frame, Option<int> Samples)> Frame(Gamut gamut)
             => from size in IO.lift(PixelExtent.Validated(tile.Area.Width, tile.Area.Height))
                from extent in IO.lift(PixelExtent.Validated(tile.FrameSize.Width, tile.FrameSize.Height))
-               from read in tile.Light(static (light, tone) => (Samples: light.ToArray(), Tone: tone))
-               let alpha = read.Tone.BitDepth is 32 ? AlphaConvention.Associated : AlphaConvention.Straight
-               select (new PixelFrame(tile.Area.Location, size, extent, new PixelContent.Colors(alpha, ColorEncoding.Linear(gamut)),
-                   block => read.Samples.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), read.Tone);
+               from read in tile.Light(static (light, samples) => (Light: light.ToArray(), Samples: samples))
+               select (new PixelFrame(tile.Area.Location, size, extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(gamut)),
+                   block => read.Light.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), read.Samples);
     }
 }
 

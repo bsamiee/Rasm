@@ -131,6 +131,8 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Buttons {
+    private static readonly View s_spacer = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
+
     extension<TState>(Row<TState> row) where TState : notnull {
         public View Button(Snapshot<TState> state, Option<LabelPresentation> labels = default, Option<View> face = default)
             => new CommandButton<TState>(state) { Labels = labels.IfNone(LabelPresentation.Adaptive), Face = face }.Drawn(row);
@@ -146,6 +148,14 @@ public static class Buttons {
             Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Description || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
             Accessibility = spoken.Combine(new() { Role = AccessibilityRole.Button }),
         };
+
+    [Description("The chevron that folds and unfolds what an owner holds. Without anything to fold it keeps the room of one, so that rows stay in line")]
+    public static View Disclosure(Option<bool> open, Option<IO<Unit>> toggle = default, Option<Key> owner = default, Option<string> label = default)
+        => open.Map(shown => CommandAppearance.Chevron(UnitPoint.Trailing, CommandAppearance.Folds(shown, toggle.IsSome)) with {
+            Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
+            Accessibility = new() { Role = AccessibilityRole.Disclosure, Label = label, Expanded = shown },
+            Behavior = Behavior.None with { Interaction = toggle.Map<Interaction>(static run => new Interaction.Press(_ => run)) },
+        }).IfNone(s_spacer);
 
     public static View.Layers Dismiss(Key key, string label, IO<Unit> remove)
         => Pressable([], Some<Interaction>(new Interaction.Press(_ => remove) { Delete = remove }), new AccessibilityProperties { Label = label }, role: StyleRole.Dismiss) with { Key = key };
@@ -175,6 +185,10 @@ internal static class CommandAppearance {
         => new() { Role = role, Label = AccessibilityProperties.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Refused = refusal, Shortcut = row.Keys };
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
+
+    [Description("How a chevron and its header show that what they fold is open, and that nobody may change it")]
+    internal static HashSet<StyleState> Folds(bool open, bool enabled)
+        => HashSet<StyleState>().Union(open ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
 
     internal static View Badge(string text) => new View.Text(text) { Style = StyleRole.Badge, VerticalAlignment = Fraction.Half };
 

@@ -167,7 +167,8 @@ internal static partial class QueueRun {
         => from reading in Read(doc)
            from queue in reading.Settings.Queue
            from cancelled in toSeq(reading.Work.ToSeq().Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).OrderBy(static job => job.Active)).IterM(job => Cancelled(queue, job.Job))
-           from stopped in when(reading.Work.ForAll(static run => run.Ended), RenderJob.Current(doc).Bind(static found => found.Traverse(static held => held.Control(SessionControl.Stop)).As().Map(unit))).As()
+           from stopped in when(reading.Work.ForAll(static run => run.Ended), RenderJob.Current(doc)
+               .Bind(static found => found.Traverse(static held => held.Control(SessionControl.Stop)).As().Map(unit))).As()
            from cleared in ViewRendering.After(None)
            from told in ViewRendering.Signal
            select unit;

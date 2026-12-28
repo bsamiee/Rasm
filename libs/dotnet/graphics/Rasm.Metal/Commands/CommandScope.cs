@@ -151,7 +151,7 @@ internal sealed class CommandScope {
     internal IO<Unit> Encoded(Seq<Node> nodes, GraphItem root)
         => IO.lift(() =>
                 from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources).Map(_ => Stream.After(textures.Waits))).As()
-                from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false }).Count)
+                from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false } or Work.Planned { Plan.Kept.IsSome: true }).Count)
                 let counted = _readers = toHashMap(nodes.Filter(static node => node.Key.IsNone).Map(static node => (node.Digest, node.Readers)))
                 from digest in _graph.Digest(root)
                 select ignore(_published = _frame
@@ -256,6 +256,7 @@ internal sealed class CommandScope {
                      kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read.Texture))), Bound(handles))))
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
+            Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => this.Planned(node, plan, outputs),
             Work.Output output => IO.lift(() => Claimed(node, output)),
             Work.Render render => render.Encode(this, node),
         };
@@ -266,7 +267,7 @@ internal sealed class CommandScope {
     // --- [RUNS]
 
     private IO<Made> Ran(Node node, Work.Run run) {
-        Option<Picture> first = run.Stated.Kernel.Reads.Choose(static read => read is Picture pass ? Some(pass) : None).Head;
+        Option<Picture> first = run.Stated.Reads.Choose(static read => read is Picture pass ? Some(pass) : None).Head;
         return run.Stated.Outputs is [KernelOutput.Picture only]
             ? from extent in Shaped(only)
               from image in Produced(node, extent, destination => Issued([new KernelArgument(Some(destination.Texture))]), only.Channels)
@@ -283,7 +284,7 @@ internal sealed class CommandScope {
             => picture.Extent.Match(Some: static stated => IO.pure(stated), None: () => (picture.Like || first).Traverse(Texture).As().Bind(Sized));
 
         IO<Unit> Issued(Seq<KernelArgument> written)
-            => from read in run.Stated.Kernel.Reads.MapM(Argument)
+            => from read in run.Stated.Reads.MapM(Argument)
                from handles in Handles(run.Record, read.Choose(static argument => argument is KernelBuffer rows ? Some(rows) : None).Strict())
                from issued in run.Record.Encode(Stream, written, read, Bound(handles))
                select issued;
@@ -356,7 +357,7 @@ internal sealed class CommandScope {
                                  select new RunOutput(new BufferRange(target)),
         };
 
-    private IO<KernelArgument> Argument(KernelResource read)
+    internal IO<KernelArgument> Argument(KernelResource read)
         => read switch {
             Picture pass => Texture(pass).Map(static texture => new KernelArgument(Some(texture))),
             KernelVolume volume => Volume(volume).Map(static texture => new KernelArgument(Some(texture))),

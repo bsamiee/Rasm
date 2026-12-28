@@ -130,7 +130,7 @@ public class DisplayListBenchmarks {
         WidgetPart marker = Regime switch {
             DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(
                 new ScalarPoint(0d, MarkerElevation, 0d), new ScalarPoint(end, MarkerElevation, 0d))) {
-                Motions = [new Motion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
+                Motions = [new PartMotion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
             },
             DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(new Point3d(0d, elevation, 0d), new Point3d(end, elevation, 0d))),
         };

@@ -1,6 +1,9 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
+using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
@@ -29,6 +32,19 @@ public readonly ref struct PixelView {
         => index >= 0 && index < Size.Height
             ? Bytes.Slice((BottomUp ? Size.Height - 1 - index : index) * Stride, Size.Width * Format.Bytes)
             : throw new ArgumentOutOfRangeException(nameof(index));
+
+    [Description("Part of the picture, read in place. The part keeps the stride of the whole")]
+    public PixelView Cropped(Rectangle area)
+        => new(area.Size, Stride, Format, Bytes.Slice((BottomUp ? Size.Height - area.Bottom : area.Y) * Stride + area.X * Format.Bytes,
+            (area.Height - 1) * Stride + area.Width * Format.Bytes), BottomUp, new System.Drawing.Point(Origin.X + area.X, Origin.Y + area.Y));
+
+    [Description("Opacity of each pixel in rows from the top, for a picture of 8 bits per channel. In line work it says how much of the pixel a line covers")]
+    public Memory2D<byte> Alpha() {
+        byte[] alpha = GC.AllocateUninitializedArray<byte>(Size.Width * Size.Height);
+        for (int y = 0; y < Size.Height; y++)
+            Row(y).AsSpan2D(Size.Width, sizeof(uint)).GetColumn(sizeof(uint) - 1).CopyTo(alpha.AsSpan(y * Size.Width, Size.Width));
+        return new Memory2D<byte>(alpha, Size.Height, Size.Width);
+    }
 
     public DisplayImage.Pixels Copy()
         => new(Bytes.ToArray(), Size) { Format = Format, RowBytes = Stride, BottomUp = BottomUp };
@@ -62,6 +78,10 @@ public readonly ref struct PixelView {
                     return error;
                 }));
     }
+
+    internal static Fin<T> Read<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> draw, params ReadOnlySpan<object?> held)
+        => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => Read(pixels, read), draw, held)
+            .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(static result => result);
 
     internal static unsafe Fin<T> Read<T>(rhino_pixels pixels, Func<PixelView, T> read)
         => DisplayPixelFormat.TryGet((uint)pixels.format, out DisplayPixelFormat? format) && pixels.pixel_size == format.Bytes

@@ -57,6 +57,29 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
+    public async Task UnitsTakenFromOtherPlacesOfAnotherWallBringTheirLotsAlong() {
+        MaterialDesign stacked = Stacked();
+        MaterialDesign design = stacked.Edit(
+            stacked.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots).Set(("red", new material_lot { share = 1f, gathered = 1f }), ("pale", new material_lot { share = 1f, gathered = 1f })),
+            MaterialEdit.Set("wall.units.gathering.pack", 0.42, 0.18)).ThrowIfFail();
+        LayoutWall first = new() { High = new Vector3(0.83f, 0.71f, 0.1f), Object = 1u };
+        LayoutWall second = first with { Object = 2u };
+
+        MaterialPieces given = await Listed(first);
+        MaterialPieces own = await Listed(second);
+        MaterialPieces taken = await Listed(second with {
+            Choices = given.Pieces.Zip(given.Pieces.Rev()).Map(static row => new LayoutChoice(row.First.Place) { Drawn = Some(new LayoutDraw(row.Second.Place, row.Second.Middle, 1u)) }).Strict(),
+        });
+
+        Assert.NotEqual(Lots(given), Lots(own));
+        Assert.Equal(Lots(given).Rev(), Lots(taken));
+
+        Task<MaterialPieces> Listed(LayoutWall wall) => MaterialPieces.Of(design, new LayoutRequest { Instance = MaterialInstance.Of(wall) }).RunAsync(TestContext.Current.CancellationToken).AsTask();
+
+        static Seq<Option<string>> Lots(MaterialPieces pieces) => pieces.Pieces.Map(static piece => piece.Lot.Bind(static lot => lot.Name)).Strict();
+    }
+
+    [Fact]
     public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
         MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
 
@@ -73,7 +96,7 @@ public sealed class MaterialOrderTests : IDisposable {
         ArcPolygon window = ArcPolygon.Rectangle(1.3, 0.3, 1.6, 0.8);
         ArcPolygon oculus = new([new(new(1.35, 1.35), 1d), new(new(1.85, 1.35), 1d)]);
         ArcPolygon outline = Seq(arch, window, oculus).Fold(ArcPolygon.Rectangle(0d, 0d, 2.09, 1.79), static (wall, opening) => Assert.Single(wall.Difference(opening, tolerance)));
-        LayoutRequest request = new() { Instance = MaterialInstance.Of(new LayoutWall { High = new Vector3(2.09f, 1.79f, 0.1f), Outline = outline }) };
+        LayoutRequest request = new() { Instance = MaterialInstance.Of(new LayoutWall { High = new Vector3(2.09f, 1.79f, 0.1f), Outlines = [outline] }) };
         Seq<double> expected = toSeq(Enumerable.Range(0, 30)).Bind(static course => toSeq(Enumerable.Range(0, 10)).Map(place => (Left: place * 0.21, Foot: course * 0.06)))
             .Bind(at => ArcPolygon.Rectangle(at.Left, at.Foot, at.Left + 0.2, at.Foot + 0.05).Intersection(outline, tolerance)).Map(static piece => piece.Area).Filter(static area => area > sliver).Strict();
 

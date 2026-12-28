@@ -1,8 +1,12 @@
+using System.ComponentModel;
 using System.Numerics;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
 using Rasm.Editing.Values;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Media;
@@ -26,10 +30,7 @@ public closed record Paint {
             SKMatrix local = UnitTransform.IsIdentity || !unit.TryInvert(out SKMatrix inverse)
                 ? SKMatrix.Identity
                 : inverse.PostConcat(ToMatrix(UnitTransform)).PostConcat(unit);
-            return ImageRules.FinitePositive(target.Frame.Size)
-                ? Solved(target).Bind(ramp => ramp.Dense(target.Boundary)).Bind(dense => Optional(Shape.Shader(
-                    target.Frame, [.. dense.Map(static stop => stop.Color)], target.Boundary.Destination, [.. dense.Map(static stop => (float)stop.At)], Tile, local)))
-                : None;
+            return ImageRules.FinitePositive(target.Frame.Size) ? Solved(target).Bind(ramp => ramp.Shader(Shape, target.Frame, target.Boundary, Tile, local)) : None;
         }
 
         private Option<ColorRamp> Solved(PaintTarget target)
@@ -55,16 +56,65 @@ public closed record Paint {
             => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
-    public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Paint {
-        private bool Valid => Spacing is > 0f and < float.PositiveInfinity && Width is > 0f and < float.PositiveInfinity && float.IsFinite(Angle);
+    [Description("A hatch of a drafting practice, drawn with a pen on paper of 72 points to an inch. A drawing scale has been applied with HatchFill.At")]
+    public sealed record Hatch(ColorValue Color, HatchFill Fill, LineWidth Pen) : Paint {
+        [Description("Lines at an angle clockwise from horizontal, with their spacing and width in points")]
+        public static Fin<Hatch> Lines(ColorValue color, float angle, float spacing, float width)
+            => (HatchFill.Lined.Parallel(Angle.FromDegrees(-angle), UnitsNet.Length.FromDtpPoints(spacing)), LineWidth.Validated(UnitsNet.Length.FromDtpPoints(width)))
+                .Apply((fill, pen) => new Hatch(color, fill, pen)).As();
 
-        internal SKPaint Lined(SKColorF color) {
-            using SKPathEffect? lines = Valid ? SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle))) : null;
-            return SkiaColors.Tagged(new SKPaint { IsAntialias = true, PathEffect = lines }, lines is not null ? color : SKColorF.Empty);
-        }
+        internal float Screening => Fill is HatchFill.Tinted { Screening: var screening } ? (float)screening.DecimalFractions.ToDouble() : 1f;
 
         internal override Option<SKShader> Shader(PaintTarget target)
-            => Valid ? target.Resolve(Color).Bind(color => Lined(color).Using(paint => Pictured(target.Frame, canvas => canvas.DrawRect(target.Frame, paint)))) : None;
+            => target.Resolve(Color).Bind(color => Pictured(target.Frame, canvas => {
+                using SKPaint ink = SkiaColors.Tagged(new SKPaint { IsAntialias = true }, color.WithAlpha(color.Alpha * Screening));
+                Draw(canvas, target.Frame, ink);
+            }));
+
+        internal Unit Draw(SKCanvas canvas, SKRect frame, SKPaint ink)
+            => Fill switch {
+                HatchFill.Tinted => fun(() => canvas.DrawRect(frame, ink))(),
+                HatchFill.Lined { Families: var families } => families.Iter(family => Ruled(canvas, frame, ink, Points(Pen.Width), family)),
+                HatchFill.Spanning spanning => fun(() => Stretched(canvas, frame, ink, Points(Pen.Width), spanning))(),
+            };
+
+        private static void Ruled(SKCanvas canvas, SKRect frame, SKPaint ink, float width, LineFamily family) {
+            Seq<float> beats = family.Dashes.Map(static dash => float.Abs(Points(dash))).Strict();
+            (float along, float across, float period) = (Points(family.Step.Along), Points(family.Step.Across), beats.Sum(static beat => beat));
+            SKMatrix placed = SKMatrix.CreateRotationDegrees(-(float)family.Angle.Degrees.ToDouble()).PostConcat(SKMatrix.CreateTranslation(Points(family.Origin.X), -Points(family.Origin.Y)));
+            if (!(across > 0f) || !placed.TryInvert(out SKMatrix inverse)) return;
+            SKRect area = inverse.MapRect(frame);
+            (int first, int last) = (int.CreateSaturating(MathF.Ceiling(-area.Bottom / across)), int.CreateSaturating(MathF.Floor(-area.Top / across)));
+            using SKPath lines = Outline.Built(path => toSeq(Enumerable.Range(first, int.CreateSaturating(long.Max(0L, (long)last - first + 1L)))).Iter(rank => {
+                float start = period > 0f ? rank * along + MathF.Floor((area.Left - rank * along) / period) * period : area.Left;
+                path.MoveTo(start, -rank * across);
+                path.LineTo(area.Right, -rank * across);
+            }));
+            using SKPathEffect? dashes = period > 0f ? SKPathEffect.CreateDash([.. int.IsEvenInteger(beats.Count) ? beats : beats + beats], 0f) : null;
+            using SKPaint line = ink.Clone();
+            (line.Style, line.StrokeWidth, line.PathEffect) = (SKPaintStyle.Stroke, width, dashes);
+            line.StrokeCap = beats.Exists(static beat => beat is 0f) ? SKStrokeCap.Round : SKStrokeCap.Butt;
+            using CanvasScope turned = new(canvas);
+            canvas.Concat(in placed);
+            canvas.DrawPath(lines, line);
+        }
+
+        private static void Stretched(SKCanvas canvas, SKRect frame, SKPaint ink, float width, HatchFill.Spanning fill) {
+            bool upright = frame.Height > frame.Width;
+            (Vector2 corner, Vector2 run, Vector2 rise) = upright
+                ? (new Vector2(frame.Left, frame.Top), new Vector2(0f, frame.Height), new Vector2(frame.Width, 0f))
+                : (new Vector2(frame.Left, frame.Bottom), new Vector2(frame.Width, 0f), new Vector2(0f, -frame.Height));
+            Vector2 step = fill.Repeat.Map(_ => run / run.Length() * rise.Length()).IfNone(run);
+            float advance = fill.Repeat.Map(static repeat => (float)repeat).IfNone(1f);
+            int count = int.Max(1, int.CreateSaturating(MathF.Ceiling(run.Length() / (step.Length() * advance))));
+            using SKPath figures = Outline.Built(path => toSeq(Enumerable.Range(0, count)).Iter(at => fill.Figures.Iter(figure =>
+                path.AddPoly([.. figure.Map(place => (SKPoint)(corner + ((float)place.Along + at * advance) * step + (float)place.Across * rise))], close: false))));
+            using SKPaint line = ink.Clone();
+            (line.Style, line.StrokeWidth, line.StrokeJoin) = (SKPaintStyle.Stroke, width, SKStrokeJoin.Round);
+            canvas.DrawPath(figures, line);
+        }
+
+        private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
     }
 
     public sealed record NinePatch(SKImage Source, SKRectI Center) : Paint {
@@ -95,6 +145,7 @@ public closed record Paint {
     }
 
     public sealed record Image(SKImage Source) : Paint {
+        public ImageFit Fit { get; init; } = ImageFit.Stretch;
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<SKShaderTileMode> Vertical { get; init; }
         public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
@@ -105,9 +156,10 @@ public closed record Paint {
         internal override Option<SKShader> Shader(PaintTarget target) {
             SKRect frame = target.Frame;
             SKRect origin = SKRect.Create(frame.Size);
-            SKMatrix matrix = Region.Match(
-                Some: region => Transform.IsSome ? ImageFit.Mapping(region, origin).PostConcat(Placed(frame, origin, Transform)) : ImageFit.Mapping(region, frame),
-                None: () => Placed(frame, Source.Info.Rect, Transform));
+            SKRect shown = Region.IfNone(Source.Info.Rect);
+            SKMatrix matrix = Transform.IsSome
+                ? Region.Map(region => ImageFit.Mapping(region, origin)).IfNone(SKMatrix.Identity).PostConcat(Placed(frame, origin, Transform))
+                : ImageFit.Mapping(shown, Fit.Fitted(frame, shown.Size));
             SKShaderTileMode vertical = Vertical.IfNone(Tile);
             SKSamplingOptions effective = RawSamples && Sampling.UseCubic ? new(SKFilterMode.Linear) : Sampling;
             return Optional(RawSamples ? Source.ToRawShader(Tile, vertical, effective, matrix) : Source.ToShader(Tile, vertical, effective, matrix));
@@ -126,7 +178,11 @@ public closed record Paint {
                 .Bind(picture => Optional(picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect)));
     }
 
+    public static implicit operator Paint(ColorValue color) => new Solid(color);
+
     internal virtual PaintInputs Inputs => default;
+
+    internal Option<ColorValue> Plain => this is Solid { Color: var color } ? Some(color) : None;
 
     internal abstract Option<SKShader> Shader(PaintTarget target);
 
@@ -221,6 +277,13 @@ internal readonly record struct PaintInputs(bool Timed, bool Pointing, Seq<Icon>
 
 internal static class Gradient {
     extension(ColorRamp ramp) {
+        internal Option<SKShader> Shader(GradientShape shape, SKRect frame, ColorBoundary boundary, SKShaderTileMode tile, SKMatrix local)
+            => ramp.Dense(boundary).Bind(stops => stops.Count switch {
+                0 => None,
+                1 => Optional(SKShader.CreateColor(stops[0].Color, boundary.Destination)),
+                _ => Optional(shape.Shader(frame, [.. stops.Map(static stop => stop.Color)], boundary.Destination, [.. stops.Map(static stop => (float)stop.At)], tile, local)),
+            });
+
         internal Option<Seq<(Fraction At, SKColorF Color)>> Dense(ColorBoundary boundary) {
             return ramp.Dense(new RampEncoding<SKColorF>(Encoded, Fits) {
                 Between = Some<Func<SKColorF, SKColorF, Func<Unicolour, SKColorF>>>((low, high) =>

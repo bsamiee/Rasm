@@ -78,7 +78,7 @@ public sealed record SnapshotRecord<TSubject, TState>(DictionaryCodec<TState> Co
 }
 
 public sealed record SnapshotDefinition(Guid Client, string Name, Func<string> Category) {
-    private static readonly Atom<HashSet<Guid>> s_registered = Atom(HashSet<Guid>());
+    private static readonly Atom<Set<Guid>> s_registered = Atom(Set<Guid>());
 
     internal Option<SnapshotStorage<RhinoDoc>> Document { get; private init; }
 

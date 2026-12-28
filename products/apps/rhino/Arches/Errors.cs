@@ -19,7 +19,6 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason JambsCross = new("Narrower and the jambs cross");
     public static readonly ArchReason JambLevel = new("Flatter than 60° and it is no side of an opening");
     public static readonly ArchReason NoArch = new("One arch is the least");
-    public static readonly ArchReason NameUnknown = new("No arch goes by that name");
     public static readonly ArchReason TooManyBays = new("The arcade exceeds the geometry limit for this profile and stone count");
     public static readonly ArchReason RingsOverlap = new("Closer and the rings overlap");
     public static readonly ArchReason CurveShort = new("The curve is too short for these arches");

@@ -43,8 +43,29 @@ public sealed class FormingTests(Fixtures fixtures) {
 
     private static IO<(DesignMaterial Shared, FormedMaterial Corner)> Formed(RhinoDoc doc, Seq<RhinoObject> walls)
         => from shared in new MaterialTarget.Surfaces(walls.Map(static wall => SurfaceTarget.Whole(wall.Id))).Assign(doc, Earth())
-           from formed in Building.Forming.Assign(doc, new MaterialTarget.Surfaces(SurfaceTarget.Whole(walls[0].Id)))
+           from formed in Building.Forming.Assign(doc, Corner(walls))
+           from refined in Building.Forming.Refine(doc, Corner(walls))
            select (Assert.IsType<DesignMaterial>(shared), Assert.Single(formed));
+
+    private static MaterialTarget.Surfaces Corner(Seq<RhinoObject> walls) => new(SurfaceTarget.Whole(walls[0].Id));
+
+    [Fact]
+    public async Task AWallThatShowsTheSharedMapsAgainLeavesNoMaterialBehindUntilUndoReturnsIt() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from walls in Walls(doc)
+            from made in Formed(doc, walls)
+            from released in ObjectForming.Release(doc, Corner(walls))
+            let shared = Worn(doc, walls)
+            let left = toSeq(doc.RenderMaterials).Filter(static material => material is FormedMaterial).Count
+            from undone in IO.lift(() => Assert.True(doc.Undo()))
+            from asserted in IO.lift(() => {
+                Assert.Equal((1, 0), (released, left));
+                Assert.Equal([made.Shared.Id, made.Shared.Id], shared);
+                Assert.Equal([made.Corner.Id, made.Shared.Id], Worn(doc, walls));
+            })
+            select asserted).OnMainThread);
+    }
 
     [Fact]
     public async Task AReplacementReachesTheWallFormedFromADesignAndOneUndoReturnsItsMaps() {

@@ -58,12 +58,14 @@ public sealed class PlugInBody {
 
     // --- [HELP]
 
-    public bool AddToHelpMenu => _definition.Help.IsSome || _definition.HelpWindow.IsSome;
+    private Option<string> Topic => _definition.Help.Filter(static topic => !string.IsNullOrWhiteSpace(topic));
+
+    public bool AddToHelpMenu => Topic.IsSome || _definition.HelpWindow.IsSome;
 
     public bool DisplayHelp(nint windowHandle)
         => Owner.Run(_definition.HelpWindow.Match(
             Some: show => show(windowHandle).Map(static _ => true),
-            None: () => _definition.Help.Traverse(static topic => topic.Show).As().Map(static help => help.IsSome))).IfFail(alternative: false);
+            None: () => Topic.Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static help => help.IsSome))).IfFail(alternative: false);
 
     // --- [PAGES]
 

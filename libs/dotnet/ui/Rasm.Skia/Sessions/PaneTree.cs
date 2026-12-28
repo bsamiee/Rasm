@@ -246,7 +246,7 @@ internal sealed record PaneTree {
         => from owned in (from layout in Index.Find(path) from part in layout.View.Behavior.Interaction select (Layout: layout, Interaction: part))
                          | (from key in path.Last
                             from layout in Index.Find(path.Init)
-                            from place in key.Place
+                            from place in SpanAt(key)
                             from text in layout.TextNode
                             from spanned in text.Written.Spans.At(place)
                             from part in spanned.Interaction
@@ -256,13 +256,15 @@ internal sealed record PaneTree {
 
     internal Option<PlacedNode> At(Seq<Key> path)
         => Places.At(path)
-            || (from span in path.Last.Bind(static key => key.Place)
+            || (from span in path.Last.Bind(SpanAt)
                 from held in At(path.Init)
                 from text in held.Layout.TextNode
                 from runs in text.Typeset.Groups.Find(span)
                 let lines = runs.Map(static run => run.Box)
                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
+
+    private static Option<int> SpanAt(Key key) => key is Key.Position { Index: <= int.MaxValue and var index } ? Some((int)index) : None;
 
     private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
         => path.Inits.Rev().Tail.Choose(prefix =>

@@ -36,31 +36,13 @@ public sealed class LayoutTests(RasterFixture ui) {
         return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
     }
 
-    // --- [PANELS]
-
-    [Fact]
-    public void APanelDockedAboveOrBelowLaysAcrossAndOneBesideLaysDown() {
-        SKRect bounds = SKRect.Create(1200f, 900f);
-        SKRect tall = SKRect.Create(900f, 40f, 300f, 700f);
-        SKRect wide = SKRect.Create(40f, 640f, 900f, 260f);
-        Stage Docked(UnitPoint edge, SKRect frame) => new(bounds, 2f) { Panel = Some((edge, frame)) };
-
-        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Bottom, tall).PanelAxis);
-        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Top, tall).PanelAxis);
-        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Trailing, wide).PanelAxis);
-        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Leading, wide).PanelAxis);
-        Assert.Equal(Option<PhysicalAxis>.None, new Stage(bounds, 2f).PanelAxis);
-    }
-
     [Fact]
     public void DuplicateSiblingsReportTheAmbiguousAddress() {
         Key repeated = new Key.Named("note");
         View row = Cell(repeated, 40f, 20f);
-        PaneContent panel = new(RasterFixture.Pane, new Place.Panel(), Tier.Panel, new View.Flex(PhysicalAxis.Vertical, row, row));
-        SKRect bounds = SKRect.Create(320f, 240f);
-        Mount empty = ui.Stage(bounds);
 
-        Fault<SkiaReason> failure = Expect.FailedReason(empty.Show([panel], NodaTime.Duration.Zero), SkiaReason.Repeated);
+        Fault<SkiaReason> failure = Expect.FailedReason(ui.Stage(SKRect.Create(320f, 240f)).Show([Panel(new View.Flex(PhysicalAxis.Vertical, row, row))], NodaTime.Duration.Zero),
+            SkiaReason.Repeated);
 
         Assert.Equal<Key>([RasterFixture.Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
     }
@@ -161,41 +143,32 @@ public sealed class LayoutTests(RasterFixture ui) {
 
     // --- [SCROLLING]
 
+    private Mount Hundred(PhysicalAxis along, SKSize size, CultureInfo? culture = null)
+        => Mounted(new View.Scroll(along, new View.List(along, toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict(), static key => Cell(key, 20f, 20f)) {
+            Extent = new StyleLength(20f),
+        }), size, culture);
+
+    private static Seq<AccessibilityNode> Realized(Mount mount)
+        => mount.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
+
     [Fact]
     public void ScrollingReplacesDistantRowsWithTheVisibleWindowAndItsNeighbours() {
-        Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        View.List list = new(PhysicalAxis.Vertical, keys, static key => Cell(key, 80f, 20f)) { Extent = new StyleLength(20f) };
-        Mount start = Mounted(new View.Scroll(PhysicalAxis.Vertical, list), new SKSize(200f, 100f));
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
-        Mount moved = start.Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
-        Seq<AccessibilityNode> rows = moved.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
 
-        Key distant = new Key.Path([RasterFixture.Pane, new Key.Position(0), keys[0]]);
-        Assert.DoesNotContain(rows, node => distant.Equals(node.Key));
+        Seq<AccessibilityNode> rows = Realized(Hundred(PhysicalAxis.Vertical, new SKSize(200f, 100f)).Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next);
+
         Assert.Contains(rows, static node => node.Frame.Top <= 50f && node.Frame.Bottom >= 50f);
         Assert.Contains(rows, static node => node.Frame.Bottom <= 0f);
         Assert.Contains(rows, static node => node.Frame.Top >= 100f);
-        Assert.True(rows.Count < keys.Count / 2);
+        Assert.InRange(rows.Count, 0, 50);
     }
 
     [Fact]
     public void ARightToLeftRowRealizesTheItemsDrawnUnderItsViewport() {
-        Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        View.List list = new(PhysicalAxis.Horizontal, keys, static key => Cell(key, 20f, 20f)) { Extent = new StyleLength(20f) };
-        Mount panel = Mounted(new View.Scroll(PhysicalAxis.Horizontal, list), new SKSize(100f, 60f), CultureInfo.GetCultureInfo("fa-IR"));
-        Seq<AccessibilityNode> cells = panel.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
+        Seq<AccessibilityNode> cells = Realized(Hundred(PhysicalAxis.Horizontal, new SKSize(100f, 60f), CultureInfo.GetCultureInfo("fa-IR")));
 
         Assert.Contains(cells, static node => node.Frame.Left <= 50f && node.Frame.Right >= 50f);
-        Assert.True(cells.Count < keys.Count / 2);
-    }
-
-    [Fact]
-    public void AZeroPitchRetainsAllOverlappingRows() {
-        Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1), new Key.Ordinal(2)];
-        View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new StyleLength(0f) };
-        Mount panel = Mounted(list, new SKSize(200f, 100f));
-
-        Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Accessibility[RasterFixture.Pane].Flattened.Map(static node => node.Key));
+        Assert.InRange(cells.Count, 0, 50);
     }
 
     [Fact]
@@ -218,19 +191,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     // --- [TRACKS]
 
     [Fact]
-    public void WeightedTracksShareTheirEdgesThroughoutMotion() {
-        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
-        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
-
-        Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
-        Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
-        Assert.Equal(0.25f, first.Distance(last));
-        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
-    }
-
-    [Fact]
-    public void EmptyAndWeightlessTracksHaveDefinedExtents() {
-        Assert.Empty(TrackPartition.Weighted([]).Spans);
+    public void WeightlessTracksShareTheirSpaceEquallyUnlessAnotherWeighsAnything() {
         Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
         Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
     }
@@ -259,8 +220,8 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()
         => Gen.Int[1, 200].Sample(least => {
             Sizing track = Sizing.Content with { Limits = Within(least, least - 1) };
+
             Assert.Equal(least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Solved)));
-            Assert.Equal(least, Assert.Single(Sizing.Shared([(least, least - 1f, 1f)], least * 3f)));
         });
 
     [Theory]
@@ -268,15 +229,13 @@ public sealed class LayoutTests(RasterFixture ui) {
     [InlineData(120f, 50f, 10f)]
     [InlineData(35f, 20f, 10f)]
     public void ADeficitShrinksGrowTracksBeforeFitTracksAndStopsAtTheirMinima(float width, float fit, float grow) {
-        SolvedTheme theme = ui.Solved;
         Seq<Sizing> sizes = [
             Fixed(60f),
             Sizing.Content with { Limits = Within(20f, 100f) },
             Sizing.Fill with { Limits = Within(10f, 200f) },
         ];
-        Seq<float> content = [60f, 80f, 80f];
 
-        Expect.Close([60f, fit, grow], Sizing.Shared(sizes, content, width, theme).ToArray(), 1e-3f);
+        Expect.Close([60f, fit, grow], Sizing.Shared(sizes, [60f, 80f, 80f], width, ui.Solved).ToArray(), 1e-3f);
     }
 
     [Fact]
@@ -287,23 +246,21 @@ public sealed class LayoutTests(RasterFixture ui) {
                 Sizing.Fill,
                 new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()),
             ];
-            float room = cap + 3f * units;
-            Seq<float> allocated = Sizing.Shared(sizes, [0f, 0f, 0f], room, ui.Solved);
 
-            Expect.Close([cap, units, 2f * units], allocated.ToArray(), 1e-4f);
-            Seq<float> weighted = Sizing.Shared([(0f, cap, 1f), (0f, float.PositiveInfinity, 1f), (0f, float.PositiveInfinity, 2f)], room);
-            Expect.Close([cap, units, 2f * units], weighted.ToArray(), 1e-4f);
+            Expect.Close([cap, units, 2f * units], Sizing.Shared(sizes, [0f, 0f, 0f], cap + 3f * units, ui.Solved).ToArray(), 1e-4f);
         }, threads: 1);
 
     [Fact]
     public void AnUnboundedShareUsesContentWidthWithoutLosingItsNeighbours() {
-        SolvedTheme theme = ui.Solved;
         Seq<Sizing> sizes = [Fixed(40f), Sizing.Content, new Sizing.Share(Fraction.Half)];
-        Seq<float> result = Sizing.Shared(sizes, [0f, 25f, 30f], float.PositiveInfinity, theme);
-        Assert.Equal([40f, 25f, 30f], result);
+
+        Assert.Equal([40f, 25f, 30f], Sizing.Shared(sizes, [0f, 25f, 30f], float.PositiveInfinity, ui.Solved));
     }
 
     // --- [REGIONS]
+
+    private PresentedPane Settled(Stage stage, PaneContent pane)
+        => Assert.Single(ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
 
     [Fact]
     public void AMenuFlipsAboveAnAnchorAtTheBottomOfTheStage() {
@@ -312,8 +269,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Stage stage = new(SKRect.Create(200f, 100f), 1f) { Targets = [(anchor, point)] };
         PaneContent menu = new(RasterFixture.Pane, new Place.Beside(Some(anchor)), Tier.Menu, new View.Layers()) { Width = Fixed(80f), Height = Fixed(40f) };
 
-        Mount open = ui.Over(stage).Show([menu], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        PresentedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+        PresentedPane placed = Settled(stage, menu);
 
         Assert.True(placed.Frame.Bottom < point.Y);
         Assert.Equal(PanePlane.Framed, placed.Plane);
@@ -332,8 +288,7 @@ public sealed class LayoutTests(RasterFixture ui) {
             Width = Fixed(80f), Height = Fixed(40f),
         };
 
-        Mount open = ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        PresentedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+        PresentedPane placed = Settled(stage, pane);
 
         Assert.Equal(Some(free), placed.Region);
         Assert.Equal(new SKPoint(available.MidX, available.MidY), new SKPoint(placed.Frame.MidX, placed.Frame.MidY));

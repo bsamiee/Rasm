@@ -5,9 +5,11 @@ using MaterialStudio.Repairs;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -29,6 +31,7 @@ namespace MaterialStudio;
 internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string Tags, uint Hash, bool Editable, Option<MaterialFinish> Finish) {
     internal int Uses { get; init; }
     internal bool IsShared { get; private init; } = true;
+    internal bool IsCurrent { get; init; } = true;
 
     internal Key Key => Item.KeyOf(Id);
 
@@ -85,14 +88,18 @@ internal sealed record Workbench {
     public bool Guided { get; init; }
     public Option<WallMeasure> Colored { get; init; }
     public Repairing Repair { get; init; } = new();
+    public Option<PickedUnit> Picked { get; init; }
+    public Option<CellPen<string>> Pen { get; init; }
+    public Laying Laying { get; init; } = new();
     public HashSet<Key> Locked { get; init; } = [];
     public Option<LotColors> Colors { get; init; }
     public Option<WallOrder> Order { get; init; }
     public PackOrder Packs { get; init; } = new();
     public DeliverySettings Delivery { get; init; } = new();
+    public bool CutsAlone { get; init; } = true;
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None } };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None }, Picked = None, Pen = None, Laying = Laying.Rested() };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
@@ -105,10 +112,10 @@ internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialApp
 }
 
 internal sealed record StudioState {
-    private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
+    private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
 
     private sealed class Session(RhinoDoc doc) {
-        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
 
         private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = ContentRows.Of<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
@@ -162,13 +169,14 @@ internal sealed record StudioState {
             => from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
                from stored in s_materials.State(doc).Read
                let worn = scene.Selected.Head.Bind(static row => row.Material).Filter(id => scene.Selected.ForAll(row => row.Material == Some(id))).Bind(stored.Find)
-               select new ModelReading(scene.Units, scene.Selected, stored.Rows.Filter(static entry => entry.IsShared).Strict(), worn);
+               select new ModelReading(scene.Units, scene.Selected, scene.Laid, stored.Rows.Filter(static entry => entry.IsShared).Strict(), worn);
 
-        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected)> Fresh
+        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid)> Fresh
             => from targets in SurfaceTarget.Selected(doc)
                from selected in targets.MapM(target => SelectedSurface.Read(doc, target))
                from units in DocumentUnits.Read(doc)
-               let read = (Units: units, Selected: selected)
+               from laid in KeptUnits.Read(doc, new MaterialTarget.Surfaces(targets))
+               let read = (Units: units, Selected: selected, Laid: toSeq(laid.DistinctBy(static row => row.Placed.Path)).Strict())
                from kept in _kept.SwapIO(held => held.Watched ? held with { Scene = Some(read) } : held)
                select read;
 
@@ -181,19 +189,20 @@ internal sealed record StudioState {
 
         private IO<Candidate> Stored(Option<MaterialEntry> found)
             => found.Traverse(entry => from content in entry.Content(doc)
-                                       from uses in IO.lift(() => content.UseCount() + FormedMaterial.Of(doc, entry.Id).Sum(static formed => formed.UseCount()))
+                                       from uses in Contents.Uses(doc, entry.Id)
                                        from appearance in MaterialAppearance.Read(content)
-                                       select (Entry: entry with { Uses = uses }, Appearance: appearance)).As()
+                                       select (Entry: entry with { Uses = uses, IsCurrent = content is not DesignMaterial { IsFormed: false } }, Appearance: appearance)).As()
                 .Map(static held => new Candidate(held.Map(static row => row.Entry), held.Map(static row => row.Appearance), held.Map(static row => row.Entry.Name)));
     }
 
     private StudioState(RhinoDoc document, Session session, ModelReading model, Candidate held)
-        => (Document, Current, Units, Selected, Materials, Worn, Held) = (document, session, model.Units, model.Selected, model.Materials, model.Worn, held);
+        => (Document, Current, Units, Selected, Laid, Materials, Worn, Held) = (document, session, model.Units, model.Selected, model.Laid, model.Materials, model.Worn, held);
 
     private Session Current { get; }
     internal RhinoDoc Document { get; }
     internal DocumentUnits Units { get; }
     internal Seq<SelectedSurface> Selected { get; }
+    internal Seq<(PlacedObject Placed, KeptUnits Units)> Laid { get; init; }
     internal Seq<MaterialEntry> Materials { get; }
     internal Option<MaterialEntry> Worn { get; }
     internal Candidate Held { get; }
@@ -217,6 +226,7 @@ internal sealed record StudioState {
     internal bool IsDraft => Bench.Subject is Subject.Draft;
     private bool IsWorn => Shown.Entry.IsSome && Shown.Entry.Map(static entry => entry.Id) == Worn.Map(static entry => entry.Id);
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static held => !held.Textures.IsEmpty);
+    internal bool AwaitsForming => DesignMaterial.Forming.IsFail && !Shown.Entry.Exists(static entry => entry.IsCurrent);
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
     internal Reach Reach => (Bench.Carried.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
 
@@ -337,6 +347,7 @@ internal sealed record StudioState {
     private IO<Unit> Write(string label, StudioState next) {
         IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
             >> when(Bench != next.Bench, Bring(_ => next.Bench)).As()
+            >> when(Laid != next.Laid, Laying.Write(this, label, next.Laid)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(
                 Some: entry => Commits.Commit(Document, label, entry.Content(Document).Bind(content =>
                     when(Appearance != next.Appearance, appearance.Write(content)).As()

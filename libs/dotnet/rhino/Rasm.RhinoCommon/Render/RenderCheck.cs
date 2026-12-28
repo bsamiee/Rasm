@@ -60,7 +60,7 @@ public sealed record RenderFinding(CheckGrade Grade, Error Reason) {
     public Option<string> Asset { get; init; }
     public Option<string> Owner { get; init; }
     public Option<Remedy> Remedy { get; init; }
-    public Option<int> Job { get; init; }
+    public Seq<int> Jobs { get; init; }
     public Seq<Guid> Objects { get; init; }
 }
 
@@ -166,13 +166,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     // --- [VIEWS]
 
     public static RenderCheck ViewsMatch { get; } = new(static plan =>
-        (from views in ViewLighting.Read(plan.Document, plan.Views)
-         from model in PictureLighting.Of(plan.Document)
-         from found in plan.Jobs.IsEmpty
-             ? IO.pure(Unlike(plan, views, model, model, None))
-             : Framed((_, job, index, _, settings) => PictureLighting.Of(plan.Document, new RenderSettingsSource.Detached(settings), job.Renderer)
-                 .Map(rendered => Unlike(plan, views, model, rendered, Some((job, index))))).Find(plan)
-         select found) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<RenderFinding>())));
+        (from model in PictureLighting.Of(plan.Document)
+         from views in model.Shown(plan.Document, plan.Views)
+         from renders in Inspected(plan, (job, index, _, settings) => model.Rendered(plan.Document, new RenderSettingsSource.Detached(settings), job.Renderer)
+             .Map(light => Seq((Job: job, Index: index, Light: light))))
+         select Unlike(plan.Document, model, views, renders)) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<RenderFinding>())));
 
     // --- [RESOURCES]
 
@@ -205,15 +203,24 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [FINDINGS]
 
-    private static Seq<RenderFinding> Unlike(RenderPlan plan, Seq<ViewLighting> views, PictureLighting model, PictureLighting rendered, Option<(RenderJob Job, int Index)> asked)
-        => views.Bind(view => view.Differences(model, rendered).Map(difference =>
-            new RenderFinding(CheckGrade.Caution, Error.New(difference.Statement, Fault.Of(RhinoReason.Mismatched, difference))) {
-                Owner = Some(view.Mode.Name),
-                Job = asked.Map(static held => held.Index),
-                Remedy = asked.Filter(_ => difference.Aspect.Compare(view.Name, view.Shows(model), model).IsNone).Match(
-                    Some: held => difference.Aspect.Copy.Map(copy => Lit(plan.Document, held.Job, copy)),
-                    None: () => Some(view.Matching(plan.Document, difference.Aspect, model))),
-            })).Strict();
+    private static Seq<RenderFinding> Unlike(RhinoDoc doc, PictureLighting model, Seq<PictureLighting> views, Seq<(RenderJob Job, int Index, PictureLighting Light)> renders) {
+        Seq<PictureLighting> lit = renders.IsEmpty ? [model] : renders.Map(static render => render.Light).Strict();
+        Seq<LightingDifference> own = model.Differences(lit);
+        return own.Map(difference => Told(difference, Conversions.Present(doc.Name), difference.Renders.Choose(at => renders.At(at)).Strict() switch {
+            [var first, ..] and var differing when differing.ForAll(render => difference.Aspect.Compare("", first.Light, render.Light).IsNone)
+                => difference.Aspect.Copy.Map(copy => Lit(doc, first.Job, copy)),
+            _ => None,
+        })).Strict() + views.Bind(view => view.Differences(lit)
+            .Filter(difference => !own.Exists(told => told.Aspect == difference.Aspect) || difference.Aspect.Compare("", view, model).IsSome)
+            .Map(difference => Told(difference, view.View.Map(static held => held.Mode.Name), view.Matching(doc, difference.Aspect, model)))).Strict();
+
+        RenderFinding Told(LightingDifference difference, Option<string> owner, Option<Remedy> remedy)
+            => new(CheckGrade.Caution, Error.New(difference.Statement, Fault.Of(RhinoReason.Mismatched, difference))) {
+                Owner = owner,
+                Remedy = remedy,
+                Jobs = difference.Renders.Choose(at => renders.At(at)).Map(static render => render.Index).Strict(),
+            };
+    }
 
     private static Remedy Lit(RhinoDoc doc, RenderJob job, Func<RenderSettings, RenderSettings, IO<Unit>> copy) {
         string caption = LocalText.Of("Light the model as this render").Local;
@@ -327,14 +334,18 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             select unit).Bracket();
 
     private static RenderFinding Found(CheckGrade grade, RhinoReason reason, object subject, Option<int> job = default, Option<Error> inner = default)
-        => new(grade, Fault.Of(reason, subject, job, inner)) { Job = job };
+        => new(grade, Fault.Of(reason, subject, job, inner)) { Jobs = job.ToSeq() };
 
     private static RenderCheck Each(Func<RenderPlan, RenderJob, int, IO<Seq<RenderFinding>>> find)
         => new(plan => plan.Jobs.Map((job, index) => (Job: job, Index: index)).MapM(row => find(plan, row.Job, row.Index)).Map(static found => found.Flatten()));
 
     private static RenderCheck Framed(Func<RenderPlan, RenderJob, int, Size, RenderSettings, IO<Seq<RenderFinding>>> find)
-        => Each((plan, job, index) => job.Inspect(plan.Document, (size, settings) => find(plan, job, index, size, settings))
-            | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>())));
+        => new(plan => Inspected(plan, (job, index, size, settings) => find(plan, job, index, size, settings)));
+
+    private static IO<Seq<T>> Inspected<T>(RenderPlan plan, Func<RenderJob, int, Size, RenderSettings, IO<Seq<T>>> read)
+        => plan.Jobs.Map(static (job, index) => (Job: job, Index: index)).MapM(row => row.Job.Inspect(plan.Document, (size, settings) => read(row.Job, row.Index, size, settings))
+            | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<T>())))
+            .Map(static found => found.Flatten());
 
     private static RenderCheck Outputs(Func<RenderPlan, Seq<(FileOutput Output, Fin<FolderPath> Folder, Option<DirectoryInfo> Nearest)>, Seq<RenderFinding>> find)
         => new(plan => IO.lift(() => find(plan, plan.Outputs

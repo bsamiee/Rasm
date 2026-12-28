@@ -10,7 +10,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rasm.Typography;
+using Rasm.Unicode;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

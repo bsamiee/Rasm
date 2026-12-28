@@ -11,7 +11,7 @@ using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Typography;
+using Rasm.Unicode;
 
 namespace Rasm.Grasshopper.Components;
 

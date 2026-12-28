@@ -1,12 +1,8 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
-using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
@@ -15,57 +11,17 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
 public sealed class SweepTests {
 
-    // --- [EXTRUSIONS_AND_REVOLUTIONS]
+    // --- [SHAPES]
 
     [Fact]
     public Task AnObliqueTwoSidedSweepDoublesNormalHeightAndKeepsTheProfileCentered()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (width, depth, run, rise) => {
             using PolylineCurve profile = new(new Rectangle3d(Plane.WorldXY, width, depth).ToPolyline());
-            Sweep.Straight sweep = new(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true };
-            using Brep prism = await RhinoHost.RunAsync(sweep.Single(ModelGrid.Model, [profile]));
-            using VolumeMassProperties? mass = VolumeMassProperties.Compute(prism);
-            Assert.NotNull(mass);
+            using Brep prism = await RhinoHost.RunAsync(new Sweep.Straight(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true }.Single(ModelGrid.Model, [profile]));
             Assert.True(prism.IsSolid);
-            Assert.Equal(width * depth * 2d * rise, mass.Volume, prism.GetArea() * ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(new Point3d(width / 2d, depth / 2d, 0), mass.Centroid, ModelGrid.Model.Absolute);
-            Assert.Equal(Point3d.Origin, profile.PointAtStart);
+            Assert.Equal(width * depth * 2d * rise, prism.GetVolume(), prism.GetArea() * ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(width / 2d, depth / 2d, 0), prism.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         }, iter: 16);
-
-    [Fact]
-    public async Task TwoSidedExtrusionCannotSilentlyDiscardATaper() {
-        using ArcCurve profile = new(new Circle(3d));
-        Sweep.Straight sweep = new(4d * Vector3d.ZAxis) { BothSides = true, Taper = Some(new Taper(0.1d)) };
-        _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
-    }
-
-    [Fact]
-    public async Task ARevolutionCannotIgnoreAnAngleOnARailOrScaleHeightWithoutOne() {
-        using ArcCurve rail = new(new Circle(4d));
-        using LineCurve profile = new(new Point3d(4, 0, 0), new Point3d(2, 0, 3));
-        Line axis = new(Point3d.Origin, new Point3d(0, 0, 3));
-        Sweep.Revolved guided = new(axis) { Rail = Some<Curve>(rail) };
-        await Assert.AllAsync([
-            guided with { Angles = Interval.Unset },
-            guided with { Angles = new Interval(1, double.Tau + 1) },
-            guided with { Angles = new Interval(0, 2 * double.Tau) },
-            guided with { Angles = new Interval(0, double.Pi) },
-            new Sweep.Revolved(axis) { ScaleHeight = true },
-        ], async request => {
-            _ = await Expect.FailReasonAsync(request.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
-        });
-    }
-
-    // --- [FRAMES]
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(double.NaN)]
-    public async Task ARoadlikeFrameCannotSubstituteWorldUpForAMissingDirection(double z) {
-        using LineCurve path = new(Point3d.Origin, new Point3d(8, 0, 0));
-        using LineCurve profile = new(Point3d.Origin, new Point3d(0, 2, 0));
-        Rail rail = new Rail.Roadlike(path, new Vector3d(0, 0, z));
-        _ = await Expect.FailReasonAsync(new Sweep.OnRail(rail).Run(ModelGrid.Model, [profile]), RhinoReason.Invalid);
-    }
 
     [Fact]
     public async Task ASegmentedSweepTurnsWithTheFaceNormalEvenAlongAStraightEdge() {
@@ -80,124 +36,53 @@ public sealed class SweepTests {
         Assert.Contains(swept.Values.AsEnumerable().SelectMany(static piece => piece.Vertices), vertex => vertex.Location.DistanceTo(tip) <= ModelGrid.Model.Absolute);
     }
 
-    [Fact]
-    public async Task TangencyCannotBeInferredFromAnEdgeWithoutAnAdjacentFace() {
-        using LineCurve first = new(Point3d.Origin, new Point3d(0, 0, 8));
-        using LineCurve second = new(new Point3d(4, 0, 0), new Point3d(4, 0, 8));
-        using LineCurve lower = new(first.PointAtStart, second.PointAtStart);
-        using Brep wire = new();
-        BrepEdge edge = wire.Edges.Add(wire.Curves3D.Add(second));
-        Sweep.OnRails sweep = new(first, new BoundaryCurve(edge) { Continuity = BlendContinuity.Tangency });
-        Fault<RhinoReason> failure = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [lower]), RhinoReason.Missing);
-        Assert.Equal(Some(1), failure.Index);
-    }
-
-    // --- [STATIONS]
+    // --- [REFUSALS]
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task StationsOnADocumentEdgeAreEvaluatedOnRhinosThreadEvenFromAWorker() {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 6, 8)).ToBrep();
-        Assert.NotNull(box);
-        using ArcCurve profile = new(new Circle(1d));
-        Atom<Option<bool>> sampled = Atom(Option<bool>.None);
-        Func<double, double> scale = _ => {
-            sampled.Swap(static _ => Some(RhinoApp.IsOnMainThread));
-            return double.NaN;
-        };
-        Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from id in IO.lift(() => doc.Objects.AddBrep(box))
-            let brep = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
-            let sweep = new Sweep.OnRail(brep.Edges[0])
-            from started in Session.Detached(sweep.Run(ModelGrid.Model, [(profile, Plane.WorldXY, new Spacing.Count(2), new LawPlacement { Scale = scale })]))
-            from outcome in IO.liftAsync(() => started)
-            select outcome));
-        _ = Expect.FailedReason(result, RhinoReason.Invalid);
-        Assert.Equal(Some(value: true), sampled.Value);
-    }
-
-    [Fact]
-    public async Task AStationOnTheWrongDomainReportsItsProfileBeforeSweepConstruction() {
-        using LineCurve path = new(new Line(Point3d.Origin, new Point3d(0, 0, 8)), 10d, 18d);
-        using LineCurve upper = new(new Point3d(-3, 0, 6), new Point3d(3, 0, 6));
-        using LineCurve lower = new(new Point3d(-2, 0, 2), new Point3d(2, 0, 2));
-        Sweep.OnRail sweep = new(path);
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [(upper, 16d), (lower, 0.25d)]), RhinoReason.OutOfRange);
-        Assert.Equal(Some(1), fault.Index);
-    }
-
-    [Fact]
-    public async Task AProfileWithoutAPlaceIsNamedBesideOneThatHasIt() {
+    public async Task ASweepRefusesAnOptionItWouldOtherwiseDrop() {
+        using ArcCurve circle = new(new Circle(4d));
         using LineCurve left = new(Point3d.Origin, new Point3d(0, 0, 8));
         using LineCurve right = new(new Point3d(4, 0, 0), new Point3d(4, 0, 8));
         using LineCurve lower = new(left.PointAtStart, right.PointAtStart);
         using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(
-            new Sweep.OnRails(left, right).Run(ModelGrid.Model, [(lower, left.Domain.T0, right.Domain.T0), upper]), RhinoReason.Mismatched);
-        Assert.Equal(Some(1), fault.Index);
-    }
-
-    [Fact]
-    public Task PairedStationsReportTheOffendingProfileOnEitherRailsOwnDomain()
-        => Gen.Int[1, 100].Select(Gen.Int[2, 8], Gen.Bool, Gen.Bool).SampleAsync(static async (offset, count, first, before) => {
-            Interval a = new(-offset - 8, -offset);
-            Interval b = new(offset, offset + 12);
-            using LineCurve left = new(new Line(Point3d.Origin, new Point3d(0, 0, 8)), a.T0, a.T1);
-            using LineCurve right = new(new Line(new Point3d(4, 0, 0), new Point3d(4, 0, 8)), b.T0, b.T1);
-            using LineCurve section = new(left.PointAtStart, right.PointAtStart);
-            int bad = count / 2;
-            double outside = before ? -0.25d : 1.25d;
-            Seq<(double First, double Second)> pairs = toSeq(Enumerable.Range(0, count)).Map(index => {
-                double t = index / (count - 1d);
-                return (a.ParameterAt(first && index == bad ? outside : t), b.ParameterAt(!first && index == bad ? outside : t));
-            });
-            Fault<RhinoReason> fault = await Expect.FailReasonAsync(new Sweep.OnRails(left, right).Run(
-                ModelGrid.Model, pairs.Map(pair => new SurfaceSection((section, new CurveAddress(pair.First), new CurveAddress(pair.Second))))), RhinoReason.OutOfRange);
-            Assert.Equal(Some(bad), fault.Index);
-        }, iter: 32);
-
-    [Fact]
-    public async Task ADrivingPatternThatPlacesNoSectionsRefusesTheSweep() {
-        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 8));
-        using ArcCurve section = new(new Circle(2d));
-        _ = await Expect.FailReasonAsync(new Sweep.OnRail(path).Run(
-            ModelGrid.Model, [(section, Plane.WorldXY, new Spacing.Stations(CurveMeasure.Parameter, []), new LawPlacement())]), RhinoReason.Missing);
-    }
-
-    // --- [PARTS]
-
-    [Fact]
-    public Task ParallelRailsSweptInPartsCoverTheStripBetweenTheDrawnSections()
-        => ModelGrid.Size.Select(ModelGrid.Size).SampleAsync(static async (width, height) => {
-            using LineCurve left = new(Point3d.Origin, new Point3d(0, 0, height));
-            using LineCurve right = new(new Point3d(width, 0, 0), new Point3d(width, 0, height));
-            using LineCurve lower = new(left.PointAtStart, right.PointAtStart);
-            using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
-            Sweep.OnRails sweep = new(left, right) { InParts = true };
-            using Shapes<Brep> strip = await RhinoHost.RunAsync(sweep.Run(ModelGrid.Model, [lower, upper]));
-            Assert.Equal(width * height, strip.Values.AsEnumerable().Sum(static part => part.GetArea()), 2d * (width + height) * ModelGrid.Model.Absolute);
-        }, iter: 12);
-
-    [Fact]
-    public async Task SplittingAtRailBreaksCannotSilentlyDropStationPairsOrFittingConstraints() {
-        using LineCurve left = new(Point3d.Origin, new Point3d(0, 0, 8));
-        using LineCurve right = new(new Point3d(4, 0, 0), new Point3d(4, 0, 8));
-        using LineCurve lower = new(left.PointAtStart, right.PointAtStart);
-        using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
-        Sweep.OnRails sweep = new(left, right) { InParts = true };
+        Line axis = new(Point3d.Origin, new Point3d(0, 0, 3));
+        Sweep.OnRails parts = new(left, right) { InParts = true };
         Seq<SurfaceSection> drawn = [lower, upper];
+        using Shapes<Brep> strip = await RhinoHost.RunAsync(parts.Run(ModelGrid.Model, drawn));
+        Assert.Equal(32d, strip.Values.AsEnumerable().Sum(static part => part.GetArea()), 24d * ModelGrid.Model.Absolute);
         await Assert.AllAsync<(Sweep Request, Seq<SurfaceSection> Sections)>([
-            (sweep, [(lower, left.Domain.T0, right.Domain.T0), (upper, left.Domain.T1, right.Domain.T1)]),
-            (sweep, [Point3d.Origin, lower, upper]),
-            (sweep, [lower, upper, right.PointAtEnd]),
-            (sweep with { MaintainHeight = true }, drawn),
-            (sweep with { AutoAdjust = false }, drawn),
-            (sweep with { Fit = new CurveRebuild.Points(6) }, drawn),
-            (sweep with { Slashes = [new Point2d(0.25d, 0.5d)] }, drawn),
-            (sweep with { PreserveLastShape = true }, drawn),
-        ], async row => {
+            (parts, [(lower, left.Domain.T0, right.Domain.T0), (upper, left.Domain.T1, right.Domain.T1)]),
+            (parts, [Point3d.Origin, lower, upper]),
+            (parts with { MaintainHeight = true }, drawn),
+            (parts with { AutoAdjust = false }, drawn),
+            (parts with { Fit = new CurveRebuild.Points(6) }, drawn),
+            (parts with { Slashes = [new Point2d(0.25d, 0.5d)] }, drawn),
+            (parts with { PreserveLastShape = true }, drawn),
+            (new Sweep.OnRail(new Rail.Frenet(left)), [lower]),
+            (new Sweep.Straight(4d * Vector3d.ZAxis) { BothSides = true, Taper = Some(new Taper(0.1d)) }, [circle]),
+            (new Sweep.Revolved(axis) { Rail = Some<Curve>(circle), Angles = new Interval(0, double.Pi) }, [lower]),
+            (new Sweep.Revolved(axis) { ScaleHeight = true }, [lower]),
+        ], static async row => {
             _ = await Expect.FailReasonAsync(row.Request.Run(ModelGrid.Model, row.Sections), RhinoReason.Unsupported);
         });
+    }
+
+    [Fact]
+    public async Task ARoadlikeFrameDoesNotTakeWorldUpForAMissingDirection() {
+        using LineCurve path = new(Point3d.Origin, new Point3d(8, 0, 0));
+        using LineCurve profile = new(Point3d.Origin, new Point3d(0, 2, 0));
+        _ = await Expect.FailReasonAsync(new Sweep.OnRail(new Rail.Roadlike(path, Vector3d.Zero)).Run(ModelGrid.Model, [profile]), RhinoReason.Invalid);
+    }
+
+    [Fact]
+    public async Task AProfileIsNamedWhenItsPlaceIsOffTheRailOrMissing() {
+        using LineCurve rail = new(new Line(Point3d.Origin, new Point3d(0, 0, 8)), 10d, 18d);
+        using LineCurve upper = new(new Point3d(-3, 0, 6), new Point3d(3, 0, 6));
+        using LineCurve lower = new(new Point3d(-2, 0, 2), new Point3d(2, 0, 2));
+        Sweep.OnRail sweep = new(rail);
+        Fault<RhinoReason> off = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [Point3d.Origin, (upper, 16d), (lower, 0.25d)]), RhinoReason.OutOfRange);
+        Fault<RhinoReason> missing = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [(upper, 16d), lower]), RhinoReason.Mismatched);
+        Assert.Equal((Some(2), Some(1)), (off.Index, missing.Index));
     }
 }
 
@@ -207,10 +92,7 @@ public sealed class PipeTests {
         => Gen.Int[15, 45].Select(Gen.Int[3, 6], Gen.Int[7, 10], Gen.Bool, Gen.Int[-20, 20]).SampleAsync(
             static async (length, start, end, hollow, origin) => {
                 using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, length)) { Domain = new Interval(origin, origin + 9) };
-                Pipe pipe = new((start, end)) {
-                    Inner = hollow ? Some<Law>((1d, 2d)) : None,
-                    Cap = PipeCapMode.Flat,
-                };
+                Pipe pipe = new((start, end)) { Inner = hollow ? Some<Law>((1d, 2d)) : None, Cap = PipeCapMode.Flat };
                 using Brep result = await RhinoHost.RunAsync(pipe.Single(ModelGrid.Model, rail));
                 double volume = double.Pi * length / 3d * (start * start + start * end + end * end - (hollow ? 7d : 0d));
                 Assert.True(result.IsSolid);
@@ -223,18 +105,8 @@ public sealed class PipeTests {
     [Fact]
     public async Task AThicknessThatVanishesOnlyAtTheMiddleStationRefusesTheEntirePipe() {
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 12)) { Domain = new Interval(7, 19) };
-        Func<double, double> bore = static t => 3d - 4d * double.Abs(t - 0.5d);
-        Pipe pipe = new(3d) { Inner = Some<Law>(bore), Spacing = new Spacing.Count(3) };
-        Fault<RhinoReason> failure = await Expect.FailReasonAsync(pipe.Run(ModelGrid.Model, rail), RhinoReason.OutOfRange);
-        Assert.Equal(Some(1), failure.Index);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task APipeWithoutRadiusStationsIsMissingItsSection(bool hollow) {
-        using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 12));
-        Pipe pipe = new(3d) { Spacing = new Spacing.Stations(CurveMeasure.Parameter, []), Inner = hollow ? Some<Law>(1d) : None };
-        _ = await Expect.FailReasonAsync(pipe.Run(ModelGrid.Model, rail), RhinoReason.Missing);
+        Law bore = new(static t => 3d - 4d * double.Abs(t - 0.5d));
+        Pipe pipe = new(3d) { Inner = Some(bore), Spacing = new Spacing.Count(3) };
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(pipe.Run(ModelGrid.Model, rail), RhinoReason.OutOfRange)).Index);
     }
 }

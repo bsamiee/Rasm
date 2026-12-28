@@ -14,7 +14,6 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="HarfBuzzSharp" />
         <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
-        <PackageReference Include="ICU4N" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="Singulink.Collections.Weak" />
@@ -27,5 +26,6 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 </Project>
