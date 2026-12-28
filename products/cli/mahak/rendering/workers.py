@@ -40,7 +40,7 @@ WORKER: Final = "worker.json"
 OUT: Final = "out"
 TOGETHER: Final = 6
 SPOKEN: Final = 2000
-LAST: Final = 20
+LINES: Final = 8
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -193,9 +193,9 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
 
 
 def refusal(printed: str | bytes, /) -> str:
-    """Tells why a tool refused by what it printed, the lines that name an error before the last ones."""
+    """Tells why a tool refused by what it printed, the first lines that name an error before the last ones, few enough to pass whole through a machine's own report."""
     lines = (printed if isinstance(printed, str) else printed.decode(errors="replace")).strip().splitlines()
-    return "\n".join(dict.fromkeys((*(line for line in lines if "error" in line.casefold()), *lines[-LAST:])))[:SPOKEN]
+    return "\n".join(dict.fromkeys((*[line for line in lines if "error" in line.casefold()][:LINES], *lines[-LINES:])))[:SPOKEN]
 
 
 def found(blender: Path | None, /) -> Outcome[str]:
