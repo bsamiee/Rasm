@@ -64,7 +64,7 @@ internal static class Painting {
     internal static Fin<PlannedOperation> Stated(PaintFilter painted, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
         => Fault.Unless(painted.Strokes.Count <= (int)imaging_paint_limit.drawings, ImagingReason.Range, painted.Strokes.Count)
             .Bind(_ => Labeled(painted.Regions, textures)).Map(labeled => PlannedOperation.Of(nameof(Planners.imaging_paint_plan), pins => Steps(painted, size, pins),
-            painted.Surface ? imaging_paint_role.surface : imaging_paint_role.shown, [
+            painted.Surface.IsSome ? imaging_paint_role.surface : imaging_paint_role.shown, [
                 (imaging_paint_role.picture, input), (imaging_paint_role.relief, painted.Relief), (labeled ? imaging_paint_role.labels : imaging_paint_role.numbers, painted.Regions), (imaging_paint_role.form, painted.Lead.Form),
                 (imaging_paint_role.outlines, painted.Lead.Outlines), (imaging_paint_role.motion, painted.Lead.Motion.Map(static motion => motion.Vectors)), (imaging_paint_role.air, painted.Air),
                 .. painted.Strokes.Bind(static stroke => Seq(stroke.Deposit, stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
@@ -73,7 +73,7 @@ internal static class Painting {
     private static unsafe imaging_paint_work Steps(PaintFilter painted, PixelExtent size, PinnedMemory pins) {
         PaintedSheet work = painted.Work;
         return new() {
-            sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / size.Width)), light = work.Light.Parameters(),
+            sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / size.Width)), light = work.Light.Parameters(), map = painted.Surface.IfNone(PaintMap.Relief),
             interval = painted.Lead.Moved.Seconds, motion = painted.Lead.Moved.Field,
             media = pins.Of<imaging_paint_medium>(work.Media.Map(static medium => medium.Parameters(working: Gamut.StandardRgb)).ToArray()), medium_count = (uint)work.Media.Count,
             steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count,

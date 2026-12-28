@@ -64,6 +64,7 @@
         <RecordName Include="Rasm.Imaging.Video.DisplayView" Declaration="imaging_display_viewing" />
         <RecordEnumeration Include="Rasm.Imaging.Color.Grading.GradingStyleCode" Declaration="imaging_grading_style" />
         <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="imaging_hatch_relief" />
+        <RecordEnumeration Include="Rasm.Imaging.Painting.PaintMap" Declaration="imaging_paint_map" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldLane" Declaration="field_lane" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldReach" Declaration="field_reach" />
         <RecordEnumeration Include="Rasm.Imaging.Color.NoiseMaskDomain" Declaration="imaging_noise_mask_domain" />

@@ -217,7 +217,7 @@ public closed class Picture : KernelResource {
             Pattern pattern => pattern.Stated,
             Kernel kernel => kernel.Stated,
             Filtered { Filter: ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ReliefMap or DefocusFilter { Gives.IsSome: true } or CaptureFilter { Measures: true } or StippleFilter { Places: true } or FilmBurnFilter { Heats: true } or DefectSearch or RepairFilter { Measures: true } or PaintFilter { Surface: true } or Brushwork or TracedWarp } => s_values,
+            Filtered { Filter: ReliefMap or DefocusFilter { Gives.IsSome: true } or CaptureFilter { Measures: true } or StippleFilter { Places: true } or FilmBurnFilter { Heats: true } or DefectSearch or RepairFilter { Measures: true } or PaintFilter { Surface.IsSome: true } or Brushwork or TracedWarp } => s_values,
             Masked or Sorted { Order: SortOrder.Spans { Moves: true } } => s_values,
             Filtered { Filter: FilmFilter { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),

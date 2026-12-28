@@ -96,6 +96,13 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
         Sheet = PaintSheet.ColdPressed,
         Steps = [PaintStep.Washed, PaintStep.Scumbled, PaintStep.TouchedIn with { Medium = 2 }, PaintStep.WorkedUp with { Medium = 3 }],
     };
+    [Description("Shell gold flicked over dry gouache on smooth paper")]
+    public static PaintedSheet Illumination { get; } = Default with {
+        Media = [PaintMedium.Gouache, PaintMedium.Illumination],
+        Sheet = PaintSheet.HotPressed,
+        Steps = [PaintStep.Washed, PaintStep.Spattered with { Medium = 2, Spray = PaintSpray.Flicked with { Mix = [1f] } }],
+        Light = new SheetLight { TowardRight = -0.35f, TowardDown = -0.2f, TowardNear = 1f, Ambient = 0.5f, Spread = Angle.FromRadians(0.08d) },
+    };
     public static PaintedSheet DryBrush { get; } = Default with { Sheet = PaintSheet.Rough, Steps = [PaintStep.Washed, PaintStep.Scumbled] };
     public static PaintedSheet Sprayed { get; } = Default with {
         Media = [PaintMedium.HangingEnamel],
@@ -151,5 +158,5 @@ public sealed record PaintFilter(PaintedSheet Work) : ImageFilter {
     [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
     [Description("Pigment, water, load and coverage, then brush contact. A spray takes its aim from the first picture’s alpha and the openings of its stencil from the second’s red")]
     public Seq<(Option<Picture> Deposit, Option<Picture> Contact)> Strokes { get; init; }
-    [Description("Gives the height of the paint in meters, its slope to the right and down and its roughness, in place of the painting")] public bool Surface { get; init; }
+    [Description("A map for lighting the paint elsewhere, in place of the lit painting")] public Option<PaintMap> Surface { get; init; }
 }
