@@ -63,7 +63,7 @@ auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling
         .and_then([&] { return within("lines.edges", lines.edges, 1.0, most); })
         .and_then([&] { return within("lines.vertices", lines.vertices, 1.0, most); })
         .and_then([&] { return within("lines.pens", lines.pens, 1.0, viewport_most_pens); })
-        .and_then([&] { return within("lines.levels", lines.levels, 0.0, viewport_most_levels); })
+        .and_then([&] { return within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0); })
         .and_then([&] { return within("lines.triangles", static_cast<double>(entries_of(lines)), 0.0, most); })
         .and_then([&] { return within("lines.segments", lines.segments, 1.0, 1U << 30U); })
         .and_then([&] { return within("lines.samples", lines.samples, 1.0, most); })
@@ -94,8 +94,8 @@ auto roomed(Plan& plan, Resource counts, std::uint32_t capacity, Resource count,
 auto found(Plan& plan, const viewport_drawing& drawing) -> Found {
     const auto& lines = drawing.lines;
     const auto entries = static_cast<std::uint32_t>(entries_of(lines));
-    const auto bodies = plan.supplied(viewport_drawing_role_bodies, rows<viewport_body>(lines.bodies));
-    const auto topologies = plan.supplied(viewport_drawing_role_topologies, rows<viewport_topology>(lines.bodies));
+    const auto bodies = plan.required(viewport_drawing_role_bodies, rows<viewport_body>(lines.bodies));
+    const auto topologies = plan.required(viewport_drawing_role_topologies, rows<viewport_topology>(lines.bodies));
     const std::array constants{scheduling_constant{.index = viewport_section_constant_notched, .value = drawing.notched, .type = scheduling_constant_type_bool}};
     const auto pass = [&](const char* function, std::uint32_t across, std::uint32_t down) {
         return scheduling_pass{

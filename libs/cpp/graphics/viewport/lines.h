@@ -145,7 +145,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role :
     viewport_drawing_role_bodies MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation"),
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_depth MEANING("Depth of the surfaces that hide lines, of the size requested. Without it every line is in view"),
-    viewport_drawing_role_identities MEANING("Identities of the same surfaces. With them a cut is drawn only where it borders its own solid, and once where two solids touch"),
+    viewport_drawing_role_identities MEANING("Identities of the same surfaces. With them a cut is left out where another solid covers its own, and drawn once where two solids touch"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
     viewport_drawing_role_joints MEANING(
         "vector_joint rows. Their values are meters from the eye, meters to the surface behind, meters under the surface in front, and the turn between the faces on both sides. "

@@ -107,9 +107,10 @@ static inline auto stroke_of(const viewport_pen pen, const viewport_line_state s
     }
 }
 
-static inline auto cut_state(const uint object, const viewport_identity left, const viewport_identity right) -> viewport_line_state {
+static inline auto cut_state(const uint object, const viewport_identity left, const viewport_identity under, const viewport_identity right) -> viewport_line_state {
     const bool touching = left.cut != 0U && right.cut != 0U && left.object != right.object;
-    const bool drawn = touching ? object == metal::min(left.object, right.object) : object == left.object || object == right.object;
+    const bool alone = left.cut == 0U && right.cut == 0U;
+    const bool drawn = touching ? object == metal::min(left.object, right.object) : alone || object == left.object || object == under.object || object == right.object;
     return !drawn ? viewport_line_state_gone : touching && left.material == right.material ? viewport_line_state_within : viewport_line_state_shown;
 }
 
@@ -160,7 +161,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const float4 kept(segment.kept);
         const bool left = part.seen() && ((share >= kept.x && share < kept.y) || (share >= kept.z && share < kept.w));
         const bool bounds = segment.kinds == viewport_line_flags_cut && !metal::is_null_texture(identities);
-        const viewport_line_state seen = bounds ? cut_state(segment.object, named(-1.0F), named(1.0F)) : viewport_line_state_shown;
+        const viewport_line_state seen = bounds ? cut_state(segment.object, named(-1.0F), named(0.0F), named(1.0F)) : viewport_line_state_shown;
         const bool hidden = behind < -(lines.bias * distance + segment.slack);
         const viewport_line_state state = !left ? viewport_line_state_gone : hidden ? viewport_line_state_hidden : seen;
         samples[index] = {distance, behind, state, uint(place == 0U && part.shares.x > 0.0F)};

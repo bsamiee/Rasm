@@ -486,4 +486,21 @@ TEST_CASE("Where two cut solids touch, one of them draws the line, and one mater
     CHECK(result.length(2U, 7U) == 0.0F);
 }
 
+TEST_CASE("A cut draws both sides of a plate thinner than a pixel, whether or not a pixel shows it", "[gpu][viewport]") {
+    constexpr float pixel = 2.0F * 3.0F / side;
+    constexpr float thickness = 0.8F;
+    const auto place = GENERATE(0.0F, 0.5F);
+    auto plate = box();
+    std::ranges::transform(
+        plate.positions, plate.positions.begin(), [place](const packed_float3& at) { return packed_float3{.x = pixel * (place + (0.5F * thickness * at.x)), .y = at.y, .z = at.z}; });
+    const auto shown = [place](std::uint32_t x, std::uint32_t y) {
+        const auto center = [](std::uint32_t at) static { return static_cast<float>(at) + 0.5F - (side / 2.0F); };
+        const bool inside = std::abs(center(x) - place) < thickness / 2 && pixel * std::abs(center(y)) < 1;
+        return inside ? viewport_identity{.object = 1, .material = 0, .cut = 1} : viewport_identity{};
+    };
+    const auto result = drawn({.model = plate, .origins = {{}}, .pens = {pen(viewport_line_flags_cut, 3U)}, .levels = {cut}, .planes = {toward_eye}, .identity = shown});
+    CAPTURE(place);
+    CHECK_THAT(result.length(1U, 3U), Catch::Matchers::WithinAbs(4, 4 * pixel));
+}
+
 }
