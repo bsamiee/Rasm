@@ -81,11 +81,14 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
         nothing = Evidence(frames=(), identity=self.drawing.name, provenance=self.drawing.provenance)
         evidence = await renderer.drawn(self.drawing, windows) if windows else Ok(nothing)
 
-        def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
+        def filed(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
             written = completed(read_bytes(path).bind(partial(atomic_write, files[frame.match])) for frame, path in held.frames)
             return written.map(lambda _: tuple(self._picture(frame, files[frame.match], held) for frame in frames))
 
-        match await to_thread.run_sync(evidence.bind, kept):
+        def kept() -> Outcome[tuple[Outcome[Picture], ...]]:
+            return evidence.bind(filed)
+
+        match await to_thread.run_sync(kept):
             case Ok(pictures):
                 return pictures
             case Error() as refused:

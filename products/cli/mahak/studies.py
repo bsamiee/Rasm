@@ -305,14 +305,18 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [RUNS]
 
-    async def alone(self, name: str, step: Callable[[], Awaitable[Outcome[Grade | Measurement]]], /) -> tuple[str, Outcome[Grade | Measurement]]:
-        """Runs one comparison apart from the others, so that whatever stops it stops nothing else."""
-        try:
-            outcome = await step()
-        except Exception as error:  # ruff: ignore[catch-exception-or-base-exception]
-            structlog.get_logger(__name__).exception("Comparison stopped", subject=name)
-            outcome = Error(Fault.of(Reason.FAILED, name, repr(error)))
-        return name, outcome.map_error(lambda faults: self.halted(owned(name, faults)))
+    def alone(self, name: str, step: Callable[[], Awaitable[Outcome[Grade | Measurement]]], /) -> Callable[[], Awaitable[tuple[str, Outcome[Grade | Measurement]]]]:
+        """Sets one comparison apart from the others, so that whatever stops it stops nothing else."""
+
+        async def run() -> tuple[str, Outcome[Grade | Measurement]]:
+            try:
+                outcome = await step()
+            except Exception as error:  # ruff: ignore[catch-exception-or-base-exception]
+                structlog.get_logger(__name__).exception("Comparison stopped", subject=name)
+                outcome = Error(Fault.of(Reason.FAILED, name, repr(error)))
+            return name, outcome.map_error(lambda faults: self.halted(owned(name, faults)))
+
+        return run
 
     def halted(self, faults: Faults, /) -> Faults:
         """Ends what keeps a comparison from its grade with what to type once that is mended."""
@@ -370,8 +374,10 @@ async def compare(
     def seated(history: tuple[Grade, ...], opened: Study, /) -> Outcome[Round]:
         return Panel.of(opened.settings.judge).map(lambda panel: Round(study=opened, home=home, call=call, panel=panel, history=history, record=record or own, cache=folders.cache))
 
-    begun = combined(read, Study.opened(home, candidates, settings, called=study is not None)).bind(seated)
-    match begun.bind(lambda held: Ok(held) if plan else Study.file(home).write(held.study).map(lambda _: held)):
+    def saved(held: Round, /) -> Outcome[Round]:
+        return Ok(held) if plan else Study.file(home).write(held.study).map(lambda _: held)
+
+    match combined(read, Study.opened(home, candidates, settings, called=study is not None)).bind(seated).bind(saved):
         case Error(stopped):
             yield Error(stopped)
             return
@@ -389,11 +395,11 @@ async def compare(
         return
 
     machine = await (machines or Machines()).opened(folders.cache) if any(map(run.draws, rows)) else Ok(None)
-    steps = (*((row.candidate.name, partial(run.graded, row, machine)) for row in rows), *((held.subject, partial(run.judged, held)) for held in accounts))
-    left: tuple[str, ...] = ()
-    async with finished(partial(run.alone, name, step) for name, step in steps) as results:
+    runs = (*(run.alone(row.candidate.name, partial(run.graded, row, machine)) for row in rows), *(run.alone(held.subject, partial(run.judged, held)) for held in accounts))
+    left: list[str] = []
+    async with finished(runs) as results:
         async for name, outcome in results:
-            left = (*left, *((name,) if _unanswered(outcome) else ()))
+            left.extend((name,) if _unanswered(outcome) else ())
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
     sys.stderr.writelines(f"`mahak --study {call}` goes on with {names}\n" for names in (", ".join(left),) if names)
 
