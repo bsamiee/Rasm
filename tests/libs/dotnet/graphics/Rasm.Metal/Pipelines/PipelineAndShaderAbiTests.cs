@@ -52,7 +52,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
-        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, transform), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Transformed(source, transform), extent).Run();
 
         Expect.Close([expected], [.. rendered.View.Span], 1e-5f);
     }
@@ -75,7 +75,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
-        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, cube), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Transformed(source, cube), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }
@@ -91,7 +91,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         ColorEncoding target = ColorEncoding.Linear(Gamut.Rec2020);
         ViewTransform view = ToneMapping.AcesOutput.Transform(Gamut.Acescg, new DisplayDevice(target, Luminance.FromNits(peakNits), target.Gamut)).ThrowIfFail();
 
-        Vector4[] pixels = [.. TestHost.Renderer.Rendered(new Picture.Point(ramp, view.Formed(ColorEncoding.Linear(Gamut.Acescg), target)), extent).Run().View.Span];
+        Vector4[] pixels = [.. TestHost.Renderer.Rendered(new Picture.Transformed(ramp, view.Formed(ColorEncoding.Linear(Gamut.Acescg), target)), extent).Run().View.Span];
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
         Assert.All(pixels, static pixel => Expect.Close([new Vector4(new Vector3(pixel.X), 1f)], [pixel], 2e-3f));
@@ -149,7 +149,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.0625f, 0.5625f, 0.140625f, 1f)), TextureSamples.Read(second), 1e-5f);
 
         Task<Submission> SubmittedAsync(IMTLTexture output, Vector3 coefficients)
-            => TestHost.Renderer.Submit(new Picture.Point(new Picture.Frame(), ColorTransform.Of([
+            => TestHost.Renderer.Submit(new Picture.Transformed(new Picture.Frame(), ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)), new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
             ])), new FrameTextures(input, output, [])).RunAsync(cancellation).AsTask();
     }

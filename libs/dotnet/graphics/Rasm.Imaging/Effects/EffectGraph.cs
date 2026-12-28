@@ -19,7 +19,7 @@ public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Resul
     public Option<EffectReach> Reach { get; internal init; }
 
     internal Option<ColorTransform> PointColor
-        => Effect.Plain && Result is EffectResult.Replacement { Pass: Picture.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
+        => Effect.Plain && Result is EffectResult.Replacement { Pass: Picture.Transformed point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
             ? Some(point.Transform)
             : None;
 
@@ -206,7 +206,7 @@ public static class PixelFrameEffects {
             ColorEncoding stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb);
             EffectContext start = context.IfNone(() => new EffectContext(picture.Extent, stated.Gamut, DisplayDevice.Srgb));
             return from effects in IO.lift(chain)
-                   from graph in effects.Graph(new Picture.Point(Picture.Of(picture), stated.To(start.Encoding)), start, EffectFiles.Create())
+                   from graph in effects.Graph(new Picture.Transformed(Picture.Of(picture), stated.To(start.Encoding)), start, EffectFiles.Create())
                    let ended = graph.Context.DisplayReferred && !start.DisplayReferred ? graph.Context.Encoding : stated
                    from drawn in renderer.Rendered(graph.Root.Converted(graph.Context.Encoding, ended), picture)
                    select drawn.As(drawn.Content.Encoded(Some(ended)));

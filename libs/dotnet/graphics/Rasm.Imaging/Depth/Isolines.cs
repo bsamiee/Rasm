@@ -73,7 +73,7 @@ public sealed record Isolines(
 
     private DrawnIsolines Luminance(Picture input, EffectContext context)
         => new(this, new Picture.Positional(
-            new Picture.Point(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
+            new Picture.Transformed(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
             new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), ChannelSource.InputRed);
 
     private DrawnIsolines Elevation(ViewSurface surface)

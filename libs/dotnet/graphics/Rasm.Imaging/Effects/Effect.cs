@@ -99,7 +99,7 @@ public closed record EffectResult {
 
     public static implicit operator EffectResult(Picture pass) => new Replacement(pass);
 
-    public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Point(input, grade)));
+    public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Transformed(input, grade)));
 
     internal Fin<Picture> Joined(Picture input, Effect effect, EffectContext context)
         => effect.Where.Masks(input, context, effect.Mix).Bind(masks => Joined(input, effect, context, masks));
@@ -108,7 +108,7 @@ public closed record EffectResult {
         bool logarithmic = effect.Logarithmic && effect.Blend != BlendingMode.Normal;
         BlendingSpace space = logarithmic ? new BlendingSpace.Logarithmic(context.Working) { White = context.ReferenceWhite } : context.Blending;
         return this switch {
-            Replacement { Pass: Picture.Point { Transform: ColorTransform.Affine affine } point }
+            Replacement { Pass: Picture.Transformed { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
             Replacement { Pass: var pass } => Mixed(input, pass.Exposed(effect.Exposure)),
@@ -374,10 +374,10 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                : Domain.Admitted(state).MapFail(error => Fault.Of(ImagingReason.Range, Kind.Key, inner: error)).Bind(admitted => admitted.Pass(input, drawing))
            from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
                this, input, result,
-               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
+               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Transformed { Transform.Statistics.IsEmpty: true })
                    ? mixed : new Picture.Retained(mixed),
                moved.Fold(Spatial ? context : state.After(Mixed, context), static (after, warp) => after.Moved(warp))) {
-               Reach = (result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input)
+               Reach = (result is EffectResult.Replacement { Pass: Picture.Transformed { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input)
                    ? new EffectReach(0) : state.Reach(drawing)).Bind(reach => PlaceReach(drawing).Map(place => reach | place)),
            })).As()
            select step;

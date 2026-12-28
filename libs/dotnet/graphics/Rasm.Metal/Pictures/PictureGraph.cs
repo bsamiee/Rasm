@@ -405,9 +405,9 @@ internal sealed class PictureGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new PixelSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             Picture.Image image => Lower(image, new Work.Data(image.Source)),
-            Picture.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || !ColorKernels.Encode(sequence, point.Input).Joins()
-                => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Point(pass, step))),
-            Picture.Point point => ColorKernels.Encode(point.Transform, point.Input) switch {
+            Picture.Transformed { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || !ColorKernels.Encode(sequence, point.Input).Joins()
+                => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Transformed(pass, step))),
+            Picture.Transformed point => ColorKernels.Encode(point.Transform, point.Input) switch {
                 [] => Walked(point.Input),
                 var steps => Lower(point, Chained(point.Input, steps, point.Content)),
             },

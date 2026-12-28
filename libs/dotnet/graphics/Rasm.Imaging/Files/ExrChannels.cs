@@ -124,7 +124,7 @@ public sealed class ChannelNaming(string beautyLayer, Func<PlaneRole, string> gu
 
     public ExrLayer<Picture> Guide(PlaneRole role, Picture plane, Option<Camera> view = default)
         => new(guideName(role), role == PlaneRole.Normal
-            ? new Picture.Point(plane, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp)))
+            ? new Picture.Transformed(plane, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp)))
             : plane, Layout(role));
 
     public ExrLayer<Picture> Position(Picture distance, Camera camera)

@@ -102,7 +102,7 @@ internal static class ColorKernels {
                     offset = ramp.Colors.Offset,
                     darkest = ramp.Lightness.Low,
                     lightest = ramp.Lightness.High,
-                    colors = bind(new Picture.Point(colors, ramp.TableEncoding)),
+                    colors = bind(new Picture.Transformed(colors, ramp.TableEncoding)),
                     opacity = bind(opacity),
                 };
             })),
@@ -246,10 +246,10 @@ internal static class ColorKernels {
     // --- [LIGHTS]
 
     internal static Picture Lit(SignalLight light)
-        => s_lights.GetValue(light, static signal => new Picture.Point(Picture.Table([new Vector4(signal.Linear.AsVector3(), 1f)]).ThrowIfFail(), signal.Encoding));
+        => s_lights.GetValue(light, static signal => new Picture.Transformed(Picture.Table([new Vector4(signal.Linear.AsVector3(), 1f)]).ThrowIfFail(), signal.Encoding));
 
     internal static Picture Table(ReadOnlySpan<Vector4> lights, Transfer signal)
-        => Picture.Table(lights).Map(straight => new Picture.Point(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
+        => Picture.Table(lights).Map(straight => new Picture.Transformed(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
 
     internal static Picture Table(ColorEncoding encoding, params Seq<Unicolour> colors) => Table(colors.Map(encoding.Gamut.Linear).AsSpan(), encoding.Transfer);
 }

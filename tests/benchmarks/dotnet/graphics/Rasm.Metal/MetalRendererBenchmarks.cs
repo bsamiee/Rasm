@@ -35,11 +35,11 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
         ViewTransform.AcesFitted.Formed(new(Gamut.Acescg, new Transfer.Linear()), DisplayDevice.DisplayP3.Encoding),
     ];
     private static readonly Picture s_fusedPrefix = s_lookPrefix.Fold(
-        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Point(input, step));
+        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Transformed(input, step));
     private static readonly Picture s_retainedPrefix = s_lookPrefix.Fold(
-        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Retained(new Picture.Point(input, step)));
-    private static readonly Picture s_fusedLook = new Picture.Point(s_fusedPrefix, Exposure(0.25f));
-    private static readonly Picture s_retainedLook = new Picture.Retained(new Picture.Point(s_retainedPrefix, Exposure(0.25f)));
+        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Retained(new Picture.Transformed(input, step)));
+    private static readonly Picture s_fusedLook = new Picture.Transformed(s_fusedPrefix, Exposure(0.25f));
+    private static readonly Picture s_retainedLook = new Picture.Retained(new Picture.Transformed(s_retainedPrefix, Exposure(0.25f)));
     private static readonly Reading<Unit> s_liveReadings = (
             s_fusedLook.Read(new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
             s_fusedLook.Read(new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
@@ -67,14 +67,14 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
         => Execution switch {
             LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_fusedLook,
             LookExecution.RetainedLook => s_retainedLook,
-            LookExecution.InteractiveTailEdit => new Picture.Point(s_retainedPrefix, Exposure(TailStops(slot))),
+            LookExecution.InteractiveTailEdit => new Picture.Transformed(s_retainedPrefix, Exposure(TailStops(slot))),
         };
 
     private protected override Option<Picture> Equivalent(int slot)
         => Execution switch {
             LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_retainedLook,
             LookExecution.RetainedLook => s_fusedLook,
-            LookExecution.InteractiveTailEdit => new Picture.Point(s_fusedPrefix, Exposure(TailStops(slot))),
+            LookExecution.InteractiveTailEdit => new Picture.Transformed(s_fusedPrefix, Exposure(TailStops(slot))),
         };
 
     [Benchmark]

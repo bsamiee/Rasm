@@ -135,7 +135,7 @@ internal static class Restoration {
             => drawn switch {
                 Picture.Generated generated => generated.Extent,
                 Picture.Image { Source: PixelSource.Frame { Data.Extent: var extent } } => extent,
-                Picture.Point point => Taps(point.Input),
+                Picture.Transformed point => Taps(point.Input),
                 _ => textures(drawn).Bind(static texture => texture.Dimensions),
             };
     }

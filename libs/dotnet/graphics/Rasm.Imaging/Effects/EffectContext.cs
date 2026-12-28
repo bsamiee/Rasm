@@ -398,17 +398,17 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("A picture sent through a step that takes and gives light, or code values where the picture holds those")]
     internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));
 
-    internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Decode);
+    internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Signal.Decode);
 
-    internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Encode);
+    internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Signal.Encode);
 
     public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working);
 
-    public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
+    public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Transformed(straight.Opaque, Signal.Encode).WithAlpha(straight));
 
     public Fin<Picture> Associated(ImmutableArray<Vector4> lights)
         => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Working)))
-            .Map(Picture (row) => new Picture.Point(Picture.Of(row), Signal.Encode));
+            .Map(Picture (row) => new Picture.Transformed(Picture.Of(row), Signal.Encode));
 }
 
 [Description("Frames at a steady rate, each with the picture a chain of effects starts from and what is known of it")]

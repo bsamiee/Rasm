@@ -236,7 +236,7 @@ internal closed record OutputExport {
            let lensView = new LensProjection.Rectilinear(grid, projection.Window, projection.Distortion)
            let warp = new Warp(lenses.Rev().Map<WarpMap>(lens => lens.State.Map(lensView))) { Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp) }
            let pass = (Picture)new Picture.Generated(grid, new STMap(warp, grid))
-           let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
+           let local = output == grid ? pass : new Picture.Transformed(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
            from coordinates in MetalRenderer.Default.Bind(renderer => renderer.Rendered(local, output))

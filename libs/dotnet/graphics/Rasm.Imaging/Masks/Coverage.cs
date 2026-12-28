@@ -325,7 +325,7 @@ public closed record CoverageSource {
 
     [Description("One weighted sum of its colors in every channel, taken through what follows")]
     internal static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
-        => new Picture.Point(plane, ColorTransform.Of([
+        => new Picture.Transformed(plane, ColorTransform.Of([
             new ColorTransform.Affine(new Matrix4x4(
                 weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
             .. transforms,
@@ -422,7 +422,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
            from combined in share.Least is 0f && (placement.IsEmpty || strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply))
                ? placement + strength
                : Plane(strength, context.Extent).Map(plane => placement + plane.Map(matte => new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working),
-                   Some(share.Least is 0f ? matte : new Picture.Point(matte, new ColorTransform.Affine(
+                   Some(share.Least is 0f ? matte : new Picture.Transformed(matte, new ColorTransform.Affine(
                        Matrix4x4.CreateScale(1f - share.Least) * Matrix4x4.CreateTranslation(new Vector3(share.Least))))), Inverted: false)).ToSeq())
            select combined;
 
@@ -454,7 +454,7 @@ public sealed record CoverageLayer(CoverageSource Source) {
 
     internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
         => from found in Source.Plane(input, context with { Stream = s_stream })
-           from shaped in found.Traverse(plane => Response == ResponseCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
+           from shaped in found.Traverse(plane => Response == ResponseCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Transformed(plane, curve))).As()
            select shaped.Map(plane => new Mask(Operation, MaskKey.Lightness(context.Working), Some(plane), Inverted));
 
     private Fin<ColorTransform.ChannelCurve> Curve

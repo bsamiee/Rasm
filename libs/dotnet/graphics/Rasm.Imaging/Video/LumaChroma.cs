@@ -32,7 +32,7 @@ public sealed record LumaChroma : IEffect<LumaChroma> {
             Picture Plane(ShortSideLength width) => Softening(context, width).Fold(planes, static (source, filter) => new Picture.Filtered(source, filter));
             Picture combined = new Picture.Positional(Plane(LumaSoftening), new PositionalOperation.Channels(
                 Plane(ChromaSoftening), ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
-            return new Picture.Point(combined, new ColorTransform.Affine(Matrix4x4.CreateScale(Luma, Chroma, Chroma) with { M41 = Pedestal }));
+            return new Picture.Transformed(combined, new ColorTransform.Affine(Matrix4x4.CreateScale(Luma, Chroma, Chroma) with { M41 = Pedestal }));
         }).Map(static picture => Some<EffectResult>(picture));
 
     private static Option<ImageFilter.Gaussian> Softening(EffectContext context, ShortSideLength width)

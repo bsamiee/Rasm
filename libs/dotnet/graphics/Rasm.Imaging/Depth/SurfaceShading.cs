@@ -195,8 +195,8 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
             Located = false,
             Light = surface.Light || (evens ? Some(surface.Read(new SurfaceReading.Shade(input, compared))) : None),
         };
-        Picture color = surface.Albedo.IfNone(() => new Picture.Point(
-            new Picture.Point(input, new ColorTransform.Affine(Matrix4x4.CreateScale(Vector3.One / Level(surface.Working)))), new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f)))));
+        Picture color = surface.Albedo.IfNone(() => new Picture.Transformed(
+            new Picture.Transformed(input, new ColorTransform.Affine(Matrix4x4.CreateScale(Vector3.One / Level(surface.Working)))), new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f)))));
         Option<Picture> sent = Lamps.IsEmpty ? None
             : seen.Gathered(told with { Ambient = 0f, Retained = 0f }, input, color).Weighed(surface.Read(new SurfaceReading.Distance()), start: 0f, red: 0f, green: 1f);
         ViewSurface around = seen with {

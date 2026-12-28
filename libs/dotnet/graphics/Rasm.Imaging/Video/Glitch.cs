@@ -34,8 +34,8 @@ public sealed partial class MatrixCoefficients {
             Configuration signal = new(ybrConfig: Ybr);
             ColorTransform forward = ColorTransform.Of([context.Codes.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
             return from back in forward.Inverse()
-                   from processed in planes(new Picture.Point(light.Straight, forward))
-                   select light.Recolored(new Picture.Point(processed.Opaque, back));
+                   from processed in planes(new Picture.Transformed(light.Straight, forward))
+                   select light.Recolored(new Picture.Transformed(processed.Opaque, back));
         });
 }
 
@@ -173,10 +173,10 @@ public sealed record Glitch(
         => from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, Clock.At(context).Time, draw: Clock.At(context).Period)
            from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
            let transfer = context.Codes
-           let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
+           let codes = transfer is Transfer.Linear ? input : new Picture.Transformed(context.Decoded(input), transfer.Encode)
            let signal = new DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
            let damaged = context.Generated(signal)
-           select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode))) {
+           select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Transformed(damaged, transfer.Decode))) {
                Moves = Some(new Warp(new WarpMap.Offsets(context.Generated(signal with { Moves = true }),
                    new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f }) { Sampling = Sampling.Nearest }) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
            });

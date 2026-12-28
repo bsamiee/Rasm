@@ -30,7 +30,7 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
         ? cube with { KeptTone = KeptTone, KeptColor = KeptColor, Extended = Extended } : step));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Lut.Traverse(path => (context.Lut(path), Input.Space).Apply(EffectResult (table, space) => new Picture.Point(input, space.Around(context.Encoding, Kept(table)))).As()).As();
+        => Lut.Traverse(path => (context.Lut(path), Input.Space).Apply(EffectResult (table, space) => new Picture.Transformed(input, space.Around(context.Encoding, Kept(table)))).As()).As();
 }
 
 public closed record LutInput {

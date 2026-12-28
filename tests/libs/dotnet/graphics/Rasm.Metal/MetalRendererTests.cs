@@ -233,7 +233,7 @@ public sealed class MetalRendererTests(TestHost host) {
     [InlineData(MTLTextureUsage.RenderTarget)]
     public void CuttingWorkIntoTheShortestCommandsKeepsEveryPixel(MTLTextureUsage usage) {
         PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
-        Picture pass = new Picture.Point(new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
+        Picture pass = new Picture.Transformed(new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
             new ColorTransform.Exponent(ExponentStyle.Basic, new(1.25f)));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
 
@@ -301,7 +301,7 @@ public sealed class MetalRendererTests(TestHost host) {
 
         Vector4[] Shown(WhiteLevel white) {
             ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.Reinhard(white)).ThrowIfFail();
-            return [.. TestHost.Renderer.Rendered(new Picture.Point(source, view.Formed(working, working)), extent).Run().View.Span];
+            return [.. TestHost.Renderer.Rendered(new Picture.Transformed(source, view.Formed(working, working)), extent).Run().View.Span];
         }
     }
 }

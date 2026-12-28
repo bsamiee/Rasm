@@ -59,7 +59,7 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
     [Description("Light that passed the film, with what shows through the hole laid under it")]
     internal Fin<Picture> Laid(Picture passed, EffectContext context)
         => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(
-            Some: shown => BlendingMode.Normal.Composite(new Picture.Point(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
+            Some: shown => BlendingMode.Normal.Composite(new Picture.Transformed(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
             None: () => passed));
 }
 

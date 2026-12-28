@@ -179,7 +179,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         Fin<Picture> Playing(Clip clip)
             => context.Clip(clip).Map(held => clip.At(context, held).Map(static shown => shown.Index).Match(
                 Some: index => held.Covering(index, context.Extent).Converted(ColorEncoding.Linear(context.Working), light),
-                None: () => new Picture.Point(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
+                None: () => new Picture.Transformed(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
     }
 
     [Description("Picture every field of an interlaced frame but the first shows, where the shot has moved on by then. The last frame of a shot shows all its fields")]

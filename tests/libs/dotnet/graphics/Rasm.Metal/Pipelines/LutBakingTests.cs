@@ -29,8 +29,8 @@ public sealed class LutBakingTests {
         ColorTransform grade = new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f, 0.25f, 0.75f) with { Translation = new(0.125f, 0f, -0.0625f) });
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
 
-        ColorTransform baked = shaped.Baked(TestHost.Renderer, 33, pass => new Picture.Point(pass, grade), s_linear.Gamut, s_linear).Run();
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass([new(0.125f, 3f, 1.5f, 1f), new(2.5f, 0.25f, 3.5f, 1f)], extent), baked), extent).Run();
+        ColorTransform baked = shaped.Baked(TestHost.Renderer, 33, pass => new Picture.Transformed(pass, grade), s_linear.Gamut, s_linear).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Transformed(TextureSamples.Pass([new(0.125f, 3f, 1.5f, 1f), new(2.5f, 0.25f, 3.5f, 1f)], extent), baked), extent).Run();
 
         Expect.Close([new Vector4(0.1875f, 0.75f, 1.0625f, 1f), new Vector4(1.375f, 0.0625f, 2.5625f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }

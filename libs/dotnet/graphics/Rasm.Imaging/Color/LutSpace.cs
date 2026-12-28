@@ -61,19 +61,19 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
                (int green, int red) = int.DivRem(plane, size);
                return new Vector4(red, green, blue, size - 1) / (size - 1);
            })
-           let lattice = new Picture.Point(cube, ColorTransform.Of([Back, Encoding.To(linear)]))
-           from read in renderer.Rendered(new Picture.Point(graded(lattice), linear.To(target)), extent)
+           let lattice = new Picture.Transformed(cube, ColorTransform.Of([Back, Encoding.To(linear)]))
+           from read in renderer.Rendered(new Picture.Transformed(graded(lattice), linear.To(target)), extent)
            from table in IO.lift(ColorTransform.Cube.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
            from shaper in Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(renderer).Map(static curve => Seq(curve))
            select ColorTransform.Of(shaper.Add(table));
 
     private IO<ColorTransform> Shaper(IRenderer renderer)
         => from ends in IO.lift(PixelExtent.Validated(2, 1))
-           from bounds in renderer.Rendered(new Picture.Point(Ramp(ends, Vector4.UnitW, Vector4.One), Back), ends)
+           from bounds in renderer.Rendered(new Picture.Transformed(Ramp(ends, Vector4.UnitW, Vector4.One), Back), ends)
            from extent in IO.lift(Folded(ushort.MaxValue + 1, renderer.Largest))
            let low = bounds.View.Span[0, 0]
            let high = bounds.View.Span[0, 1]
-           from curve in renderer.Rendered(new Picture.Point(Ramp(extent, low, high), Into), extent)
+           from curve in renderer.Rendered(new Picture.Transformed(Ramp(extent, low, high), Into), extent)
            from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
            select (ColorTransform)new ColorTransform.ChannelCurve(table);
 

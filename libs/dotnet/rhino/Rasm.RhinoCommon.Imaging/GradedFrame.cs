@@ -406,14 +406,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         Picture source = new Picture.Guide(guide.Plane);
         return guide.Switch((Source: source, Range: ends, Extent),
             depth: Scalars,
-            normal: static plane => new Picture.Point(PlaneRole.Normal.Measured(plane.Source, plane.Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
+            normal: static plane => new Picture.Transformed(PlaneRole.Normal.Measured(plane.Source, plane.Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
             albedo: static plane => plane.Source,
             objectId: Scalars,
             materialId: Scalars);
 
         static Picture Scalars((Picture Source, Lazy<(float Least, float Most)> Range, PixelExtent Extent) plane)
             => plane.Range.Value is var range && float.IsFinite(range.Least) && float.IsFinite(range.Most) && range.Most > range.Least
-                ? new Picture.Point(plane.Source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f))))
+                ? new Picture.Transformed(plane.Source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f))))
                 : plane.Source;
     }
 

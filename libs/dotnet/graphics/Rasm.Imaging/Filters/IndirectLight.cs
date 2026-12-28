@@ -41,7 +41,7 @@ public closed record LitRelief {
     private static Picture Even(Picture heights, float deviation) => deviation > 0f ? new Picture.Filtered(heights, new ImageFilter.Gaussian(deviation, WrapMode.Clamp)) : heights;
 
     [Description("Normals with y up in the frame a turn leads to, as ones with y down")]
-    private static Picture Turned(Picture normals, Matrix4x4 turn) => new Picture.Point(normals, new ColorTransform.Affine(turn * Matrix4x4.CreateScale(1f, -1f, 1f)));
+    private static Picture Turned(Picture normals, Matrix4x4 turn) => new Picture.Transformed(normals, new ColorTransform.Affine(turn * Matrix4x4.CreateScale(1f, -1f, 1f)));
 }
 
 [Description("Light that bright parts of a flat picture shed over the rest of it, with the shadows of what stands in its way, as a neon sign lights the wall it hangs on. Pixels are those of a picture 1080 high")]

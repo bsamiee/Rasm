@@ -70,7 +70,7 @@ public class PictureGraphBenchmarks {
         ColorTransform.Cdl correction = new(new(1.02f, 1f, 0.98f), new(0.01f), new(1.04f), 1.05f);
         ColorTransform.Affine balance = new(Matrix4x4.CreateScale(0.99f, 1f, 1.01f));
         ColorTransform.GamutCompression compression = new(GamutCompression.Reference);
-        return toSeq(Range(0, stages)).Fold(new Picture.Frame(), (Picture input, int index) => new Picture.Point(input, (index % 3) switch {
+        return toSeq(Range(0, stages)).Fold(new Picture.Frame(), (Picture input, int index) => new Picture.Transformed(input, (index % 3) switch {
             0 => balance,
             1 => correction,
             _ => compression,

@@ -135,7 +135,7 @@ public sealed partial class EdgeOperator {
         Picture Convolved() {
             Picture field = sigma > 0d ? new Picture.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
             Picture response = new Picture.Filtered(field, new EdgeResponse(this));
-            return channel == EdgeChannel.Hue ? new Picture.Point(response, s_hueMagnitude) : response;
+            return channel == EdgeChannel.Hue ? new Picture.Transformed(response, s_hueMagnitude) : response;
         }
     }
 }
@@ -280,14 +280,14 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
 
     internal Option<Picture> Toned(Picture input, EffectContext context, Option<Vector4> fill, Vector4 ink, Option<ShortSideLength> softening)
         => fill.Filter(_ => ToneStrength is not 0f).Map<Picture>(paper => {
-            Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
+            Picture luminance = new Picture.Positional(new Picture.Transformed(input.Straight, context.Signal.Decode),
                 new EdgeSource(EdgeChannel.Luma, context.Working));
-            Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
+            Picture bounded = new Picture.Transformed(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
             double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
             Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
             Vector3 start = paper.AsVector3();
             Vector3 span = ToneStrength * (ink.AsVector3() - start);
-            return new Picture.Point(field, new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }));
+            return new Picture.Transformed(field, new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }));
         });
 }
 

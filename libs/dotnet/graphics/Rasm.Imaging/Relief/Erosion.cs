@@ -103,5 +103,5 @@ public sealed record ErodedRelief(
     [Description("Meters of each of the two substances where water dried or soaked in. None where the erosion states no source")] public Option<Picture> Crust { get; init; }
 
     [Description("The worn heights, the bed with what lies loose on it")]
-    public Picture Heights => new Picture.Point(Ground, new ColorTransform.Affine(new Matrix4x4(1f, 1f, 1f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)));
+    public Picture Heights => new Picture.Transformed(Ground, new ColorTransform.Affine(new Matrix4x4(1f, 1f, 1f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)));
 }

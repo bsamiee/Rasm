@@ -118,9 +118,9 @@ internal static class Statistics {
             (var input, Measurement.Lighting or Measurement.Noise)
                 => (input.Content.Code() is shading_color_alpha.straight ? new Picture.Positional(input, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)) : input, measured.Measurement),
             (var input, Measurement.Scope { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
-                => (Straight(new Picture.Point(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
+                => (Straight(new Picture.Transformed(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
             (var input, Measurement.ScopeCells { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
-                => (Straight(new Picture.Point(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
+                => (Straight(new Picture.Transformed(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
             var original => original,
         };
 

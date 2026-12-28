@@ -207,7 +207,7 @@ public static class PixelReaderEffects {
                    from pixels in whole.Cut(area)
                    select (Lit(new Picture.Frame(), stated, known), known with { Extent = size, Window = Some((whole.Extent, area.Location)) }, new FramePixels(size) { Frame = pixels.Rebased() });
 
-            static Picture Lit(Picture given, ColorEncoding stated, EffectContext start) => new Picture.Point(given, stated.To(start.Encoding));
+            static Picture Lit(Picture given, ColorEncoding stated, EffectContext start) => new Picture.Transformed(given, stated.To(start.Encoding));
         }
     }
 }

@@ -126,14 +126,14 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                    int.CreateSaturating(column * double.Max(1d, double.Round(context.Extent.Width * (double)lines / (context.Extent.Height * column), MidpointRounding.ToEven))), lines)).As()
                let size = stated.IfNone(context.Extent)
                from shown in Saves.Match(
-                   Some: saves => Sent(light => Saved(new Picture.Point(light, encoding.Encode), saves, context.Extent, size).Straight),
+                   Some: saves => Sent(light => Saved(new Picture.Transformed(light, encoding.Encode), saves, context.Extent, size).Straight),
                    None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
                        ? Frame(number, size, context).Bind(frame => Sent(_ => Sized(new Picture.Generated(size, frame), size, context.Extent)))
                        : Option<Picture>.None)
                select shown.Map(static picture => (EffectResult)picture);
 
         Fin<Option<Picture>> Sent(Func<Picture, Picture> signal)
-            => context.Transmitted(input, light => Fin.Succ(light.Recolored(new Picture.Point(signal(light), encoding.Decode)))).Map(Some);
+            => context.Transmitted(input, light => Fin.Succ(light.Recolored(new Picture.Transformed(signal(light), encoding.Decode)))).Map(Some);
     }
 
     private Picture Saved(Picture signal, int saves, PixelExtent extent, PixelExtent size)
@@ -173,7 +173,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
         Fin<(CodedVideo State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
                 (CodedVideo)held.State,
-                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode), held.Context.Extent, size),
+                Sized(new Picture.Transformed((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode), held.Context.Extent, size),
                 held.Context));
     }
 }

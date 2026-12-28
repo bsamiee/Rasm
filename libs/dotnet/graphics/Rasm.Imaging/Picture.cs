@@ -44,7 +44,7 @@ public closed class Picture : KernelResource {
         public PixelSource Source { get; } = source;
     }
 
-    public sealed class Point(Picture input, ColorTransform transform) : InputPass(input) {
+    public sealed class Transformed(Picture input, ColorTransform transform) : InputPass(input) {
         public ColorTransform Transform { get; } = transform;
         internal Option<ColorEncoding> Encoding { get; init; }
     }
@@ -53,7 +53,7 @@ public closed class Picture : KernelResource {
         public PositionalOperation Operation { get; } = operation;
 
         [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
-        public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
     public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
@@ -167,7 +167,7 @@ public closed class Picture : KernelResource {
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
 
     public Picture Converted(ColorEncoding source, ColorEncoding target)
-        => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
+        => source == target ? this : new Transformed(this, source.To(target)) { Encoding = target };
 
     public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
         Measured request = measurement.Of(this);
@@ -188,7 +188,7 @@ public closed class Picture : KernelResource {
                 PixelSource.Held held => held.Content,
                 PixelSource.Deferred deferred => Uploaded(deferred.Content),
             },
-            Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
+            Transformed point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Overlay or VignettePull
@@ -251,21 +251,21 @@ public closed class Picture : KernelResource {
 
     [Description("The picture times a start and so much of the red and the green of a picture of numbers")]
     internal Picture Weighed(Picture numbers, float start, float red, float green = 0f)
-        => Times(new Point(numbers.Opaque, new ColorTransform.Affine(new(red, red, red, 0f, green, green, green, 0f, 0f, 0f, 0f, 0f, start, start, start, 1f))));
+        => Times(new Transformed(numbers.Opaque, new ColorTransform.Affine(new(red, red, red, 0f, green, green, green, 0f, 0f, 0f, 0f, 0f, start, start, start, 1f))));
 
     [Description("The picture with so much of the light of another added")]
     public Picture Plus(Picture light, float amount = 1f) => BlendingMode.Normal.Layered(this, light, amount, [], addsLight: true);
 
-    public Picture Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
+    public Picture Exposed(float stops) => stops is 0f ? this : new Transformed(this, Exposure(stops));
 
     internal static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
 
     public Picture Graded(ColorTransform grade, float amount = 1f)
         => amount switch {
             0f => this,
-            1f => new Point(this, grade),
-            > 0f and < 1f when grade is ColorTransform.Affine affine => new Point(this, new ColorTransform.Affine(Matrix4x4.Lerp(Matrix4x4.Identity, affine.Matrix, amount))),
-            _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
+            1f => new Transformed(this, grade),
+            > 0f and < 1f when grade is ColorTransform.Affine affine => new Transformed(this, new ColorTransform.Affine(Matrix4x4.Lerp(Matrix4x4.Identity, affine.Matrix, amount))),
+            _ => BlendingMode.Normal.Mixed(this, new Transformed(this, grade), amount, []).IfNone(this),
         };
 
     public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.AlphaConversion(AlphaConvention.Associated));
@@ -311,7 +311,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
         static Option<UInt128> Named(Picture picture)
             => picture switch {
                 Rasm.Imaging.Picture.Image { Source: PixelSource.Deferred read } => read.Key,
-                Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
+                Rasm.Imaging.Picture.Transformed { Input: var input } => Named(input),
                 Rasm.Imaging.Picture.Frame or Rasm.Imaging.Picture.InputPass or Rasm.Imaging.Picture.Guide or Rasm.Imaging.Picture.Image
                     or Rasm.Imaging.Picture.Generated or Rasm.Imaging.Picture.Pattern or Rasm.Imaging.Picture.Composited or Rasm.Imaging.Picture.Kernel => None,
             };

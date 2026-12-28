@@ -168,7 +168,7 @@ public static class FrameImaging {
             => (Signal(position.Applied), Signal(position.Pending)).Apply((applied, pending) => applied.Match(
                 Some: signal => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = signal }),
                 None: () => pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
-                    .Fold(graph.Root, static Picture (root, gamma) => new Picture.Point(root, gamma.Decode)))).As();
+                    .Fold(graph.Root, static Picture (root, gamma) => new Picture.Transformed(root, gamma.Decode)))).As();
     }
 
     private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();
