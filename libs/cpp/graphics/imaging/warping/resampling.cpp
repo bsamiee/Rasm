@@ -197,10 +197,12 @@ auto turned(const Box& from, const Warp_polar& polar, const Frame& frame) -> Mov
     const auto wound = !winds ? reach.high : polar.repeat > 0.0F ? outer : 1.0F + polar.power > 0.0F ? grown : endless;
     const auto whole = strip || winds || polar.mirrors > 0U;
     const auto settled = whole ? center + Box::around(side * wound, side * wound) : zoomed;
-    const auto inside = frame.distances(settled, polar.center).low < polar.radius;
-    const auto fallen = polar.falloff > 0.0F && !whole ? 1.0F - std::pow(std::min(reach.low / outer, 1.0F), 1.0F / polar.falloff) : 1.0F;
-    const auto twisted = std::min(std::abs(polar.turn) * fallen * fallen * (3.0F - (2.0F * fallen)), 2.0F) * std::min(whole ? wound : reach.high, polar.radius);
-    const auto moved = inside ? side * (twisted + (greatest_swell * std::abs(polar.swell) * polar.radius)) : 0.0F;
+    const auto unheld = simd_abs(simd_make_float2(1.0F - polar.held.x, 1.0F - polar.held.y)) / side;
+    const auto offset = settled - center;
+    const auto along = Box{.low = offset.low * unheld, .high = offset.high * unheld}.distances(simd_make_float2(0.0F, 0.0F));
+    const auto fallen = polar.falloff > 0.0F && !whole ? 1.0F - std::pow(std::min(along.low / outer, 1.0F), 1.0F / polar.falloff) : 1.0F;
+    const auto twisted = std::min(std::abs(polar.turn) * fallen * fallen * (3.0F - (2.0F * fallen)), 2.0F) * std::min(whole ? wound : along.high, polar.radius);
+    const auto moved = along.low < polar.radius ? side * (twisted + (greatest_swell * std::abs(polar.swell) * polar.radius)) : 0.0F;
     const auto place = settled + Box::around(moved, moved);
     const auto rolled = Box::of({.low = 0.0F, .high = frame.extent.x}, {.low = 0.0F, .high = 2.0F * frame.distances(place, polar.center).high * frame.extent.y});
     const auto still = !whole && polar.zoom == 0.0F;
