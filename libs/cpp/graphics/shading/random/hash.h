@@ -74,7 +74,7 @@ MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t metal
     uint32_t at = 0U;
     for (; at + 16U <= count; at += 16U) {
         for (uint32_t lane = 0U; lane < 4U; lane++) {
-            lanes[lane] = metal_seed_taken(lanes[lane], metal_seed_word(bytes + at + 4U * lane), 2246822519U, 13U, 2654435761U);
+            lanes[lane] = metal_seed_taken(lanes[lane], metal_seed_word(bytes + at + sizeof(uint32_t) * lane), 2246822519U, 13U, 2654435761U);
         }
     }
     uint32_t held = count >= 16U ? 0U : 374761393U;
