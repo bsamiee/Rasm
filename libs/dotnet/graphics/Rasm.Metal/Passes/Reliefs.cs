@@ -42,7 +42,7 @@ internal static class Reliefs {
             ReliefMeasure.Curvature curvature => Measured(imaging_relief_role.curvature, asked with { curvature = new imaging_relief_curvature { radius = (float)curvature.Radius.Meters } }),
             ReliefMeasure.Downhill way => Measured(imaging_relief_role.flow, asked with { downslope = way.Parameters() }),
             ReliefMeasure.Carried carried => Carried(carried),
-            ReliefMeasure.Distance distance => PlannedOperation.Of(nameof(Planners.imaging_distance_plan), new imaging_distance_transform {
+            ReliefMeasure.EdgeDistance distance => PlannedOperation.Of(nameof(Planners.imaging_distance_plan), new imaging_distance_transform {
                 threshold = distance.Level, first = 1u << (int)asked.channel, second = 1u << (int)asked.channel, complement = 1, across = asked.domain.across, down = asked.domain.down,
                 texel_size = asked.domain.texel_size, antialiased = 1, continuations = Rows(relief.Mesh),
             }, imaging_distance_role.field, [

@@ -50,7 +50,7 @@ public closed record ReliefMeasure {
     }
 
     [Description("Meters to the nearest edge of what a mask covers in red, below 0 inside it, and the direction out of it to the right and down in green and blue. The channel of the heights holds the mask")]
-    public sealed record Distance([property: Description("Coverage at the edge")][property: Range(0f, 1f, MinimumIsExclusive = true)] float Level = 0.5f) : ReliefMeasure;
+    public sealed record EdgeDistance([property: Description("Coverage at the edge")][property: Range(0f, 1f, MinimumIsExclusive = true)] float Level = 0.5f) : ReliefMeasure;
 
     [Description("Variance of the slopes that a picture halved so many times hides: across in red, between the axes in green and down in blue. The roughness of a far view takes it in")]
     public sealed record Variance([property: Range(0, 15)] int Halvings) : ReliefMeasure;
@@ -90,6 +90,6 @@ public closed record ReliefMeasure {
     public int Halved => this switch {
         Normals normals => normals.Halvings,
         Variance variance => variance.Halvings,
-        Heights or Distance or Sky or Curvature or Downhill or Carried => 0,
+        Heights or EdgeDistance or Sky or Curvature or Downhill or Carried => 0,
     };
 }
