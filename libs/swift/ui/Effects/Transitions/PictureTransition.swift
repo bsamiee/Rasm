@@ -1,4 +1,4 @@
-internal import CoreGraphics
+public import CoreGraphics
 public import EffectsLayout
 public import Foundation
 internal import Imaging
