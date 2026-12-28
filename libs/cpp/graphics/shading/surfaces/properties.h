@@ -441,7 +441,7 @@ struct Highlight {
             .haze_lean = leaning.mean(first.haze_lean, second.haze_lean),
         };
     };
-    return share <= 0.0F ? first : share >= 1.0F ? second : by_reference<true>(blended);
+    return share <= 0.0F ? first : share >= 1.0F ? second : by_reference(blended);
 }
 
 #endif
