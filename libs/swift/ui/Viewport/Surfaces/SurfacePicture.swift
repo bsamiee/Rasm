@@ -184,7 +184,7 @@ extension SurfacePicture {
 
     public func relieved(_ relief: viewport_relief, over color: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = relief
-        (record.camera, record.pixel) = (try camera.view(of: picture), pixel)
+        (record.camera, record.whole, record.pixel) = (try camera.view(of: picture), try camera.whole(of: picture), pixel)
         return Pass.Plan(
             viewport_relief_plan, record, reading: reading([SurfaceRole(viewport_relief_role.color): color]), writing: [SurfaceRole(viewport_relief_role.picture): .texture(picture)],
             library: Self.library)

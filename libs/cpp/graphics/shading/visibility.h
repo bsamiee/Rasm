@@ -34,7 +34,8 @@ typedef struct SUBJECT(light) metal_occlusion_parameters {
 typedef struct SUBJECT(light) metal_occlusion_filter {
     float smoothing PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which neighbors share light. 0 ignores distance");
     float normal_power PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Sharpness of the limit at a change of direction") USUAL(2.0F, 64.0F);
-    uint32_t stride PARAMETER(parameter_unit_pixel, 0, 64, "Pixels between samples. 0 passes the input through") USUAL(1, 4);
+    float stride PARAMETER(parameter_unit_drawing, 0.0F, 64.0F, "Points between samples, at least a pixel. 0 passes the input through") USUAL(1.0F, 4.0F);
+    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture is smoothed alike") USUAL(0.25F, 1.0F);
 } metal_occlusion_filter;
 
 typedef struct SUBJECT(light) metal_contact_parameters {
@@ -49,7 +50,7 @@ typedef struct SUBJECT(light) metal_contact_parameters {
 
 static_assert(sizeof(metal_occlusion_parameters) == 28U && alignof(metal_occlusion_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __builtin_offsetof(metal_occlusion_parameters, slices) == 12U);
-static_assert(sizeof(metal_occlusion_filter) == 12U && alignof(metal_occlusion_filter) == 4U);
+static_assert(sizeof(metal_occlusion_filter) == 16U && alignof(metal_occlusion_filter) == 4U);
 static_assert(sizeof(metal_contact_parameters) == 32U && alignof(metal_contact_parameters) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -226,11 +227,12 @@ static inline auto filtered_occlusion(const Place place, const uint2 position, c
     const Occlusion_texel original = read(position);
     const auto filtered = [&] {
         constexpr uint side = 5U;
+        const float step = metal::max(filter.stride / filter.pixel, 1.0F);
         const float3 normal = safe_normalize(original.normal);
         const auto weighed = [&](const uint index, const float2 held) {
             const uint cell = 2U * index;
             const int2 offset = int2(cell % side, cell / side) - int(side / 2U);
-            const int2 at = int2(position) + offset * int(filter.stride);
+            const int2 at = int2(position) + int2(metal::rint(step * float2(offset)));
             const float4 neighbor = place(at);
             const auto added = [&] {
                 const Occlusion_texel texel = read(uint2(at));
@@ -245,7 +247,7 @@ static inline auto filtered_occlusion(const Place place, const uint2 position, c
         const float2 total = fold(Steps<(side * side + 1U) / 2U>(), float2(0.0F), weighed);
         return safe_div(total.x, total.y, original.occlusion);
     };
-    return !covered(center) ? 0.0F : filter.stride > 0U ? filtered() : original.occlusion;
+    return !covered(center) ? 0.0F : filter.stride > 0.0F ? filtered() : original.occlusion;
 }
 
 // --- [SHADOWS]

@@ -86,6 +86,7 @@ extension SurfaceMarks {
         }
         let sheets = [plane?.sheet ?? record.frame.sheet] + surface.cuts.map(\.sheet)
         let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
+        let whole = try camera.whole(of: ink)
         var marks = record
         (marks.camera, marks.pixel, marks.count) = (try camera.view(of: ink), surface.pixel, UInt32(clamping: drawn.count))
         marks.weights = tone.measure == nil ? record.weights : packed_float3(x: 1, y: 0, z: 0)
@@ -96,7 +97,8 @@ extension SurfaceMarks {
                 drawn.withUnsafeBufferPointer { rows in
                     sheets.withUnsafeBufferPointer { sheets in
                         let marking = unsafe viewport_marking(
-                            marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, scene: scene, visible: visible, sheet_count: UInt32(sheets.count), reserved: 0)
+                            marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, whole: whole, scene: scene, visible: visible,
+                            sheet_count: UInt32(sheets.count), reserved: 0)
                         return withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
                     }
                 }

@@ -28,7 +28,7 @@ extension SurfacePicture {
         _ occlusion: viewport_occlusion = .standard, over scene: (any MTLTexture)? = nil, bouncing light: (any MTLTexture)? = nil, writing results: [viewport_occlusion_role: any MTLTexture]
     ) throws(RenderingError) -> Pass.Plan {
         var record = occlusion
-        record.camera = try camera.view(of: points.texture)
+        (record.camera, record.filter.pixel) = (try camera.view(of: points.texture), pixel)
         return Pass.Plan(
             viewport_occlusion_plan, record, reading: reading([SurfaceRole(viewport_occlusion_role.scene): scene, SurfaceRole(viewport_occlusion_role.light): light]),
             writing: Dictionary(uniqueKeysWithValues: results.map { role, texture in (SurfaceRole(role), .texture(texture)) }), library: Self.library)
