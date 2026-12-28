@@ -210,8 +210,13 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
             const float radius = inradius * metal::mix(1.0F, metal::sqrt(metal::saturate(level)), style.sizing) - 0.5F * style.gap;
             const float2 center = hexagonal ? float2(sqrt_three * (cell.x + 0.5F * cell.y), 1.5F * cell.y) : cell + 0.5F;
             const float2 local = (point - grid.origin) / grid.cell_size - center;
-            const Shape_contour mark = hexagonal ? Shape_contour::of(hexagon(radius), local) : Shape_contour::of(rounded_box(float2(radius), radius * style.roundness), local);
-            return radius > 0.0F ? mark.area(pixel / grid.cell_size) : 0.0F;
+            const float2 step = pixel / grid.cell_size;
+            const auto inked = [&](const auto shape, const Shape_bounds bounds) { return shape_coverage(shape, local, bounds, metal::float2x2(float2(step.x, 0.0F), float2(0.0F, step.y))); };
+            const auto drawn = [&] {
+                return hexagonal ? inked(hexagon(radius), {radius * float2(1.0F, 2.0F / sqrt_three), 0.75F})
+                                 : inked(rounded_box(float2(radius), radius * style.roundness), Shape_bounds::box(float2(radius), radius * style.roundness));
+            };
+            return radius > 0.0F ? drawn() : 0.0F;
         };
         return premultiply(ramp_sample(colors, 0U, style.colors, 0.0F, level), hexagonal || metal::any(float3(style.gap, style.sizing, style.roundness) > 0.0F) ? covered() : 1.0F);
     };
@@ -248,22 +253,22 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
 }
 
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {
-    const float2 at = input.local;
     const float radius = input.radius;
-    const auto drawn = [&]() -> Shape_contour {
-        switch (static_cast<shader_scatter_shape>(input.shape)) {
-        case shader_scatter_shape_disk:
-            return Shape_contour::around(at, radius);
-        case shader_scatter_shape_square:
-            return Shape_contour::of(rounded_box(float2(radius), input.corner), at);
-        case shader_scatter_shape_triangle:
-            return Shape_contour::of(triangle(float2(radius), 0.0F, 0.0F), float2(at.x, -at.y));
-        case shader_scatter_shape_diamond:
-            return Shape_contour::of(diamond(radius), at);
-        }
+    const float2 half_size(radius);
+    const auto drawn = [&](const auto shape, const Shape_bounds bounds) {
+        const float line = input.outline_width > 0.0F ? Shape_contour::of(shape, input.local).outlined(input.outline_width).area() : 0.0F;
+        return source_over(input.fill * shape_coverage(shape, input.local, bounds), input.outline * line);
     };
-    const Shape_contour mark = drawn();
-    return source_over(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
+    switch (static_cast<shader_scatter_shape>(input.shape)) {
+    case shader_scatter_shape_disk:
+        return drawn(rounded_box(half_size, radius), Shape_bounds::disc(half_size));
+    case shader_scatter_shape_square:
+        return drawn(rounded_box(half_size, input.corner), Shape_bounds::box(half_size, input.corner));
+    case shader_scatter_shape_triangle:
+        return drawn([=](const auto x, const auto y) { return triangle(half_size, 0.0F, 0.0F)(x, -y); }, {half_size, 0.5F});
+    case shader_scatter_shape_diamond:
+        return drawn(diamond(radius), {half_size, 0.5F});
+    }
 }
 
 // --- [TREEMAPS]

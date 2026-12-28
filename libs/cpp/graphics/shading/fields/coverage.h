@@ -38,11 +38,18 @@ static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 #ifdef __METAL_VERSION__
 struct Shape_bounds {
     float2 half_size;
-    float filled;
+    float filled MEANING("Share of the box the figure covers");
 
-    static auto disc(const float radius) -> Shape_bounds { return {float2(radius), M_PI_4_F}; }
+    static auto disc(const float2 half_size) -> Shape_bounds { return {half_size, M_PI_4_F}; }
+
+    static auto ring(const float radius, const float band) -> Shape_bounds {
+        const float hole = metal::saturate(1.0F - safe_div(band, radius, 1.0F));
+        return {float2(radius), M_PI_4_F * (1.0F - hole * hole)};
+    }
 
     static auto box(const float2 half_size, const float radius = 0.0F) -> Shape_bounds { return {half_size, 1.0F - safe_div((1.0F - M_PI_4_F) * radius * radius, half_size.x * half_size.y)}; }
+
+    static auto cross(const float2 half_size, const float arm) -> Shape_bounds { return {half_size, safe_div(arm * (half_size.x + half_size.y - arm), half_size.x * half_size.y)}; }
 };
 
 struct Disc_moments {
@@ -133,17 +140,37 @@ static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const f
 static inline auto shape_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
 static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
+    const float distance = shape.distance - growth;
     const float width = shape.width + 2.0F * growth;
-    return metal::min(shape_coverage(shape.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
+    const float gap = metal::max(shape.gap - 2.0F * growth, 0.0F);
+    const float beyond = gap < INFINITY ? shape_coverage(gap - distance, band) : 0.0F;
+    return width > 0.0F ? metal::saturate(shape_coverage(distance, band) - (width < INFINITY ? shape_coverage(distance + width, band) : 0.0F) + beyond) : 0.0F;
 }
 
-static inline auto shape_coverage(const Shape_contour contour, const float2 point, const Shape_bounds bounds, const float2 pixel = float2(1.0F)) -> float {
+template <typename Shape>
+[[gnu::always_inline]] static inline auto shape_coverage(const Shape shape, const float2 point, const Shape_bounds bounds, const metal::float2x2 step = metal::float2x2(1.0F)) -> float {
+    constexpr uint side = 3U;
+    constexpr uint taps = side * side;
+    const metal::float2x2 across = metal::transpose(step);
+    const float2 pixel(metal::length(across[0]), metal::length(across[1]));
     const float2 inside = metal::max(metal::min(point + 0.5F * pixel, bounds.half_size) - metal::max(point - 0.5F * pixel, -bounds.half_size), 0.0F) / pixel;
     const float2 span = 2.0F * bounds.half_size / pixel;
     const float cut = 0.25F * (1.0F - bounds.filled) * span.x * span.y;
-    const float resolved = metal::smoothstep(0.5F, 2.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
+    const float resolved = metal::smoothstep(0.75F, 1.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
     const float averaged = bounds.filled * inside.x * inside.y;
-    return resolved > 0.0F ? metal::mix(averaged, contour.area(pixel), resolved) : averaged;
+    const auto drawn = [&]() __attribute__((always_inline)) {
+        const float distance = shape_sample(shape, point).distance;
+        const float reach = 0.5F * (metal::length(step[0]) + metal::length(step[1]));
+        const auto edged = [&]() __attribute__((always_inline)) {
+            const float sum = fold(Steps<taps>(), 0.0F, [&](const uint index, const float held) {
+                const float2 cell = (float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F;
+                return held + Shape_contour::of(shape, point + step * cell).turned(across).area(float2(1.0F / float(side)));
+            });
+            return sum / float(taps);
+        };
+        return metal::abs(distance) >= reach ? float(distance < 0.0F) : edged();
+    };
+    return resolved > 0.0F ? metal::mix(averaged, drawn(), resolved) : averaged;
 }
 
 static inline auto outline_coverage(const float distance, const float width, const float band) -> float {
@@ -172,8 +199,9 @@ template <typename Shape>
 static inline auto shape_repeated(const Shape shape, const Shape_contour contour, const Outline_place place, const float period, const float offset = 0.0F) -> Shape_contour {
     const float step = place.period(period);
     const float turns = (place.along - offset) / step;
-    const auto drawn = shape(Dual<2>(step * (turns - metal::rint(turns)), place.slope), Dual<2>(contour.distance, contour.slope));
-    return {drawn.distance.value, drawn.distance.slope, drawn.width};
+    const float own = step * (turns - metal::rint(turns));
+    const auto drawn = [&](const float along) { return shape(Dual<2>(along, place.slope), Dual<2>(contour.distance, contour.slope)); };
+    return Shape_contour::of(shape_union(drawn(own), drawn(own - metal::copysign(step, own)), 0.0F));
 }
 
 static inline auto dashed_outline(

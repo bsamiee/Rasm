@@ -196,7 +196,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         const auto closed = [&]() __attribute__((always_inline)) {
             const float scale = copies.latest[tap.slot].scale;
             const float risen = (tap.side % 2U == 1U ? scale : -scale) * top.distance;
-            copies.fields[tap.slot] = tap.side == 0U ? Shape_sample<float>{top.distance * scale, top.width * scale} : copies.fields[tap.slot];
+            copies.fields[tap.slot] = tap.side == 0U ? top.scaled(scale) : copies.fields[tap.slot];
             copies.slopes[tap.slot] = tap.side == 0U ? float2(0.0F) : copies.slopes[tap.slot] + (tap.side < 3U ? float2(risen, 0.0F) : float2(0.0F, risen));
             return walk;
         };

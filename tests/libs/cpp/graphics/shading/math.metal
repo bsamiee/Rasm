@@ -9,6 +9,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -24,6 +25,8 @@ constant uint probe_case [[function_constant(0)]];
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shading_csg_case : uint32_t { shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph } shading_csg_case;
+
+typedef enum shading_figure : uint32_t { shading_figure_box, shading_figure_disc, shading_figure_cross, shading_figure_ring } shading_figure;
 
 typedef enum shading_distortion_case : uint32_t {
     shading_distortion_case_distorted,
@@ -49,6 +52,12 @@ typedef enum shading_hash_case : uint32_t {
 typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
 
 typedef enum shading_film_case : uint32_t { shading_film_case_drawn, shading_film_case_opaque } shading_film_case;
+
+typedef struct shading_figure_input {
+    float extent;
+    float band;
+    shading_figure kind;
+} shading_figure_input;
 
 typedef struct shading_sample_input {
     packed_float2 point;
@@ -101,6 +110,7 @@ typedef struct shading_lamp_input {
     packed_float3 radiance;
 } shading_lamp_input;
 
+static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
@@ -114,19 +124,20 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 
 // --- [FIELDS]
 
-[[kernel]] void primitive_probe(device Shape_sample<float>* output [[buffer(0)]],
+[[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    output[index] = packed_float2(drawn.distance, drawn.width);
 }
 
 [[kernel]] void csg_probe(
-    device Shape_sample<float>* output [[buffer(0)]], const device Shape_sample<float>* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Shape_sample<float> a = fields[2U * index];
-    const Shape_sample<float> b = fields[2U * index + 1U];
+    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Shape_sample<float> a{fields[index].x, fields[index].y};
+    const Shape_sample<float> b{fields[index].z, fields[index].w};
     const float k = amount[index];
-    output[index] = [&]() -> Shape_sample<float> {
+    const Shape_sample<float> made = [&]() -> Shape_sample<float> {
         switch (shading_csg_case(probe_case)) {
         case shading_csg_case_inverted:
             return shape_inverted(a);
@@ -140,14 +151,16 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
             return shape_morph(a, b, k);
         }
     }();
+    output[index] = packed_float2(made.distance, made.width);
 }
 
-[[kernel]] void field_vm_probe(device Shape_sample<float>* output [[buffer(0)]],
+[[kernel]] void field_vm_probe(device packed_float3* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_sample(Shape_program{records, program}, float2(points[index]));
+    const Shape_sample<float> drawn = shape_sample(Shape_program{records, program}, float2(points[index]));
+    output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
 }
 
 [[kernel]] void outline_probe(
@@ -160,12 +173,22 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 }
 
 [[kernel]] void figure_probe(
-    device float* output [[buffer(0)]], constant packed_float2& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device float* output [[buffer(0)]], constant shading_figure_input& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float2 point(points[index]);
-    const float extent = figure.x;
-    const bool round = figure.y > 0.0F;
-    const Shape_contour contour = round ? Shape_contour::around(point, extent) : Shape_contour::of(rounded_box(float2(extent), 0.0F), point);
-    output[index] = shape_coverage(contour, point, round ? Shape_bounds::disc(extent) : Shape_bounds::box(float2(extent)));
+    const float2 extent(figure.extent);
+    const float band = figure.band * figure.extent;
+    output[index] = [&] {
+        switch (figure.kind) {
+        case shading_figure_box:
+            return shape_coverage(rounded_box(extent, 0.0F), point, Shape_bounds::box(extent));
+        case shading_figure_disc:
+            return shape_coverage(rounded_box(extent, figure.extent), point, Shape_bounds::disc(extent));
+        case shading_figure_cross:
+            return shape_coverage(cross_bars(extent, band, 0.0F), point, Shape_bounds::cross(extent, band));
+        case shading_figure_ring:
+            return shape_coverage(superellipse_ring(extent, 2.0F, band), point, Shape_bounds::ring(figure.extent, band));
+        }
+    }();
 }
 
 [[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {

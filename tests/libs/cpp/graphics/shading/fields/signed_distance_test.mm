@@ -123,7 +123,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
             }));
         };
         CHECK(inverted == std::array{-first_distance, inf});
-        CHECK(joined == std::array{envelope(first_distance, second_distance), second_width});
+        CHECK(joined == std::array{envelope(first_distance, second_distance), second_distance <= std::max(first_distance, 0.0F) ? second_width : first_width});
         CHECK(difference == std::array{-envelope(-first_distance, second_distance), first_width});
         CHECK(intersection == std::array{-envelope(-first_distance, -second_distance), first_width});
         CHECK(morph == std::array{std::lerp(first_distance, second_distance, smoothing), std::lerp(first_width, second_width, smoothing)});
@@ -155,14 +155,14 @@ TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc con
                         | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / subdivisions, float(y)}; }); })
                         | std::views::join
                         | std::ranges::to<std::vector>();
-    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
     std::ranges::for_each(std::views::zip(points, actual), [](const auto& entry) static {
         const auto [point, got] = entry;
         const float x = stretch * point[0];
         const auto nearest = std::clamp(std::round(x / spacing), 0.0F, float(depth - 1));
         const float distance = std::hypot(x - spacing * nearest, point[1]) - 1;
         CAPTURE(point);
-        CHECK_THAT(got, Catch::Matchers::RangeEquals(std::array<float, 2>{distance, 2}, test::Tolerance{2e-6}));
+        CHECK_THAT(got | std::views::take(2), Catch::Matchers::RangeEquals(std::array<float, 2>{distance, 2}, test::Tolerance{2e-6}));
     });
 }
 
@@ -208,6 +208,12 @@ TEST_CASE_METHOD(shading::Probes, "Shapes joined in any order share one outline 
     CHECK(std::ranges::all_of(apart, [](std::array<float, 2> nearest) static { return nearest == std::array{1.0F, 0.25F}; }));
 }
 
+TEST_CASE_METHOD(shading::Probes, "Outlines that run together stay where they are when they join", "[gpu][shading][fields]") {
+    constexpr std::array disc{3.0F, 4.0F, 2.0F, 0.5F};
+    const auto joined = probe<std::array<float, 2>>("join_probe", 1, std::array{disc, disc, disc}, std::array{8.0F});
+    CHECK_THAT(joined.front(), Catch::Matchers::RangeEquals(std::array{3.0F, 0.5F}, test::Tolerance{1e-5}));
+}
+
 TEST_CASE_METHOD(shading::Probes, "A pulse seen through a pixel is the average of its level over that pixel", "[gpu][shading][fields]") {
     constexpr periodic_pulse pulse{.rise = 0.1F, .hold = 0.2F, .fall = 0.4F};
     constexpr int samples = 4096;
@@ -232,12 +238,49 @@ TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and
     const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 1}};
     constexpr std::array<std::array<float, 2>, 4> points{{{2, 3}, {23, 33}, {-6.5F, 3}, {12, -5}}};
     constexpr std::array<std::array<float, 2>, 4> expected{{{0.75F, 0.5F}, {-0.25F, 0.5F}, {0.25F, 0.5F}, {0.75F, 0.5F}}};
-    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
     std::ranges::for_each(std::views::zip(points, expected, actual), [](const auto& entry) static {
         const auto& [point, wanted, got] = entry;
         CAPTURE(point);
-        CHECK_THAT(got, Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
+        CHECK_THAT(got | std::views::take(2), Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
     });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy, and the steps after it return to that copy", "[gpu][shading][fields]") {
+    const auto disc = [](std::array<float, 2> middle, float radius) {
+        return record(primitive(metal_distance_field_code_ellipse, {radius, radius, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}}));
+    };
+    const std::array records{
+        record(primitive(metal_distance_field_code_repeated, {}, {1, 0, 4, 0}, {{{20, 0}, {0, 20}, {0, 0}}})),
+        record(primitive(metal_distance_field_code_repeated, {}, {4, 0, 1, 0}, {{{0, 0}, {0, 0}, {5, 0}}})),
+        disc({5, 0}, 1),
+        disc({0, 0}, 2),
+        record(primitive(metal_distance_field_code_union))
+    };
+    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
+    constexpr std::array<std::array<float, 2>, 5> points{{{5, 0}, {0, 5}, {20, 25}, {40, 20}, {-23.5F, 0}}};
+    constexpr std::array distances{-1.0F, -1.0F, -1.0F, -2.0F, 0.5F};
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
+    std::ranges::for_each(std::views::zip(points, distances, actual), [](const auto& entry) static {
+        const auto& [point, distance, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(double(got[0]), WithinAbs(distance, 1e-4));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own width of ink", "[gpu][shading][fields]") {
+    constexpr float half_width = 0.05F;
+    const std::array records{
+        record(primitive(metal_distance_field_code_box, {20, 20, 0, 0})),
+        record(primitive(metal_distance_field_code_box, {half_width, 30, 0, 0})),
+        record(primitive(metal_distance_field_code_difference))
+    };
+    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
+    constexpr std::array<std::array<float, 2>, 3> points{{{0, 0}, {0.25F, 0}, {3, 0}}};
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
+    CHECK_THAT(double(actual[0][2]), WithinAbs(1.0 - (2.0 * half_width), 1e-4));
+    CHECK_THAT(double(actual[1][2]), WithinAbs(1.0 - (2.0 * half_width), 1e-4));
+    CHECK_THAT(double(actual[2][2]), WithinAbs(1.0, 1e-4));
 }
 
 TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
@@ -246,12 +289,15 @@ TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its o
     const auto points = std::views::indices(side * side)
                         | std::views::transform([](int at) static { return std::array{(float(at % side) - 23.5F) * step, (float(at / side) - 23.5F) * step}; })
                         | std::ranges::to<std::vector>();
-    const auto [size, round] = GENERATE(std::array{0.1F, 1.0F}, std::array{0.25F, 1.0F}, std::array{0.5F, 1.0F}, std::array{0.1F, 0.0F}, std::array{0.25F, 0.0F});
-    CAPTURE(size, round);
-    const auto covered = probe<float>("figure_probe", points.size(), std::array{std::array{size, round}}, points);
+    const auto size = GENERATE(0.1F, 0.25F, 0.5F, 0.75F, 1.0F);
+    const auto [kind, band, share] = GENERATE(std::tuple{shading_figure_box, 0.0F, 4.0},
+        std::tuple{shading_figure_disc, 0.0F, std::numbers::pi},
+        std::tuple{shading_figure_cross, 0.2F, 1.44},
+        std::tuple{shading_figure_ring, 0.2F, 0.36 * std::numbers::pi});
+    CAPTURE(size, kind);
+    const auto covered = probe<float>("figure_probe", points.size(), std::array{shading_figure_input{.extent = size, .band = band, .kind = kind}}, points);
     const double ink = std::ranges::fold_left(covered, 0.0, std::plus{}) * double{step} * double{step};
-    const double area = double{size} * double{size} * (round > 0.0F ? std::numbers::pi : 4.0);
-    CHECK_THAT(ink, Catch::Matchers::WithinRel(area, 0.05));
+    CHECK_THAT(ink, Catch::Matchers::WithinRel(double{size} * double{size} * share, 0.05));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
