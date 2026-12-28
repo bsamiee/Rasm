@@ -28,15 +28,12 @@
                 "base": "crushed_stone",
                 "stones": {
                     "aggregate": {
-                        "packing": { "grading": { "sieves": [{ "opening": 0.131, "passing": 1 }, { "opening": 0.079, "passing": 0.62 }, { "opening": 0.032, "passing": 0.23 }, { "opening": 0.008 }] }, "volume": 0.71, "shape": { "flatness": 0.61, "roundness": 0.15 }, "alignment": 0.62 },
-                        "parts": [
-                            { "name": "sandstone", "kind": { "base": "sandstone", "body": { "color": [0.246, 0.181, 0.121] } }, "share": 0.74 },
-                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.123, 0.108, 0.084] } }, "share": 0.26 }
-                        ]
+                        "packing": { "grading": { "sieves": [{ "opening": 0.158, "passing": 1 }, { "opening": 0.101, "passing": 0.77 }, { "opening": 0.054, "passing": 0.29 }, { "opening": 0.018 }] }, "volume": 0.77, "shape": { "flatness": 0.44, "roundness": 0.15 }, "alignment": 0.62 },
+                        "parts": [{ "name": "sandstone", "kind": { "base": "sandstone", "body": { "color": [0.32, 0.229, 0.154] } }, "share": 0.74 }, { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.197, 0.168, 0.138] } }, "share": 0.26 }]
                     },
-                    "exposure": { "recess": 0.011, "cut": 0.0034, "proud": 0.44, "residue": 0.26 }
+                    "exposure": { "recess": 0.0061, "cut": 0.0062, "proud": 0.23, "residue": 0.17 }
                 },
-                "fines": { "body": { "color": [0.191, 0.119, 0.074] }, "pitch": 0.012, "speckle": 0.18, "relief": 0.00054 }
+                "fines": { "body": { "color": [0.223, 0.163, 0.117] }, "pitch": 0.012, "speckle": 0.18, "relief": 0.00054 }
             }
         ]
     },
