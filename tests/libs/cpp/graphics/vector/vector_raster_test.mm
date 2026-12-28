@@ -565,11 +565,11 @@ TEST_CASE("Dashes measure a straight curve by its length wherever its controls s
     const auto controls = GENERATE(simd_float2{4, 6}, simd_float2{22, 42}, simd_float2{50, 60});
     CAPTURE(controls.x, controls.y);
     Drawing drawing{.viewport = {64, 16}, .background = {}, .dashes = {5, 3}};
-    drawing.draw(drawing.outline(std::views::single(vector_cubic({2, 8}, {controls.x, 8}, {controls.y, 8}, {62, 8})), false), drawing.solid(1, 1, 1, 1)).stroke =
-        drawing.stroke([](vector_stroke& pen) static {
-            pen.width = 3;
-            pen.dash_count = 2;
-        });
+    drawing.draw(drawing.outline(std::views::single(vector_cubic(simd_float2{2, 8}, simd_float2{controls.x, 8}, simd_float2{controls.y, 8}, simd_float2{62, 8})), false), drawing.solid(1, 1, 1, 1))
+        .stroke = drawing.stroke([](vector_stroke& pen) static {
+        pen.width = 3;
+        pen.dash_count = 2;
+    });
     const auto inside = [](simd_double2 at) static { return std::abs(at.y - 8) <= 1.5 && at.x >= 2 && at.x <= 62 && std::fmod(at.x - 2, 8.0) < 5; };
     check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
 }
@@ -617,12 +617,13 @@ TEST_CASE("Dash patterns longer than a line are drawn whole, and one that ends a
     drawing.dashes = lengths;
     drawing.dashes.append_range(std::array{5.0F, 3.0F});
     const auto dashed = [&](float height, std::uint32_t first, std::uint32_t count, float phase) {
-        drawing.draw(drawing.outline(std::views::single(vector_line({4, height}, {76, height})), false), drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([&](vector_stroke& pen) {
-            pen.width = 3;
-            pen.first_dash = first;
-            pen.dash_count = count;
-            pen.dash_phase = phase;
-        });
+        drawing.draw(drawing.outline(std::views::single(vector_line(simd_float2{4, height}, simd_float2{76, height})), false), drawing.solid(1, 1, 1, 1)).stroke =
+            drawing.stroke([&](vector_stroke& pen) {
+                pen.width = 3;
+                pen.first_dash = first;
+                pen.dash_count = count;
+                pen.dash_phase = phase;
+            });
     };
     dashed(6, 0, 70, 0);
     dashed(18, 70, 2, 5);
