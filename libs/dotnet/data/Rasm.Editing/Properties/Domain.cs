@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using PolyType.Abstractions;
 using Rasm.Editing.Quantities;
@@ -13,19 +14,36 @@ namespace Rasm.Editing.Properties;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface IDomains {
+    internal Option<string> Title => None;
+
     internal Option<Domain<T>> Ruled<T>(Key key) where T : notnull;
 }
 
 public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSelf> {
-    public static abstract Seq<DomainRule<TSelf>> Domains { get; }
+    public static virtual Seq<DomainRule<TSelf>> Domains => [];
 
     private static FrozenDictionary<Key, DomainRule<TSelf>> Rules { get; } =
         TSelf.Domains.AsEnumerable().DistinctBy(static rule => rule.Key).ToFrozenDictionary(static rule => rule.Key);
 
+    internal static Option<Domain<T>> Stated<T>(IDomains<TSelf> held, Key key) where T : notnull
+        => held is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed ? Some(typed.Domain(self)) : None;
+
+    Option<Domain<T>> IDomains.Ruled<T>(Key key) => Stated<T>(this, key);
+}
+
+[Description("A type people pick a value of by name and then change. A member that holds one offers its named values, with the settings of the one in use below them")]
+public interface INamedValues<TSelf> : IDomains<TSelf> where TSelf : notnull, INamedValues<TSelf> {
+    public static abstract Seq<(string Name, TSelf Value)> NamedValues { get; }
+
+    private static bool Worded { get; } = typeof(TSelf).GetMethod(nameof(ToString), [])?.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) is false;
+
+    Option<string> IDomains.Title
+        => TSelf.NamedValues.Find(named => named.Value.Equals(this)).Map(static named => named.Name) || Some(Worded ? $"{this}" : StateShape.Worded(typeof(TSelf).Name));
+
     Option<Domain<T>> IDomains.Ruled<T>(Key key)
-        => this is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed
-            ? Some(typed.Domain(self))
-            : None;
+        => key is Key.Path { Segments.IsEmpty: true } && this is T held
+            ? Some<Domain<T>>(new Domain<T>.Offered(TSelf.NamedValues.Choose(static named => named.Value is T value ? Some(value) : None).Add(held).Distinct()))
+            : IDomains<TSelf>.Stated<T>(this, key);
 }
 
 public closed record Domain<T> where T : notnull {
