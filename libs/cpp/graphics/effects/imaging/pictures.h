@@ -238,7 +238,11 @@ static inline auto drawn(const thread Hatching& record, const Site at) -> float4
     const float ink = hatched(
         record,
         [&](const uint index) { return Hatch_layer(at.items<Hatch_layer>()[index]); },
-        [&](const uint, const Hatch_layer layer) { return straight_hatching(record, layer, point, at.pixel); },
+        [&](const uint index, const Hatch_layer layer) {
+            Hatched_rows<> found = straight_hatching(record, layer, point, at.pixel);
+            found.rows.place = wandered(found.rows.place, layer, point, at.pixel, branch(record.seed, 3U * uint(hatch_most_layers) + index));
+            return found;
+        },
         at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F),
         1.0F - metal::saturate(luminance(light)));
     return at.shown(metal::mix(premultiply(at.ink(1U)), premultiply(at.ink(0U)), ink) * light.a);

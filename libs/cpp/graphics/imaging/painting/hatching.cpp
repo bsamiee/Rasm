@@ -41,7 +41,9 @@ auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> lay
         within_limits(work, course.smoothing, course.faint),
         within("hatching.course.motion.span", moves ? std::abs(double{course.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] {
-            return each_row(layers, [](const Hatch_layer& layer, std::uint32_t row) static { return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch); });
+            return each_row(layers, [](const Hatch_layer& layer, std::uint32_t row) static {
+                return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch, layer.patch, layer.turning, layer.wander);
+            });
         });
 }
 
@@ -78,7 +80,10 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
             const auto form = follows ? ground(index, 0U) : Resource::none;
             const Rows_lead lead{.directions = form != Resource::none ? form : shared.directions, .outlines = shared.outlines, .contours = shared.contours, .motion = shared.motion};
             const Stripe_pairs kept{.first = 2U * index, .stripes = imaging_hatching_role_rows, .waves = imaging_hatching_role_rows};
-            return follows || crowds ? stripes(plan, own, Stripe_grid::over(request.width, request.height, own), lead, crowds ? picture : Resource::none, kept) : Solved_stripes{};
+            const bool patched = layers[index].patch > 0.0F;
+            return patched             ? Solved_stripes{.waves = lead.directions}
+                   : follows || crowds ? stripes(plan, own, Stripe_grid::over(request.width, request.height, own), lead, crowds ? picture : Resource::none, kept)
+                                       : Solved_stripes{};
         };
         const auto fields = std::views::indices(work.layer_count) | std::views::transform(solved) | std::ranges::to<std::vector>();
         std::vector<Resource> bound(3U + (3U * hatch_most_layers), Resource::none);
