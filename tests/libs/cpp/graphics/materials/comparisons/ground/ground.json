@@ -4,7 +4,7 @@
         "reference": "Forest Leaves 02_Poly Haven",
         "width": 3.0009725093841553,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.225, 0.111, 0.029] }, "pitch": 0.009, "relief": 0.0012, "mottle": 0.42, "patch": 0.32, "speckle": 0.56 }, "swell": { "amplitude": 0.008, "wavelength": 0.23, "finest": 0.015 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.225, 0.111, 0.029] }, "pitch": 0.009, "relief": 0.0012, "mottle": 0.061, "patch": 0.32, "speckle": 0.56 }, "swell": { "amplitude": 0.008, "wavelength": 0.23, "finest": 0.015 } },
             {
                 "stage": "material_litter",
                 "base": "haircap",
@@ -22,7 +22,7 @@
                 "moisture": 0.28,
                 "leaves": {
                     "oak": {
-                        "heap": { "share": 0.045, "depth": 0.001932, "draping": 0.7 },
+                        "heap": { "share": 0.077, "depth": 0.0037, "draping": 0.49 },
                         "leaf": {
                             "form": { "length": 0.06885, "width": 0.04374, "cup": 0.00136, "ripple": 0.00078, "quilting": 0.00026, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -32,12 +32,12 @@
                             "mass": 0.076,
                             "changes": { "death": { "tissue": { "base": "brown", "browning": 1.09, "air": 0.61, "carotenoid": 0.000053, "anthocyanin": 0.000029 } }, "autumn": { "tissue": { "base": "tan", "air": 0.56, "carotenoid": 0.000044 } } }
                         },
-                        "curl": 0.1971,
-                        "lift": 0.04875,
+                        "curl": 0.33,
+                        "lift": 0.115,
                         "turned": 0.018
                     },
                     "beech": {
-                        "heap": { "share": 0.135, "depth": 0.001311, "draping": 0.78 },
+                        "heap": { "share": 0.231, "depth": 0.0037, "draping": 0.49 },
                         "leaf": {
                             "form": { "length": 0.05265, "width": 0.03078, "cup": 0.00068, "ripple": 0.000546, "quilting": 0.00021, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -47,8 +47,8 @@
                             "mass": 0.076,
                             "changes": { "death": { "tissue": { "base": "brown", "browning": 1.09, "air": 0.61, "carotenoid": 0.000053, "anthocyanin": 0.000029 } }, "autumn": { "tissue": { "base": "tan", "air": 0.56, "carotenoid": 0.000044 } } }
                         },
-                        "curl": 0.1533,
-                        "lift": 0.026,
+                        "curl": 0.33,
+                        "lift": 0.115,
                         "turned": 0.018
                     }
                 }
@@ -60,13 +60,18 @@
                 "moisture": 0.24,
                 "debris": {
                     "bark": { "heap": { "share": 0.34, "depth": 0.0014, "draping": 0.78 }, "piece": { "length": 0.028, "width": 0.43, "tilt": 0.037, "thickness": 0.0012 }, "matrix": { "body": { "roughness": 0.88 } }, "color": [[0, [0.335, 0.156, 0.066]]] },
-                    "chip": { "heap": { "share": 0.26, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } }, "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 }, "matrix": { "body": { "roughness": 0.94 } }, "color": [[0, [0.34, 0.216, 0.126]]] }
+                    "chip": {
+                        "heap": { "share": 0.26, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } },
+                        "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 },
+                        "matrix": { "body": { "roughness": 0.94 } },
+                        "color": [[0, [0.34, 0.216, 0.126]]]
+                    }
                 }
             },
             {
                 "stage": "material_litter",
                 "base": "twigs",
-                "debris": { "twig": { "heap": { "share": 0.062, "depth": 0.0032, "draping": 0.74 }, "piece": { "length": 0.188, "width": 0.047, "thickness": 0.0045, "tilt": 0.018, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.382, 0.287, 0.195] } }, "variety": 0.35 } }
+                "debris": { "twig": { "heap": { "share": 0.134, "depth": 0.0041, "draping": 0.41 }, "piece": { "length": 0.188, "width": 0.039, "thickness": 0.0041, "tilt": 0.042, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.382, 0.287, 0.195] } }, "variety": 0.35 } }
             }
         ]
     },
@@ -165,7 +170,7 @@
         "reference": "Forrest Ground 01_Poly Haven",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.308, 0.211, 0.169], "roughness": 0.94 }, "pitch": 0.0062, "relief": 0.00125, "mottle": 0.24, "patch": 0.41, "speckle": 0.5 }, "swell": { "amplitude": 0.004, "wavelength": 0.4, "finest": 0.014 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.308, 0.211, 0.169], "roughness": 0.94 }, "pitch": 0.0062, "relief": 0.00125, "mottle": 0.061, "patch": 0.41, "speckle": 0.5 }, "swell": { "amplitude": 0.004, "wavelength": 0.4, "finest": 0.014 } },
             {
                 "stage": "material_litter",
                 "base": "bark_mulch",
@@ -183,7 +188,7 @@
                 "moisture": 0.35,
                 "leaves": {
                     "oak": {
-                        "heap": { "share": 0.031, "depth": 0.001932, "draping": 0.7 },
+                        "heap": { "share": 0.053, "depth": 0.0037, "draping": 0.49 },
                         "leaf": {
                             "form": { "length": 0.06885, "width": 0.04374, "cup": 0.00136, "ripple": 0.00078, "quilting": 0.00026, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -193,12 +198,12 @@
                             "mass": 0.076,
                             "changes": { "death": { "tissue": { "base": "brown", "browning": 1.09, "air": 0.61, "carotenoid": 0.000053, "anthocyanin": 0.000029 } }, "autumn": { "tissue": { "base": "tan", "air": 0.56, "carotenoid": 0.000044 } } }
                         },
-                        "curl": 0.1971,
-                        "lift": 0.04875,
+                        "curl": 0.33,
+                        "lift": 0.115,
                         "turned": 0.018
                     },
                     "beech": {
-                        "heap": { "share": 0.091, "depth": 0.001311, "draping": 0.78 },
+                        "heap": { "share": 0.156, "depth": 0.0037, "draping": 0.49 },
                         "leaf": {
                             "form": { "length": 0.05265, "width": 0.03078, "cup": 0.00068, "ripple": 0.000546, "quilting": 0.00021, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -208,8 +213,8 @@
                             "mass": 0.076,
                             "changes": { "death": { "tissue": { "base": "brown", "browning": 1.09, "air": 0.61, "carotenoid": 0.000053, "anthocyanin": 0.000029 } }, "autumn": { "tissue": { "base": "tan", "air": 0.56, "carotenoid": 0.000044 } } }
                         },
-                        "curl": 0.1533,
-                        "lift": 0.026,
+                        "curl": 0.33,
+                        "lift": 0.115,
                         "turned": 0.018
                     }
                 }
@@ -220,7 +225,13 @@
                 "leaves": {
                     "blade": {
                         "heap": { "share": 0.55, "depth": 0.00093, "clustering": { "contrast": 0.83, "reach": [0.18, 0.18, 0] }, "blades": 4 },
-                        "leaf": { "form": { "length": 0.029, "width": 0.0032, "bow": 0.0036 }, "living": { "air": 0.389, "chlorophyll": 0.000324, "carotenoid": 0.000054 }, "upper": { "roughness": 0.95 }, "lower": { "roughness": 0.76 }, "young": { "air": 0.614, "chlorophyll": 0.00014, "carotenoid": 0.000026 } },
+                        "leaf": {
+                            "form": { "length": 0.029, "width": 0.0032, "bow": 0.0036 },
+                            "living": { "air": 0.389, "chlorophyll": 0.000324, "carotenoid": 0.000054 },
+                            "upper": { "roughness": 0.95 },
+                            "lower": { "roughness": 0.76 },
+                            "young": { "air": 0.614, "chlorophyll": 0.00014, "carotenoid": 0.000026 }
+                        },
                         "lift": 0.046
                     }
                 }
@@ -228,7 +239,7 @@
             {
                 "stage": "material_litter",
                 "base": "twigs",
-                "debris": { "twig": { "heap": { "share": 0.047, "depth": 0.0026, "draping": 0.74 }, "piece": { "length": 0.107, "width": 0.085, "thickness": 0.0034, "tilt": 0.018, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.336, 0.288, 0.244] } }, "variety": 0.35 } }
+                "debris": { "twig": { "heap": { "share": 0.134, "depth": 0.0041, "draping": 0.41 }, "piece": { "length": 0.107, "width": 0.039, "thickness": 0.0041, "tilt": 0.042, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.336, 0.288, 0.244] } }, "variety": 0.35 } }
             }
         ]
     },
@@ -322,8 +333,8 @@
                 "base": "wood_chips",
                 "debris": {
                     "chip": {
-                        "piece": { "length": 0.123, "width": 0.415, "thickness": 0.0042, "tilt": 0.107, "raggedness": 0.158, "slimness": 0.086 },
-                        "heap": { "share": 3.3, "depth": 0.0053, "least": 0.51, "draping": 0.42 },
+                        "piece": { "length": 0.123, "width": 0.415, "thickness": 0.0074, "tilt": 0.461, "raggedness": 0.158, "slimness": 0.086 },
+                        "heap": { "share": 2.54, "depth": 0.014, "least": 0.51, "draping": 0.21 },
                         "matrix": { "body": { "roughness": 0.49 }, "relief": 0.00034, "pitch": 0.0034, "mottle": 0.117, "patch": 0.007 },
                         "variety": 0.14,
                         "color": [[0, [0.761, 0.505, 0.319]]]
@@ -331,8 +342,8 @@
                     "[1]": {
                         "name": "splinter",
                         "base": "pine_chip",
-                        "piece": { "length": 0.081, "width": 0.195, "thickness": 0.0023, "tilt": 0.072, "raggedness": 0.07 },
-                        "heap": { "share": 0.86, "depth": 0.0041, "seed": 56 },
+                        "piece": { "length": 0.081, "width": 0.195, "thickness": 0.0056, "tilt": 0.47, "raggedness": 0.07 },
+                        "heap": { "share": 0.86, "depth": 0.011, "seed": 56, "draping": 0.27 },
                         "matrix": { "body": { "roughness": 0.76 }, "mottle": 0.16, "relief": 0.00016 },
                         "variety": 0.2,
                         "color": [[0, [0.56, 0.312, 0.158]]]

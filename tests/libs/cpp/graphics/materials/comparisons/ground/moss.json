@@ -38,7 +38,7 @@
                 "base": "straw",
                 "debris": {
                     "straw": {
-                        "heap": { "share": 0.046, "depth": 0.00065, "clustering": { "contrast": 0.72 } },
+                        "heap": { "share": 0.14, "depth": 0.00065, "clustering": { "contrast": 0.72 } },
                         "piece": { "length": 0.019, "width": 0.12, "thickness": 0.00076, "tilt": 0.049, "raggedness": 0.165 },
                         "matrix": { "body": { "roughness": 0.83 }, "mottle": 0.43 },
                         "color": [[0, [0.455, 0.197, 0.093]]],
@@ -46,7 +46,18 @@
                     }
                 }
             },
-            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "piece": { "length": 0.009, "thickness": 0.0014 }, "heap": { "share": 0.038 }, "variety": 0.57 } } }
+            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "piece": { "length": 0.009, "thickness": 0.0014 }, "heap": { "share": 0.038 }, "variety": 0.57 } } },
+            {
+                "stage": "material_litter",
+                "base": "seedlings",
+                "leaves": {
+                    "seedling": {
+                        "heap": { "share": 0.039, "depth": 0.0029, "blades": 6 },
+                        "leaf": { "form": { "length": 0.0043, "width": 0.0027, "cup": 0.00042 }, "living": { "base": "yellow", "air": 0.69, "chlorophyll": 0.000004, "carotenoid": 0.000087 }, "young": { "base": "yellow", "air": 0.68, "chlorophyll": 0.000007, "carotenoid": 0.000113 } },
+                        "lift": 0.45
+                    }
+                }
+            }
         ]
     },
     {
@@ -75,7 +86,7 @@
         "reference": "Moss Forest Ground_Textures",
         "width": 1,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.028, 0.032, 0.008] }, "pitch": 0.006, "relief": 0.000105, "mottle": 0.41, "patch": 0.05, "speckle": 0.18 }, "swell": { "amplitude": 0.00312, "wavelength": 0.187, "finest": 0.044, "skew": -0.74 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.028, 0.032, 0.008] }, "pitch": 0.006, "relief": 0.000105, "mottle": 0.41, "patch": 0.05, "speckle": 0.18 }, "swell": { "amplitude": 0.011, "wavelength": 0.142, "finest": 0.044, "skew": 1.16 } },
             {
                 "stage": "material_litter",
                 "base": "haircap",
@@ -85,12 +96,12 @@
                             "form": { "length": 0.011, "width": 0.00165, "bow": 0.0011, "cup": 0.00005 },
                             "upper": { "roughness": 0.95 },
                             "lower": { "roughness": 0.94 },
-                            "living": { "air": 0.069, "chlorophyll": 0.00063, "carotenoid": 0.00013 },
-                            "young": { "air": 0.159, "chlorophyll": 0.00024, "carotenoid": 0.00008 },
+                            "living": { "air": 0.069, "chlorophyll": 0.00034, "carotenoid": 0.00016 },
+                            "young": { "air": 0.159, "chlorophyll": 0.00017, "carotenoid": 0.000112 },
                             "wood": { "air": 0.116, "chlorophyll": 0.000402 }
                         },
-                        "heap": { "share": 2.95, "depth": 0.00014, "blades": 12, "clustering": { "contrast": 0.95, "reach": [0.081, 0.081, 0] }, "draping": 0.93 },
-                        "lift": 0.015
+                        "heap": { "share": 2.95, "depth": 0.0033, "blades": 12, "clustering": { "contrast": 0.95, "reach": [0.081, 0.081, 0] }, "draping": 0.45 },
+                        "lift": 0.41
                     }
                 }
             },
@@ -114,10 +125,10 @@
                     "exposure": { "recess": 0.023, "cut": 0.002, "proud": 0.21, "fillet": 0.007, "residue": 0.08 },
                     "aggregate": {
                         "packing": {
-                            "volume": 0.72,
+                            "volume": 0.53,
                             "grading": { "sieves": [{ "opening": 0.172, "passing": 1 }, { "opening": 0.124, "passing": 0.72 }, { "opening": 0.081, "passing": 0.34 }, { "opening": 0.047, "passing": 0.091 }, { "opening": 0.032 }] },
-                            "film": 0.0027,
-                            "shape": { "base": "river", "raggedness": 0.027, "fraying": 0.18 }
+                            "film": 0.011,
+                            "shape": { "base": "river", "raggedness": 0.014, "fraying": 0.18, "roundness": 0.91 }
                         },
                         "parts": [
                             { "name": "sandstone", "share": 0.69, "kind": { "base": "sandstone", "body": { "color": [0.123, 0.082, 0.051] }, "clouding": 0.083, "variety": 0.24 } },
@@ -125,11 +136,15 @@
                             { "name": "siltstone", "share": 0.15, "kind": { "base": "sandstone", "body": { "color": [0.138, 0.103, 0.078] }, "clouding": 0.071, "variety": 0.13 } }
                         ]
                     },
-                    "roughness": 0.84,
-                    "face": { "amplitude": 0.00052, "wavelength": 0.05 }
+                    "roughness": 0.52,
+                    "face": { "amplitude": 0.00011, "wavelength": 0.05 }
                 }
             },
-            { "stage": "material_growth", "base": "moss", "cover": { "fronts": { "preference": { "least": 1.63, "moisture": 0.38, "pit": 5.1, "cluster": 0.072, "clustering": 0.52 } }, "thickness": 0.0025, "matter": { "fresh": { "color": [0.068, 0.083, 0.013] }, "aged": { "color": [0.038, 0.033, 0.009] } } } }
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "cover": { "fronts": { "preference": { "least": 1.63, "moisture": 0.38, "pit": 6.7, "cluster": 0.072, "clustering": 0.52, "seam": 2.4 } }, "thickness": 0.0074, "matter": { "fresh": { "color": [0.068, 0.083, 0.013] }, "aged": { "color": [0.038, 0.033, 0.009] } } }
+            }
         ]
     },
     {
@@ -148,20 +163,30 @@
                     "patch": 0.37,
                     "speckle": 0.216,
                     "skin": { "burnish": 0 },
-                    "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.034, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "seed": 22, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
+                    "spots": {
+                        "color": [0.199, 0.191, 0.129],
+                        "dark": [0.412, 0.394, 0.304],
+                        "opacity": 0.81,
+                        "roughness": 0.84,
+                        "marks": { "base": "specks", "share": 0.034, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "seed": 22, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } }
+                    }
                 }
             },
             {
                 "stage": "material_growth",
                 "base": "algae",
                 "cover": {
-                    "matter": { "fresh": { "color": [0.108, 0.104, 0.042], "roughness": 0.86 }, "aged": { "color": [0.073, 0.069, 0.028], "roughness": 0.88 } },
-                    "fronts": { "preference": { "least": 0, "clustering": 0.54, "cluster": 0.38 }, "sites": { "delay": 0.26, "spacing": 0.012 } },
+                    "matter": { "fresh": { "color": [0.261, 0.282, 0.146], "roughness": 0.86 }, "aged": { "color": [0.201, 0.181, 0.117], "roughness": 0.88 } },
+                    "fronts": { "preference": { "least": 0, "clustering": 0.21, "cluster": 0.38, "runoff": 3.5, "seam": 4.3 }, "sites": { "delay": 0.26, "spacing": 0.012 } },
                     "building": 0.44,
                     "thickness": 0.00024
                 }
             },
-            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.118, 0.11, 0.028] }, "aged": { "color": [0.086, 0.073, 0.021] } }, "thickness": 0.00059, "fronts": { "preference": { "least": 1.32, "cluster": 0.12, "clustering": 0.72 }, "sites": { "delay": 11 } } } }
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "cover": { "matter": { "fresh": { "color": [0.118, 0.11, 0.028] }, "aged": { "color": [0.086, 0.073, 0.021] } }, "thickness": 0.00059, "fronts": { "preference": { "least": 1.32, "cluster": 0.12, "clustering": 0.24, "runoff": 3.1, "seam": 5.2 }, "sites": { "delay": 11 } } }
+            }
         ]
     },
     {

@@ -8,7 +8,7 @@
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.022,
+                "depth": 0.032,
                 "loss": 0.086,
                 "cycles": 19,
                 "curl": 0.59,
@@ -21,7 +21,7 @@
                         "bend": 0.34,
                         "turn": 1.2,
                         "spread": 0.95,
-                        "division": 0.11,
+                        "division": 0,
                         "coarsening": 0,
                         "aperture_spread": 0.38,
                         "spacing": 1.17,
@@ -34,7 +34,7 @@
                 },
                 "loosened": 2.25
             },
-            { "stage": "material_shrinkage", "base": "skin", "loss": 0.024, "drying": 0.71, "pattern": { "filling": { "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0004, "opacity": 0.39 } } }
+            { "stage": "material_shrinkage", "base": "skin", "loss": 0.006, "drying": 0.71, "pattern": { "filling": { "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0004, "opacity": 0.39 } } }
         ]
     },
     {
@@ -84,7 +84,17 @@
         "reference": "Cracked Clay Ground_12358_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "pasture_soil", "fines": { "body": { "color": [0.053, 0.029, 0.018] }, "relief": 0.00042, "speckle": 0.24, "pitch": 0.009 } },
+            {
+                "stage": "material_bed",
+                "base": "pasture_soil",
+                "fines": {
+                    "body": { "color": [0.053, 0.029, 0.018] },
+                    "relief": 0.00042,
+                    "speckle": 0.24,
+                    "pitch": 0.009,
+                    "spots": { "color": [0.456, 0.317, 0.164], "dark": [0.235, 0.161, 0.094], "opacity": 0.96, "marks": { "base": "specks", "size": 0.0086, "share": 0.074, "halvings": 2, "raggedness": 0.31, "depth": 0.0008, "easing": 0.17, "seed": 52 } }
+                }
+            },
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
@@ -150,7 +160,8 @@
                     "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.46, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.00076, "opacity": 0.59 },
                     "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
                 }
-            }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.251, 0.26, 0.269] } } }
         ]
     },
     {
