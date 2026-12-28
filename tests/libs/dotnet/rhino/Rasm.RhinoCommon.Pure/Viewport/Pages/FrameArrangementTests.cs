@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using CsCheck;
 using Rasm.RhinoCommon.Viewport.Pages;
+using Rasm.Skia.Layout;
 using Rhino.Geometry;
 using Xunit;
 
@@ -29,7 +30,7 @@ public sealed class FrameArrangementTests {
                     -origin + sizes.Sum(static size => size.Height) + clearance, 0);
                 Seq<Guid> ids = toSeq(Enumerable.Range(1, sizes.Length).Reverse().Select(static index => new Guid(index, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)));
                 HashMap<Guid, BoundingBox> frames = toHashMap(ids.Zip(sizes, static (id, size) => (id, new BoundingBox(-7, 4, 0, size.Width - 7, size.Height + 4, 0))));
-                FrameArrangement arrangement = new FrameArrangement.Distribute(ids, vertical ? PaperAxis.Vertical : PaperAxis.Horizontal);
+                FrameArrangement arrangement = new FrameArrangement.Distribute(ids, vertical ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal);
                 Seq<(Guid Id, Vector3d Offset)> placed = arrangement.Offsets(field, frames);
                 Assert.Equal(ids, placed.Map(static row => row.Id));
                 Vector3d along = vertical ? Vector3d.YAxis : Vector3d.XAxis;
