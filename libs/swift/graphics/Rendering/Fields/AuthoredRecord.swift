@@ -46,7 +46,7 @@ public struct AuthoredRecord: Equatable, Sendable {
     }
 
     package let name: String
-    internal let layout: RecordLayout
+    package let layout: RecordLayout
     package let bytes: Data
     package let members: [Member]
     package let controls: [FieldControl]

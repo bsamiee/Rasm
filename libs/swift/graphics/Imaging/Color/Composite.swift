@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Color
+internal import Encoding
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -10,7 +11,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum BlendingSpace: Hashable, Sendable {
+@TaggedCodable(tag: "kind") public enum BlendingSpace: Hashable, Sendable {
     case sceneLinear(white: Float = 1, grey: Float = 0.18)
     case logarithmic(white: Float = 1, grey: Float = 0.18, latitude: Float = 10)
     case display(white: Float = 1)

@@ -111,6 +111,8 @@ extension EffectDraw {
 
     internal func holds(_ record: String) -> Bool { authored.name == record }
 
+    internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
+
     internal func driven(by control: FieldControl, of record: String) -> Self {
         var copy = self
         switch (holds(record), function == Self.unchanged.function) {

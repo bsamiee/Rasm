@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Encoding
 public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -7,7 +8,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
     public var mix: Varying = 1
     public var blend: Blending_mode_code = .blending_mode_code_normal
     public var space: BlendingSpace = .display()
@@ -41,6 +42,8 @@ extension Effect {
         to mask: Following? = nil, least: Double = 0, mix: Double = 1, blend: Blending_mode_code = .blending_mode_code_normal, space: BlendingSpace = .display(), keepsReach: Bool = false
     ) -> Limited<Self> { Limited(base: self, limit: EffectLimit(mix: Varying(mix, follows: mask, least: least), blend: blend, space: space, keepsReach: keepsReach)) }
 }
+
+extension Limited: WrappedEffect { internal var layer: EffectLayer { .limit(limit) } }
 
 extension EffectLimit {
     internal func within(_ outer: Self?) -> Self {

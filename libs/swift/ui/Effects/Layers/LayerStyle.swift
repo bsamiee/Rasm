@@ -119,7 +119,7 @@ extension LayerStyle {
 
     private func isStressed(in context: EffectContext) -> Bool {
         switch (context.contrast, line, ink) {
-        case (.increased, .some, .even(.theme)): true
+        case (.increased, .some, .even(.token)): true
         case (_, _, _): false
         }
     }

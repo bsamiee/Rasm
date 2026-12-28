@@ -8,7 +8,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct PlacedOutline: FieldDesign {
+internal struct PlacedOutline: Codable, FieldDesign {
     let center: SIMD2<Float>
     let half: SIMD2<Float>
     let corner: Float
@@ -25,7 +25,7 @@ private struct PlacedOutline: FieldDesign {
     }
 }
 
-public struct FieldPreview: DrawnEffect {
+public struct FieldPreview: Codable, DrawnEffect {
     public var shown: Varying
 
     public init(_ shown: Varying) { self.shown = shown }
