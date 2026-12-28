@@ -82,6 +82,23 @@ public sealed class GalleryTests(RasterFixture ui) {
     }
 
     [Fact]
+    public void PicturesOfAnyProportionFillEachRowAtOneHeightAndTheLastRowStaysNoTaller() {
+        HashMap<Key, float> proportions = [(new Key.Named("wide"), 3f), (new Key.Named("tall"), 0.5f), (new Key.Named("square"), 1f), (new Key.Named("last"), 1.5f)];
+        Seq<Key> keys = [new Key.Named("wide"), new Key.Named("tall"), new Key.Named("square"), new Key.Named("last")];
+        CollectionView<Key> gallery = Tiles(keys, new Arrangement.Gallery { RowHeight = Some<Func<int, StyleLength>>(static _ => new StyleLength(80f)), Spacing = new StyleLength(6f) }) with {
+            Proportion = Some<Func<Key, Factor>>(key => Factor.Clamped(proportions[key])),
+        };
+        Mount shown = ui.Open(gallery, new SKSize(330f, 480f));
+        Seq<SKRect> tiles = keys.Map(key => Framed(shown, key)).Strict();
+
+        Assert.All(keys.Zip(tiles), pair => Assert.Equal(proportions[pair.First], pair.Second.Width / pair.Second.Height, 0.05f));
+        Assert.Equal(tiles[0].Height, tiles[2].Height, 0.5f);
+        Assert.True(tiles[0].Height < 80f && tiles[2].Right - tiles[0].Left > 300f);
+        Assert.True(tiles[3].Top >= tiles[0].Bottom);
+        Assert.Equal(80f, tiles[3].Height, 0.5f);
+    }
+
+    [Fact]
     public void OnlyTheOddSectionSpansItsLeadingTileAcrossBothColumns() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d"), new Key.Named("e")];
         CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),

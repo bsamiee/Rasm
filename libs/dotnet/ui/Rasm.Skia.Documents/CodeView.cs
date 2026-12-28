@@ -5,7 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;

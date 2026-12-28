@@ -1,21 +1,13 @@
-using System.ComponentModel;
 using System.Globalization;
-using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
@@ -32,16 +24,6 @@ namespace Rasm.Skia.Tests.Controls;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ControlsTests(RasterFixture ui) {
-    private sealed record TableRow(Key Key, string Name, string Group);
-
-    private sealed record TreeItem(string Name, Seq<TreeItem> Children);
-
-    internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
-
-    internal sealed record Catalogued(Seq<Tagged> Rows) {
-        public Seq<Key> Chosen { get; init; }
-    }
-
     internal sealed record Switched(bool On);
 
     private static readonly Key s_current = new Key.Named("current");
@@ -141,76 +123,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Empty(finished.Value);
     }
 
-    // --- [ROWS]
-
-    [Fact]
-    public void NumericCollationBreaksTiesWithinEachGroup() {
-        Context context = ui.Context;
-        Key nameCol = new Key.Named("name");
-        Key groupCol = new Key.Named("group");
-        Seq<TableRow> items = [
-            new(new Key.Ordinal(0u), "item 10", "B"),
-            new(new Key.Ordinal(1u), "item 20", "A"),
-            new(new Key.Ordinal(2u), "item 2", "B"),
-        ];
-        Seq<Column<TableRow>> columns = [
-            new(nameCol, nameof(TableRow.Name)) { Text = Some<Func<TableRow, string>>(static row => row.Name) },
-            new(groupCol, nameof(TableRow.Group)) { Text = Some<Func<TableRow, string>>(static row => row.Group) },
-        ];
-        Table<TableRow> table = new(new Content<Seq<TableRow>>.Ready(items), static row => row.Key, columns) {
-            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort",
-                Some(Seq((groupCol, ListSortDirection.Ascending), (nameCol, ListSortDirection.Ascending))), static _ => unitIO),
-        };
-
-        Seq<View> drawn = Flattened(table.Drawn(context), context);
-        View.List body = Assert.Single(drawn.OfType<View.List>());
-        Assert.Equal<Key>([items[1].Key, items[2].Key, items[0].Key], body.Keys);
-    }
-
-    [Fact]
-    public void AThirdHeaderPressRemovesTheSort() {
-        Key colA = new Key.Named("a");
-        const string Title = "Alpha";
-        Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
-        Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new(new Key.Ordinal(0u), "one", "g")]), static row => row.Key,
-            [new Column<TableRow>(colA, Title) { Width = new Sizing.Fixed(new StyleLength(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
-            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
-        };
-
-        Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKRect header = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(Title)).Frame;
-        SKPoint center = new(header.MidX, header.MidY);
-
-        _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
-            (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)),
-            (Pointer(EditPhase.Begin, center), 50, None), (Pointer(EditPhase.Commit, center), 60, None));
-
-        Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(colA, ListSortDirection.Ascending)], [(colA, ListSortDirection.Descending)], []],
-            sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));
-    }
-
-    [Fact]
-    public void FilteringAnOutlineKeepsMatchingAncestorsAtTheirOriginalDepth() {
-        TreeItem leafA = new("a", []);
-        TreeItem leafB = new("b", []);
-        TreeItem branch1 = new("branch-1", [leafA, leafB]);
-        TreeItem leafC = new("c", []);
-        TreeItem branch2 = new("branch-2", [leafC]);
-        TreeItem root = new("root", [branch1, branch2]);
-
-        HashSet<string> opened = ["root", "branch-1"];
-        Seq<OutlineRow<TreeItem>> rows = OutlineRow<TreeItem>.Flatten(
-            [root],
-            static node => node.Children,
-            static node => new Key.Named(node.Name),
-            (node, _) => opened.Contains(node.Name),
-            Some<Func<TreeItem, bool>>(static node => node.Name is "b" or "c"));
-
-        Assert.Equal(
-            Seq(("root", 0, DisclosureState.Open), ("branch-1", 1, DisclosureState.Open), ("b", 2, DisclosureState.Leaf), ("branch-2", 1, DisclosureState.Closed)),
-            rows.Map(static row => (row.Item.Name, row.Depth, row.Disclosure)));
-        Assert.Equal<Option<bool>>([true, true, None, false], rows.Map(static row => row.Disclosure.Expanded));
-    }
+    // --- [SEARCH]
 
     public static TheoryData<string, string, string[]> SearchHits
         => new() {
@@ -240,226 +153,5 @@ public sealed class ControlsTests(RasterFixture ui) {
             : None);
 
         Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}", ("owner", "Ada"), (nameof(count), count)));
-    }
-
-    // --- [QUANTITIES]
-
-    // --- [COLLECTIONS]
-
-    [Fact]
-    public void AnAddCommandCannotRunForOnlyTheFirstOfTwoSelectedCollections() {
-        Catalogued empty = new([]);
-        Catalogued full = new([new Tagged("First", "a")]);
-        Atom<Seq<Catalogued>> added = Atom(Seq<Catalogued>());
-        Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued state) => state.Rows)) {
-            Added = Some<Command<Catalogued>>(new Command<Catalogued>.Run(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : s_refusal)),
-        };
-        Snapshot<Catalogued> selected = new([empty, full], static (_, _) => unitIO);
-
-        Assert.True(Assert.IsType<CollectionView<Tagged>>(Form.Control(items, selected)).Added.IsNone);
-        CollectionView<Tagged> allowed = Assert.IsType<CollectionView<Tagged>>(Form.Control(items, selected with { Targets = [empty] }));
-        _ = Assert.Single(allowed.Added.ToSeq()).Run();
-        Assert.Equal<Catalogued>([empty], added.Value);
-    }
-
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
-        Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
-        Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
-        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
-            key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
-            Arrangement = new Arrangement.Tabs(),
-            Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Some<Selection>(new Selection.One(keys.Head)), static _ => unitIO) { Settable = true },
-            Ordered = ordered,
-            Removable = removable,
-        };
-
-        Seq<View> drawn = Flattened(tabs, ui.Context);
-        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
-        drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
-            .Iter(view => Assert.IsType<Interaction.Press>(Assert.Single(view.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run());
-        Key later = new Key.Named("c");
-        Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
-        Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
-        Assert.True(choose.Order.Exists(static order => order.Settable));
-    }
-
-    [Fact]
-    public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
-        Tagged wanted = new("Veil", "a");
-        Tagged other = new("Glow", "b");
-        CollectionView<Tagged> gallery = new(new Bound<Seq<Tagged>>(s_current, "Tiles", Some(Seq(wanted, other)), static _ => unitIO),
-            item => new Item<Tagged>(item.Name) { Terms = item == wanted ? ["haze", "mist"] : ["light"] },
-            static item => new Key.Named(item.Code)) {
-            Find = Search.Of("MIST"),
-            Arrangement = new Arrangement.Gallery(),
-        };
-        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Spoken[RasterFixture.Pane].Flattened;
-
-        Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => Shows(node, new Key.Named(wanted.Code))).Spoken.Label);
-        Assert.DoesNotContain(nodes, node => Shows(node, new Key.Named(other.Code)));
-    }
-
-    [Fact]
-    public void ListRowsShareTheRoomOfTheListUpToTheirLimitAndNeverBelowTheirContent() {
-        Arrangement.List rows = new() {
-            Height = new Sizing.Fixed(new StyleLength(200f)),
-            RowHeight = Sizing.Fill with { Limits = new Limits(None, Some(new StyleLength(64f))) },
-        };
-        Seq<Key> Keys(int count) => [.. Enumerable.Range(1, count).Select(static index => new Key.Ordinal((uint)index))];
-        CollectionView<Key> List(Seq<Key> keys, Arrangement.List arrangement)
-            => new(new Bound<Seq<Key>>(new Key.Named("rows"), "Rows", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
-                Arrangement = arrangement,
-            };
-        Seq<SKRect> Heights(Seq<Key> keys, Arrangement.List arrangement) {
-            Mount shown = ui.Open(List(keys, arrangement), new SKSize(280f, 480f));
-            return keys.Map(key => Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame)
-                .Add(Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).Frame).Strict();
-        }
-
-        Seq<SKRect> few = Heights(Keys(2), rows);
-        Seq<SKRect> shared = Heights(Keys(5), rows);
-        Seq<SKRect> many = Heights(Keys(20), rows);
-        float natural = Heights(Keys(1), rows with { RowHeight = Sizing.Content })[0].Height;
-
-        SKRect viewport = shared[5];
-
-        Assert.All(few.Take(2), static row => Assert.Equal(64f, row.Height, 0.5f));
-        Assert.All(shared.Take(5), row => Assert.Equal(shared[0].Height, row.Height, 0.5f));
-        Assert.InRange(shared[0].Height, natural + 1f, 63f);
-        Assert.InRange(viewport.Bottom - shared[4].Bottom, -0.5f, shared[0].Top - viewport.Top + 0.5f);
-        Assert.All(many.Take(20), row => Assert.Equal(natural, row.Height, 0.5f));
-    }
-
-    [Fact]
-    public void ACompactListScrollsTheWholeNewlyChosenRowInsideTheViewport() {
-        Seq<Key> keys = [.. Enumerable.Range(1, 32).Select(static index => new Key.Ordinal((uint)index))];
-        Bound<Selection> selection = new(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[0]))), static _ => unitIO) { Settable = true };
-        Arrangement.List rows = new() { Height = new Sizing.Fixed(new StyleLength(72f)), ScrollChosenIntoView = true };
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(new Key.Named(nameof(keys)), "Rows", Some(keys), static _ => unitIO),
-            static key => new Item<Key>(key.Identifier), identity) { Arrangement = rows, Chosen = Some(selection) };
-        SKSize size = new(280f, 480f);
-        Mount ordinary = ui.Open(list, size);
-        float natural = Assert.Single(ordinary.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
-        CollectionView<Key> compact = list with { Arrangement = rows with { Compact = true } };
-        Mount initial = ui.Open(compact, size);
-        CollectionView<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
-        Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
-        SKRect row = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[27])).Frame;
-        SKRect viewport = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).VisibleFrame.IfNone(SKRect.Empty);
-
-        Assert.Equal(72f, viewport.Height, 0.5f);
-        Assert.True(row.Height > 0f && row.Height < natural);
-        Assert.Equal(Assert.Single(initial.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
-        Assert.InRange(row.Top, viewport.Top, viewport.Bottom);
-        Assert.InRange(row.Bottom, row.Top, viewport.Bottom);
-    }
-
-    [Fact]
-    public void OpenSheetBodiesFollowTheirOwnersEvenWhenTheyWereChosenInReverse() {
-        Seq<Tagged> rows = [new("First", "north"), new("Middle", "east"), new("Last", "south")];
-        Selection.Many selection = new([new Key.Named(rows[2].Code), new Key.Named(rows[0].Code)]);
-        Group<Tagged> detail = new(new Display<Tagged, View>(static (item, _) => Some<View>(new View.Text(item.Code))));
-        CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
-            item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
-            Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
-            Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
-        };
-        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[RasterFixture.Pane].Flattened;
-        SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[0].Code))).Frame;
-        SKRect middle = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
-        SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[2].Code))).Frame;
-        SKRect north = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[0].Code)).Frame;
-        SKRect south = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[2].Code)).Frame;
-
-        Assert.True(first.Top < north.Top && north.Bottom <= middle.Top);
-        Assert.True(last.Top < south.Top);
-        Assert.DoesNotContain(nodes, node => node.Spoken.Label == Some(rows[1].Code));
-    }
-
-    public static TheoryData<View> ZeroWidthCards
-        => [
-            new CollectionView<Key>(new Bound<Seq<Key>>(RasterFixture.Pane, "Tiles", Some<Seq<Key>>([new Key.Ordinal(0), new Key.Ordinal(1)]), static _ => unitIO),
-                static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(0f)) } },
-        ];
-
-    [Theory]
-    [MemberData(nameof(ZeroWidthCards), DisableDiscoveryEnumeration = true)]
-    public void AZeroTileWidthKeepsCardsInOneColumn(View cards) {
-        Seq<View.Grid> grids = toSeq(Flattened(cards, ui.Context).OfType<View.Grid>()).Strict();
-        Assert.All(grids, static grid => Assert.Single(grid.Columns.Sizes));
-        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], grids.Bind(static grid => grid.Rows.Flatten()).Choose(static view => view.Key));
-    }
-
-    [Fact]
-    public void OnlyTheOddSectionSpansItsLeadingTileAcrossBothColumns() {
-        Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d"), new Key.Named("e")];
-        CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),
-            key => new Item<Key>(key.Identifier) { Section = keys.Take(3).Exists(taken => taken == key) ? "Paper" : "Glass" }, identity) {
-            Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(96f)) },
-        };
-        Mount mount = ui.Open(gallery, new SKSize(250f, 640f));
-        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame).Strict();
-
-        Assert.Equal(tiles[1].Left, tiles[0].Left, 0.5f);
-        Assert.Equal(tiles[2].Right, tiles[0].Right, 0.5f);
-        Assert.True(tiles[0].Bottom <= tiles[1].Top);
-        Assert.Equal(tiles[1].Top, tiles[2].Top, 0.5f);
-        Assert.True(tiles[3].Right <= tiles[4].Left);
-        Assert.Equal(tiles[3].Top, tiles[4].Top, 0.5f);
-    }
-
-    [Fact]
-    public void AThumbnailListMarksEachRowByItsOwnOutcomeAndByTheHoverOfAnotherView() {
-        Key failed = new Key.Named("failed");
-        Key omitted = new Key.Named("omitted");
-        Key linked = new Key.Named("linked");
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Prints", Some(Seq(failed, omitted, linked)), static _ => unitIO), key => new Item<Key>(key.Identifier) {
-            Progress = key == failed ? Some<Progress>(new Progress.Failed(Fault.Of(SkiaReason.Missing, key))) : None,
-            Omitted = key == omitted,
-        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers()))), static key => key) {
-            Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(60f)), new Sizing.Fixed(new StyleLength(40f)))) },
-            Hover = Some(linked),
-        };
-        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
-
-        Assert.Equal(toHashSet(Seq(StyleState.Refused)), Assert.Single(drawn, view => view.Key == Some(failed)).Style.States);
-        Assert.Equal(toHashSet(Seq(StyleState.Muted)), Assert.Single(drawn, view => view.Key == Some(omitted)).Style.States);
-        Assert.Equal(toHashSet(Seq(StyleState.Highlighted)), Assert.Single(drawn, view => view.Key == Some(linked)).Style.States);
-    }
-
-    [Fact]
-    public void ASeparatedListRulesBetweenItsRowsAndNotAboveOrBelowThem() {
-        Seq<Key> keys = [new Key.Named("pool"), new Key.Named("gate"), new Key.Named("court")];
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Views", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), static key => key) {
-            Arrangement = new Arrangement.List { Separators = true },
-        };
-
-        Assert.Equal(2, Flattened(list.Drawn(ui.Context), ui.Context).Count(static view => view.Style.Role == Some(StyleRole.Divider)));
-        Assert.Equal(0, Flattened((list with { Arrangement = new Arrangement.List() }).Drawn(ui.Context), ui.Context)
-            .Count(static view => view.Style.Role == Some(StyleRole.Divider)));
-    }
-
-    [Fact]
-    public void AThumbnailRowDrawsItsShareAlongThePictureAndOffersOnlyItsPrimaryActionInline() {
-        Item<Key> face = new Item<Key>("Garden side") {
-            Reading = Some("Due 03:11"),
-            Progress = Some<Progress>(new Progress.Running(Some((Done: 3L, Total: 4L)))),
-            Actions = [Row.Run<Key>("Retry last", static _ => unitIO) with { Emphasis = Emphasis.Primary }, Row.Run<Key>("Rename", static _ => unitIO)],
-        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())));
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Night", Some(Seq(s_current)), static _ => unitIO), _ => face, static key => key) {
-            Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(70f)), new Sizing.Fixed(new StyleLength(48f)))) },
-        };
-        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
-        View well = Assert.Single(drawn, static view => view.Style.Role == Some(StyleRole.Well));
-        Figure.Region share = Assert.Single(Flattened(well, ui.Context).OfType<View.Mark>().Select(static mark => mark.Figure).OfType<Figure.Region>());
-
-        Assert.Equal(Some((0f, 0.75f)), share.First.Map(static span => (span.From, span.To)));
-        Assert.Empty(drawn.OfType<ProgressIndicator>());
-        Assert.Contains("Due 03:11", Texts(drawn), StringComparer.Ordinal);
-        Assert.Contains("Retry last", Texts(drawn), StringComparer.Ordinal);
-        Assert.DoesNotContain("Rename", Texts(drawn), StringComparer.Ordinal);
     }
 }

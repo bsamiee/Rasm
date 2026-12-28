@@ -40,7 +40,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         return List.Height is Sizing.Fixed ? scroll : Resized(scroll, Rows.Rows.Count * extent, culture);
 
         View Shared(Func<View, Key, View> member)
-            => new View.Flex(PhysicalAxis.Vertical, Rows.Sections.Bind(section => section.Name.Map(name => CollectionRows<T>.Heading(name, section.Rows[0].Key)).ToSeq().Add(
+            => new View.Flex(PhysicalAxis.Vertical, Rows.Sections.Bind(section => section.Name.Map(name => CollectionRows<T>.Heading(name, section.Rows[0].Key, section.Rows.Count, culture)).ToSeq().Add(
                 new View.Flex(PhysicalAxis.Vertical, section.Rows.Map(row => Seq(member(Element(row, culture), row.Key)))
                     .Intersperse(List.Separators ? Seq(View.Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
                     Gap = Gap.Row,
@@ -51,7 +51,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
             };
 
         View Windowed(Func<View, Key, View> member)
-            => Rows.Windowed(addition, (row, last) => member(Element(row, culture, separated: List.Separators && !last), row.Key),
+            => Rows.Windowed(addition, culture, (row, last) => member(Element(row, culture, separated: List.Separators && !last), row.Key),
                 (row, _) => Unfolded(row.Key) ? extent + row.Item.Face.Body.Count * context.Theme.Control * 2f : extent, extent) with {
                 Anchor = List.ScrollChosenIntoView ? Selection.Of(Collection.Chosen).Lead : None,
             };

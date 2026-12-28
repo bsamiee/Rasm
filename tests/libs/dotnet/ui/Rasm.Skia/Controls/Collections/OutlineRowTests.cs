@@ -1,5 +1,6 @@
 using Rasm.Editing;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Navigation;
 using Xunit;
 
 namespace Rasm.Skia.Tests.Controls.Collections;

@@ -161,20 +161,13 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             pieces ? Collection.Transfers(frame.Choose) : Behavior.None, frame.Context, along);
     }
 
-    private ComparedPicture Pictured(OutlineRow<CollectionItem<T>> row, ImageRules rules) {
-        T item = row.Item.Item;
-        ItemPicture picture = row.Item.Face.Picture.IfNone(static () => new ItemPicture.Drawn(new View.Layers { Style = StyleRole.Well }));
-        bool drawn = picture is ItemPicture.Drawn;
-        Option<SKRect> bounds = Collection.RegisteredBounds.Map(read => read(item));
-        return new(picture) {
+    private ComparedPicture Pictured(OutlineRow<CollectionItem<T>> row, ImageRules rules)
+        => new(row.Item.Face.Picture.IfNone(static () => new ItemPicture.Drawn(new View.Layers { Style = StyleRole.Well }))) {
             Key = row.Key,
             Name = row.Item.Face.Name,
-            Registration = Collection.Registration.Map(register => register(item))
-                || bounds.Filter(rect => drawn && ImageRegistration.Unit.Contains(rect) && ImageRules.FinitePositive(rect.Size))
-                    .Map(static window => ImageRegistration.Whole with { Window = window }),
-            Rules = rules with { Source = drawn ? None : bounds },
+            Registration = Collection.Registration.Map(register => register(row.Item.Item)),
+            Rules = rules,
         };
-    }
 
     // --- [TILES]
 

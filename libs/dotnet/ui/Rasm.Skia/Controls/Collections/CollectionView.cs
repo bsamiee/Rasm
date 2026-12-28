@@ -14,7 +14,6 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -72,8 +71,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Factor Aspect { get; init; } = Factor.Unit;
     [Description("Columns and rows a tile of a gallery covers. Tiles fill the gaps beside a larger one in the order of the items")]
     public Option<Func<T, CellSpan>> Span { get; init; }
+    [Description("Width over height of an item's picture. Rows of a gallery then run edge to edge, with whole pictures at one height")]
+    public Option<Func<T, Factor>> Proportion { get; init; }
     public Option<ImageComparison> Compared { get; init; }
-    public Option<Func<T, SKRect>> RegisteredBounds { get; init; }
+    [Description("Which part of an item's picture is compared with the others, and how it lies on them")]
     public Option<Func<T, ImageRegistration>> Registration { get; init; }
     public Option<Func<T, float>> Weight { get; init; }
     public Option<Func<Seq<(T Item, float Start, float End)>, View>> Track { get; init; }

@@ -49,7 +49,7 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
         ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Option<Selection> selection = Collection.Chosen.Bind(static bound => bound.Value);
         Interaction.Choose choose = Collection.Chooser(Rows) with { Toggles = Collection.ToggleOnPress || selection.Exists(static held => held is Selection.Many) };
-        return new View.Scroll(PhysicalAxis.Vertical, choose.Drawn(member => Rows.Windowed(Collection.Addition(culture),
+        return new View.Scroll(PhysicalAxis.Vertical, choose.Drawn(member => Rows.Windowed(Collection.Addition(culture), culture,
             (row, last) => member(Sheet(row, last), row.Key), (row, last) => Extent(row, last) + (IsOpen(row.Key) ? row.Item.Face.Body.Count * theme.Control * 2f : 0f), pitch) with {
             Anchor = selection.Bind(static held => held.Lead),
             Style = stack,

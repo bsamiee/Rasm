@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -24,31 +25,34 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
 
         internal SKSize Covered(CellSpan span) => new(Extent(Width, span.Columns), span.Rows is 1 ? HeightOf(span.Columns) : Extent(HeightOf(1), span.Rows));
 
-        internal float Reach(Seq<Placed> band)
-            => float.Max(Extent(HeightOf(1), band.Max(static cell => cell.End) - band[0].Line), band.Max(cell => Covered(cell.Span).Height));
+        internal float Extent(float size, int count) => count * size + (count - 1) * Gap;
+    }
 
-        private float Extent(float size, int count) => count * size + (count - 1) * Gap;
+    private sealed record Band(Seq<(Placed Cell, SKSize Size)> Cells, Tracks Tracks, float Height, bool Fixed) {
+        internal Key Key { get; } = new Key.Named($"{nameof(Slots.Grid)}:{Cells[0].Cell.Row.Key.Identifier}");
     }
 
     internal View Drawn(Context context) {
+        CultureInfo culture = context.Format.Culture;
         Columns columns = Fitted(context).IfNone(() => Filled(context));
-        Tracks tracks = new(toSeq(Enumerable.Repeat(columns.Track, columns.Count)));
         ElementStyle spacing = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(columns.Gap))] });
-        Seq<(Option<string> Name, Key First, Seq<Seq<Placed>> Bands)> sections = Rows.Sections.Map(section =>
-            (section.Name, section.Rows[0].Key, Banded(section.Rows, columns.Count))).Strict();
-        HashMap<Key, Seq<Placed>> bands = Keyed.Index(sections.Bind(static section => section.Bands).Map(static band => (KeyOf(band), band)));
-        Lazy<HashMap<Key, Key>> entries = new(() => Keyed.Index(sections.Bind(static section => section.Bands).Bind(static band => band.Map(cell => (cell.Row.Key, KeyOf(band))))));
-        bool spatial = Collection.Span.IsSome && sections.Count is 1;
+        Seq<(Option<View> Heading, Seq<Band> Bands)> sections = Rows.Sections.Map(section => (
+            section.Name.Map(name => CollectionRows<T>.Heading(name, section.Rows[0].Key, section.Rows.Count, culture)),
+            Collection.Proportion.Map(proportion => Justified(section.Rows, proportion, columns, context.Width)).IfNone(() => Gridded(section.Rows, columns)))).Strict();
+        Seq<Band> bands = sections.Bind(static section => section.Bands).Strict();
+        HashMap<Key, Band> byKey = Keyed.Index(bands.Map(static band => (band.Key, band)));
+        Lazy<HashMap<Key, Key>> entries = new(() => Keyed.Index(bands.Bind(static band => band.Cells.Map(placed => (placed.Cell.Row.Key, band.Key)))));
+        bool spatial = Collection.Span.IsSome && Collection.Proportion.IsNone && sections.Count is 1;
         Interaction.Choose choose = Collection.Chooser(Rows) with { Entry = key => entries.Value.Find(key).IfNone(key) };
         Accessible speech = Collection.CollectionSpeech(choose, spatial ? AccessRole.Grid : AccessRole.List, PhysicalAxis.Vertical);
         return choose.Drawn(member => new View.Scroll(PhysicalAxis.Vertical, CollectionRows<T>.Lined(
-            sections.Map(static section => (section.Name, section.First, section.Bands.Map(KeyOf))), Collection.Addition(context.Format.Culture),
-            key => bands.Find(key).Map<View>(band => new View.Grid(tracks, band.Map(cell => member(Carded(cell, columns, spatial, context), cell.Row.Key))) {
+            sections.Map(static section => (section.Heading, section.Bands.Map(static band => band.Key))), Collection.Addition(culture),
+            key => byKey.Find(key).Map<View>(band => new View.Grid(band.Tracks, band.Cells.Map(placed => member(Carded(placed.Cell, placed.Size, band.Fixed, columns.Captioned, spatial, culture), placed.Cell.Row.Key))) {
                 Style = spacing,
                 Align = UnitPoint.Center,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             }),
-            key => bands.Find(key).Map(band => columns.Reach(band)), context.Theme.Control) with {
+            key => byKey.Find(key).Map(static band => band.Height), context.Theme.Control) with {
             Anchor = Selection.Of(Collection.Chosen).Lead.Bind(lead => entries.Value.Find(lead)),
             Style = spacing,
             Align = UnitPoint.Center,
@@ -56,11 +60,9 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             KeepsEnd = Collection.Follows,
             Behavior = Collection.Transfers(choose),
             Spoken = spatial ? speech with {
-                Grid = new AccessGrid { RowCount = sections[0].Bands.Flatten().Max(static cell => cell.End), ColumnCount = columns.Count },
+                Grid = new AccessGrid { RowCount = bands.Bind(static band => band.Cells).Max(static placed => placed.Cell.End), ColumnCount = columns.Count },
             } : speech,
         }.Grown());
-
-        static Key KeyOf(Seq<Placed> band) => new Key.Named($"{nameof(Slots.Grid)}:{band[0].Row.Key.Identifier}");
     }
 
     // --- [COLUMNS]
@@ -102,14 +104,34 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             }
         });
 
-    // --- [CELLS]
+    // --- [BANDS]
 
-    private Seq<Seq<Placed>> Banded(Seq<OutlineRow<CollectionItem<T>>> rows, int count) {
-        bool leads = Collection.Span.IsNone && Layout.FillOdd && count >= 2 && (int.IsOddInteger(rows.Count) || !Collection.Asked.Terms.IsEmpty);
-        return Collection.Span.IsNone && !leads
-            ? toSeq(rows.AsEnumerable().Chunk(count)).Map((line, at) => toSeq(line).Map((row, column) => new Placed(row, at, column, new CellSpan(1, 1), at)).Strict()).Strict()
-            : toSeq(Packed(rows.Map((row, at) => (row, Collection.Span.Map(span => span(row.Item.Item)).IfNone(() => new CellSpan(leads && at is 0 ? 2 : 1, 1)))), count)
-                .GroupAdjacent(static cell => cell.Band, static (_, band) => toSeq(band).Strict())).Strict();
+    private Seq<Band> Gridded(Seq<OutlineRow<CollectionItem<T>>> rows, Columns columns) {
+        Tracks tracks = new(toSeq(Enumerable.Repeat(columns.Track, columns.Count)));
+        bool leads = Collection.Span.IsNone && Layout.FillOdd && columns.Count >= 2 && (int.IsOddInteger(rows.Count) || !Collection.Asked.Terms.IsEmpty);
+        return (Collection.Span.IsNone && !leads
+            ? toSeq(rows.AsEnumerable().Chunk(columns.Count)).Map((line, at) => toSeq(line).Map((row, column) => new Placed(row, at, column, new CellSpan(1, 1), at)).Strict())
+            : toSeq(Packed(rows.Map((row, at) => (row, Collection.Span.Map(span => span(row.Item.Item)).IfNone(() => new CellSpan(leads && at is 0 ? 2 : 1, 1)))), columns.Count)
+                .GroupAdjacent(static cell => cell.Band, static (_, cells) => toSeq(cells).Strict())))
+            .Map(cells => {
+                Seq<(Placed Cell, SKSize Size)> sized = cells.Map(cell => (Cell: cell, Size: columns.Covered(cell.Span))).Strict();
+                return new Band(sized, tracks, float.Max(columns.Extent(columns.HeightOf(1), cells.Max(static cell => cell.End) - cells[0].Line), sized.Max(static cell => cell.Size.Height)), columns.Fixed);
+            }).Strict();
+    }
+
+    private static Seq<Band> Justified(Seq<OutlineRow<CollectionItem<T>>> rows, Func<T, Factor> proportion, Columns columns, float room) {
+        float tallest = columns.HeightOf(1);
+        (Seq<Seq<(OutlineRow<CollectionItem<T>> Row, float Share)>> full, Seq<(OutlineRow<CollectionItem<T>> Row, float Share)> last, _) = rows.Fold(
+            (Full: Seq<Seq<(OutlineRow<CollectionItem<T>> Row, float Share)>>(), Line: Seq<(OutlineRow<CollectionItem<T>> Row, float Share)>(), Reach: 0f), (state, row) => {
+                float share = (float)proportion(row.Item.Item);
+                float reach = state.Reach + (state.Line.IsEmpty ? 0f : columns.Gap) + share * tallest;
+                return reach >= room ? (state.Full.Add(state.Line.Add((row, share))), [], 0f) : (state.Full, state.Line.Add((row, share)), reach);
+            });
+        return (last.IsEmpty ? full : full.Add(last)).Map((line, at) => {
+            float height = float.Max(1f, float.Min(tallest, Extents.WithoutGaps(room, columns.Gap, line.Count) / line.Sum(static cell => cell.Share)));
+            return new Band(line.Map((cell, column) => (new Placed(cell.Row, at, column, new CellSpan(1, 1), at), new SKSize(cell.Share * height, height))).Strict(),
+                new Tracks(line.Map<Sizing>(cell => new Sizing.Fixed(new StyleLength(cell.Share * height)))), height, Fixed: true);
+        }).Strict();
     }
 
     private static Seq<Placed> Packed(Seq<(OutlineRow<CollectionItem<T>> Row, CellSpan Span)> items, int count)
@@ -126,19 +148,20 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             int Available(int start) => Enumerable.Range(start, span.Columns).Max(track => state.Free.Find(track).IfNone(0));
         }).Cells;
 
-    private View Carded(Placed cell, Columns columns, bool spatial, Context context) {
-        SKSize footprint = columns.Covered(cell.Span);
+    // --- [CELLS]
+
+    private View Carded(Placed cell, SKSize size, bool isFixed, bool captioned, bool spatial, CultureInfo culture) {
         View card = new Card<T>(Collection, Rows, cell.Row, Rows.ByKey[cell.Row.Key].Index) {
-            BoxSizing = new BoxSizing(Sizing.Fill, columns.Fixed ? new Sizing.Fixed(new StyleLength(footprint.Height)) : Sizing.Content) {
-                Aspect = columns.Fixed ? None : Factor.Validated(footprint.Width / footprint.Height).ToOption(),
+            BoxSizing = new BoxSizing(Sizing.Fill, isFixed ? new Sizing.Fixed(new StyleLength(size.Height)) : Sizing.Content) {
+                Aspect = isFixed ? None : Factor.Validated(size.Width / size.Height).ToOption(),
                 Span = cell.Span,
             },
-            Footprint = footprint,
+            Footprint = size,
             Policy = Layout.Footprint,
-            Named = columns.Captioned,
-            Valued = columns.Captioned,
-            Offers = columns.Captioned,
-        }.Drawn(context.Format.Culture);
+            Named = captioned,
+            Valued = captioned,
+            Offers = captioned,
+        }.Drawn(culture);
         return spatial ? card with {
             Spoken = card.Spoken with {
                 Role = AccessRole.GridCell,

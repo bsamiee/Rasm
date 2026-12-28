@@ -1,7 +1,10 @@
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SuperLinq;
@@ -67,25 +70,29 @@ internal sealed class CollectionRows<T> where T : notnull {
 
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 
-    internal static View Heading(string name, Key first)
-        => new View.Text(name) {
+    internal static View Heading(string name, Key first, int count, CultureInfo culture)
+        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(name) { Role = TypeRole.Label, MaxLines = 1 }, CommandAppearance.Badge(count.ToString("N0", culture))) {
             Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
-            Role = TypeRole.Label,
+            Align = UnitPoint.Leading,
             Style = StyleRole.Header,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
-            Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Heading,
+                Label = name,
+                Help = Readout.Words.Write(culture, "Item.Count", ("count", count)),
+            },
         };
 
-    internal View.List Windowed(Option<View> addition, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
+    internal View.List Windowed(Option<View> addition, CultureInfo culture, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
         Func<OutlineRow<CollectionItem<T>>, bool, float> estimate, float fallback) {
         HashSet<Key> ends = toHashSet(Sections.Choose(static section => section.Rows.Last).Map(static row => row.Key));
-        return Lined(Sections.Map(static section => (section.Name, section.Rows[0].Key, section.Rows.Map(static row => row.Key))), addition,
+        return Lined(Sections.Map(section => (section.Name.Map(name => Heading(name, section.Rows[0].Key, section.Rows.Count, culture)), section.Rows.Map(static row => row.Key))), addition,
             key => ByKey.Find(key).Map(entry => draw(entry.Row, ends.Contains(key))), key => ByKey.Find(key).Map(entry => estimate(entry.Row, ends.Contains(key))), fallback);
     }
 
-    internal static View.List Lined(Seq<(Option<string> Name, Key First, Seq<Key> Lines)> sections, Option<View> addition,
+    internal static View.List Lined(Seq<(Option<View> Heading, Seq<Key> Lines)> sections, Option<View> addition,
         Func<Key, Option<View>> draw, Func<Key, Option<float>> estimate, float fallback) {
-        Seq<(Option<View> Heading, Seq<Key> Lines)> headed = sections.Map(static section => (section.Name.Map(name => Heading(name, section.First)), section.Lines)).Strict();
+        Seq<(Option<View> Heading, Seq<Key> Lines)> headed = sections.Strict();
         HashMap<Key, View> extras = Keyed.Index((headed.Choose(static section => section.Heading) + addition.ToSeq()).Choose(static view => view.Key.Map(key => (key, view))));
         return new View.List(PhysicalAxis.Vertical,
             (headed.Bind(static section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Lines) + addition.Bind(static view => view.Key).ToSeq()).Strict(),
