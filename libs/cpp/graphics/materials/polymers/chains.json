@@ -1,7 +1,7 @@
 {
     "material_fading": {
         "drying_oil": {
-            "source": "Getty, Solvent Gels for the Cleaning of Works of Art, p. 25, https://d2aohiyo3d3idm.cloudfront.net/publications/virtuallibrary/0892365013.pdf. Aged linseed oil yellows more in darkness and light partly clears the color. Time constants, absorption, exposure through glass and unevenness are estimates.",
+            "source": "Getty, Paints Based on Drying-Oil Media, p. 25, https://d2aohiyo3d3idm.cloudfront.net/publications/virtuallibrary/0892365013.pdf. Aged linseed oil yellows more in darkness and light partly clears the color. Time constants, absorption, exposure through glass and unevenness are estimates.",
             "years": 4,
             "brightness": 0.17,
             "filtered": 0.5,

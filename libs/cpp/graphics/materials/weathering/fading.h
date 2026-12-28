@@ -90,8 +90,8 @@ static inline auto incident_daylight(const Surface_state& held, const float sun,
     const float parted = crazes.active() ? metal::saturate(safe_div(open, holding, float(open > 0.0F))) : 0.0F;
     const Strand_sample cracks = parted > 0.0F ? crazes.sampled(straight_guide(held.site, direction, held.period)) : Strand_sample{};
     const float formed = safe_div(duration, darkening);
-    const float dose = formed + safe_div(light, clearing);
-    const float reversible = amber * safe_div(formed, dose) * -expm1(-dose);
+    const float turnover = formed + safe_div(light, clearing);
+    const float reversible = amber * safe_div(formed, turnover) * -expm1(-turnover);
     const float3 absorbed = (yellowing * struck + reversible) * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
     const auto aged = turbid(faded.surface, whitening * loosened * (1.0F - held.wear) + glinting * parted * cracks.coverage(), Band_spectrum::reflecting(absorbed));
     const auto matte = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::coat_roughness>(
