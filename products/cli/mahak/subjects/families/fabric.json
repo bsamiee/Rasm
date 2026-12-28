@@ -122,7 +122,7 @@
         "formed": [
             { "base": "satin", "stage": "material_weave", "warp": { "yarn": { "color": [0.13, 0.006, 0.006] } }, "weft": { "yarn": { "color": [0.13, 0.006, 0.006] } } },
             { "stage": "material_laid_work", "base": "satin_stitch", "cords": { "thread": { "strand": { "color": [0.66, 0.42, 0.17] } } } },
-            { "stage": "material_sequins", "base": "lehenga" }
+            { "stage": "material_beadwork", "base": "lehenga" }
         ]
     },
     {
