@@ -72,9 +72,9 @@ class FilmProcess(DescribedEnum):
     TELEVISION_COPY = auto(), "Black and white copy for television"
 
     @property
-    def strip(self) -> str:
-        """Strip that is looked at in the end, the film of the camera where nothing was printed."""
-        return "camera" if self in {FilmProcess.SLIDE, FilmProcess.KODACHROME, FilmProcess.INSTANT} else "print"
+    def is_seen_itself(self) -> bool:
+        """Whether the film of the camera is looked at in the end, as nothing was printed."""
+        return self in {FilmProcess.SCAN, FilmProcess.SLIDE, FilmProcess.KODACHROME, FilmProcess.INSTANT}
 
 
 class FilmAge(DescribedEnum):
@@ -125,7 +125,7 @@ type Share = Annotated[float, msgspec.Meta(ge=0.0, le=100.0)]
 class StripMarks(msgspec.Struct, frozen=True, kw_only=True):
     """Marks that travel with the strip. At 1 each comes as often as on a strip in fair use, at 0 not at all."""
 
-    dust: Annotated[Share, msgspec.Meta(description="Specks on the print, dark", extra={"usual": (0.0, 5.0)})] = 1.0
+    dust: Annotated[Share, msgspec.Meta(description="Specks on the strip that is seen, dark but for a negative under a scanner", extra={"usual": (0.0, 5.0)})] = 1.0
     negative_dirt: Annotated[Share, msgspec.Meta(description="Specks on the negative, which print white", extra={"usual": (0.0, 5.0)})] = 0.0
     short_fibers: Annotated[Share, msgspec.Meta(description="Short pale fibers", extra={"usual": (0.0, 5.0)})] = 0.0
     lint: Annotated[Share, msgspec.Meta(description="Long curled fibers", extra={"usual": (0.0, 10.0)})] = 1.0
@@ -194,10 +194,12 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
         return combined(open_library(), queue.upload(from_display(picture))).map(worn)
 
     def _photograph(self, scene: bpy.types.Scene, library: EffectLibrary, /) -> Mapping[str, object]:
-        """States the film of a scene at its frame, all but where the picture lies on it."""
+        """States the film of a scene at its frame, all but where the picture lies on it. The film that ran through the gate, with its joints and lines, is the negative where the print is on paper."""
         looks = partial(_look, library)
         gauge, marks, events = looks("Film_gauge", self.gauge.native), self.marks, self.events
-        across, (pace,) = gauge["picture"][0] / looks("Film_gauge", FilmGauge.SUPER_35.native)["picture"][0], gauge["rate"]
+        (enlarged,), (pace,) = looks("Film_process", self.process.name.lower())["printing.enlargement"], gauge["rate"]
+        on_paper = enlarged > 1.0
+        across = gauge["picture"][1 if "travel" in gauge else 0] / looks("Film_gauge", FilmGauge.SUPER_35.native)["picture"][0]
 
         def begun(frame: int) -> int:
             """Number of the film's frame that shows at a frame of the scene."""
@@ -212,20 +214,27 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             return ({"base": look, **_scaled(looks("Film_marks", look), across, "across"), **spanned},)
 
         def worn(marks: tuple[Mapping[str, object], ...]) -> Mapping[str, object]:
-            lifted = {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) - int(looks("Film_event", "reel_end")["span.count"][0])}},)} if events.reel_end > 0 else {}
+            """Marks of a strip or gate, most of them where the reel ends, as the event rises to the middle of its frames."""
+            lifted = {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) + 1 - int(looks("Film_event", "reel_end")["span.count"][0]) // 2}},)} if events.reel_end > 0 else {}
             return {"wear": {"marks": marks, **lifted}} if marks else {}
 
         kinds = ("dust", "short_fibers", "lint", "scratches", "abrasion", "cinch", "chips", "mold", "water")
-        travelling = (
-            *(mark for kind in kinds for mark in scattered(kind, getattr(marks, kind))),
+        strewn = tuple(mark for kind in kinds for mark in scattered(kind, getattr(marks, kind)))
+        run = (
             *(placed("base_line") if marks.base_line else ()),
             *(placed("tide_lines") if marks.tide_lines else ()),
             *(() if events.joint is FilmJoint.NONE else placed(events.joint.name.lower(), events.joint_frame)),
             *(placed("running_scratch", events.scratch_frame) if events.scratch_frame > 0 else ()),
         )
-        dirt = scattered("negative_dirt", marks.negative_dirt) if self.process.strip == "print" else ()
-        negative = {"damage": {"base": "print"}, **worn(dirt)} if dirt else {}
-        shown = {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}, **worn(travelling)}
+        dirt = scattered("negative_dirt", marks.negative_dirt) if self.process is FilmProcess.SCAN or not self.process.is_seen_itself else ()
+        strip = {"grain": (self.grain,) * 3, "reel": self.seed}
+        aged = {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}}
+        negative, shown = ((*run, *dirt), strewn) if on_paper else (dirt, (*strewn, *run))
+        strips = (
+            {"camera": {**strip, **aged, **worn((*strewn, *run, *dirt))}}
+            if self.process.is_seen_itself
+            else {"camera": {**strip, **({"damage": {"base": "print"}, **worn(negative)} if negative else {})}, "print": {**strip, **aged, **worn(shown)}}
+        )
 
         gate, held = self.gate, looks("Film_gate", self.gate.look.name.lower())
         lamp = {"flicker": gate.flicker, "flutter": 12.0} if gate.flicker > 0.0 else {}
@@ -238,9 +247,8 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             "gauge": {"base": self.gauge.native},
             "seconds": max(scene.frame_current, 0) / rate(scene),
             "finish": {"color": self.color},
-            "camera": {"grain": (self.grain,) * 3, "reel": self.seed, **(shown if self.process.strip == "camera" else negative)},
-            "print": {"reel": self.seed, **(shown if self.process.strip == "print" else {})},
-            **({"showing": {"gate": passing, **worn(caught)}} if gate.use else {}),
+            **strips,
+            **({"taking" if on_paper else "showing": {"gate": passing, **worn(caught)}} if gate.use else {}),
             **({"leaks": leaks} if leaks else {}),
         }
 
