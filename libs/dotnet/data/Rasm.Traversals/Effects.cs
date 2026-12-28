@@ -4,13 +4,13 @@ namespace Rasm.Traversals;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Effects {
+public static class Effects {
     extension<TItem>(IEnumerable<TItem> items) {
         public IO<TState> FoldWhileM<TState>(TState initial, Func<TState, TItem, K<IO, Next<TState, TState>>> step)
             => IO.liftVAsync(scope => {
                 scope.Token.ThrowIfCancellationRequested();
                 IEnumerator<TItem> cursor = items.GetEnumerator();
-                return FinishAsync(() => Monad.recur(initial, Advance).RunAsync(scope), _ => IO.lift(cursor.Dispose), scope);
+                return IOResources.FinishAsync(() => Monad.recur(initial, Advance).RunAsync(scope), _ => IO.lift(cursor.Dispose), scope);
 
                 K<IO, Next<TState, TState>> Advance(TState state) {
                     scope.Token.ThrowIfCancellationRequested();
@@ -55,14 +55,14 @@ public static partial class Effects {
             TState initial, Func<TState, TItem, K<IO, Next<TState, TResult>>> step, Func<TState, TResult> complete,
             Func<TState, Error, K<IO, Error>>? sourceFailure = null)
             => IO.liftVAsync(async scope => {
-                using EnvIO masked = Mask(scope);
+                using EnvIO masked = IOResources.Mask(scope);
                 TState latest = initial;
                 IAsyncEnumerator<TItem> cursor = await Read(() => {
                     scope.Token.ThrowIfCancellationRequested();
                     return ValueTask.FromResult(items.GetAsyncEnumerator(scope.Token));
                 }).RunAsync(masked).ConfigureAwait(true);
 
-                return await FinishAsync(
+                return await IOResources.FinishAsync(
                     () => Monad.recur(initial, Advance).RunAsync(masked),
                     _ => Read(() => cursor.DisposeAsync().ToUnit()), scope).ConfigureAwait(true);
 
@@ -84,7 +84,7 @@ public static partial class Effects {
                     => IO.liftVAsync(operation).IfFail(error => (sourceFailure is null ? IO.pure(error)
                         : IO.lift(() => sourceFailure(latest, error).As()).Flatten().Try().runFin.As()
                             .Map(mapped => mapped.IfFail(failure => error + failure)))
-                        .Bind(mapped => Resume(Fin.Fail<T>(mapped), scope.Token)));
+                        .Bind(mapped => IOResources.Resume(Fin.Fail<T>(mapped), scope.Token)));
             });
     }
 }
