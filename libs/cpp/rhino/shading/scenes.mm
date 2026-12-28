@@ -25,6 +25,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -41,10 +42,15 @@
 #include "surfaces.h"
 #include "surfaces.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
+using data::outcomes::filled;
 using data::outcomes::fold;
 using data::outcomes::iterate;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::shading {
@@ -129,7 +135,7 @@ auto source_of(const CRhinoObject& object) -> std::expected<Mesh_source, values:
     const auto* const geometry = object.Geometry();
     const auto meshed = [](Render_meshes held) static {
         const bool drawn = std::ranges::any_of(held.meshes, [](const auto& mesh) static { return mesh != nullptr && mesh->FaceCount() > 0; });
-        return values::require(drawn, values::Rhino_error::missing).transform([&] { return Mesh_source{std::move(held)}; });
+        return require(drawn, values::Rhino_error::missing).transform([&] { return Mesh_source{std::move(held)}; });
     };
     const auto of_brep = [&](const ON_Brep& brep) {
         auto meshes = std::views::indices(brep.m_F.Count()) | std::views::transform([&](int face) { return brep.m_F[face].SharedMesh(ON::render_mesh); }) | std::ranges::to<std::vector>();
@@ -137,7 +143,7 @@ auto source_of(const CRhinoObject& object) -> std::expected<Mesh_source, values:
     };
     const auto of_subd = [](const ON_SubD& subd) static {
         const Limit_mesh held{subd.SubDSurfaceMesh()};
-        return values::require(held.mesh.FragmentCount() > 0U, values::Rhino_error::missing).transform([&] { return Mesh_source{held}; });
+        return require(held.mesh.FragmentCount() > 0U, values::Rhino_error::missing).transform([&] { return Mesh_source{held}; });
     };
     const auto of_others = [&] {
         const bool mesh = ON_Mesh::Cast(geometry) != nullptr;
@@ -247,8 +253,8 @@ auto Surface::of(std::span<const rhino_shaded_surface> stated) -> std::expected<
                 .translucent = row.translucent
             };
         };
-        return values::require(row.slot != rhino_shading_no_slot, values::Rhino_error::out_of_range).and_then([&] {
-            return values::build_from(made,
+        return require(row.slot != rhino_shading_no_slot, values::Rhino_error::out_of_range).and_then([&] {
+            return build_from(made,
                 values::elements_of(row.faces, row.face_count).and_then([](std::span<const rhino_component_index> rows) static { return traverse(rows, values::component_index_of); }),
                 values::elements_of(row.instances_outermost_first, row.instance_count),
                 values::check(std::bit_cast<ON_Xform>(row.object_to_material_meters)));
@@ -277,7 +283,7 @@ auto Mesh::of(id<MTLDevice> device, Mesh_source source) -> std::expected<Mesh, v
     graphics::scheduling::Storing storing{.memory = {.device = device}};
     const auto vertices = storing.copy(std::views::zip_transform(vertex, made.positions, made.normals) | std::ranges::to<std::vector>());
     const auto indices = storing.copy(made.indices);
-    return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return values::require(!made.indices.empty(), values::Rhino_error::missing); }).transform([&] {
+    return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return require(!made.indices.empty(), values::Rhino_error::missing); }).transform([&] {
         return Mesh{
             .source = std::move(source),
             .middle = middle,
@@ -301,20 +307,21 @@ auto Mesh::triangles(std::span<const ON_COMPONENT_INDEX> faces) const -> std::ex
                     return std::views::counted(found.m_fi, static_cast<std::ptrdiff_t>(found.m_Fcount)) | std::ranges::to<std::vector<std::size_t>>();
                 };
                 const bool named = by_face ? ngon.has_value() : face.m_type == held.face && face.m_index >= 0;
-                return values::require(named, by_face ? values::Rhino_error::missing : values::Rhino_error::mismatched).transform([&] {
+                return require(named, by_face ? values::Rhino_error::missing : values::Rhino_error::mismatched).transform([&] {
                     return ngon ? of_ngon(*ngon) : std::vector{static_cast<std::size_t>(face.m_index)};
                 });
             },
             [&](const Limit_mesh&) {
                 auto rows =
                     std::views::indices(subd_faces.size()) | std::views::filter([&](std::size_t row) { return std::cmp_equal(subd_faces[row], face.m_index); }) | std::ranges::to<std::vector>();
-                return values::all(values::require(face.m_type == ON_COMPONENT_INDEX::TYPE::subd_face, values::Rhino_error::mismatched), values::require(!rows.empty(), values::Rhino_error::missing))
-                    .transform([&] { return std::move(rows); });
+                return all(require(face.m_type == ON_COMPONENT_INDEX::TYPE::subd_face, values::Rhino_error::mismatched), require(!rows.empty(), values::Rhino_error::missing)).transform([&] {
+                    return std::move(rows);
+                });
             }
         });
     };
     const auto range_of = [this](std::size_t row) {
-        return values::require(row + 1UZ < starts.size(), values::Rhino_error::out_of_range).transform([&] { return rhino_range{.first = starts[row], .count = starts[row + 1UZ] - starts[row]}; });
+        return require(row + 1UZ < starts.size(), values::Rhino_error::out_of_range).transform([&] { return rhino_range{.first = starts[row], .count = starts[row + 1UZ] - starts[row]}; });
     };
     const auto chosen = [&] {
         return traverse(faces, rows_of).and_then([&](const std::vector<std::vector<std::size_t>>& rows) { return traverse(rows | std::views::join, range_of); }).transform(merged);
@@ -324,13 +331,13 @@ auto Mesh::triangles(std::span<const ON_COMPONENT_INDEX> faces) const -> std::ex
 
 auto Mesh::coordinates(const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error> {
     const auto of_mesh = [&](const ON_Mesh& mesh) {
-        return values::filled(ON_SimpleArray<ON_3fPoint>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_3fPoint>& at) {
+        return filled(ON_SimpleArray<ON_3fPoint>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_3fPoint>& at) {
             return mapping.GetTextureCoordinates(mesh, at) && at.Count() == mesh.VertexCount();
         }).transform([&](const ON_SimpleArray<ON_3fPoint>& at) { return at | std::views::transform(packed) | std::ranges::to<std::vector>(); });
     };
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
         return traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
-            return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
+            return filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
                 return mapping.Evaluate(strided(fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
             }).transform(packed);
         });
@@ -394,11 +401,11 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
         std::ranges::for_each(std::views::indices(added ? definition.ObjectCount() : 0),
             [&](int index) { std::ranges::for_each(borrowed(definition.Object(index)), [&](const CRhinoObject& member) { members.emplace(member.ModelObjectId(), &member); }); });
         const auto found = members.find(id);
-        return values::present(found != members.end() ? found->second : nullptr, values::Rhino_error::missing);
+        return data::outcomes::present(found != members.end() ? found->second : nullptr, values::Rhino_error::missing);
     };
     const auto entered = [&](Placement at, const ON_UUID& id) {
         return values::as<CRhinoInstanceObject>(at.path.back().get()).and_then([&](const CRhinoInstanceObject& instance) {
-            return values::present(instance.InstanceDefinition(), values::Rhino_error::missing)
+            return data::outcomes::present(instance.InstanceDefinition(), values::Rhino_error::missing)
                 .and_then([&](const CRhinoInstanceDefinition& definition) { return member_in(definition, id); })
                 .transform([&](const CRhinoObject& member) {
                     at.path.emplace_back(member);
@@ -408,7 +415,7 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
     };
     const auto placed = [&](const Surface& surface) {
         const auto motion = scene.source.motions.find(surface.path.front());
-        return values::present(CRhinoObject::FromId(document.RuntimeSerialNumber(), surface.path.front()), values::Rhino_error::missing).and_then([&](const CRhinoObject& top) {
+        return data::outcomes::present(CRhinoObject::FromId(document.RuntimeSerialNumber(), surface.path.front()), values::Rhino_error::missing).and_then([&](const CRhinoObject& top) {
             return fold(surface.path | std::views::drop(1), Placement{.path = {top}, .to_document = motion != scene.source.motions.end() ? motion->second : ON_Xform::IdentityTransformation}, entered);
         });
     };
@@ -455,10 +462,10 @@ auto Scene::of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> 
             scene.numbers.emplace(identity, number);
             rows.push_back({.axes = axes_of(to_document, scene.meters), .origin = packed(origin), .rest = rest_of(origin), .part = part});
         };
-        return values::build_from([&](const std::vector<rhino_range>& ranges,
-                                      std::optional<id<MTLBuffer>> coordinates) { std::ranges::for_each(ranges, [&](const rhino_range& triangles) { put(triangles, coordinates.value_or(nil)); }); },
+        return build_from([&](const std::vector<rhino_range>& ranges,
+                              std::optional<id<MTLBuffer>> coordinates) { std::ranges::for_each(ranges, [&](const rhino_range& triangles) { put(triangles, coordinates.value_or(nil)); }); },
             mesh.triangles(surface.faces),
-            values::decode_optional(borrowed(surface.mapping.get()), [&](const Mapping& mapping) { return entry.coordinates(mapping); }));
+            decode_optional(borrowed(surface.mapping.get()), [&](const Mapping& mapping) { return entry.coordinates(mapping); }));
     };
     std::ranges::for_each(*surfaces, [&](const Surface& surface) { scene.slots.try_emplace(surface.slot); });
     std::ranges::for_each(std::views::enumerate(scene.slots | std::views::values), [](const auto& row) static {
@@ -498,7 +505,7 @@ auto Scene::number_in(const Scene& then, std::uint32_t instance) const -> std::u
 // --- [VIEWS]
 
 auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const Scene> scene, std::optional<const View&> before) -> std::expected<View, values::Rhino_error> {
-    return values::present(pass.projection(), values::Rhino_error::unsupported).transform([&](const ON_Xform& world_to_clip) {
+    return data::outcomes::present(pass.projection(), values::Rhino_error::unsupported).transform([&](const ON_Xform& world_to_clip) {
         const auto& metadata = pass.metadata.get();
         const auto& seen = pipeline.VP();
         const auto viewport_id = std::bit_cast<ON_UUID>(metadata.viewport);

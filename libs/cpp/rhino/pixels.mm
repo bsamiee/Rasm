@@ -19,12 +19,17 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 #include "pixels.h"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::values {
 
@@ -129,11 +134,11 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
             };
             return reversed ? apply(by_row) : whole(operation, width, same_start && compatible(source.bounds.stride, target.bounds.stride));
         };
-        return source.bytes.empty()                                         ? all()
+        return source.bytes.empty()                                         ? all<Rhino_error>()
                : coverage                                                   ? channels(std::bind_back(vImageExtractChannel_ARGB8888, sizeof(Pixel_8888) - 1U, kvImageDoNotTile), std::equal_to{})
                : from.format != into.format                                 ? channels(std::bind_back(vImagePermuteChannels_ARGB8888, swap_red_blue.data(), kvImageDoNotTile), std::greater_equal{})
                : reversed                                                   ? whole(std::bind_back(vImageVerticalReflect_Planar8, kvImageDoNotTile), source.bounds.row_bytes)
-               : same_start && source.bounds.stride == target.bounds.stride ? all()
+               : same_start && source.bounds.stride == target.bounds.stride ? all<Rhino_error>()
                                                                             : whole(copy_buffer, width);
     };
     return all(require(from.region.width == into.region.width && from.region.height == into.region.height, Rhino_error::mismatched),

@@ -17,8 +17,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/requirements.hpp"
 #include "realtime.h"
-#include "rhino/arguments.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -65,7 +65,7 @@ public:
 
     auto begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return values::all(updates_.take(handle)); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::all(updates_.take(handle)); }
 
 private:
     values::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>> updates_;
@@ -110,10 +110,10 @@ private:
 
 // --- [UPDATES]
 
-inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return values::require(RhRdkIsAvailable(), unavailable); }
+inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::require(RhRdkIsAvailable(), unavailable); }
 
 inline auto Display_updates::begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
+    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
         return updates_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
     });
 }
@@ -122,11 +122,11 @@ inline auto Display_updates::begin(std::int32_t expected_changes, bool wait_curs
 
 template <typename Code>
 constexpr auto encoded(auto native) {
-    return values::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
+    return data::outcomes::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
 }
 
 inline auto session_of(const rhino_uuid& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
-    return require_rdk(values::Rhino_error::missing).and_then([&id] { return values::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
+    return require_rdk(values::Rhino_error::missing).and_then([&id] { return data::outcomes::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
 }
 
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
@@ -135,7 +135,7 @@ auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dm
 auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
 
 auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destination, auto& read) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
+    return data::outcomes::build_from(
         [&](ON_Viewport& viewport, rhino_focal_blur mode) {
             viewport = source.m_vp;
             read.blur = mode;
@@ -144,7 +144,7 @@ auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destinati
             read.blur_jitter = source.FocalBlurJitter();
             read.blur_samples = source.FocalBlurSampleCount();
         },
-        values::present(destination, values::Rhino_error::invalid),
+        data::outcomes::present(destination, values::Rhino_error::invalid),
         encoded<rhino_focal_blur>(source.FocalBlurMode()));
 }
 

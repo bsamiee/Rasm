@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"
@@ -39,6 +39,7 @@
 
 using data::outcomes::each;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -465,7 +466,7 @@ auto invert(const Reader& reader,
         };
         const auto next = slice(requested, motion.components);
         const Solution solved = solve(inversion, increments);
-        return values::require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
+        return require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
             candidate = solved.rail;
             std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
             carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};

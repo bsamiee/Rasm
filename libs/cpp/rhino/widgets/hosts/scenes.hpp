@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
@@ -164,7 +164,7 @@ auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expe
     const auto attach = [&](rhino_handle handle) {
         return std::invoke_r<std::expected<std::shared_ptr<Host>, values::Rhino_error>>(std::move(make), handle).and_then([&state](std::shared_ptr<Host> host) {
             const bool attached = state.open() && std::ranges::all_of(host->lists(), [&state](rhino_handle list) { return state.lists.find(list).has_value(); });
-            return values::require(attached, values::Rhino_error::missing)
+            return data::outcomes::require(attached, values::Rhino_error::missing)
                 .transform_error([&host](values::Rhino_error error) noexcept {
                     values::Protected_region::end(std::move(host));
                     return error;
@@ -178,7 +178,7 @@ auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expe
             const values::Protected_region region;
             redraw(*host);
         });
-        return values::require(state.open() && state.hosts.find(handle), values::Rhino_error::missing).transform([handle] { return handle; });
+        return data::outcomes::require(state.open() && state.hosts.find(handle), values::Rhino_error::missing).transform([handle] { return handle; });
     });
 }
 

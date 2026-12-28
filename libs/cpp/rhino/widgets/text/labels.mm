@@ -25,7 +25,6 @@
 #include "data/outcomes/overloaded.hpp"
 #include "formats.hpp"
 #include "lettering.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
@@ -44,6 +43,7 @@
 #include "rhino/widgets/primitives/shapes.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
@@ -689,7 +689,7 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
                 },
                 [&](const rhino_ruler&) { append(ticks_of(reader, pipeline, held.view, view, primitive)); },
                 [&](const rhino_inset& inset) { append(insets_of(reader, view, primitive, inset)); },
-                [](const values::One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_shape, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_picture> auto&) static {}
+                [](const One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_shape, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_picture> auto&) static {}
             });
         });
         append(reader.row().readout.count != 0U ? readout_of(reader, view, frame.at) : std::nullopt);

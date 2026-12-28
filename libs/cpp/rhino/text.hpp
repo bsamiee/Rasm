@@ -18,6 +18,7 @@
 
 #include "arguments.hpp"
 #include "buffers.h"
+#include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 
 namespace rhino::values {
@@ -70,12 +71,12 @@ auto transcode_text(std::span<const From> input, Allocate allocate) {
                                                  ON_UnicodeErrorParameters::MaskErrors.m_error_mask,
                                                  ON_UnicodeErrorParameters::MaskErrors.m_error_code_point,
                                                  &next);
-        return require((status & (malformed_arguments | insufficient_capacity)) == 0U && next == std::to_address(input.end()), Rhino_error::invalid).transform([produced] {
+        return data::outcomes::require((status & (malformed_arguments | insufficient_capacity)) == 0U && next == std::to_address(input.end()), Rhino_error::invalid).transform([produced] {
             return static_cast<std::size_t>(produced);
         });
     };
     constexpr std::size_t most_per_input = std::max(sizeof(From), sizeof(To)) / sizeof(To);
-    return require(input.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) / most_per_input, Rhino_error::out_of_range)
+    return data::outcomes::require(input.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) / most_per_input, Rhino_error::out_of_range)
         .and_then([&] { return convert({}); })
         .and_then([&](std::size_t total) { return std::invoke(allocate, total, convert); });
 }
@@ -102,7 +103,7 @@ inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino
         return transcode_text<&ON_ConvertUTF16ToWideChar, wchar_t>(units, [](std::size_t total, auto write) static -> std::expected<ON_wString, Rhino_error> {
             const auto fill = [&] {
                 ON_wString wide;
-                return present(wide.SetLength(total), Rhino_error::out_of_memory)
+                return data::outcomes::present(wide.SetLength(total), Rhino_error::out_of_memory)
                     .and_then([&](wchar_t& first) { return std::invoke(write, std::views::counted(&first, static_cast<std::ptrdiff_t>(total))); })
                     .transform([&wide](std::size_t) { return std::move(wide); });
             };
@@ -113,11 +114,11 @@ inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino
 
 inline auto terminated_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
     return wide_text(text).and_then(
-        [](ON_wString decoded) static { return filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !view_of(value).contains(L'\0'); }); });
+        [](ON_wString decoded) static { return data::outcomes::filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !view_of(value).contains(L'\0'); }); });
 }
 
 inline auto optional_text(const rhino_text& text) -> std::expected<std::optional<ON_wString>, Rhino_error> {
-    return decode_optional(text.units == nullptr ? std::nullopt : std::optional<const rhino_text&>{text}, terminated_text);
+    return data::outcomes::decode_optional(text.units == nullptr ? std::nullopt : std::optional<const rhino_text&>{text}, terminated_text);
 }
 
 }

@@ -26,6 +26,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/imaging/presentation.h"
 #include "graphics/shading/camera.h"
@@ -57,8 +58,11 @@
 #include "rhino/widgets/text/lettering.hpp"
 #include "rulers.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
 
 namespace rhino::widgets {
 
@@ -375,7 +379,7 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
             decltype(Solid::annotation) copy{annotation->Duplicate()};
             return Primitive_cache{.solid = copy ? std::make_unique<Solid>(Solid{.annotation = std::move(copy)}) : nullptr};
         },
-        [](const values::One_of<std::shared_ptr<const ON_PointCloud>, std::shared_ptr<const ON_TextDot>, std::shared_ptr<const ON_Light>, std::shared_ptr<const ON_NurbsCage>> auto&) static {
+        [](const One_of<std::shared_ptr<const ON_PointCloud>, std::shared_ptr<const ON_TextDot>, std::shared_ptr<const ON_Light>, std::shared_ptr<const ON_NurbsCage>> auto&) static {
             return Primitive_cache{};
         }
     });
@@ -444,13 +448,13 @@ auto cache_of(const Reader& reader, const Primitive& row) -> Primitive_cache {
         },
         [](const rhino_shape& shape) static { return build_shape(shape); },
         [&](const rhino_place& point) { return Primitive_cache{.anchor = place_of(reader, point)}; },
-        [&](const values::One_of<rhino_label, rhino_burst> auto& anchored) { return Primitive_cache{.anchor = place_of(reader, anchored.at)}; },
+        [&](const One_of<rhino_label, rhino_burst> auto& anchored) { return Primitive_cache{.anchor = place_of(reader, anchored.at)}; },
         [&](const rhino_image& image) { return Primitive_cache{.anchor = place_of(reader, image.at), .image_half = 0.5 * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)}}; },
         [&](const rhino_inset& inset) {
             const auto places = places_of(reader, inset.anchor);
             return Primitive_cache{.anchor = places.empty() ? place_of(reader, inset.center) : places.front()};
         },
-        [](const values::One_of<rhino_uuid, rhino_field, rhino_picture> auto&) static { return Primitive_cache{}; }
+        [](const One_of<rhino_uuid, rhino_field, rhino_picture> auto&) static { return Primitive_cache{}; }
     });
 }
 
@@ -847,8 +851,8 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
             [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
             [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
             [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
-            [&]<values::One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
-            []<values::One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
+            [&]<One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
+            []<One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
         });
     };
     const auto draw_edges = [&] {
@@ -879,7 +883,7 @@ auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox 
         [&](const rhino_uuid& item) {
             return object_of(document_of(reader.evaluation().view), item).transform([](const CRhinoObject& object) static { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox);
         },
-        [&](const values::One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_burst, rhino_inset> auto&) {
+        [&](const One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_burst, rhino_inset> auto&) {
             return reader.cache(primitive).bounds;
         }
     });
@@ -1015,16 +1019,16 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
             const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
             return shaders.pipelines()
                 .bind(pass, shaders.surface((__bridge id<MTLFunction>)field.program), {.shown = target.shown})
-                .and_then([&] { return scalars.empty() ? values::all() : viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{scalars}), MTLRenderStageFragment, 1U); })
+                .and_then([&] { return scalars.empty() ? all<values::Rhino_error>() : viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{scalars}), MTLRenderStageFragment, 1U); })
                 .and_then([&] {
                     [pass.encoder setFragmentBytes:&pointer length:sizeof(pointer) atIndex:0U];
                     [pass.encoder setFragmentBytes:&tint length:sizeof(tint) atIndex:2U];
                     return draw_surface(pass.encoder, MTLPrimitiveTypeTriangle, vertices);
                 });
         };
-        return values::present(pass.projection(), values::Rhino_error::invalid).and_then(encode);
+        return present(pass.projection(), values::Rhino_error::invalid).and_then(encode);
     };
-    return footprint.size() < 3U ? values::all() : draw_shaded(target, shade);
+    return footprint.size() < 3U ? all<values::Rhino_error>() : draw_shaded(target, shade);
 }
 
 auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& style) -> std::expected<void, values::Rhino_error> {
@@ -1056,12 +1060,12 @@ auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst
                     [pass.encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count];
                 });
             };
-            return values::present(port.width > 0 && port.height > 0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& projection) {
-                return projected(projection, world).transform(encode).value_or(values::all());
+            return present(port.width > 0 && port.height > 0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& projection) {
+                return projected(projection, world).transform(encode).value_or(all<values::Rhino_error>());
             });
         });
     };
-    return progress.and_then([](float elapsed) static { return elapsed >= 0.0F && elapsed < 1.0F ? std::optional{elapsed} : std::nullopt; }).transform(scatter).value_or(values::all());
+    return progress.and_then([](float elapsed) static { return elapsed >= 0.0F && elapsed < 1.0F ? std::optional{elapsed} : std::nullopt; }).transform(scatter).value_or(all<values::Rhino_error>());
 }
 
 }
@@ -1237,7 +1241,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
                 .bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
                 .and_then([&] { return viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{&placed, 1UZ}), MTLRenderStageVertex, slot); })
                 .and_then([&] { return viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{&uniforms, 1UZ}), MTLRenderStageFragment, 0U); })
-                .and_then([&] { return sections.empty() ? values::all() : viewport::bind_bytes(pass.encoder, std::as_bytes(sections), MTLRenderStageFragment, 1U); })
+                .and_then([&] { return sections.empty() ? all<values::Rhino_error>() : viewport::bind_bytes(pass.encoder, std::as_bytes(sections), MTLRenderStageFragment, 1U); })
                 .transform([&] {
                     [pass.encoder setVertexTexture:depth != nil ? depth : texture atIndex:0U];
                     [pass.encoder setFragmentTexture:texture atIndex:0U];
@@ -1269,14 +1273,16 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
             const auto placed = projected_uniforms(picture, meters, world_to_clip * model, depth != nil, uniforms_with(sections));
             return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
         };
-        return flat ? lay() : values::present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
+        return flat ? lay() : present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
     };
     const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
-        return ask_picture(reader, primitive, live, pipeline, pass, area).transform([&](const rhino_picture_frame& given) { return encode(shaders, pass, given); }).value_or(values::all());
+        return ask_picture(reader, primitive, live, pipeline, pass, area)
+            .transform([&](const rhino_picture_frame& given) { return encode(shaders, pass, given); })
+            .value_or(all<values::Rhino_error>());
     };
     const auto leave_out = [&] {
         ask_picture(reader, primitive, live, pipeline);
-        return values::all();
+        return all<values::Rhino_error>();
     };
     const bool seen = picture.opacity > 0.0F && area.IsValid() && size.x > 0.0 && size.y > 0.0 && across.IsIncreasing() && down.IsIncreasing() && !port.IsDisjoint(flat ? cropped() : port);
     return seen ? draw_shaded(target, shade) : leave_out();
@@ -1291,7 +1297,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
     return reader.rows().primitives[primitive].shape.visit(Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
             draw_geometry(target, reader, geometry, primitive, style);
-            return values::all();
+            return all<values::Rhino_error>();
         },
         [&](const rhino_label&) {
             const auto siblings = reader.rows().facts[reader.part()].primitives_on(copy);
@@ -1308,13 +1314,13 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
                 });
                 backed ? write(pipeline, run, candidate.anchor, style) : label(pipeline, run, candidate.anchor, style, reader.list().interaction.focused == reader.part(), reader.rows());
             });
-            return values::all();
+            return all<values::Rhino_error>();
         },
         [&](const rhino_field& field) { return draw_field(target, reader, field, style); },
         [&](const rhino_burst& burst) { return draw_burst(target, reader, burst, built.anchor, style); },
         [&](const rhino_inset& inset) {
             return std::ranges::fold_left(reader.accepted(primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
-                values::all(),
+                all<values::Rhino_error>(),
                 [&](std::expected<void, values::Rhino_error> prior, const Candidate& held) {
                     const auto drawn = draw_inset(target, reader, inset, held, style);
                     return prior ? drawn : prior;
@@ -1322,25 +1328,25 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
         },
         [&](const rhino_image& image) {
             blit(reader.rows(), image, pipeline, rectangle_of(built.image_box(view.device * pipeline.ModelTransform(), style.dpi)), style);
-            return values::all();
+            return all<values::Rhino_error>();
         },
         [&](const rhino_uuid& item) {
             std::ranges::for_each(object_of(document_of(view), item), [&](const CRhinoObject& object) {
                 const ON_Xform placed = pipeline.ModelTransform();
                 pipeline.DrawObject(&object, &placed, painted(style.stroke, style.opacity).value_or(ON_Color::UnsetColor));
             });
-            return values::all();
+            return all<values::Rhino_error>();
         },
-        [&](const rhino_picture& picture) { return target.live ? draw_picture(target, reader, picture, primitive, style) : values::all(); },
+        [&](const rhino_picture& picture) { return target.live ? draw_picture(target, reader, picture, primitive, style) : all<values::Rhino_error>(); },
         [](const rhino_place&) static -> std::expected<void, values::Rhino_error> { __builtin_verbose_trap("drawing", "points draw in batches"); },
         [&](const rhino_path& path) {
             const auto panel = panel_box_of(path, built, style, view.device * pipeline.ModelTransform());
             panel ? draw_panel(pipeline, rectangle_of(*panel), style, reader.rows()) : draw_cache(target, reader, primitive, style);
-            return values::all();
+            return all<values::Rhino_error>();
         },
-        [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) {
+        [&](const One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) {
             draw_cache(target, reader, primitive, style);
-            return values::all();
+            return all<values::Rhino_error>();
         }
     });
 }

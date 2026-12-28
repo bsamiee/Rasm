@@ -20,9 +20,9 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "events.hpp"
 #include "pointers.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
@@ -222,8 +222,8 @@ auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry)
             [&stated](magic_enum::enum_constant<rhino_constraint_kind_sphere>) { return values::sphere_of(stated.data.sphere); },
             [&stated](magic_enum::enum_constant<rhino_constraint_kind_cylinder>) { return values::cylinder_of(stated.data.cylinder); },
             [&](magic_enum::enum_constant<rhino_constraint_kind_geometry>) {
-                return values::build_from([&stated](std::shared_ptr<const ON_Geometry> shape,
-                                              double offset) { return Geometric{.shape = std::move(shape), .offset = offset, .wire_density = stated.wire_density, .face = stated.face}; },
+                return data::outcomes::build_from([&stated](std::shared_ptr<const ON_Geometry> shape,
+                                                      double offset) { return Geometric{.shape = std::move(shape), .offset = offset, .wire_density = stated.wire_density, .face = stated.face}; },
                     geometry(),
                     values::valid(stated.offset));
             },
@@ -237,7 +237,7 @@ auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry)
 
 auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::expected<Guide, values::Rhino_error> {
     const auto bounds = magic_enum::enum_flags_test(stated.flags, rhino_guide_flags_draw_bounds) ? std::optional<const rhino_bounding_box&>{stated.draw_bounds} : std::nullopt;
-    return values::build_from(
+    return data::outcomes::build_from(
         [&stated](Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<ON_BoundingBox> drawn, rhino_guide_flags flags) {
             const auto excluded = std::bit_cast<ON_UUID>(stated.excluded.id);
             return Guide{
@@ -251,7 +251,7 @@ auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::e
         },
         constraint_of(stated.constraint, std::move(geometry)),
         values::reference_of(stated.base_object),
-        values::decode_optional(bounds, values::bounding_box_of),
+        data::outcomes::decode_optional(bounds, values::bounding_box_of),
         values::flag_set_of(stated.flags));
 }
 
