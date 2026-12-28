@@ -439,7 +439,7 @@ let layouts: [Target] = [
             "warping/strokes.metal"
         ],
         sources: [
-            "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
+            "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/pyramids.cpp", "analysis/sorting.cpp",
             "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/diffraction.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp",
             "camera/sensors.cpp", "color/aces.cpp", "color/dither.cpp", "color/grading.cpp", "color/layers.cpp", "color/matching.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/neural_network.cpp",
