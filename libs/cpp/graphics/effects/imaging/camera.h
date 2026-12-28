@@ -31,6 +31,9 @@ typedef struct effect_defocus {
 typedef struct effect_glare {
     imaging_glare glare;
     float from PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a place may spread, read at each place light comes from");
+    float meters PARAMETER(
+        parameter_unit_meter, -1.0F, INFINITY, "Meters from the lens to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
+        USUAL(1.0F, 1000.0F);
 } effect_glare;
 
 typedef struct effect_shafts {
@@ -52,7 +55,7 @@ typedef struct effect_flare {
 } effect_flare;
 
 static_assert(sizeof(effect_defocus) == 292U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == 288U);
-static_assert(sizeof(effect_glare) == 192U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 188U);
+static_assert(sizeof(effect_glare) == 196U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 188U);
 static_assert(sizeof(effect_shafts) == 232U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 228U);
 static_assert(sizeof(effect_flare_lamp) == 552U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == 364U && sizeof(effect_flare) == 8U);
 
@@ -77,19 +80,22 @@ template <typename Layer, typename Read, typename Element>
 
 // --- [SPREADING]
 
-template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto light_sent(const Layer_site<Layer> at, const Effect_elements<Read> elements, const float2 place, const float threshold, const float knee) -> float3 {
-    const float4 color = at.site.linear(at.site.contains(at.site.position) ? at.clamped(place) : at.sample(place));
-    const float coverage = association(color.a);
-    return elements(at.site.within(place)).from * bright_light(color.rgb, threshold * coverage, knee * coverage);
+template <typename Layer>
+[[gnu::always_inline]] static inline auto light_at(const Layer_site<Layer> at, const float2 place) -> float4 {
+    return at.site.linear(at.site.contains(at.site.position) ? at.clamped(place) : at.sample(place));
 }
 
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_glare& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> float4 {
     const Site site = at;
-    const auto sent = [&](const float2 offset) __attribute__((always_inline)) { return light_sent(at, elements, site.position + site.pixel * offset, record.glare.threshold, record.glare.knee); };
-    const float3 arriving = imaging_glare_gathered(record.glare, float(site.reads), math_tau * site.draw(), sent);
-    return site.shown(imaging_glare_joined(record.glare, site.linear(site.color), arriving, imaging_glare_moved(record.glare, 0.0F, true) * sent(float2(0.0F)), 0.0F));
+    const auto sent = [&](const float2 offset) __attribute__((always_inline)) {
+        const float2 place = site.position + site.pixel * offset;
+        const effect_glare here = elements(site.within(place));
+        return record.glare.sent(light_at(at, place), here.from, here.meters);
+    };
+    const float4 arriving = imaging_glare_gathered(record.glare, float(site.reads), math_tau * site.draw(), sent);
+    const float3 moved = imaging_glare_moved(record.glare, 0.0F, true) * sent(float2(0.0F)).rgb;
+    return site.shown(record.glare.joined(site.linear(site.color), arriving, moved, elements(site.within(site.position)).meters, 1.0F));
 }
 
 template <typename Layer>
@@ -105,7 +111,9 @@ template <typename Layer, typename Read>
     const auto tap = [&](const float2 position, const float radius, const float2 across) __attribute__((always_inline)) {
         const float2 place = site.bounds.xy + position + radius * across;
         const auto read = [&]() __attribute__((always_inline)) {
-            const float3 light = light_sent(at, elements, place, record.threshold, record.knee);
+            const float4 color = light_at(at, place);
+            const float coverage = association(color.a);
+            const float3 light = elements(site.within(place)).from * bright_light(color.rgb, record.threshold * coverage, record.knee * coverage);
             return float4(light, metal::saturate(metal::max3(light.r, light.g, light.b)));
         };
         return site.contains(place) ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);

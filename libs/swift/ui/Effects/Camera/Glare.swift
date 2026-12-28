@@ -40,7 +40,7 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (glare, reach) = record(in: frame)
         let (share, members) = from.each(\effect_glare.from, in: frame)
-        return EffectDraw(CameraFunction.glare, effect_glare(glare: glare, from: share), members: members, reach: .square(Float(reach)))
+        return EffectDraw(CameraFunction.glare, effect_glare(glare: glare, from: share, meters: -1), members: members, reach: .square(Float(reach)))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
