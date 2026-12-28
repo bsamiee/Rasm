@@ -70,16 +70,16 @@ public sealed record NoiseSource(
     public Octaves Octaves { get; init; } = Octaves.Default;
 
     [Description("How far another noise pulls it out of place, as a standard deviation in its own scale. Magic noise bends each of its turns by it instead")]
-    [Range(0f, float.MaxValue)] [Usual(0d, 1d)] public float Distortion { get; init; }
+    [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Distortion { get; init; }
 
     [Description("Times that pull is bent by itself. 0 and 1 bend it once")]
     [Range(0, (int)shading_noise_limit.stages)] public int Stages { get; init; }
 
-    [Description("Short sides it travels to the right each second")] [Usual(-1d, 1d)] public float DriftX { get; init; }
-    [Description("Short sides it travels up each second")] [Usual(-1d, 1d)] public float DriftY { get; init; }
+    [Description("Short sides it travels to the right each second")][Usual(-1d, 1d)] public float DriftX { get; init; }
+    [Description("Short sides it travels up each second")][Usual(-1d, 1d)] public float DriftY { get; init; }
 
     [Description("Times a second it turns into another pattern, 0 to keep one")]
-    [Range(0f, float.MaxValue)] [Usual(0d, 4d)] public float Evolution { get; init; }
+    [Range(0f, float.MaxValue)][Usual(0d, 4d)] public float Evolution { get; init; }
 
     [Description("Time until the pattern repeats, zero for a noise that runs on")]
     public NodaTime.Duration Period { get; init; }
@@ -118,7 +118,7 @@ public sealed record NoiseSource(
            select new NoiseSource(
             stated.basis switch {
                 shading_noise_basis.voronoi => new Voronoi {
-                    Draw = stated.drawn != 0u,
+                    Draw = stated.drawn is not 0u,
                     Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
                     Sizes = stated.voronoi.sizes, Wall = stated.voronoi.wall, WallSpread = stated.voronoi.wall_spread, Corner = stated.voronoi.corner,
                 },
