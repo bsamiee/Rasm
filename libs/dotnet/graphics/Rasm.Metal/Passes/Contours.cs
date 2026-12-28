@@ -39,7 +39,7 @@ internal static class Contours {
     [Description("How far the lines of a sheet read around a pixel. What their guides hold does not change it")]
     internal static Fin<EffectReach> Reach(Outlines outlines, PixelExtent whole)
         => Stated(outlines with { Lines = outlines.Lines.Map(static line => line with { Sources = line.Sources.Map(static source => (source.Marks is ContourMarks.Identity ? new ContourMarks.Mask(0.5f) : source.Marks, source.Guide)) }) },
-            new Picture.Frame(), whole, static guide => Fault.Of(ImagingReason.Unsupported, guide.GetType())).Bind(operation => operation.Reach(whole, outlines.GetType()));
+            new Picture.Frame(), whole, static guide => Fault.Of(ImagingReason.Unsupported, guide.GetType())).Bind(operation => operation.Reach(whole, typeof(Outlines)));
 
     [Description("A line whose numbers follow pictures of a part, which lie in the whole")]
     private static ContourLine Within(ContourLine line, PixelExtent whole, Rectangle part)
@@ -78,13 +78,15 @@ internal static class Contours {
     private static imaging_contour_mark Marked(ContourMarks marks, MTLPixelFormat format)
         => marks switch {
             ContourMarks.Mask mask => new() { kind = imaging_contour_kind.mask, limit = mask.Level },
-            ContourMarks.Identity => new() { kind = format switch {
-            MTLPixelFormat.R8Uint or MTLPixelFormat.R16Uint or MTLPixelFormat.R32Uint or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG32Uint
-                or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA32Uint => imaging_contour_kind.unsigned,
-            MTLPixelFormat.R8Sint or MTLPixelFormat.R16Sint or MTLPixelFormat.R32Sint or MTLPixelFormat.RG8Sint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG32Sint
-                or MTLPixelFormat.RGBA8Sint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA32Sint => imaging_contour_kind.signed,
-            _ => imaging_contour_kind.fraction,
-        } },
+            ContourMarks.Identity => new() {
+                kind = format switch {
+                    MTLPixelFormat.R8Uint or MTLPixelFormat.R16Uint or MTLPixelFormat.R32Uint or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG32Uint
+                        or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA32Uint => imaging_contour_kind.unsigned,
+                    MTLPixelFormat.R8Sint or MTLPixelFormat.R16Sint or MTLPixelFormat.R32Sint or MTLPixelFormat.RG8Sint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG32Sint
+                        or MTLPixelFormat.RGBA8Sint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA32Sint => imaging_contour_kind.signed,
+                    _ => imaging_contour_kind.fraction,
+                }
+            },
             ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
             ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
         };
