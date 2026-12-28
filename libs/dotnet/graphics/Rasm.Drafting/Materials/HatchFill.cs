@@ -162,6 +162,7 @@ public closed record HatchFill {
                 pen: pen);
         }
 
+        [Description("The lines of both in one hatch. Lengths of the other count as this one states its own, on paper or at true size and for its pen")]
         public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
 
         internal Lined Resolved(DrawingScale scale, LineWidth pen)

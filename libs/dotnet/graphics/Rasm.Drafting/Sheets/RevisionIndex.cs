@@ -17,6 +17,7 @@ public sealed record RevisionScheme {
 
     [Description("Letters that count the revisions, one after another and then in pairs. A scheme without letters counts in digits")]
     public string Letters { get; }
+    [Description("Letters or digits of the first revision, the least any has")]
     public int MinWidth { get; }
     public int MaxWidth { get; }
     [Description("Digits of a draft after a point, as in P01.02. There are no drafts without them")]
@@ -42,11 +43,11 @@ public sealed record RevisionScheme {
 
     // --- [FORMS]
 
-    internal int Count => Letters.Length > 0 ? Enumerable.Range(0, MaxWidth).Aggregate(0, (total, _) => (total + 1) * Letters.Length) : PowerOfTen(MaxWidth) - 1;
+    internal int Count => Letters.Length > 0 ? Names(MaxWidth) - Names(MinWidth - 1) : PowerOfTen(MaxWidth) - 1;
     internal int DraftCount => PowerOfTen(DraftDigits) - 1;
 
     internal string Format(int stage, int ordinal, Option<int> draft)
-        => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
+        => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal + Names(MinWidth - 1)).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
 
     internal Option<(int Stage, int Ordinal, Option<int> Draft)> Parse(string text)
         => text.Split('.') switch {
@@ -67,7 +68,9 @@ public sealed record RevisionScheme {
         => Letters.Length is 0
             ? Whole(text)
             : toSeq(text).Map(letter => Some(Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal)).Filter(static at => at >= 0))
-                .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1));
+                .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Names(MinWidth - 1));
+
+    private int Names(int width) => Enumerable.Range(0, width).Aggregate(0, (total, _) => (total + 1) * Letters.Length);
 
     private Seq<char> Digits(int remaining) => remaining <= 0 ? [] : Letters[(remaining - 1) % Letters.Length].Cons(Digits((remaining - 1) / Letters.Length));
 

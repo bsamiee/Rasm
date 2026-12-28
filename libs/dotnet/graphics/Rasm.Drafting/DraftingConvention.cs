@@ -33,8 +33,11 @@ public sealed record DraftingConvention {
 
     // --- [SHEETS]
 
-    [Description("The published practice a size belongs to, and ISO for any other")]
-    public static DraftingConvention Of(SheetSize size) => Published.Find(practice => practice.Sizes.Exists(size.Equals)).IfNone(Iso);
+    [Description("The published practice whose publication states a size, a roll and a length cut from it too, and ISO for any other")]
+    public static DraftingConvention Of(SheetSize size) {
+        Option<Publication> stating = size.Source.Map(static clause => clause.Publication);
+        return Published.Find(practice => practice.Sizes.Exists(held => held.Source.Map(static clause => clause.Publication) == stating)).IfNone(Iso);
+    }
 
     [Description("The sheet of this practice a page of these sides is, however it lies")]
     public Option<Sheet> Match(UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)

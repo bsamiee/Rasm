@@ -58,7 +58,7 @@ public sealed record SectionMaterial {
         return (Name, Filled(fill || Fills.Last.Map(row => row.Fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), edge, style.Swatch.Outline, style));
     }
 
-    private static DrawingMarks Filled(Option<HatchFill> fill, StrokeStyle edge, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style)
+    internal static DrawingMarks Filled(Option<HatchFill> fill, StrokeStyle edge, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style)
         => new(
             (Style: edge, Points: outline).Cons(fill.Filter(static held => held is HatchFill.Spanning).ToSeq().Bind(figure => figure.Lines(outline))
                 .Map(line => (Style: style.Lines.Stroke(LineRole.Hatching), Points: line))),
