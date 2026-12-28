@@ -323,15 +323,15 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     [Description("Lines of a dense panel in three ranks, wider as they grow brighter, with full strength left to letters and data")]
     public static StyleSheet Instrument { get; } = new([
-        (StyleRole.GridFine, Ranked(0.5f, 0.34f)),
-        (StyleRole.Grid, Ranked(1f, 0.44f)),
-        (StyleRole.Card, Ranked(1f, 0.44f)),
-        (StyleRole.Well, Ranked(1f, 0.44f) with { Within = [(StyleRole.GridFine, Ranked(0.5f, 0.34f)), (StyleRole.Grid, Ranked(1f, 0.44f)), (StyleRole.Trace, Ranked(1.5f, 0.61f))] }),
+        (StyleRole.GridFine, Ranked(0.5f, Fraction.Create(0.34f))),
+        (StyleRole.Grid, Ranked(1f, Fraction.Create(0.44f))),
+        (StyleRole.Card, Ranked(1f, Fraction.Create(0.44f))),
+        (StyleRole.Well, Ranked(1f, Fraction.Create(0.44f)) with { Within = [(StyleRole.GridFine, Ranked(0.5f, Fraction.Create(0.34f))), (StyleRole.Grid, Ranked(1f, Fraction.Create(0.44f))), (StyleRole.Trace, Ranked(1.5f, Fraction.Create(0.61f)))] }),
         (StyleRole.Divider, Filled(s_strong with { Alpha = Fraction.Create(0.44f) })),
-        (StyleRole.Trace, Ranked(1.5f, 0.61f)),
-        (StyleRole.Ring, Ranked(1.5f, 0.61f)),
-        (StyleRole.Needle, Ranked(1.5f, 0.61f)),
-        (StyleRole.Crosshair, Ranked(1.5f, 0.61f)),
+        (StyleRole.Trace, Ranked(1.5f, Fraction.Create(0.61f))),
+        (StyleRole.Ring, Ranked(1.5f, Fraction.Create(0.61f))),
+        (StyleRole.Needle, Ranked(1.5f, Fraction.Create(0.61f))),
+        (StyleRole.Crosshair, Ranked(1.5f, Fraction.Create(0.61f))),
         (StyleRole.Contour, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 0.5f })] }),
         (StyleRole.IndexContour, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] }),
         (StyleRole.Label, Texted(s_strong)),
@@ -381,8 +381,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static Seq<Stroke> Butt(ColorValue color) => [new Stroke(color) { Cap = SKStrokeCap.Butt }];
 
-    private static ViewStyle Ranked(float stems, float tone)
-        => new() { Strokes = Butt(s_strong with { Alpha = Fraction.Create(tone) }), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = stems })] };
+    private static ViewStyle Ranked(float stems, Fraction tone)
+        => new() { Strokes = Butt(s_strong with { Alpha = tone }), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = stems })] };
 
     private static ViewStyle Ruled(Fraction resting, Fraction enhanced)
         => ViewStyle.Unpainted with { Strokes = Butt(s_light with { Alpha = resting }), States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Butt(s_light with { Alpha = enhanced }) })] };
