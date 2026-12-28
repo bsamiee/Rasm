@@ -275,7 +275,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
 
     [Description("Texts of the entries of a list")]
-    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => row?.ToJsonString() ?? "").Strict();
+    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => MaterialLibrary.Text(Optional(row?.ToJsonString()))).Strict();
 
     internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
 

@@ -84,7 +84,7 @@ public static class MaterialEditor {
                 .Map(static row => MaterialEdit.Remove(row.There.Length > 0 ? row.There : row.Here))])) with {
             Ordered = false,
             Identity = Some<Func<Difference<MaterialDesign>, Key>>(static row => row.Key),
-            Face = static (_, row) => new Item<Difference<MaterialDesign>>(row.Place.Last.IfNone("")) { Section = string.Join(" · ", row.Place.Init) },
+            Face = static (_, row) => new Item<Difference<MaterialDesign>>(MaterialLibrary.Text(row.Place.Last)) { Section = string.Join(" · ", row.Place.Init) },
             Shown = static held => !Own(held).IsEmpty,
             Help = "Values this state sets for itself. Remove one, and it follows the design again.",
         },
@@ -177,7 +177,7 @@ public static class MaterialEditor {
         private Row<MaterialDesign> Stage(MaterialStep step) {
             string key = step.Key;
             return new Group<MaterialDesign>([
-                Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(static now => now.Name.IfNone("")), (held, name) => held.Edit(MaterialEdit.Rename(key, name)),
+                Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(static now => MaterialLibrary.Text(now.Name)), (held, name) => held.Edit(MaterialEdit.Rename(key, name)),
                     static _ => new Domain<string>.Text(new TextRules { Placeholder = "Lets edits, and stages that take this surface, refer to it" }), MaterialPath.KeyOf(key, "name")),
                 .. Preset(step, "", step.Stage).ToSeq(),
                 .. MaterialStep.Inputs.Take(step.Stage.Surfaces).Bind(input => Input(input.List(step.Place), input.Title, input.Source(step))),
@@ -256,7 +256,7 @@ public static class MaterialEditor {
             Seq<Row<MaterialDesign>> Inside(MaterialStep now, int number) {
                 string entry = $"{path}[{number}]";
                 return [
-                    Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(current => current.Entry(entry).Bind(static found => found.Name).IfNone("")),
+                    Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(current => MaterialLibrary.Text(current.Entry(entry).Bind(static found => found.Name))),
                         (held, name) => held.Edit(MaterialEdit.Rename($"{list}[{number}]", name)), key: MaterialPath.KeyOf(key, $"{entry}.name")),
                     .. Preset(now, entry, record).ToSeq(),
                     .. rows.Weight.ToOption().Map<Row<MaterialDesign>>(_ => Row.Of<MaterialDesign, double>("Share", held => rows.Weights.Read(held).Bind(shares => shares.Rows.At(number)).Map(static row => row.Part),

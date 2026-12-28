@@ -135,6 +135,9 @@ public unsafe class MaterialLibrary : IDisposable {
     internal static IO<T> Apart<T>(Func<EnvIO, Fin<T>> call)
         => IO.liftAsync(env => Task.Factory.StartNew(() => call(env), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).Bind(static outcome => IO.lift(outcome));
 
+    [Description("As a row, a document and a native call take a text that can be missing: empty")]
+    internal static string Text(Option<string> text) => text.IfNone("");
+
     internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
     // --- [MATERIALS]

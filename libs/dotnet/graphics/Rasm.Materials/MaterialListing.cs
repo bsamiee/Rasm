@@ -100,7 +100,7 @@ public sealed record MaterialPreset {
     [Description("None for a chain and for an entry of a list, which have the same form")]
     internal Option<(MaterialListing Listing, string Record)> Origin { get; init; }
 
-    internal string Record => Origin.Map(static held => held.Record).IfNone("");
+    internal string Record => MaterialLibrary.Text(Origin.Map(static held => held.Record));
 
     [JsonConstructor]
     internal MaterialPreset() { }

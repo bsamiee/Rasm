@@ -49,7 +49,7 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
 
     internal static IO<Seq<TextureMatch>> Of(Seq<string> files)
         => from held in files.Distinct().MapM(static file => file.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
-            Folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(file))) ?? "",
+            Folder = System.IO.Path.GetFileName(System.IO.Path.GetFullPath(System.IO.Path.Combine(file, ".."))),
         })))
            from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
            from read in Named(layered.Flatten().Strict()).MapM(static match => match.File.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
@@ -199,7 +199,7 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
 
     private string Material(int first, int count) {
         string before = Bare(Text[..Words[first].Start]);
-        return before.Length > 0 ? before : Bare(Words.At(first + count).Map(word => Text[word.Start..]).IfNone(""));
+        return before.Length > 0 ? before : Bare(MaterialLibrary.Text(Words.At(first + count).Map(word => Text[word.Start..])));
     }
 
     private static string Bare(string text) => Size.Replace(text.Trim(' ', '_', '-', '.'), "").Trim(' ', '_', '-', '.');

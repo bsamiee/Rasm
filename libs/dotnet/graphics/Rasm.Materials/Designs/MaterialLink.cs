@@ -80,7 +80,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             || After.Find(link => string.Equals(link.To, name, StringComparison.Ordinal) && MaterialLinks.Orders(link.Input))
                 .Bind(link => rows.Find(row => row.Makes(link.From))).Map(static row => $"{row.List}[]");
         StageList kind = added.Steps.Last.Bind(static step => step.Stage.Role) == Some(MaterialRole.Wear) ? StageList.Weathered : StageList.Formed;
-        return added.Edit(MaterialEdit.Rename(added.Steps.IsEmpty ? added.Fields.Last.Map(static field => field.Place).IfNone("") : $"{StageList.Formed.Place}[0]", name))
+        return added.Edit(MaterialEdit.Rename(added.Steps.IsEmpty ? MaterialLibrary.Text(added.Fields.Last.Map(static field => field.Place)) : $"{StageList.Formed.Place}[0]", name))
             .Bind(part => design.Edit(MaterialEdit.Lay(part, kind, place)));
     }
 
@@ -182,7 +182,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             Field<MaterialDesign, Driven<double>> number => Driven(number),
             Field<MaterialDesign, Driven<Unicolour>> color => Driven(color),
             Field<MaterialDesign, Driven<MaterialCase>> choice => Driven(choice),
-            Field<MaterialDesign, string> named => named.Member.Written(design, source.IfNone("")),
+            Field<MaterialDesign, string> named => named.Member.Written(design, MaterialLibrary.Text(source)),
             _ => Fault.Of(MaterialReason.Unfit, new MaterialRefusal(place)),
         });
 

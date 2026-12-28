@@ -148,7 +148,7 @@ public sealed unsafe class MaterialStep {
 
     [Description("Every place a person sets in a record of the stage, through the entries its lists have. A drawing is one place")]
     internal Seq<MaterialPlace> Places(MaterialRecord record, Option<MaterialPlace> within = default)
-        => Listing.Places(record, within, (inner, held) => Members(inner, held.Map(static place => place.Path).IfNone("")),
+        => Listing.Places(record, within, (inner, held) => Members(inner, MaterialLibrary.Text(held.Map(static place => place.Path))),
             place => Listing.Inside(place.Parameter).IsNone ? place.Parameter.Count.IfNone(0) : MaterialRows.Drawn(this, place).IsSome ? 0 : Count(place));
 
     [Description("Members of a record inside the stage that a person sets: none an operation fills, none that only counts a list, and of those that share memory the one its choice names")]
@@ -321,7 +321,7 @@ public sealed unsafe class MaterialStep {
                 .Map(knot => (At: (double)knot.at, Value: toSeq(Enumerable.Range(first, lanes)).Map(lane => (double)knot.value[lane]).Strict())).Strict(),
             ResponseBlend.Get(response.blend.ToString()), ResponseMeasure.Get(response.measure.ToString()), inUse);
 
-    private Key Driver(uint field, FieldLane lane, FieldReach reach) => FieldDriver.Of(Counted(_design.Fields, field).Map(static step => step.Key).IfNone(""), lane, reach);
+    private Key Driver(uint field, FieldLane lane, FieldReach reach) => FieldDriver.Of(MaterialLibrary.Text(Counted(_design.Fields, field).Map(static step => step.Key)), lane, reach);
 
     // --- [MEMORY]
 
