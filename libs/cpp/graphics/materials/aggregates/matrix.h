@@ -61,25 +61,6 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <uint Count, typename Weight>
-static inline auto weighted_index(const Steps<Count> choices, const float rank, const float total, const Weight weight) -> uint {
-    struct Cumulative_weight {
-        float total_weight;
-        uint index;
-    };
-
-    const float target = metal::min(rank, 1.0F - FLT_EPSILON) * total;
-    return fold(
-        choices,
-        Cumulative_weight{},
-        [&](const uint index, const Cumulative_weight held) {
-            const float share = weight(index);
-            return Cumulative_weight{held.total_weight + share, share > 0.0F ? index : held.index};
-        },
-        [&](const Cumulative_weight held) { return held.total_weight <= target; })
-        .index;
-}
-
 static inline auto uneven(const Dual<2> field) -> Unevenness<float> { return {field.value, metal::saturate(1.0F - field.variance)}; }
 
 static inline auto exceeding(const Dual<2> field, const float threshold, const float blend = 0.0F) -> Dual<2> {

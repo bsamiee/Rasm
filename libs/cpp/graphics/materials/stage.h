@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/slots.h"   // IWYU pragma: export
 #include "graphics/shading/parameter.h" // IWYU pragma: export
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__

@@ -166,6 +166,25 @@ static inline auto triangular_quantile(const T p) -> T {
 
 // --- [DRAWS]
 
+template <uint Count, typename Weight>
+static inline auto weighted_index(const Steps<Count> choices, const float rank, const float total, const Weight weight) -> uint {
+    struct Cumulative_weight {
+        float total_weight;
+        uint index;
+    };
+
+    const float target = metal::min(rank, 1.0F - FLT_EPSILON) * total;
+    return fold(
+        choices,
+        Cumulative_weight{},
+        [&](const uint index, const Cumulative_weight held) {
+            const float share = weight(index);
+            return Cumulative_weight{held.total_weight + share, share > 0.0F ? index : held.index};
+        },
+        [&](const Cumulative_weight held) { return held.total_weight <= target; })
+        .index;
+}
+
 template <int Lanes>
 static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec<float, Lanes> {
     return metal::fma(metal::vec<float, Lanes>(words >> 9U), 0x1p-23F, 0x1p-24F);
