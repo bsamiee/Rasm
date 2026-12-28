@@ -8,7 +8,6 @@
 #include <functional>
 #include <optional>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -16,7 +15,6 @@
 #include "graphics/emulation/formats.hxx"
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/raster.hxx"
-#include "graphics/scheduling/plan.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -38,10 +36,6 @@ struct View {
     std::vector<emulation::Image_level> levels;
     emulation::Image image;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PASSES]
 
 struct Pass_storage {
     emulation::Bindings bindings{};
@@ -86,16 +80,9 @@ struct Pass_storage {
     }
 };
 
-auto refusal_of(const scheduling_pass& pass, std::optional<const emulation::Kernel&> kernel) -> std::string {
-    return pass.draw != nullptr                              ? std::format("{} draws, which needs a GPU", pass.function)
-           : pass.chain != nullptr || pass.linked_count > 0U ? std::format("{} is linked from parts, which needs a Metal compiler", pass.function)
-           : !kernel                                         ? std::format("{} is no kernel this library was built with", pass.function)
-                                                             : std::string{};
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, std::string> {
-    const auto kernel = emulation::kernel_named(pass.function);
-    auto refusal = refusal_of(pass, kernel);
     const auto run_pass = [&](const emulation::Kernel& executable) -> std::expected<void, std::string> {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
@@ -122,7 +109,11 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
                : emulation::dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
                                                                     : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
     };
-    return kernel && refusal.empty() ? run_pass(*kernel) : std::unexpected{std::move(refusal)};
+    const auto kernel = emulation::kernel_named(pass.function);
+    return pass.draw != nullptr                              ? std::unexpected{std::format("{} draws, which needs a GPU", pass.function)}
+           : pass.chain != nullptr || pass.linked_count > 0U ? std::unexpected{std::format("{} is linked from parts, which needs a Metal compiler", pass.function)}
+           : kernel                                          ? run_pass(*kernel)
+                                                             : std::unexpected{std::format("{} is no kernel this library was built with", pass.function)};
 }
 
 }
