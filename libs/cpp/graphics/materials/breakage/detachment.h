@@ -86,7 +86,7 @@ struct Sheet_roll {
         const auto edge = at.moved(float3(toward, 0.0F), -distance);
         const float facing = metal::mix(1.0F, metal::saturate(metal::dot(toward, bearing(direction))), bias);
         const float density = sizes.most / spacing;
-        const float share = -metal::expm1(-M_PI_F * density * density);
+        const float share = -expm1(-M_PI_F * density * density);
         const Dual<2> loosened = sizes.level(held, edge, seed, 1.0F - metal::saturate(raggedness)) + normal_quantile(share);
         const Dual<2> tip = smoothstep(-1.0F, 1.0F, loosened) * (facing * metal::min(freed, sizes.most));
         const Sheet_roll strip = Sheet_roll::arc(distance, metal::max(radius, 0.5F) * thickness, tip);
