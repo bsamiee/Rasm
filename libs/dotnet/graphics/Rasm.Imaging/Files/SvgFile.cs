@@ -268,7 +268,7 @@ public static class SvgFile {
 
     private static VectorSegment.Arc Turned(float across, float down, Complex end) => new(across, down, 0d, Large: false, Sweep: true, end);
 
-    private static vector_fill_rule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? vector_fill_rule.evenodd : vector_fill_rule.nonzero;
+    private static vector_fill_rule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? vector_fill_rule.even_odd : vector_fill_rule.nonzero;
 
     private static Complex At(SKPoint point) => new(point.X, point.Y);
 

@@ -41,7 +41,7 @@ public sealed class SvgFileTests {
 
         Expect.Close(new Vector2(40f, 50f), Vector2.Transform(new Vector2(10f), placement), 1e-4d);
         VectorPaint.Linear linear = Assert.IsType<VectorPaint.Linear>(Assert.Single(shape.Inks).Value);
-        Assert.Equal((vector_fill_rule.evenodd, WrapMode.Mirror), (shape.Rule, linear.Wrap));
+        Assert.Equal((vector_fill_rule.even_odd, WrapMode.Mirror), (shape.Rule, linear.Wrap));
         Assert.Equal((new Complex(1d, 0d), new Complex(9d, 0d)), (linear.Start, linear.End));
         Expect.Close([0f, 0.25f], [.. linear.Ramp.Stops.Map(static stop => (float)stop.At)], 1e-6f);
         Expect.Close([1f, 0.2f], [.. linear.Ramp.Stops.Map(static stop => (float)stop.Color.Alpha.A)], 1e-6f);
