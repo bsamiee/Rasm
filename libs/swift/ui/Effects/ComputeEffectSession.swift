@@ -209,11 +209,10 @@ public final class ComputeEffectSession: Sendable {
             graph.retainAllocations(SubmissionRetentions(allocations: entry?.memory ?? []))
             return value
         case nil:
-            isStale
-                ? storage.change { state in
-                    state.evict(Identity())
-                    state.revision = revision
-                } : ()
+            storage.change { state in
+                (state.resources, state.evolved) = isStale ? ([:], []) : (state.resources, state.evolved)
+                state.revision = revision
+            }
             let allocator = Allocator(on: device)
             let value = try make(allocator)
             let made = Entry(key: key, value: value, memory: allocator.memory)

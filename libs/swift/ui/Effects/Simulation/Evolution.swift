@@ -173,9 +173,15 @@ extension ComputeEffectSession {
         let (time, loop) = (frame.context.time, frame.context.loop)
         let outer = storage.held.withLock { state in exchange(&state.sought, with: time) }
         defer { storage.held.withLock { state in state.sought = outer } }
+        func following(_ shown: Double) async throws(Failure) -> (time: Double, value: Value)? {
+            switch nextStep(toward: time, looping: loop, after: shown) ?? (shown == time ? nil : time) {
+            case let next?: (time: next, value: try await submit(frame.at(next)))
+            case nil: nil
+            }
+        }
         let first = nextStep(toward: time, looping: loop) ?? time
         var shown = (time: first, value: try await submit(frame.at(first)))
-        while let next = nextStep(toward: time, looping: loop, after: shown.time) ?? (shown.time == time ? nil : time) { shown = (time: next, value: try await submit(frame.at(next))) }
+        while let next = try await following(shown.time) { shown = next }
         return shown.value
     }
 }

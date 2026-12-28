@@ -108,6 +108,8 @@ internal struct SolverCourse: Sendable {
         var beginnings = 0
         var asked: Double? = nil
         var isTurn = false
+
+        var isSettled: Bool { beginnings >= Self.mostBeginnings }
     }
 
     private(set) var clock: SimulationClock
@@ -132,11 +134,9 @@ internal struct SolverCourse: Sendable {
 
     func isExact(at time: Double, seeks: Bool) -> Bool {
         reached.map { state in
-            (seeks && isSettled || state.serves(from: seeks ? clock.time(of: search?.first ?? 0) : 0)) && clock.tick(of: state.step) >= clock.tick(reaching: time) && clock.spans(time, endingAt: state.step)
+            (seeks && search?.isSettled == true || state.serves(from: seeks ? clock.time(of: search?.first ?? 0) : 0)) && clock.tick(of: state.step) >= clock.tick(reaching: time) && clock.spans(time, endingAt: state.step)
         } ?? false
     }
-
-    private var isSettled: Bool { (search?.beginnings ?? 0) >= Search.mostBeginnings }
 
     private func restarted(at step: SimulationStep) -> State { State(step: step, start: clock.time(of: clock.tick(of: step) + 1)) }
 
@@ -152,22 +152,20 @@ internal struct SolverCourse: Sendable {
     }
 
     mutating func way(to time: Double, seeks: Bool = false, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil) -> Way? {
-        let target = clock.tick(reaching: time)
         forgets = past != nil
-        switch seeks {
-        case false: return shown(at: target, remembering: past)
-        case true:
-            var search = search(for: clock.tick(reaching: aim))
-            let first = search.first ?? past.map { past in first(toward: search.goal, remembering: past) } ?? 0
-            search.first = first
-            self.search = search
-            let way = resumed(to: target, from: first, toward: search.goal)
-            search.isTurn = search.isTurn || search.asked.map { asked in target >= asked } ?? (target == way?.next)
-            let next = way.flatMap { way in search.isTurn && way.next <= target ? way : nil }
-            search.beginnings += next?.begins == true ? 1 : 0
-            self.search = search
-            return next ?? (reached == nil ? Way(begins: true, next: target) : nil)
-        }
+        return seeks ? sought(at: clock.tick(reaching: time), remembering: past) : shown(at: clock.tick(reaching: time), remembering: past)
+    }
+
+    private mutating func sought(at target: Double, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?) -> Way? {
+        var search = search(for: clock.tick(reaching: aim))
+        let first = search.first ?? past.map { past in first(toward: search.goal, remembering: past) } ?? 0
+        let way = resumed(to: target, from: first, in: search)
+        search.first = first
+        search.isTurn = search.isTurn || search.asked.map { asked in target >= asked } ?? (target == way?.next)
+        let next = way.flatMap { way in search.isTurn && way.next <= target ? way : nil }
+        search.beginnings += next?.begins == true ? 1 : 0
+        self.search = search
+        return next ?? (reached == nil ? Way(begins: true, next: target) : nil)
     }
 
     private func shown(at target: Double, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?) -> Way {
@@ -184,15 +182,15 @@ internal struct SolverCourse: Sendable {
         }
     }
 
-    private func resumed(to target: Double, from first: Double, toward goal: Double) -> Way? {
+    private func resumed(to target: Double, from first: Double, in search: Search) -> Way? {
         func serves(_ state: State) -> Bool { state.serves(from: clock.time(of: first)) }
-        let held = reached.flatMap { state in isSettled || serves(state) ? clock.tick(of: state.step) : nil }
+        let held = reached.flatMap { state in search.isSettled || serves(state) ? clock.tick(of: state.step) : nil }
         let slot = newest(after: held, until: target, where: serves)
         return switch (slot, held) {
         case (nil, let held?) where held >= target: nil
         case (let slot?, _) where slot.tick + 1 >= first: Way(slot: slot.index, next: slot.tick + 1)
         case (nil, let held?) where held + 1 >= first: Way(next: held + 1)
-        case _: Way(begins: true, whole: clock.time(of: goal), next: first)
+        case _: Way(begins: true, whole: clock.time(of: search.goal), next: first)
         }
     }
 
@@ -218,8 +216,7 @@ internal struct SolverCourse: Sendable {
         var search = search(for: clock.tick(reaching: time))
         var seen = self
         seen.begin(at: time, aiming: time, by: clock, on: stage)
-        seen.search = search
-        let way = seen.resumed(to: search.goal, from: search.first ?? 0, toward: search.goal)
+        let way = seen.resumed(to: search.goal, from: search.first ?? 0, in: search)
         let isKnown = search.first != nil || !forgets || way?.begins != true
         let isShown = stage.turn.map { turn in Double(turn) >= seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0 } ?? true
         let next = way.map { way in stage.screen(reaching: clock.time(of: way.next), until: screen) }
