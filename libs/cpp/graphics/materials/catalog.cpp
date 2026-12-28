@@ -96,6 +96,9 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
     Definition made{
         .name = std::string{text_in(row, "name")},
         .size = static_cast<std::size_t>(number_in(row, "size")),
+        .omitted = rows_in(row, "omitted") | std::views::transform([](const glz::generic& part) static {
+            return Span_in_record{.offset = static_cast<std::size_t>(number_in(part, "offset")), .size = static_cast<std::size_t>(number_in(part, "size"))};
+        }) | std::ranges::to<std::vector>(),
         .surfaces = static_cast<std::uint32_t>(number_in(row, "surfaces")),
         .lanes = static_cast<std::uint32_t>(number_in(row, "lanes")),
         .role = role.value_or(material_role_part),
@@ -263,6 +266,10 @@ auto parts_of(const Definition& definition, const Record_bytes& record, const Ad
         });
     });
     return made;
+}
+
+auto holds(const Definition& definition, const std::function<bool(const material_parameter&)>& wanted) -> bool {
+    return std::ranges::any_of(definition.parameters, wanted) || std::ranges::any_of(definition.parts, [&](const Definition* _Nullable part) { return part != nullptr && holds(*part, wanted); });
 }
 
 // --- [LISTING]

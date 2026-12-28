@@ -1,7 +1,11 @@
 #include "library.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <ranges>
@@ -44,13 +48,61 @@ auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vec
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
     const bool losing = std::ranges::any_of(nodes, loses);
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
-    auto made = nodes | std::views::transform([=](const Node& node) { return stage_kernel(node.stage, varied(node), losing); }) | std::ranges::to<std::vector>();
-    made.append_range(nodes | std::views::filter(loses) | std::views::transform([=](const Node& node) { return stage_kernel(lost_kernel(node.stage), varied(node), losing); }));
+    const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
+    auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
+    made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage), node); }));
     made.insert(made.end(), std::ranges::any_of(nodes, varied) ? 1U : 0U, stage_kernel("material_fields", false, losing));
     return made;
 }
 
+auto absent_parts(const Library& library, const Node& node) -> std::uint32_t {
+    const auto definition = library.catalog->record(node.stage);
+    const auto rests = [&](const Span_in_record& part) {
+        const auto inside = [&](std::size_t offset) { return offset >= part.offset && offset < part.offset + part.size; };
+        const auto named = [&](std::size_t offset) {
+            return std::ranges::any_of(
+                node.made.pictures, [&](const Picture_slot& slot) { return slot.at.list == 0U && offset - (slot.at.offset + offsetof(field_picture_slot, path)) < sizeof(void*); });
+        };
+        const auto supplied = [&](const auto& member) {
+            const auto& [parameter, type] = member;
+            const auto filled = [](const material_parameter& held) static { return (held.flags & material_parameter_flags_supplied) != 0U; };
+            return parameter.offset == part.offset && type != nullptr && holds(*type, filled);
+        };
+        return std::ranges::all_of(std::views::iota(part.offset, part.offset + part.size), [&](std::size_t offset) { return node.made.record[offset] == std::byte{} || named(offset); })
+               && std::ranges::none_of(node.made.controls, [&](const field_control& control) { return control.rows == 0U && inside(control.offset); })
+               && std::ranges::none_of(std::views::zip(definition->parameters, definition->parts), supplied);
+    };
+    const auto parts = definition ? std::span{definition->omitted} : std::span<const Span_in_record>{};
+    return std::ranges::fold_left(std::views::indices(parts.size()), 0U, [&](std::uint32_t held, std::size_t part) { return held | std::uint32_t{rests(parts[part])} << part; });
+}
+
 // --- [TEXTURES]
+
+auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
+    const auto form_of = [](MTLTextureType type) static {
+        return type == MTLTextureType3D ? field_picture_form_volume : type == MTLTextureType2DArray ? field_picture_form_layers : field_picture_form_single;
+    };
+    std::ranges::for_each(nodes, [&](Node& node) {
+        std::ranges::for_each(node.made.pictures, [&](const Picture_slot& held) {
+            auto slot = got<field_picture_slot>(node.made.at(held.at));
+            const auto texture = borrowed(slot.texture);
+            slot.form = texture != nil ? form_of(texture.textureType) : field_picture_form_single;
+            put(node.made.at(held.at), slot);
+        });
+    });
+    return nodes;
+}
+
+auto shows(const Library& library, const Node& node) -> std::expected<void, Failure> {
+    const auto readable = [&](const Picture_slot& slot) {
+        const auto texture = borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture);
+        return std::ranges::any_of(
+            std::array{MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D}, [&](MTLTextureType type) { return library.accepts(texture, MTLTextureUsageShaderRead, MTLDataTypeFloat, type); });
+    };
+    const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
+    return unread == node.made.pictures.end() ? std::expected<void, Failure>{}
+                                              : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
+}
 
 auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool {
     return texture == nil

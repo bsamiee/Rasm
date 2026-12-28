@@ -470,7 +470,7 @@ auto Stages::forming(const Forming_step& step) const -> Dispatch {
         const auto& name = program->surfaces.nodes[step.node].stage;
         const auto workload = workloads[step.node];
         return Dispatch{
-            .kernel = stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, !evaluations.plan.stages[step.node].controls.empty(), losing_),
+            .kernel = stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, !evaluations.plan.stages[step.node].controls.empty(), losing_, program->absent[step.node]),
             .workload = step.worn != 0U ? ~workload : workload
         };
     };
