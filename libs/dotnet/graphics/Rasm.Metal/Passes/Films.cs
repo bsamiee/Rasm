@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
@@ -226,5 +228,18 @@ internal static class Films {
 
         private IO<Unit> Run(KernelRecord record, Seq<MPSTemporaryImage> output, params Seq<MPSImage> inputs)
             => Target.Scope.Dispatch(record, output[0], (output.Tail.Map<MPSImage>(static image => image) + inputs.Add(Table)).Map(Some));
+    }
+}
+
+public static class FilmExposures {
+    extension(FilmProcess process) {
+        [Description("Light of a spectral render as the layers of this film record it. Each slice of the texture holds one wavelength, and light the layers recorded before can be added. Develop it as a photograph whose exposure is FilmExposureSource.IntegratedLayers")]
+        public Fin<Picture> Exposed(FilmCapture capture, IGpuResource slices, Option<Picture> before = default)
+            => process.Table(Gamut.StandardRgb).Map(table => new KernelRun(KernelRecord.Kernel(new Film_exposure {
+                light = capture.Holding.Map(reflectance: film_light_code.reflectance, radiance: film_light_code.radiance),
+                shortest = (float)capture.Shortest.Micrometers, interval = (float)capture.Interval.Micrometers, flicker = capture.Flicker,
+            }, ShaderFunction.ImagingFilmExposure) with {
+                Reads = [KernelResource.Unbound, Picture.Of(slices, new PixelContent.Values()), KernelResource.Of(before), table],
+            }, new KernelOutput.Picture()).Picture());
     }
 }
