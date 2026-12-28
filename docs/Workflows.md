@@ -37,7 +37,12 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 
 Rerun a failed delivery job to keep its commit and versions. Matching GitHub assets and published versions are skipped. A different digest under an existing asset name stops attachment. If `main` moves before Nx pushes, dispatch again from the new tip.
 
-Keep release projects independent in `.config/nx.json`. Delivery jobs publish with `--projects`, which Nx refuses for members of a fixed release group, and they read project names from the new tags.
+Projects release independently, except packages that bind one native library. Each of them refuses a library built from other headers, and only `feat`, `fix` and breaking commits raise a version. A fixed group of `.config/nx.json` therefore releases them together:
+- `@rasm/nx-dotnet` tags release projects with the name of a native library more than one of them binds, and the group selects that tag
+- Name a group after the package holding the library, so its tag keeps the form `<project>@<version>`
+- When `nx conformance:check` reports a library tag no group selects, add a group for it and exclude the tag from `independent`
+- Version jobs write one GitHub release per group from the commits of its members
+- Delivery jobs publish a group with `--groups`, as Nx refuses `--projects` for its members
 
 ### [02.1]-[PUBLISHERS]
 
