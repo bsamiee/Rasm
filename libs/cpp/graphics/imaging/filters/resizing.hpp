@@ -2,6 +2,7 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "resizing.h"
 
@@ -12,7 +13,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { resizing_constant_filter, resizing_constant_reads_color, resizing_constant_writes_color };
+CONSTANT uint32_t resizing_constant_filter = 0U;
+CONSTANT uint32_t resizing_constant_reads_color = 1U;
+CONSTANT uint32_t resizing_constant_writes_color = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
