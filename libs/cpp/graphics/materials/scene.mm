@@ -223,7 +223,6 @@ struct Held_sampler {
     std::shared_ptr<const Surface_rows> surface;
     std::unique_ptr<material_sampler, std::constant_wrapper<material_sampler_destroy>> sampler;
 };
-    auto is_raised() const -> bool { return ranges != nil; }
 
 
 struct Formed_picture {
@@ -253,6 +252,7 @@ struct Form {
     std::vector<id<MTLAllocation>> reached{};
     id<MTLAccelerationStructure> structure{};
     material_bounds bounds{nowhere};
+auto is_raised() const -> bool { return ranges != nil; }
 };
 
 struct Placed_shape {
@@ -278,7 +278,8 @@ struct Rays {
     std::vector<id<MTLAllocation>> reached{};
 };
 
-    id<MTLBuffer> _Nullable vertices{};
+id<MTLBuffer> _Nullable vertices{};
+
 struct Shapes {
     std::shared_ptr<const Library> library;
     std::vector<Placed_shape> placed;
@@ -696,43 +697,44 @@ auto form_surface(const Library& library,
             return delivered(library.queue->memory(), *bake, domain, progress).and_then(finished).transform([&](Surface_rows rows) {
                 rows.program = program.state;
                 rows.inputs = bake->inputs();
-                rows.source = bake->environment.outline
-auto measured(const Library& library, Surface_rows surface) -> std::expected<Surface_rows, Failure> {
-    const id<MTLTexture> _Nullable rows = surface.rows;
-    const auto across = surface.extent.x;
-    const auto down = surface.extent.y;
-    const auto level_side = [](std::size_t side, std::size_t level) static { return std::max(side >> level, 1UZ); };
-    const auto levels = static_cast<std::size_t>(std::bit_width(level_side(std::max(rows.width, rows.height), 1U)));
-    const auto ranged = [&] {
-        Storing storing{.memory = library.queue->memory()};
-        const id<MTLTexture> ranges = storing.image({.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(level_side(rows.width, 1U), level_side(rows.height, 1U), 1U), .levels = levels});
-        const id<MTLBuffer> whole = storing.room<packed_float2>(1U, MTLResourceStorageModeShared);
-        const auto narrowed = [&](Schedule& schedule, std::size_t level) {
-            return schedule.run(Pass{
-                .kernel = {.name = "material_relief_ranges"},
-                .grid = MTLSizeMake(level_side(ranges.width, level), level_side(ranges.height, level), 1U),
-                .textures = {level == 0U ? rows : nil, level > 0U ? levels_of(ranges, level - 1U) : nil, levels_of(ranges, level)},
-                .arguments = {{.slot = 0U, .value = bytes(material_row_slice(surface.row_mask, coat_row))}, {.slot = 1U, .value = Range{.buffer = whole}}}
-            });
-        };
-        return std::move(storing.outcome)
-            .and_then([&] { return library.queue->submit([&](Schedule& schedule) { return each(std::views::indices(levels), [&](std::size_t level) { return narrowed(schedule, level); }); }); })
-            .transform([&] {
-                const auto found = data::outcomes::borrowed(static_cast<const packed_float2*>(whole.contents)).value_or(packed_float2{});
-                const auto farthest = std::max(std::abs(found.x), std::abs(found.y));
-                surface.margin = margin_share * std::min(across / static_cast<float>(rows.width), down / static_cast<float>(rows.height));
-                const bool stands = std::isfinite(farthest) && farthest > surface.margin;
-                surface.heights = stands ? found : packed_float2{};
-                surface.ranges = stands ? ranges : nil;
-                return std::move(surface);
-            });
-    };
-    surface.margin = bare_margin * std::max(across, down);
-    return rows != nil && surface.varies(material_property_coat_height) ? ranged() : std::expected<Surface_rows, Failure>{std::move(surface)};
-}
+                rows.source = bake->environment.outline auto measured(const Library& library, Surface_rows surface) -> std::expected<Surface_rows, Failure> {
+                    const id<MTLTexture> _Nullable rows = surface.rows;
+                    const auto across = surface.extent.x;
+                    const auto down = surface.extent.y;
+                    const auto level_side = [](std::size_t side, std::size_t level) static { return std::max(side >> level, 1UZ); };
+                    const auto levels = static_cast<std::size_t>(std::bit_width(level_side(std::max(rows.width, rows.height), 1U)));
+                    const auto ranged = [&] {
+                        Storing storing{.memory = library.queue->memory()};
+                        const id<MTLTexture> ranges =
+                            storing.image({.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(level_side(rows.width, 1U), level_side(rows.height, 1U), 1U), .levels = levels});
+                        const id<MTLBuffer> whole = storing.room<packed_float2>(1U, MTLResourceStorageModeShared);
+                        const auto narrowed = [&](Schedule& schedule, std::size_t level) {
+                            return schedule.run(Pass{
+                                .kernel = {.name = "material_relief_ranges"},
+                                .grid = MTLSizeMake(level_side(ranges.width, level), level_side(ranges.height, level), 1U),
+                                .textures = {level == 0U ? rows : nil, level > 0U ? levels_of(ranges, level - 1U) : nil, levels_of(ranges, level)},
+                                .arguments = {{.slot = 0U, .value = bytes(material_row_slice(surface.row_mask, coat_row))}, {.slot = 1U, .value = Range{.buffer = whole}}}
+                            });
+                        };
+                        return std::move(storing.outcome)
+                            .and_then([&] {
+                                return library.queue->submit([&](Schedule& schedule) { return each(std::views::indices(levels), [&](std::size_t level) { return narrowed(schedule, level); }); });
+                            })
+                            .transform([&] {
+                                const auto found = data::outcomes::borrowed(static_cast<const packed_float2*>(whole.contents)).value_or(packed_float2{});
+                                const auto farthest = std::max(std::abs(found.x), std::abs(found.y));
+                                surface.margin = margin_share * std::min(across / static_cast<float>(rows.width), down / static_cast<float>(rows.height));
+                                const bool stands = std::isfinite(farthest) && farthest > surface.margin;
+                                surface.heights = stands ? found : packed_float2{};
+                                surface.ranges = stands ? ranges : nil;
+                                return std::move(surface);
+                            });
+                    };
+                    surface.margin = bare_margin * std::max(across, down);
+                    return rows != nil && surface.varies(material_property_coat_height) ? ranged() : std::expected<Surface_rows, Failure>{std::move(surface)};
+                }
 
-                                  ? std::nullopt
-                                  : std::optional{Sampled_surface{.program = bake->stages.program, .owner = bake->domain.owner, .domain = finest_of(domain), .environment = bake->environment}};
+                ? std::nullopt : std::optional{Sampled_surface{.program = bake->stages.program, .owner = bake->domain.owner, .domain = finest_of(domain), .environment = bake->environment}};
                 std::ranges::for_each(data::outcomes::borrowed(surface.instance), [&](const material_instance& instance) {
                     rows.inputs.append_range(data::outcomes::borrowed(instance.textures, instance.texture_count) | std::views::filter([](const void* image) static {
                         return image != nullptr;
@@ -789,10 +791,7 @@ auto unit_lengths(const material_shape& shape) -> packed_float3 {
 
 auto described(const Affine& frame) -> material_frame {
     return {.axes = {stored(frame.axes.columns[0]), stored(frame.axes.columns[1]), stored(frame.axes.columns[2])}, .origin = stored(frame.origin)};
-        .rims = section.rims,
-        .ranges = handle(surface.ranges),
-        .heights = surface.heights,
-        .margin = surface.margin,
+    .rims = section.rims, .ranges = handle(surface.ranges), .heights = surface.heights, .margin = surface.margin,
 }
 
 auto joined(const material_bounds& first, const material_bounds& second) -> material_bounds {
@@ -1103,24 +1102,15 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
             const auto slot = static_cast<std::size_t>(index);
             const auto offset = triangle_corners * sizeof(material_vertex) * first;
             const auto& surface = *placed.surfaces[slot];
-            const material_triangles body{
-                .positions = positions.gpuAddress,
-                .corners = triangles.gpuAddress,
-                .normals = normals != nil ? normals.gpuAddress : 0U,
-    const auto scale = unit_lengths(shape);
-    const auto ended = [&] { return rims_of(body_corners(mesh, loaded(scale), order, [&](std::uint32_t triangle) { return placed.surfaces[slot_of(triangle)]->is_raised(); })); };
-                .coordinates = coordinates != nil ? coordinates.gpuAddress : 0U,
-                .order = ordered.gpuAddress + sizeof(std::uint32_t) * first,
-                .extent = surface.extent,
-                .scale = scale,
+            const material_triangles body {
+                .positions = positions.gpuAddress, .corners = triangles.gpuAddress, .normals = normals != nil ? normals.gpuAddress : 0U, const auto scale = unit_lengths(shape);
+                const auto ended = [&] { return rims_of(body_corners(mesh, loaded(scale), order, [&](std::uint32_t triangle) { return placed.surfaces[slot_of(triangle)]->is_raised(); })); };
+                .coordinates = coordinates != nil ? coordinates.gpuAddress : 0U, .order = ordered.gpuAddress + sizeof(std::uint32_t) * first, .extent = surface.extent, .scale = scale,
                 .rise = surface.is_raised() ? 1.0F : 0.0F
             };
-            pending.passes.push_back(Pass{
-                .kernel = {.name = "material_body_mesh"},
-                .grid = MTLSizeMake(held.size(), 1U, 1U),
-    const id<MTLBuffer> rims = placed.is_raised() ? storing.copy(ended()) : nil;
-                .arguments = {{.slot = 0U, .value = Range{.buffer = vertices, .offset = offset}}, {.slot = 1U, .value = bytes(body)}},
-                .reached = pending.supplied
+            pending.passes.push_back(Pass {
+                .kernel = {.name = "material_body_mesh"}, .grid = MTLSizeMake(held.size(), 1U, 1U), const id<MTLBuffer> rims = placed.is_raised() ? storing.copy(ended()) : nil;
+                .arguments = {{.slot = 0U, .value = Range{.buffer = vertices, .offset = offset}}, {.slot = 1U, .value = bytes(body)}}, .reached = pending.supplied
             });
             pending.form.sections.push_back(
                 {.surface = slot,
@@ -1128,7 +1118,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
                     .vertices = vertices.gpuAddress + offset,
                     .objects = objects != nil ? objects.gpuAddress + sizeof(std::uint32_t) * first : 0U,
                     .rims = rims != nil ? rims.gpuAddress + sizeof(material_rim) * first : 0U});
-        pending.form.reached.append_range(filled(rims));
+            pending.form.reached.append_range(filled(rims));
             first += held.size();
         });
         return pending;

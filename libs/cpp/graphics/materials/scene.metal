@@ -2,6 +2,7 @@
 #include <metal_raytracing>
 #include <metal_stdlib>
 
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -78,6 +79,7 @@ constexpr constant uint relief_most_pieces = 8U;
 constexpr constant uint relief_most_walks = 16U;
 constexpr constant uint plane_most_faces = 12U;
 constexpr constant uint certain_bounces = 3U;
+constexpr constant uint lens_draw = 3U * (material_most_bounces + 2U);
 constexpr constant uint clear_panes = 8U;
 constexpr constant float shortest_step = 0x1p-18F;
 constexpr constant uint map_taps = 4U;
@@ -741,7 +743,14 @@ auto draws(constant material_path_view& view, const uint2 pixel) {
 
 auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
     const float2 spread = view.centered != 0U ? float2(0.0F) : draws(view, pixel)(0U).xy - 0.5F;
-    return world_ray(view.view, sample_position(pixel) + spread);
+    const float2 at = sample_position(pixel) + spread;
+    const Lens_focus focus = view.focus;
+    const auto opened = [&] {
+        const Lens lens{.projection = view.view.camera.lens, .focus = focus};
+        const float2 place = Sample_point{draws(view, pixel)(lens_draw).xy}.disc();
+        return world_ray(view.view, at, 0.5F * focus.focal_length / focus.f_number * place, lens.sharp(at - float2(view.view.jitter)));
+    };
+    return focus.f_number > 0.0F ? opened() : world_ray(view.view, at);
 }
 
 template <bool Traces>
@@ -1508,13 +1517,17 @@ template <bool Traces>
     constant uint& faces [[buffer(6)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const Ray ray = camera_ray(view, pixel);
+    const Ray ray = metal::is_null_texture(picture) ? world_ray(view.view, sample_position(pixel)) : camera_ray(view, pixel);
     const uint key = pixel_key(view, pixel);
     const Formed_rows formed{formed_rows, formed_parts, view.formed};
     const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
     const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
     const Patch patch = hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction);
-    const auto shown = [&] { return hit.missed() ? Shading_point{} : shown_point(formed, tables, hit.part, view.view.camera, pixel, patch, -ray.direction); };
+    const auto shown = [&] {
+        const float2 apart = metal::abs(camera_pixel(view.view, float4(patch.point, 1.0F)).point - sample_position(pixel));
+        const Formed_rows seen = with<&Formed_rows::held>(formed, metal::all(apart <= 1.0F) ? formed.held : 0UL);
+        return hit.missed() ? Shading_point{} : shown_point(seen, tables, hit.part, view.view.camera, pixel, patch, -ray.direction);
+    };
     const auto pointed = [&] {
         const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
         const metal::float2x2 footprint = pixel_footprint(view.view.camera, sample_position(pixel), patch);
