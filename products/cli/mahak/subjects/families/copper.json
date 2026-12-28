@@ -54,7 +54,16 @@
             { "stage": "material_fingerprints", "base": "carried" }
         ]
     },
-    { "name": "cast-pitted", "title": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_finish", "base": "cast" }, { "stage": "material_tarnish", "base": "fresh" }] },
+    {
+        "name": "cast-pitted",
+        "title": "Pitted Cast Copper Metal_13325_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_tarnish", "base": "fresh" }
+        ]
+    },
     {
         "name": "polished",
         "title": "Polished Copper Metal_13327_Poliigon",

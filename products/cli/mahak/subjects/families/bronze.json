@@ -12,8 +12,28 @@
             { "stage": "material_fingerprints", "base": "carried" }
         ]
     },
-    { "name": "cast", "title": "Cast Bronze Metal_13349_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_finish", "base": "cast" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_tarnish", "base": "fresh" }] },
-    { "name": "cast-pitted", "title": "Pitted Cast Bronze Metal_13350_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_finish", "base": "cast_pitted" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_tarnish", "base": "handled" }] },
+    {
+        "name": "cast",
+        "title": "Cast Bronze Metal_13349_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+            { "stage": "material_tarnish", "base": "fresh" }
+        ]
+    },
+    {
+        "name": "cast-pitted",
+        "title": "Pitted Cast Bronze Metal_13350_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "stage": "material_finish", "base": "cast_pitted" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+            { "stage": "material_tarnish", "base": "handled" }
+        ]
+    },
     {
         "name": "polished",
         "title": "Polished Bronze Metal_13356_Poliigon",

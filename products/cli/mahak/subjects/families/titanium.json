@@ -1,3 +1,12 @@
 [
-    { "name": "brushed-satin", "title": "Brushed Satin Titanium Metal_13292_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "titanium" }, { "stage": "material_finish", "base": "satin" }, { "stage": "material_tarnish", "base": "passive_titanium" }] }
+    {
+        "name": "brushed-satin",
+        "title": "Brushed Satin Titanium Metal_13292_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "titanium" },
+            { "stage": "material_finish", "base": "satin" },
+            { "stage": "material_tarnish", "base": "passive_titanium" }
+        ]
+    }
 ]
