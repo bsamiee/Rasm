@@ -1,8 +1,8 @@
 {
     "material_crown": {
         "cobble": { "rise": [0.014, 0.012], "fullness": 2.6, "share": 1.0, "rolls": 1 },
-        "barrel": {"rise": [0.076, 0], "fullness": 2.0, "share": 1.0, "rolls": 1},
-        "pantile": {"rise": [0.045, 0], "fullness": 1.8, "share": 0.75, "rolls": 1},
+        "barrel": { "rise": [0.076, 0], "fullness": 2.0, "share": 1.0, "rolls": 1 },
+        "pantile": { "rise": [0.045, 0], "fullness": 1.8, "share": 0.75, "rolls": 1 },
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
@@ -61,9 +61,39 @@
         "hasht_o_panj": { "base": "panj_o_haft", "source": "Rise 0.3829: studies/evidence/masonry/arches.md, source artair", "haunch": 0.2, "far_center": 1.0666667 }
     },
     "material_tolerance": {
-        "machined": { "shift": [0.00055, 0.0002], "size": [0.0008, 0.0005], "lippage": [0.00035, 0.0002], "end_rise": 0.0003, "thickness": 0.00045, "drift": 0.0004, "span": 3.048, "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.", "bow": 0.0002 },
-        "molded": { "shift": [0.001, 0.00035], "size": [0.0016, 0.0008], "lippage": [0.0006, 0.00035], "end_rise": 0.00055, "thickness": 0.00085, "drift": 0.0007, "span": 3.048, "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.", "bow": 0.00045 },
-        "salvaged": { "shift": [0.0015, 0.0005], "size": [0.003, 0.0014], "lippage": [0.001, 0.0006], "end_rise": 0.00085, "thickness": 0.0014, "drift": 0.001, "span": 3.048, "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.", "bow": 0.0009 }
+        "machined": {
+            "shift": [0.00055, 0.0002],
+            "size": [0.0008, 0.0005],
+            "lippage": [0.00035, 0.0002],
+            "end_rise": 0.0003,
+            "thickness": 0.00045,
+            "drift": 0.0004,
+            "span": 3.048,
+            "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.",
+            "bow": 0.0002
+        },
+        "molded": {
+            "shift": [0.001, 0.00035],
+            "size": [0.0016, 0.0008],
+            "lippage": [0.0006, 0.00035],
+            "end_rise": 0.00055,
+            "thickness": 0.00085,
+            "drift": 0.0007,
+            "span": 3.048,
+            "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.",
+            "bow": 0.00045
+        },
+        "salvaged": {
+            "shift": [0.0015, 0.0005],
+            "size": [0.003, 0.0014],
+            "lippage": [0.001, 0.0006],
+            "end_rise": 0.00085,
+            "thickness": 0.0014,
+            "drift": 0.001,
+            "span": 3.048,
+            "source": "CMHA CMU-MAN-001-03 p. 28, TMS 602 permits \u00b13.2 mm bed thickness, 6.4 mm level change in 3.048 m. Estimated allocation between line, size and seating.",
+            "bow": 0.0009
+        }
     },
     "material_edge_section": {
         "square": { "fullness": 2.0 },
@@ -77,7 +107,16 @@
         "worn": { "chips": { "share": 0.4, "size": 0.034, "slope": 0.32, "jag": 0.22, "hurst": 0.74, "halvings": 3 }, "width": 0.011, "depth": 0.0075, "fullness": 2.0, "corner": 0.01 }
     },
     "material_units": {
-        "interlocking_tile": {"base": "plain_tiles", "source": "Concrete interlocking tile. Profile based on the double roll of a Roman tile. The dimensions, thickness and gauge are estimates.", "bond": "stack", "size": [0.33, 0.34], "breadth": 0.018, "depth": 0.018, "lap": [0, 0.053], "crown": {"base": "ribbed", "rise": [0.025, 0], "rolls": 2, "share": 0.5}},
+        "interlocking_tile": {
+            "base": "plain_tiles",
+            "source": "Concrete interlocking tile. Profile based on the double roll of a Roman tile. The dimensions, thickness and gauge are estimates.",
+            "bond": "stack",
+            "size": [0.33, 0.34],
+            "breadth": 0.018,
+            "depth": 0.018,
+            "lap": [0, 0.053],
+            "crown": { "base": "ribbed", "rise": [0.025, 0], "rolls": 2, "share": 0.5 }
+        },
         "staggered_floor": {
             "source": "Design in multiples of nine board widths. Each course advances three widths, keeping both preceding rows clear. One board in seven is short",
             "bond": {
@@ -345,7 +384,16 @@
             "turns": 4,
             "seed": 6
         },
-        "fish_scale_slates": {"base": "slates", "source": "SRCA General Installation Guidelines, https://www.slateroofers.org/downloads/SRCA_Installation_Guidelines_V2.pdf#page=5. Beveled natural cleft slate. A 3/8 inch edge and a 320 mm gauge give a lap of 0.030 radians. Shape and bevel depth estimated.", "bond": {"base": "scale", "tiling": {"scatter": [0.03, 0.03]}}, "size": [0.215, 0.32], "depth": 0.009525, "breadth": 0.009525, "lap": [0, 0.02977], "edge": {"width": 0.004, "depth": 0.003, "fullness": 1.25}},
+        "fish_scale_slates": {
+            "base": "slates",
+            "source": "SRCA General Installation Guidelines, https://www.slateroofers.org/downloads/SRCA_Installation_Guidelines_V2.pdf#page=5. Beveled natural cleft slate. A 3/8 inch edge and a 320 mm gauge give a lap of 0.030 radians. Shape and bevel depth estimated.",
+            "bond": { "base": "scale", "tiling": { "scatter": [0.03, 0.03] } },
+            "size": [0.215, 0.32],
+            "depth": 0.009525,
+            "breadth": 0.009525,
+            "lap": [0, 0.02977],
+            "edge": { "width": 0.004, "depth": 0.003, "fullness": 1.25 }
+        },
         "graduated_slates": {
             "base": "slates",
             "synonyms": ["Swithland slates", "random slates", "diminishing slates"],

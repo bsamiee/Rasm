@@ -2,17 +2,7 @@
     "material_acoustic_tile": {
         "fissured": {
             "source": "Pressed fiber on a 600 mm grid with 24 mm rails. Grid, rail width, fissures, pinholes, color and relief are estimates",
-            "tiles": {
-                "bond": "stack",
-                "tolerance": { "shift": [0.0006, 0.0006], "lippage": [0.00045, 0.00045], "thickness": 0.0004 },
-                "edge": { "width": 0.0015, "depth": 0.0012, "fullness": 1.0 },
-                "size": [0.576, 0.576],
-                "joint": [0.024, 0.024],
-                "depth": 0.008,
-                "cut": [10.0, 10.0, 1.0],
-                "turns": 4,
-                "seed": 1
-            },
+            "tiles": { "bond": "stack", "tolerance": { "shift": [0.0006, 0.0006], "lippage": [0.00045, 0.00045], "thickness": 0.0004 }, "edge": { "width": 0.0015, "depth": 0.0012, "fullness": 1.0 }, "size": [0.576, 0.576], "joint": [0.024, 0.024], "depth": 0.008, "cut": [10.0, 10.0, 1.0], "turns": 4, "seed": 1 },
             "body": { "body": { "color": [0.76, 0.755, 0.73], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.00018, "pitch": 0.006, "hurst": 0.86, "mottle": 0.015, "patch": 0.1, "mottle_hurst": 0.74, "seed": 2 },
             "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "marks": { "base": "specks", "share": 0.05657, "size": 0.0192, "depth": 0.6, "stretch": 2.585, "raggedness": 0.35, "grading": 0.15, "halvings": 2, "seed": 3 }, "roughness": 0.95, "opening": 1.0 },
             "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "marks": { "base": "specks", "share": 0.03046, "size": 0.0014, "depth": 1.0, "raggedness": 0.0, "grading": 0.1, "halvings": 1, "seed": 4 }, "roughness": 0.95, "opening": 1.0 },

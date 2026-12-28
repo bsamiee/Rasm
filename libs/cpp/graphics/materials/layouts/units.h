@@ -141,7 +141,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     MEANING("Meters an outline strays from its place at most, that of the kind which strays farthest") auto straying() const -> float {
         const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size)) + by.end_rise + by.bow; };
-        return tolerance.drift + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
+        return tolerance.drift
+               + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
     }
 
     auto divided() const -> bool { return metal::all(size > 0.0F) && (coursed() || bond.tiling.outlines.count > 0U); }
@@ -411,7 +412,9 @@ struct Unit_layout {
             const float2 room = metal::max(free - bow * across, 0.0F);
             const float rise = metal::min(by.end_rise, metal::min(room.x, room.y));
             const float2 lean = (2.0F * leant.yz - 1.0F) * metal::min(by.lippage, slack) / extent;
-            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(pcg(cut)).w - 1.0F) * bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
+            return {
+                key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(pcg(cut)).w - 1.0F) * bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)
+            };
         }
 
         auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal, const Dual<2> along) const -> Dual<2> {
@@ -1376,18 +1379,7 @@ template <typename Distort>
             const Surface_location at = facing == 0U ? solid : solid.mapped(seen_on, 1.0F);
             const float reach = widest() + straying() + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
             const Unit_layout<Distort> base{
-                solid,
-                at,
-                grid,
-                *this,
-                lanes,
-                first + part.place,
-                distorted,
-                belongings,
-                reach,
-                named(held.object.object, held.object.instance),
-                held.object.instance,
-                part.vault
+                solid, at, grid, *this, lanes, first + part.place, distorted, belongings, reach, named(held.object.object, held.object.instance), held.object.instance, part.vault
             };
 
             const auto arches = facing == 0U ? base.zoned(wall) : typename Unit_layout<Distort>::Laid_units{};

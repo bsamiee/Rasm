@@ -19,10 +19,7 @@
             }
         }
     },
-    "material_units": {
-        "modules": { "bond": "stack", "tolerance": { "shift": [0.001, 0.001], "lippage": [0.00012, 0.00012], "end_rise": 4.8e-05 }, "edge": "square", "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
-        "cells": { "bond": "stack", "tolerance": {}, "edge": "square", "turns": 1 }
-    },
+    "material_units": { "modules": { "bond": "stack", "tolerance": { "shift": [0.001, 0.001], "lippage": [0.00012, 0.00012], "end_rise": 4.8e-5 }, "edge": "square", "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 }, "cells": { "bond": "stack", "tolerance": {}, "edge": "square", "turns": 1 } },
     "material_electrode": {
         "silver_fingers": { "color": [0.72, 0.71, 0.68], "roughness": 0.45, "width": 4e-5, "rise": 1.5e-5, "count": 100, "overhang": -0.0012 },
         "fine_fingers": { "base": "silver_fingers", "width": 2.7e-5, "count": 140, "source": "27 um, standard in 2023, ITRPV 15th edition" },
@@ -33,7 +30,7 @@
     "material_photovoltaic": {
         "monocrystalline": {
             "modules": { "base": "modules", "size": [0.992, 1.65] },
-            "cells": { "base": "cells", "bond": "pseudo_square", "tolerance": { "shift": [0.0002, 0.0002], "end_rise": 8e-05 }, "size": [0.15675, 0.15675], "joint": [0.002, 0.002] },
+            "cells": { "base": "cells", "bond": "pseudo_square", "tolerance": { "shift": [0.0002, 0.0002], "end_rise": 8e-5 }, "size": [0.15675, 0.15675], "joint": [0.002, 0.002] },
             "columns": 6,
             "rows": 10,
             "wafer": { "absorber": "shading_conductor_silicon", "roughness": 0.42, "texture": 0.92, "film": 0.075, "film_ior": 2.05, "film_drift": 0.02, "film_spread": 0.02, "seed": 1 },
@@ -46,7 +43,7 @@
         },
         "half_cut": {
             "modules": { "base": "modules", "size": [1.134, 1.722], "depth": 0.03 },
-            "cells": { "base": "cells", "bond": "half_cut", "tolerance": { "shift": [0.00015, 0.00015], "end_rise": 6.4e-05 }, "size": [0.182, 0.091], "joint": [0.0015, 0.0015] },
+            "cells": { "base": "cells", "bond": "half_cut", "tolerance": { "shift": [0.00015, 0.00015], "end_rise": 6.4e-5 }, "size": [0.182, 0.091], "joint": [0.0015, 0.0015] },
             "columns": 6,
             "rows": 18,
             "parting": 0.014,
@@ -63,7 +60,7 @@
         "shingled": {
             "base": "monocrystalline",
             "modules": { "size": [1.0, 1.64] },
-            "cells": { "bond": "stack", "tolerance": { "shift": [0.0001, 0.0001], "end_rise": 3.2e-05 }, "edge": { "width": 0.0004, "depth": 0.00018, "fullness": 2.0 }, "size": [0.15675, 0.02995], "joint": [0.0025, 0.0] },
+            "cells": { "bond": "stack", "tolerance": { "shift": [0.0001, 0.0001], "end_rise": 3.2e-5 }, "edge": { "width": 0.0004, "depth": 0.00018, "fullness": 2.0 }, "size": [0.15675, 0.02995], "joint": [0.0025, 0.0] },
             "columns": 6,
             "rows": 53,
             "busbars": { "count": 0 },

@@ -53,7 +53,7 @@
             "bond": "stack",
             "joint": [0.003, 0.003],
             "depth": 0.004,
-            "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "bow": 5e-05 },
+            "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "bow": 5e-5 },
             "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001 },
             "size": [0.0803, 0.3541],
             "cut": [1.0, 1.0, 1.0],
@@ -83,7 +83,7 @@
         },
         "fishscale_tile": {
             "bond": "fishscale",
-            "tolerance": { "shift": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "bow": 6e-05 },
+            "tolerance": { "shift": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "bow": 6e-5 },
             "edge": { "width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008 },
             "size": [0.076, 0.1765],
             "joint": [0.002, 0.002],
@@ -1094,7 +1094,15 @@
         "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }
     },
     "chains": {
-        "matched_glaze": {"width": 1, "source": "Color matched cement grout wiped just below the glaze. Depth, pigment scattering and gloss are estimates.", "fields": {"color": {"stage": "field_value", "value": [0.45, 0.42, 0.37, 1]}, "roughness": {"stage": "field_value", "value": 0.26}}, "stages": [{"stage": "material_ceramic_glazing", "base": "clear", "glazes": [{"glaze": {"base": "clear", "melt": {"pigments": {"colorants": [{"pigment": {"color": "color", "scattering": 35000}, "share": 1}]}, "film": {"roughness": "roughness"}}}}]}, {"stage": "material_pointing", "base": "tile_grout", "joint": {"recess": 0.0005, "hollow": 0.0002}, "mortar": {"matrix": {"body": {"color": "color"}}}}]},
+        "matched_glaze": {
+            "width": 1,
+            "source": "Color matched cement grout wiped just below the glaze. Depth, pigment scattering and gloss are estimates.",
+            "fields": { "color": { "stage": "field_value", "value": [0.45, 0.42, 0.37, 1] }, "roughness": { "stage": "field_value", "value": 0.26 } },
+            "stages": [
+                { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": "color", "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": "roughness" } } } }] },
+                { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0005, "hollow": 0.0002 }, "mortar": { "matrix": { "body": { "color": "color" } } } }
+            ]
+        },
         "porcelain_tile": {
             "synonyms": ["white tile", "subway tile"],
             "stages": [

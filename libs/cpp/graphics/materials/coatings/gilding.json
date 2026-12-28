@@ -3,7 +3,7 @@
         "leaf": {
             "bond": "stack",
             "size": [0.08, 0.08],
-            "tolerance": { "size": [0.001, 0.001], "end_rise": 0.00132, "drift": 0.0016, "span": 0.6, "bow": 7.5e-05 },
+            "tolerance": { "size": [0.001, 0.001], "end_rise": 0.00132, "drift": 0.0016, "span": 0.6, "bow": 7.5e-5 },
             "edge": { "chips": { "share": 0.05, "size": 0.003, "slope": 0.0001, "jag": 0.3, "hurst": 0.86, "halvings": 2 }, "width": 0.0004, "depth": 3e-6, "fullness": 2.0 },
             "cut": [1.0, 1.0, 0.0]
         }

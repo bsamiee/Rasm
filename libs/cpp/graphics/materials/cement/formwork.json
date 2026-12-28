@@ -68,19 +68,19 @@
             "size": [2.3988, 1.1988],
             "joint": [0.0012, 0.0012],
             "depth": 0.0002,
-            "tolerance": { "thickness": 0.0007, "lippage": [0.00018, 4e-05], "bow": 0.0001 },
+            "tolerance": { "thickness": 0.0007, "lippage": [0.00018, 4e-5], "bow": 0.0001 },
             "edge": "square",
             "turns": 1,
             "seed": 4
         },
-        "plywood_form": { "base": "steel_form", "source": "Sheets of 900 by 1800 mm. studies/evidence/masonry/cement.md, Joints, fins and steps, for the step between them", "size": [0.8985, 1.7985], "joint": [0.0015, 0.0015], "tolerance": { "thickness": 0.0006, "lippage": [0.00027, 4e-05] } },
+        "plywood_form": { "base": "steel_form", "source": "Sheets of 900 by 1800 mm. studies/evidence/masonry/cement.md, Joints, fins and steps, for the step between them", "size": [0.8985, 1.7985], "joint": [0.0015, 0.0015], "tolerance": { "thickness": 0.0006, "lippage": [0.00027, 4e-5] } },
         "board_form": {
             "source": "Softwood of 25 by 150 mm in lengths of 3.6 m. studies/evidence/masonry/cement.md, Joints, fins and steps: 3 to 5 mm between boards at most",
             "bond": { "base": "running", "divisions": { "stretchers": { "stray": [0.25, 0, 0] }, "lapped": { "stray": [0.25, 0, 0] } } },
             "size": [3.5975, 0.1475],
             "joint": [0.0025, 0.0025],
             "depth": 0.0003,
-            "tolerance": { "thickness": 0.0011, "size": [0.0, 0.0008], "lippage": [9e-05, 0.0006], "bow": 0.00015 },
+            "tolerance": { "thickness": 0.0011, "size": [0.0, 0.0008], "lippage": [9e-5, 0.0006], "bow": 0.00015 },
             "edge": { "base": "square", "chips": { "share": 0.12, "size": 0.014, "slope": 0.25, "jag": 0.35, "hurst": 0.74, "halvings": 3 }, "width": 0.0015, "depth": 0.0008 },
             "turns": 1,
             "seed": 4

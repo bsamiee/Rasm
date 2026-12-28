@@ -18,7 +18,10 @@
         "nail_board": { "source": "Points of a board set with nails, 9 mm apart. An estimate", "length": 0.14, "length_spread": 0.6, "width": 0.0014, "width_spread": 0.4, "depth": -0.0007, "depth_spread": 0.7, "density": 0.8, "pitch": 0.009, "wander": 0.3, "taper": 0.3, "displaced": 0.1, "seed": 9 },
         "comb": { "source": "Steel comb of a scratch coat, eight teeth 15 mm apart on a tool of 120 mm, drawn through the whole pass. An estimate", "length": 3.0, "width": 0.006, "depth": -0.004, "depth_spread": 0.4, "density": 1.0, "pitch": 0.015, "wander": 0.1, "taper": 0.01, "displaced": 0.4, "seed": 8 }
     },
-    "material_application": { "sand_float": {"marks": "floated_sand", "pass": [0.13, 0.13], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22, "length": 0.34}, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69, "peaking": 0.3 } },
+    "material_application": {
+        "sand_float": { "marks": "floated_sand", "pass": [0.13, 0.13], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22, "length": 0.34 },
+        "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69, "peaking": 0.3 }
+    },
     "material_grading": {
         "coarse_sand": {
             "source": "studies/evidence/masonry/cement.md, Lime, scratch coat: sand up to 3 or 4 mm",
@@ -191,7 +194,28 @@
             "leveling": 1.0,
             "struck": 0.85
         },
-        "skimmed": {"source": "Gypsum skim of 2 mm. The thickness and the trowel's load are estimates, as no source opened gives them", "mix": {"matrix": {"body": {"color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2}, "porosity": 0.3, "relief": 0.00025, "pitch": 0.3, "hurst": 0.74, "mottle": 0.03, "patch": 0.25, "mottle_hurst": 0.51, "seed": 31, "spots": {"color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": {"base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32}, "roughness": 0.9, "opening": 1.0}}}, "tool": {"base": "trowel", "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "seed": 33}, "thickness": 0.002, "leveling": 1.0, "struck": 1.6, "waves": "troweled_wall"},
+        "skimmed": {
+            "source": "Gypsum skim of 2 mm. The thickness and the trowel's load are estimates, as no source opened gives them",
+            "mix": {
+                "matrix": {
+                    "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2 },
+                    "porosity": 0.3,
+                    "relief": 0.00025,
+                    "pitch": 0.3,
+                    "hurst": 0.74,
+                    "mottle": 0.03,
+                    "patch": 0.25,
+                    "mottle_hurst": 0.51,
+                    "seed": 31,
+                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": { "base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32 }, "roughness": 0.9, "opening": 1.0 }
+                }
+            },
+            "tool": { "base": "trowel", "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "seed": 33 },
+            "thickness": 0.002,
+            "leveling": 1.0,
+            "struck": 1.6,
+            "waves": "troweled_wall"
+        },
         "gypsum_earth": {
             "base": "skimmed",
             "source": "Gach-o-khak, gypsum let down with loam so it sets slowly, laid on the brick. Color and thickness are estimates",
@@ -275,7 +299,11 @@
         }
     },
     "material_plaster": {
-        "combed_ceiling": {"base": "gypsum_skim", "source": "Swept comb in soft gypsum. Comb spacing after the steel scratch comb, sweep and groove depth estimated.", "coats": {"undercoat": {"tool": {"base": "trowel", "marks": {"base": "comb", "length": 0.35, "depth": -0.001}, "bow": 3, "length": 0.55}, "struck": 0.85}}},
+        "combed_ceiling": {
+            "base": "gypsum_skim",
+            "source": "Swept comb in soft gypsum. Comb spacing after the steel scratch comb, sweep and groove depth estimated.",
+            "coats": { "undercoat": { "tool": { "base": "trowel", "marks": { "base": "comb", "length": 0.35, "depth": -0.001 }, "bow": 3, "length": 0.55 }, "struck": 0.85 } }
+        },
         "sand_float": { "source": "The float coat alone, as many facades are left", "coats": [{ "name": "undercoat", "base": "floated" }] },
         "sponge_floated": { "coats": [{ "name": "undercoat", "base": "floated", "tool": "sponge_float", "struck": 0.0 }] },
         "gypsum_skim": { "coats": [{ "name": "undercoat", "base": "skimmed" }] },

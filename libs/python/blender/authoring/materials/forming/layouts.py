@@ -7,7 +7,27 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, draws, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, usual, Variation, Years
+from rasm.materials.forming.fields import (
+    Amount,
+    Angle,
+    Body,
+    Courses,
+    Coverage,
+    deviate,
+    draws,
+    Length,
+    Offset,
+    Place,
+    Population,
+    profile,
+    Relief,
+    ruggedness,
+    Share,
+    Strokes,
+    usual,
+    Variation,
+    Years,
+)
 from rasm.materials.forming.processes import Layer, number, picked, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.values import combine_xyz, Expr, math, mix, positive, vector_math, vector_rotate

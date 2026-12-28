@@ -98,7 +98,8 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
             const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
             const auto fractured = [&] {
                 const uint field = branch(seed, 1U);
-                const auto drawn = self_affine<shading_octaves_limit_count>(placed(at.coordinates()), at.tile(), float3(pitch), hurst, finest_relief, face.diameter, facet_steepness, facet_noise(field));
+                const auto drawn =
+                    self_affine<shading_octaves_limit_count>(placed(at.coordinates()), at.tile(), float3(pitch), hurst, finest_relief, face.diameter, facet_steepness, facet_noise(field));
                 const float grain = metal::min(pitch, metal::max(finest_relief, at.footprint()));
                 return Relief_bands<>{grain_height(at, drawn.height, grain, field), drawn.support};
             };

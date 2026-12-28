@@ -685,8 +685,7 @@ MATERIAL_LOSS(material_lost_units);
                 return fold(Steps<4U>(), point, closer);
             };
             const float2 found = fixed ? point : way(part != 0U && by.bow > 0.0F && from.sawn == 0U ? bowed() : point);
-            points[seat.first + written + part] =
-                material_set_corner{found, count == 1U ? start.z : metal::tan(0.25F * curve_side_turn(start.z) / float(count)), from.ring, from.sawn, from.joint};
+            points[seat.first + written + part] = material_set_corner{found, count == 1U ? start.z : metal::tan(0.25F * curve_side_turn(start.z) / float(count)), from.ring, from.sawn, from.joint};
         };
         each(Steps<field_rows_limit>(count), sample);
         return written + count;

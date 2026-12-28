@@ -66,8 +66,25 @@
         }
     },
     "material_application": {
-        "brush": {"marks": "bristles", "pass": [0.075, 0.075], "overlap": 0.2, "direction": 1.5708, "swing": 0.6, "bow": 0.4, "feather": 0.015, "bead": 4e-05, "load": 0.25, "spending": 0.5, "compliance": 0.008, "wiping": 0.2, "seed": 1, "length": 0.32},
-        "crossed_brush": {"source": "that1painter.com/blog/how-to-limewash-interior-walls-guide: a block brush of 5 or 6 inches, broad overlapping strokes that cross, kept random. The length of a stroke, its load, what gathers in a corner and the depth of a joint it reaches are estimates", "base": "brush", "pass": [0.14, 0.14], "length": 0.45, "overlap": 0.4, "build": 0.9, "swing": 3.1416, "bow": 0.8, "feather": 0.028000000000000004, "load": 0.35, "spending": 0.6, "dry": 0.3, "streak": 0.003, "wiping": 0.3, "radius": 0.05, "gathering": 0.6},
+        "brush": { "marks": "bristles", "pass": [0.075, 0.075], "overlap": 0.2, "direction": 1.5708, "swing": 0.6, "bow": 0.4, "feather": 0.015, "bead": 4e-5, "load": 0.25, "spending": 0.5, "compliance": 0.008, "wiping": 0.2, "seed": 1, "length": 0.32 },
+        "crossed_brush": {
+            "source": "that1painter.com/blog/how-to-limewash-interior-walls-guide: a block brush of 5 or 6 inches, broad overlapping strokes that cross, kept random. The length of a stroke, its load, what gathers in a corner and the depth of a joint it reaches are estimates",
+            "base": "brush",
+            "pass": [0.14, 0.14],
+            "length": 0.45,
+            "overlap": 0.4,
+            "build": 0.9,
+            "swing": 3.1416,
+            "bow": 0.8,
+            "feather": 0.028000000000000004,
+            "load": 0.35,
+            "spending": 0.6,
+            "dry": 0.3,
+            "streak": 0.003,
+            "wiping": 0.3,
+            "radius": 0.05,
+            "gathering": 0.6
+        },
         "dry_brush": { "source": "A brush dragged on after it ran dry, which catches the high ground alone. An estimate", "base": "brush", "spending": 1.4, "dry": 0.7, "streak": 0.003, "compliance": 0.002 },
         "cut_in": { "source": "One brush of 2.5 inches drawn along a border twice, side by side. An estimate. The border comes from the field its area follows", "base": "brush", "pass": [0.12, 0.065], "path": "border", "lap": 0.1, "swing": 0.05, "bow": 0.0, "feather": 0.005, "load": 0.15, "spending": 0.3 },
         "roller": {
@@ -101,7 +118,22 @@
             "drops": 0.0007,
             "seed": 3
         },
-        "trowel": {"source": "Takenaka technical report 80 (2024), 2.3.2: five master plasterers press the trowel into the wall before it moves and come back over the pass on its other edge. It prints no speed, load or angle, so every number is an estimate", "marks": "trowel_edge", "pass": [0.18, 0.18], "overlap": 0.3, "swing": 3.1416, "bow": 2.0, "feather": 0.036, "push": 0.03, "pressed": 0.25, "returned": [0.5, 0.5], "bead": 0.0002, "load": 0.2, "seed": 4, "length": 0.52},
+        "trowel": {
+            "source": "Takenaka technical report 80 (2024), 2.3.2: five master plasterers press the trowel into the wall before it moves and come back over the pass on its other edge. It prints no speed, load or angle, so every number is an estimate",
+            "marks": "trowel_edge",
+            "pass": [0.18, 0.18],
+            "overlap": 0.3,
+            "swing": 3.1416,
+            "bow": 2.0,
+            "feather": 0.036,
+            "push": 0.03,
+            "pressed": 0.25,
+            "returned": [0.5, 0.5],
+            "bead": 0.0002,
+            "load": 0.2,
+            "seed": 4,
+            "length": 0.52
+        },
         "notched_trowel": {
             "source": "A comb of 0.28 m drawn once across the wall, each pass beside the last. It skips hollows deeper than about 6 mm. Lengths are estimates",
             "marks": "notches",

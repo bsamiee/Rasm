@@ -148,7 +148,9 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "board_formed_concrete": (
         *paste(_CLOUDS),
         Lifts(),
-        replace(_FORM, length=3.6, height=0.2, bed_joint=0.0025, head_joint=0.0025, bond=Bond.RUNNING, tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0006, thickness=0.0011, bow=0.0)),
+        replace(
+            _FORM, length=3.6, height=0.2, bed_joint=0.0025, head_joint=0.0025, bond=Bond.RUNNING, tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0006, thickness=0.0011, bow=0.0)
+        ),
         WoodGrain(),
         replace(_SAWN, feed=0.0045, ridge=-0.00012),
         Formwork(),

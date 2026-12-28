@@ -104,8 +104,9 @@ static inline auto uneven(const Surface_location& at, const float patch, const f
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
-MEANING("Linear albedo multiplier, exp(-contrast) to exp(contrast), neutral at one. Reach in meters, contrast in natural log units, local relief and independent variation in point standard deviations")
-static inline auto surface_tone(const Surface_state& held, const float reach, const float relief, const float contrast, const float variation = 0.0F) -> float {
+MEANING("Linear albedo multiplier, exp(-contrast) to exp(contrast), neutral at one. Reach in meters, contrast in natural log units, local relief and independent variation in point standard "
+        "deviations") static inline auto
+surface_tone(const Surface_state& held, const float reach, const float relief, const float contrast, const float variation = 0.0F) -> float {
     const auto toned = [&] {
         const auto& around = held.surroundings;
         const float radius = metal::max(reach, finest_relief);
@@ -129,8 +130,8 @@ MEANING("How far a cut or torn edge lies from its line, by the standard deviatio
     return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
 }
 
-MEANING("Height averaged across a pixel, returning only the remaining height and slope variance to roughness. Grain pitch is in meters")
-static inline auto grain_height(const Surface_location& at, const Dual<2> resolved, const float pitch, const uint seed) -> Dual<2> {
+MEANING("Height averaged across a pixel, returning only the remaining height and slope variance to roughness. Grain pitch is in meters") static inline auto grain_height(
+    const Surface_location& at, const Dual<2> resolved, const float pitch, const uint seed) -> Dual<2> {
     const auto scattered = [&] {
         const float area = metal::length(metal::cross(at.dx, at.dy));
         const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count)) * metal::sqrt(resolved.variance);

@@ -153,7 +153,7 @@
             "synonyms": ["form joints"],
             "width": 2.4,
             "stages": [
-                { "stage": "material_units", "base": "steel_form", "size": [2.397, 0.717], "joint": [0.003, 0.003], "tolerance": { "thickness": 0.0012, "lippage": [8.8e-05, 4e-05], "bow": 0.0002 }, "seed": 24 },
+                { "stage": "material_units", "base": "steel_form", "size": [2.397, 0.717], "joint": [0.003, 0.003], "tolerance": { "thickness": 0.0012, "lippage": [8.8e-5, 4e-5], "bow": 0.0002 }, "seed": 24 },
                 { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 1.0, "joint": "groove", "opened": 0.6, "run": 0.8, "leakage": 0.012 } }
             ]
         },

@@ -114,7 +114,15 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.527, 0.46, 0.389] } } } }
         ]
     },
-    {"name": "fishscale-gloss", "reference": "Fishscale Ceramic Glossy Tile_13886_Poliigon", "width": 2.5, "formed": [{"stage": "material_fired_clay", "base": "fishscale_tile", "units": {"angle": 3.141593}}, {"chain": "matched_glaze", "fields": {"color": {"stage": "field_value", "value": [0.235, 0.22, 0.235, 1]}, "roughness": {"stage": "field_value", "value": 0.37}}}]},
+    {
+        "name": "fishscale-gloss",
+        "reference": "Fishscale Ceramic Glossy Tile_13886_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "fishscale_tile", "units": { "angle": 3.141593 } },
+            { "chain": "matched_glaze", "fields": { "color": { "stage": "field_value", "value": [0.235, 0.22, 0.235, 1] }, "roughness": { "stage": "field_value", "value": 0.37 } } }
+        ]
+    },
     {
         "name": "polyhaven-marble-mosaic-tiles",
         "reference": "Marble Mosaic Tiles_Poly Haven",
@@ -148,8 +156,24 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.67, 0.65, 0.66] } } }, "joint": { "recess": 0.0022 } }
         ]
     },
-    {"name": "ceramic-gloss-stack", "reference": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon", "width": 2.5, "formed": [{"stage": "material_fired_clay", "base": "wall_tile", "units": {"size": [0.081, 0.354]}}, {"chain": "matched_glaze", "fields": {"color": {"stage": "field_value", "value": [0.125, 0.202, 0.22, 1]}, "roughness": {"stage": "field_value", "value": 0.4}}}]},
-    {"name": "ceramic-gloss-rectangular", "reference": "Rectangular Ceramic Glossy Tile_14244_Poliigon", "width": 2.5, "formed": [{"stage": "material_fired_clay", "base": "wall_tile", "units": {"size": [0.081, 0.354]}}, {"chain": "matched_glaze", "fields": {"color": {"stage": "field_value", "value": [0.136, 0.049, 0.058, 1]}, "roughness": {"stage": "field_value", "value": 0.4}}}]},
+    {
+        "name": "ceramic-gloss-stack",
+        "reference": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354] } },
+            { "chain": "matched_glaze", "fields": { "color": { "stage": "field_value", "value": [0.125, 0.202, 0.22, 1] }, "roughness": { "stage": "field_value", "value": 0.4 } } }
+        ]
+    },
+    {
+        "name": "ceramic-gloss-rectangular",
+        "reference": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354] } },
+            { "chain": "matched_glaze", "fields": { "color": { "stage": "field_value", "value": [0.136, 0.049, 0.058, 1] }, "roughness": { "stage": "field_value", "value": 0.4 } } }
+        ]
+    },
     {
         "name": "matte-teal",
         "reference": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
@@ -160,7 +184,21 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.36, 0.28, 0.17] } } }, "joint": { "recess": 0.003 } }
         ]
     },
-    {"name": "polyhaven-tiled-floor-001", "reference": "Tiled Floor 001_Poly Haven", "width": 1.5, "formed": [{"stage": "material_fired_clay", "base": "terracotta_tile", "units": {"turns": 4, "size": [0.296, 0.296], "joint": [0.007, 0.007], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4]}, "clays": {"red": {"body": {"matrix": {"body": {"color": [0.21, 0.074, 0.044]}, "mottle": 0.07}}}}, "kiln": {"temperature": 1343, "gradient": 15, "lots": {"tile": {"spread": 9}}}}, {"stage": "material_pointing", "base": "grey_grout"}]},
+    {
+        "name": "polyhaven-tiled-floor-001",
+        "reference": "Tiled Floor 001_Poly Haven",
+        "width": 1.5,
+        "formed": [
+            {
+                "stage": "material_fired_clay",
+                "base": "terracotta_tile",
+                "units": { "turns": 4, "size": [0.296, 0.296], "joint": [0.007, 0.007], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.21, 0.074, 0.044] }, "mottle": 0.07 } } } },
+                "kiln": { "temperature": 1343, "gradient": 15, "lots": { "tile": { "spread": 9 } } }
+            },
+            { "stage": "material_pointing", "base": "grey_grout" }
+        ]
+    },
     {
         "name": "ambientcg-tiles-107",
         "reference": "Tiles 107_ambientCG#procedural",
@@ -187,5 +225,14 @@
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.005 } }
         ]
     },
-    {"name": "glazed-terracotta-circular", "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon", "width": 2.5, "formed": [{"stage": "material_fired_clay", "base": "terracotta_tile", "units": {"base": "roundel_tile", "joint": [0.002, 0.002], "edge": {"width": 0.0008, "depth": 0.0004}}}, {"stage": "material_ceramic_glazing", "base": "clear", "glazes": [{"glaze": {"base": "clear", "melt": {"pigments": {"colorants": [{"pigment": {"color": [0.73, 0.7, 0.6], "scattering": 35000}, "share": 1}]}, "film": {"roughness": 0.14}}, "maturity": 1253}}]}, {"stage": "material_pointing", "base": "grey_grout"}]}
+    {
+        "name": "glazed-terracotta-circular",
+        "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "terracotta_tile", "units": { "base": "roundel_tile", "joint": [0.002, 0.002], "edge": { "width": 0.0008, "depth": 0.0004 } } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.73, 0.7, 0.6], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.14 } }, "maturity": 1253 } }] },
+            { "stage": "material_pointing", "base": "grey_grout" }
+        ]
+    }
 ]

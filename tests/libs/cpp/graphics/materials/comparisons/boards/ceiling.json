@@ -1,5 +1,5 @@
 [
-    {"name": "polyhaven-ceiling-interior", "reference": "Ceiling Interior_Poly Haven", "width": 2.0, "formed": [{"stage": "material_plaster", "base": "combed_ceiling"}]},
+    { "name": "polyhaven-ceiling-interior", "reference": "Ceiling Interior_Poly Haven", "width": 2.0, "formed": [{ "stage": "material_plaster", "base": "combed_ceiling" }] },
     {
         "name": "ambientcg-office-ceiling-005",
         "reference": "Office Ceiling 005_ambientCG#procedural",
