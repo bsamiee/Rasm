@@ -9,6 +9,7 @@ project(
 
 set(package_dependencies
     rasm-imaging
+    rasm-outcomes
     rasm-reconstruction
     rasm-scheduling
     rasm-shading
@@ -24,4 +25,5 @@ target_interface(${PROJECT_NAME})
 target_link_libraries(
     ${PROJECT_NAME}
     PUBLIC rasm-imaging rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-viewport
+    PRIVATE rasm-outcomes
 )
