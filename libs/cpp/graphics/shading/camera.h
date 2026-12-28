@@ -94,6 +94,7 @@ typedef struct shading_camera_matrices {
     metal_packed_float4x4 view_to_clip
         MEANING("Columns, without the jitter. Depth as the view stores it where a matrix can state that, else one over the meters of a perspective view and the meters of a parallel one");
     uint32_t exact MEANING("0 for a lens no matrix can state, whose matrices are zeros");
+    uint32_t stores_depth MEANING("1 where view_to_clip gives depth as the view stores it");
 } shading_camera_matrices;
 
 static_assert(sizeof(shading_camera_distortion) == 28U && alignof(shading_camera_distortion) == 4U);
@@ -433,7 +434,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
     const packed_float4 back = view.camera.view_to_world.rows[2];
     const packed_float4 eye = view.camera.view_to_world.rows[3];
     const bool perspective = lens.kind == shading_camera_projection_rectilinear;
-    const bool states = perspective == (view.depth.reciprocal != 0U);
+    const bool states = perspective == (view.depth.reciprocal != 0U) && view.depth.scale != 0.0F;
     const float scale = states ? 1.0F / view.depth.scale : 1.0F;
     const float offset = states ? view.depth.offset * scale : 0.0F;
     const float across = 2.0F / lens.size.x;
@@ -448,9 +449,42 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
             {0.0F, over, 0.0F, 0.0F},
             {perspective ? across * lens.center.x : 0.0F, perspective ? over * lens.center.y : 0.0F, perspective ? offset : -scale, perspective ? -1.0F : 0.0F},
             {perspective ? 0.0F : -across * lens.center.x, perspective ? 0.0F : -over * lens.center.y, perspective ? scale : -offset, perspective ? 0.0F : 1.0F}}},
-        1U
+        1U,
+        states ? 1U : 0U
     };
     return (perspective || lens.kind == shading_camera_projection_orthographic) && !shading_camera_bends(lens.distortion) ? matrices : none;
+}
+
+MEANING("View of a system that states its camera by two matrices of columns, the first a rotation and a shift. Its lens has no size in pixels") static inline shading_camera_view
+shading_camera_view_of(const metal_packed_float4x4 world_to_view, const metal_packed_float4x4 view_to_clip) {
+    const packed_float4 first = world_to_view.rows[0];
+    const packed_float4 second = world_to_view.rows[1];
+    const packed_float4 third = world_to_view.rows[2];
+    const packed_float4 moved = world_to_view.rows[3];
+    const packed_float4 slant = view_to_clip.rows[2];
+    const packed_float4 shift = view_to_clip.rows[3];
+    const bool perspective = slant.w != 0.0F;
+    const float wide = view_to_clip.rows[0].x;
+    const float high = view_to_clip.rows[1].y;
+    const float scale = perspective ? shift.z : -slant.z;
+    const float offset = perspective ? slant.z : -shift.z;
+    const shading_camera_view view = {
+        .camera =
+            {.view_to_world =
+                    {{{first.x, second.x, third.x, 0.0F},
+                        {first.y, second.y, third.y, 0.0F},
+                        {first.z, second.z, third.z, 0.0F},
+                        {-(first.x * moved.x + first.y * moved.y + first.z * moved.z),
+                            -(second.x * moved.x + second.y * moved.y + second.z * moved.z),
+                            -(third.x * moved.x + third.y * moved.y + third.z * moved.z),
+                            1.0F}}},
+                .lens =
+                    {.kind = perspective ? shading_camera_projection_rectilinear : shading_camera_projection_orthographic,
+                        .center = {(perspective ? slant.x : -shift.x) / wide, (perspective ? slant.y : -shift.y) / high},
+                        .size = {2.0F / wide, 2.0F / high}}},
+        .depth = {.scale = 1.0F / scale, .offset = offset / scale, .empty = (scale > 0.0F) == perspective ? 0.0F : 1.0F, .reciprocal = perspective ? 1U : 0U}
+    };
+    return view;
 }
 #endif
 #endif

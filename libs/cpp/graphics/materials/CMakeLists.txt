@@ -19,6 +19,7 @@ get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/(relief/|filters/distance_transform[.])")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
+get_target_property(reconstruction rasm-reconstruction SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -60,15 +61,15 @@ set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON CO
 if(TARGET rasm-scheduling)
     include(metallib)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
-    target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
+    target_link_libraries(${PROJECT_NAME} PRIVATE $<COMPILE_ONLY:rasm-denoising> rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
     material_stages(stages ${kernels})
     target_metallib(
         ${PROJECT_NAME}
         LISTING material_listing
         INTERFACE interface.h ${stages}
-        SOURCES ${kernels} ${ordering} ${relief} ${preparation}
-        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-viewport
+        SOURCES ${kernels} ${ordering} ${relief} ${preparation} ${reconstruction}
+        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-reconstruction rasm-viewport
         OPTIONS -mllvm -inline-threshold=1000000
     )
 endif()

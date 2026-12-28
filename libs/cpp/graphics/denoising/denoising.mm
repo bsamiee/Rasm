@@ -335,6 +335,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
     const id<MTLTexture> image = request.image;
     const id<MTLTexture> output = request.output;
     const id<MTLTexture> written = output != nil ? output : image;
+    const bool converts = written.pixelFormat != image.pixelFormat;
     const bool beauty = request.kind == denoising_kind_beauty;
     const std::array pictures{
         Picture{.texture = image, .name = "image"},
@@ -352,9 +353,11 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
                                             .reason = "must be a two-dimensional texture that can be copied",
                                             .control = picture.name},
                                         {.holds = plain(format) || std::ranges::contains(converted_formats, format), .reason = "has a format without three channels of color", .control = picture.name},
-                                        {.holds = plain(format) || grants(texture, MTLTextureUsageShaderRead), .reason = "must be readable by shaders in this format", .control = picture.name},
-                                        {.holds = plain(format) || texture != written || grants(texture, MTLTextureUsageShaderWrite),
-                                            .reason = "must be writable by shaders in this format",
+                                        {.holds = (plain(format) && !(converts && texture == image)) || grants(texture, MTLTextureUsageShaderRead),
+                                            .reason = "must be readable by shaders to be converted",
+                                            .control = picture.name},
+                                        {.holds = (plain(format) && !converts) || texture != written || grants(texture, MTLTextureUsageShaderWrite),
+                                            .reason = "must be writable by shaders to be converted",
                                             .control = picture.name},
                                         {.holds = tracked(texture), .reason = "must be tracked by Metal, which a heap leaves off unless its descriptor asks for it", .control = picture.name},
                                         {.holds = texture.width == image.width && texture.height == image.height, .reason = "differs in size from the image", .control = picture.name}});
@@ -366,7 +369,6 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
                            {.holds = request.quality <= denoising_quality_high, .reason = "is none this library knows", .control = "quality"},
                            {.holds = request.encoding <= denoising_encoding_srgb, .reason = "is none this library knows", .control = "encoding"},
                            {.holds = request.guides <= denoising_guides_clean, .reason = "are none this library knows", .control = "guides"},
-                           {.holds = output == nil || output.pixelFormat == image.pixelFormat, .reason = "has another format than the image", .control = "output"},
                            {.holds = beauty || request.albedo == nil, .reason = "guides beauty alone", .control = "albedo"},
                            {.holds = beauty || request.normal == nil, .reason = "guides beauty alone", .control = "normal"},
                            {.holds = request.albedo != nil || request.normal == nil, .cause = Cause::missing, .reason = "is missing beside the normals", .control = "albedo"},
