@@ -60,6 +60,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -100,15 +101,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) {
             const Dual<2> width = left * (0.5F * breadth * spacing);
-            const Dual<2> radius = length(gradient(offset)) * 0.5F;
-            const auto integrated = [&] {
-                const Dual<2> middle = (max(offset - radius, -width) + min(offset + radius, width)) * 0.5F;
-                const Dual<2> span = min(min(width, radius), (width + radius - abs(offset)) * 0.5F);
-                const Dual<2> share = radius.value > 0.0F ? span / radius : Dual<2>(1.0F);
-                const Dual<2> section = 1.0F - (squared(middle) + squared(span) * (1.0F / 3.0F)) / squared(width);
-                return max(section, 0.0F) * share * frequency_clamp(pixel / spacing);
-            };
-            return width.value > 0.0F && metal::abs(offset.value) < width.value + radius.value ? integrated() : Dual<2>();
+            return width.value > 0.0F ? crowned(2.0F)(offset / width).without_unresolved_variance() * frequency_clamp(pixel / spacing) : Dual<2>();
         };
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
             return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
