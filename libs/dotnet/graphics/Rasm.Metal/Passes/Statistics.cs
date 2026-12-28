@@ -254,7 +254,8 @@ internal static class Statistics {
 
     private static unsafe PlannedOperation Counted(Sample sample, imaging_scope scope, params Seq<imaging_measurement_role> written)
         => sample.Asked(written, [scope.pixels], (pins, asked) => asked with {
-            scope = pins.Of(Some(new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } })),
+            scopes = pins.Of(Some(new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } })),
+            scope_count = 1,
         });
 
     private static IO<Unit> Binned(CommandScope scope, Measurement.Histogram asked, Sample sample, MPSImage source, MPSImage destination)
