@@ -44,6 +44,7 @@ public sealed class TexturePool : IDisposable {
     private GCHandle<TexturePool> _native;
     private LanguageExt.HashSet<NativeHandle> _lent;
     private long _turn;
+    private long _budget;
     private bool _disposed;
 
     public IMTLDevice Device { get; }
@@ -55,13 +56,14 @@ public sealed class TexturePool : IDisposable {
     public long Budget {
         get {
             lock (_gate)
-                return field;
+                return _budget;
         }
-        set {
-            lock (_gate) {
-                field = long.Max(value, 0L);
-                ignore(Shed());
-            }
+    }
+
+    public void SetBudget(long bytes) {
+        lock (_gate) {
+            _budget = long.Max(bytes, 0L);
+            ignore(Shed());
         }
     }
 
@@ -84,7 +86,7 @@ public sealed class TexturePool : IDisposable {
         Device = device;
         Contents = new TextureCache(this, _gate);
         _native = new GCHandle<TexturePool>(this);
-        Budget = (long)device.RecommendedMaxWorkingSetSize;
+        SetBudget((long)device.RecommendedMaxWorkingSetSize);
     }
 
     // --- [MEMORY]
@@ -111,10 +113,10 @@ public sealed class TexturePool : IDisposable {
             ? frame.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
                 .Bind(samples => Leased(new TextureShape(frame.Extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead), samples.Span))
             : Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(straight.Map(encoding => {
-            XxHash128 digest = new XxHash128().Integer(frame.Digest);
-            encoding.AppendDigest(digest);
-            return digest.GetCurrentHashAsUInt128();
-        }).IfNone(() => frame.Digest)))
+                XxHash128 digest = new XxHash128().Integer(frame.Digest);
+                encoding.AppendDigest(digest);
+                return digest.GetCurrentHashAsUInt128();
+            }).IfNone(() => frame.Digest)))
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
     [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
@@ -336,7 +338,7 @@ public sealed class TexturePool : IDisposable {
 
     // --- [CLEANUP]
 
-    void IDisposable.Dispose() {
+    public void Dispose() {
         lock (_gate) {
             _disposed = true;
             ignore(Contents.Close());
