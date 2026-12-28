@@ -86,7 +86,7 @@ def test_a_scene_is_checked_without_its_libraries(document: Path, records: Recor
         ({"layers[0].record.volumes[0].amout": 1}, Reason.ABSENT, "layers[0].volumes[0]", "amout"),
         ({"layers[1].record.exposure.keyframes[1]": [4, 20]}, Reason.OUTSIDE, "layers[1].exposure", "-8 to 8"),
         ({"layers[1].inputs": {"scene": {"layer": "film"}}}, Reason.ABSENT, "layers[1]", "film"),
-        ({"layers[0].inputs.scene": 3}, Reason.OUTSIDE, "layers[0].inputs.scene", "a file, a field of a solver or a layer"),
+        ({"layers[0].inputs.scene": 3}, Reason.OUTSIDE, "layers[0].inputs.scene", "a file, a field of a solver, a layer or a supplied picture"),
         ({"solvers.plume.scene.wnd": 1}, Reason.ABSENT, "solvers.plume.scene", "wnd"),
         ({"solvers.plume.domain": None}, Reason.UNMET, "solvers.plume", "domain"),
     ],
