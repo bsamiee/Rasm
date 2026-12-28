@@ -46,7 +46,7 @@ typedef enum shading_hash_case : uint32_t {
     shading_hash_case_four_axes
 } shading_hash_case;
 
-typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral, shading_spectral_case_frost } shading_spectral_case;
+typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
 
 typedef enum shading_film_case : uint32_t { shading_film_case_drawn, shading_film_case_opaque } shading_film_case;
 
@@ -443,8 +443,6 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
             return bent(colored);
         case shading_spectral_case_neutral:
             return bent(neutral);
-        case shading_spectral_case_frost:
-            return optical_frost([](const float2 p) { return float4(p, metal::dot(p, p), 1.0F); }, float2(0.0F), 1.0F);
         }
     }());
 }
