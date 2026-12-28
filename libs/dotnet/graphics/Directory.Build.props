@@ -25,7 +25,7 @@
         <RecordHeader Include="$(NativeSources)imaging/color/measures.h;$(NativeSources)imaging/filters/resizing.h" Namespace="Rasm.Imaging.Pixels" />
         <RecordHeader Include="$(NativeSources)imaging/masks/foreground.h" Namespace="Rasm.Imaging.Masks" />
         <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/diffraction.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/flares.h;$(NativeSources)imaging/camera/glare.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
-        <RecordHeader Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/kuwahara.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/painting/paint.h;$(NativeSources)imaging/painting/stippling.h;$(NativeSources)shading/color/pigment.h" Namespace="Rasm.Imaging.Painting" />
+        <RecordHeader Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/painting/kuwahara.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/painting/paint.h;$(NativeSources)imaging/painting/stippling.h;$(NativeSources)shading/color/pigment.h" Namespace="Rasm.Imaging.Painting" />
         <RecordHeader Include="$(NativeSources)imaging/print/copying.h;$(NativeSources)imaging/print/halftones.h;$(NativeSources)imaging/print/inks.h;$(NativeSources)imaging/print/paper.h;$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)imaging/print/variation.h;$(NativeSources)shading/fields/paper.h;$(NativeSources)shading/surfaces/folding.h" Namespace="Rasm.Imaging.Print" />
         <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/light_leaks.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h;$(NativeSources)imaging/video/displays.h;$(NativeSources)imaging/video/signals.h" Namespace="Rasm.Imaging.Video" />
@@ -42,6 +42,7 @@
         <RecordType Include="Wacton.Unicolour.DynamicRange" Declaration="Dynamic_range_parameters" />
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
         <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
+        <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="Hatch_relief" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldLane" Declaration="field_lane" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.NoiseMaskDomain" Declaration="Noise_mask_domain_code" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PixelMeasure" Declaration="imaging_measure" />

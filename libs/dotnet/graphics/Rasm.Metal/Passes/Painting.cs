@@ -31,7 +31,7 @@ internal static class Painting {
            from drawn in target.Scope.Record(nameof(Planners.imaging_hatching_plan), pins => new imaging_hatching_work {
                hatching = new Hatching {
                    ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, toning = hatched.Toning,
-                   bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none), seed = hatched.Seed,
+                   bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(HatchRelief.None), seed = hatched.Seed,
                    course = new imaging_course {
                        hand = (float)hatched.Hand.Radians, following = hatched.Following, smoothing = (float)hatched.Smoothing / target.Extent.ShortSide, faint = MediaTypes.imaging_structure_faint,
                        contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Lead.Moved.Seconds, motion = hatched.Lead.Moved.Field,

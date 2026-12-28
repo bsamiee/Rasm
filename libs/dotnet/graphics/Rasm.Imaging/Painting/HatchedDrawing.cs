@@ -15,12 +15,6 @@ namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class RowRelief {
-    [Description("Height of the surface, in red")] public static readonly RowRelief Height = new();
-    [Description("Normal map of the surface")] public static readonly RowRelief Normal = new();
-}
-
 [Description("A drawing in layers of strokes that cross, run along what is drawn and swell with the dark")]
 public sealed record HatchedDrawing(
     [property: Description("Layers of strokes, each laid by a pen or cut by a knife. Their spacings count in times that of the first")] Seq<Hatch_layer> Layers)
@@ -69,7 +63,7 @@ public sealed record HatchedDrawing(
     [Description("Picture of a surface whose relief moves the rows")]
     public Option<string> Map { get; init; }
 
-    public RowRelief Relief { get; init; } = RowRelief.Height;
+    public HatchRelief Relief { get; init; } = HatchRelief.Height;
 
     [Description("Pixels a row moves for a full slope of that surface")]
     public float Bend { get; init; } = 1f;
@@ -93,7 +87,7 @@ public sealed record HatchedDrawing(
                from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
                    Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
-                   Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
+                   Relief = map.Map(frame => (Relief, Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
     }
