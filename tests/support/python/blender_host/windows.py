@@ -5,13 +5,15 @@ from time import monotonic
 
 import bpy
 from greenlet import getcurrent
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Window:
-    """Window of a session run with `--mode ui` or `--mode viewport`."""
+    """Window of the Blender a case runs in."""
 
     @property
     def native(self) -> bpy.types.Window:
@@ -25,6 +27,15 @@ class Window:
         shown = tuple((area, region) for area in self.native.screen.areas if area.type == space_type for region in area.regions if region.type == "WINDOW")
         assert shown, f"The window shows no {space_type}"
         return shown[0]
+
+    def pixels(self, space_type: str = "VIEW_3D", /) -> NDArray[numpy.float32]:
+        """Draw the first editor of a type anew, and return what its content region shows as `(height, width, 4)` from 0 to 1, top row first."""
+        _, region = self.area(space_type)
+        region.tag_redraw()
+        self.step()
+        shown: object = self.native.screenshot(region=((region.x, region.y), (region.x + region.width, region.y + region.height)))
+        assert isinstance(shown, memoryview)
+        return numpy.asarray(shown, dtype=numpy.float32)[::-1] / numpy.float32(255)
 
     @staticmethod
     def step(interval: float = 0.0, /) -> None:

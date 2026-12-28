@@ -1,43 +1,23 @@
-"""Timing and device memory evidence from Cycles render logs."""
+"""Render times and device memory from what Cycles logs under `--log cycles,render`."""
 
 from itertools import chain, pairwise
-from math import isfinite
 import re
 
 import msgspec
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?"
-_LOG_PREFIX = r"^[ \t]*(?:(?:(?:[0-9:.]+[ \t]+)?(?:[0-9]+M[ \t]+)?(?:(?:cycles|render)[ \t]+)?\||I[0-9]{4}[ \t]+[^\]\r\n]+\])[ \t]*)?"
-_LINE_END = r"[ \t]*\r?$"
-_PROGRESS_STATUS = r"Fra:[ \t]*-?[0-9]+[ \t]*(?:Mem:[^|\r\n]*)?(?:\|[^|\r\n]*)*\|[ \t]*"
-_SECONDS_SUFFIX = r"(?:[ \t]+seconds)?"
-_AVERAGE_LABEL = "Average time per sample"
-_RENDER_TIME_LABEL = "Render time (without synchronization):"
-_RENDER_BOUNDARY = re.compile(
-    rf"{_LOG_PREFIX}(?:Rendering frame -?[0-9]+{_LINE_END}|Start rendering:[ \t]+[^\r\n]+{_LINE_END}"
-    rf"|{re.escape(_RENDER_TIME_LABEL)}(?:[ \t]*(?P<seconds>{_NUMBER}){_SECONDS_SUFFIX}{_LINE_END}"
-    rf"(?:(?:\n[ \t]*+(?:\|[ \t]*+(?:(?:[^\r\n]*[/\\])?session\.cpp:[0-9]+[ \t]+render[ \t]*)?)?\r?$)*\n{_LOG_PREFIX}(?:{_AVERAGE_LABEL}|Total(?: render)? time|Synchronization time):[ \t]*{_NUMBER}{_SECONDS_SUFFIX}{_LINE_END})*|[^\r\n]*\r?$))",
-    re.MULTILINE,
-)
-_CANCELLED = re.compile(rf"{_LOG_PREFIX}(?:Rendering was canceled\.|{_PROGRESS_STATUS}Cancelled){_LINE_END}", re.MULTILINE)
-_VIEW_TIMING_START = re.compile(rf"{_LOG_PREFIX}(?:Full path tracing report:|Render Scheduler Summary|(?P<waiting>{_PROGRESS_STATUS}Waiting for render to start)){_LINE_END}", re.MULTILINE)
-_VIEW_FINISHED = re.compile(rf"{_LOG_PREFIX}{_PROGRESS_STATUS}Finished{_LINE_END}", re.MULTILINE)
-_AVERAGE = re.compile(rf"{_LOG_PREFIX}{_AVERAGE_LABEL}:[ \t]*({_NUMBER}){_SECONDS_SUFFIX}{_LINE_END}", re.MULTILINE)
-_PATH_TRACING_AVERAGE = re.compile(rf"{_LOG_PREFIX}Path Tracing[ \t]+{_NUMBER}[ \t]+({_NUMBER}){_LINE_END}", re.MULTILINE)
-_DEVICE_PEAK_MIB = re.compile(
-    rf"^[ \t]*Fra:-?[0-9]+[ \t]+Mem:[^|\r\n]*\|[ \t]*Time:[^|\r\n]*\|"
-    rf"(?:[ \t]*Remaining:[^|\r\n]*\|)?[ \t]*Mem:[ \t]*{_NUMBER}M,[ \t]*Peak:[ \t]*({_NUMBER})M(?=[ \t]*(?:\||\r?$))",
-    re.MULTILINE,
-)
-_NANOSECONDS_PER_SECOND = 10**9
+_MESSAGE = re.compile(r"^[0-9:.]+ +(?:cycles|render) +\| (.*(?:\n +\|.*)*)", re.MULTILINE)
+_MARGIN = re.compile(r"\n +\| ?")
+_RENDER_TIME = "Render time (without synchronization): "
+_SAMPLE_TIME = re.compile(r"(?:Path Tracing +[0-9.]+ +|Average time per sample: )([0-9.]+)")
+_DEVICE_MEMORY = re.compile(r"\| Mem: ([0-9]+)M \|")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class CyclesMetrics(msgspec.Struct, frozen=True, kw_only=True):
-    """Timings for a completed Cycles render and its peak device allocation when reported."""
+    """Time of one view layer, with that of a sample of its last view and the most device memory its status rows state."""
 
     render_ns: int
     render_sample_ns: int | None = None
@@ -47,50 +27,26 @@ class CyclesMetrics(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _scaled_integer(raw: str, scale: int, /) -> int | None:
-    value = float(raw.replace(",", "")) * scale
-    return round(value) if isfinite(value) else None
+def parse_cycles_log(log: str, /) -> tuple[CyclesMetrics, ...]:
+    """Read each view layer Cycles rendered to its end, whose render time is the last message about it."""
+    messages = tuple(_MARGIN.sub("\n", message) for message in _MESSAGE.findall(log))
+    ends = (at for at, message in enumerate(messages, start=1) if message.startswith(_RENDER_TIME))
+    return tuple(chain.from_iterable(_rendered(messages[start:end]) for start, end in pairwise((0, *ends))))
 
 
-def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
-    """Extracts completed Cycles render callbacks from one ordered log stream."""
-    if _RENDER_TIME_LABEL not in log_text:
+def _rendered(messages: tuple[str, ...], /) -> tuple[CyclesMetrics, ...]:
+    """Read one view layer from its last start on, or nothing where it was cancelled or failed."""
+    layer = messages[max((at for at, message in enumerate(messages) if message.startswith("Start rendering: ")), default=0) :]
+    states = tuple(message for message in layer if message.startswith("Fra: "))
+    if "Rendering was canceled." in layer or not all(state.endswith("| Finished") for state in states[-1:]):
         return ()
-    boundaries = pairwise(chain((None,), _RENDER_BOUNDARY.finditer(log_text)))
-    return tuple(
+    samples = _SAMPLE_TIME.findall(next((message for message in reversed(layer) if message.startswith("Full path tracing report:")), ""))
+    return (
         CyclesMetrics(
-            render_ns=render_ns,
-            render_sample_ns=_sample_time_ns(log_text, view_start, boundary.end()),
-            render_peak_bytes=max(
-                (peak_bytes for hit in _DEVICE_PEAK_MIB.finditer(log_text, start, boundary.start()) if (peak_bytes := _scaled_integer(hit.group(1), 2**20)) is not None), default=None
-            ),
-        )
-        for previous, boundary in boundaries
-        if boundary is not None
-        if (seconds := boundary.group("seconds")) is not None and (render_ns := _scaled_integer(seconds, _NANOSECONDS_PER_SECOND)) is not None
-        if _CANCELLED.search(log_text, start := 0 if previous is None else previous.end(), boundary.start()) is None
-        if (view_start := _completed_view_start(log_text, start, boundary.start())) is not None
-    )
-
-
-def _completed_view_start(log_text: str, start: int, end: int, /) -> int | None:
-    match max(_VIEW_TIMING_START.finditer(log_text, start, end), key=re.Match.start, default=None):
-        case None:
-            return start
-        case marker if marker.group("waiting") is None or _VIEW_FINISHED.search(log_text, marker.end(), end) is not None:
-            return marker.start()
-        case _:
-            return None
-
-
-def _sample_time_ns(log_text: str, start: int, end: int, /) -> int | None:
-    return next(
-        (
-            sample_ns
-            for pattern in (_AVERAGE, _PATH_TRACING_AVERAGE)
-            if (samples := pattern.findall(log_text, start, end)) and (sample_ns := _scaled_integer(samples[-1], _NANOSECONDS_PER_SECOND)) is not None
+            render_ns=round(float(layer[-1].removeprefix(_RENDER_TIME)) * 10**9),
+            render_sample_ns=round(float(samples[-1]) * 10**9) if samples else None,
+            render_peak_bytes=max((int(size) * 2**20 for state in states for size in _DEVICE_MEMORY.findall(state)), default=None),
         ),
-        None,
     )
 
 

@@ -1,6 +1,6 @@
 """Fixtures of every Blender session, and the cases it runs."""
 
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from dataclasses import dataclass
 import faulthandler
 from importlib import import_module
@@ -17,9 +17,12 @@ import gpu
 import msgspec
 import pytest
 
+from rasm.blender_host.runner import extension_logs, logged_errors, RunMode
+
 # --- [VALUES] ---------------------------------------------------------------------------
 
 pytest.register_assert_rewrite(*(f"{__name__.rpartition('.')[0]}.{module}" for module in ("addons", "compositing", "pixels", "scenes")))
+FAULTS = pytest.StashKey[tuple[str, ...]]()
 METRICS = pytest.StashKey[dict[str, float | None]]()
 _CONSOLE = pytest.StashKey[int]()
 
@@ -81,8 +84,10 @@ class BlendFile:
 
 
 @pytest.fixture(autouse=True)
-def scene() -> Iterator[bpy.types.Scene]:
-    """Open an empty factory file for each case, and fail one that leaves application handlers changed."""
+def scene(tmp_path: Path) -> Iterator[bpy.types.Scene]:  # ruff: ignore[unused-function-parameter]
+    """Open an empty factory file for each case, in whose folder a failure keeps the scene, and fail one that leaves application handlers changed or in which the extension logs an error."""
+    extensions = Path(bpy.utils.user_resource("EXTENSIONS"))
+    logs = extension_logs(extensions)
     handlers = {name: entries for name in dir(bpy.app.handlers) if isinstance(entries := getattr(bpy.app.handlers, name), list)}
     before = {name: tuple(entries) for name, entries in handlers.items()}
 
@@ -97,8 +102,9 @@ def scene() -> Iterator[bpy.types.Scene]:
     yield opened
     changed = {name: tuple(entries) for name, entries in handlers.items() if tuple(entries) != before[name]}
     restore()
-    if changed:
-        pytest.fail("\n".join(f"bpy.app.handlers.{name} held {before[name]} before the case and {after} after it" for name, after in changed.items()), pytrace=False)
+    left = tuple(f"bpy.app.handlers.{name} held {before[name]} before the case and {after} after it" for name, after in changed.items())
+    if faults := (*left, *logged_errors(extensions, since=logs)):
+        pytest.fail("\n".join(faults), pytrace=False)
 
 
 @pytest.fixture
@@ -171,6 +177,14 @@ def gpu_backend() -> str:
     return gpu.platform.backend_type_get()
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def takes(item: pytest.Item, /) -> Collection[str]:
+    """Return the names of the fixtures an item takes, itself or through others."""
+    return item.fixturenames if isinstance(item, pytest.Function) else ()
+
+
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
@@ -179,23 +193,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("blender")
     group.addoption("--blender-artifacts", type=Path, required=True, help="Folder this session writes its results to.")
     group.addoption("--blender-gpu", action="store_true", help="Run the cases that take the GPU.")
+    group.addoption("--blender-mode", type=RunMode, choices=tuple(RunMode), help="Run the cases that take a window or those that take none.")
     group.addoption("--blender-share", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"), help="Run every COUNT-th test file from INDEX on, for a suite divided among sessions.")
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Keep Blender's own console, which capturing hides from the watch over a case."""
+    """Keep Blender's own console, which capturing hides from the watch over a case, and limit cases to 5 minutes where the suite states no limit."""
     config.stash[_CONSOLE] = os.dup(2)
+    if config.pluginmanager.has_plugin("timeout") and config.option.timeout is None and not config.getini("timeout"):
+        config.option.timeout = 300
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Keep the cases of this session's files that take a window where it has one and the GPU where it may."""
     index, count = config.getoption("--blender-share")
-    gpu_allowed = config.getoption("--blender-gpu")
+    mode, gpu_allowed = config.getoption("--blender-mode"), config.getoption("--blender-gpu")
     files = {path: at % count == index for at, path in enumerate(sorted({item.path for item in items}))}
 
     def runs(item: pytest.Item) -> bool:
-        taken = item.fixturenames if isinstance(item, pytest.Function) else ()
-        return files[item.path] and ("window" in taken) != bpy.app.background and (gpu_allowed or "gpu_backend" not in taken)
+        return files[item.path] and (mode is None or mode.windowed is ("window" in takes(item))) and (gpu_allowed or "gpu_backend" not in takes(item))
 
     kept = {item: runs(item) for item in items}
     config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
@@ -218,11 +235,14 @@ def pytest_timeout_cancel_timer() -> Generator[None, object, object]:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    """Save the scene of a failed case in its folder, before teardown opens the next."""
+    """Save the scene of a failed case in its folder before teardown opens the next, and name the file in the report."""
     report = yield
     match report, item:
         case pytest.TestReport(when="call", outcome="failed"), pytest.Function(funcargs={"tmp_path": Path() as folder}):
-            catch(bpy.ops.wm.save_as_mainfile, exception=RuntimeError)(filepath=str(folder / "failed.blend"), copy=True)
+            file = str(folder / "failed.blend")
+            kept = catch(bpy.ops.wm.save_as_mainfile, exception=RuntimeError)(filepath=file, copy=True).map(lambda _: file).map_error(str).merge()
+            report.sections.append(("Scene", kept))
+            item.user_properties.append(("scene", kept))
         case _:
             pass
     return report
@@ -234,7 +254,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     config = session.config
     if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and config.getoption("--blender-share")[1] > 1:
         session.exitstatus = pytest.ExitCode.OK
-    ending = {"exit_code": int(session.exitstatus), "blender_version": bpy.app.version_string, "blender_build_hash": bpy.app.build_hash.decode("ascii"), **config.stash.get(METRICS, {})}
+    ending = {
+        "exit_code": int(session.exitstatus),
+        "faults": config.stash.get(FAULTS, ()),
+        "blender_version": bpy.app.version_string,
+        "blender_build_hash": bpy.app.build_hash.decode("ascii"),
+        **config.stash.get(METRICS, {}),
+    }
     (config.getoption("--blender-artifacts") / "session-exit.json").write_bytes(msgspec.json.encode(ending))
 
 

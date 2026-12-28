@@ -21,7 +21,7 @@ type Registered = Callable[[tuple[Declaration, ...]], Addon]
 
 @pytest.fixture(scope="session")
 def addon(extension: Extension) -> Iterator[Addon]:
-    """Register the extension under test anew, and give the identity its declarations run under."""
+    """Register the extension under test anew, and give the add-on its declarations run under."""
     registration: Registration = import_module(extension.package).register.__self__
     registration.unregister()
     with registration.opened() as opened:

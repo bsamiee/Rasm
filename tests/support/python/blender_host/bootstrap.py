@@ -4,8 +4,13 @@ from ast import literal_eval
 from collections.abc import Callable
 import ctypes
 from dataclasses import dataclass
+import signal
 import site
 import sys
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+C_RUNTIME = ctypes.CDLL("ucrtbase" if sys.platform == "win32" else None)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -26,14 +31,22 @@ def _keep_subnormals() -> None:
     """Return the main thread to the C runtime's default floating point, as Blender flushes subnormals to zero, which numpy warns about."""
     match sys.platform:
         case "darwin":
-            runtime = ctypes.CDLL(None)
-            runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
+            C_RUNTIME.fesetenv(ctypes.byref(ctypes.c_char.in_dll(C_RUNTIME, "_FE_DFL_ENV")))
         case "win32":
             save_denormals, denormal_control = 0x00000000, 0x03000000
-            ctypes.CDLL("ucrtbase")["_controlfp"](save_denormals, denormal_control)
+            C_RUNTIME["_controlfp"](save_denormals, denormal_control)
         case _:
             default_environment = ctypes.c_void_p(-1)
-            ctypes.CDLL(None).fesetenv(default_environment)
+            C_RUNTIME.fesetenv(default_environment)
+
+
+def _report_every_crash() -> None:
+    """Give the other signals that end a process Blender's handler for a segmentation fault, the one signal it writes a native stack for."""
+    if sys.platform != "win32":
+        C_RUNTIME.signal.argtypes, C_RUNTIME.signal.restype = (ctypes.c_int, ctypes.c_void_p), ctypes.c_void_p
+        handler = C_RUNTIME.signal(signal.SIGSEGV, None)
+        for number in (signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL):
+            C_RUNTIME.signal(number, handler)
 
 
 def _run_from_timer(session: Callable[[], object], /) -> None:
@@ -71,6 +84,7 @@ def main() -> None:
     import bpy
 
     _keep_subnormals()
+    _report_every_crash()
     stated, *arguments = sys.argv[sys.argv.index("--") + 1 :]
     launch = Launch(**literal_eval(stated))
 
