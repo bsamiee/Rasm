@@ -248,9 +248,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                from output in IO.lift(PixelExtent.Validated(window.Width, window.Height))
                from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
-               let pixels = (long)size.Width * size.Height
-               let fits = pixels <= DrawnPixels && size.Width <= renderer.Largest.Width && size.Height <= renderer.Largest.Height
-               from streams in fits && 4L * window.Width * window.Height >= pixels
+               let fits = Fits(renderer, extent)
+               from streams in fits && 4L * window.Width * window.Height >= (long)size.Width * size.Height
                    ? run.Whole(renderer, view.Frame, Conversions.Present(window.Size != size, window), output, choose)
                    : run.Windows(renderer, view.Frame, extent, window, output, choose)
                        | @catch(error => fits && error.Only(RhinoReason.Unsupported), _ => run.Whole(renderer, view.Frame, Some(window), output, choose))
@@ -263,6 +262,23 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from chosen in IO.lift(choose(prepared.Graph))
            from drawn in chosen.Pictures.MapM(picture => Drawn(renderer, part.Fold(picture.Pass, Cut), picture.Encoding, prepared.Pixels, output))
            select (drawn.Map<PixelStream>(static picture => picture), chosen.Value);
+
+    [Description("Refuses a frame too large to draw at once when an effect, or removing the noise, needs all of it, and names them")]
+    public IO<Unit> Drawable(PixelExtent extent)
+        => from chain in IO.lift(Planned)
+           from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+           from reached in unless(Fits(renderer, extent), Reached(renderer, chain, extent, chain.Guides).Map(static _ => unit)).As()
+           select unit;
+
+    private static bool Fits(MetalRenderer renderer, PixelExtent extent)
+        => (long)extent.Width * extent.Height <= DrawnPixels && extent.Width <= renderer.Largest.Width && extent.Height <= renderer.Largest.Height;
+
+    private IO<(EffectGraph Graph, EffectReach Reach, Func<Rectangle, Seq<Rectangle>> Cells)> Reached(MetalRenderer renderer, EffectChain chain, PixelExtent extent, Seq<RenderGuide> held)
+        => from clean in IO.lift(Fault.Unless(SourceDenoise.IsNone || !Cleans, RhinoReason.Unsupported, (extent, SourceDenoise)))
+           from graph in Graph(chain, extent, extent, held.Map(static guide => guide.Plane), Unbounded<PixelFrame>(chain.Effects.Filter(static effect => effect.Needs.Subject)))
+           from reach in graph.Reach.Match(Some: IO.pure, None: () => Unbounded<EffectReach>(graph.Unbounded))
+           from cells in IO.lift(Cells(renderer.Largest, reach))
+           select (graph, reach, cells);
 
     private static Picture Cut(Picture pass, Rectangle part) => new Picture.Filtered(pass, new ImageFilter.Crop(part));
 
@@ -279,20 +295,17 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Working = frame.Working.IfNone(Working),
                OwnerIds = frame switch { FrameArchive archive => Some(RenderOwnerId.Unique(archive.Owners)), FrameSource source => Some(source.RenderIds), _ => OwnerIds },
            }
-           from whole in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), Unbounded<PixelFrame>(chain.Effects.Filter(static effect => effect.Needs.Subject)))
-           from clean in IO.lift(Fault.Unless(SourceDenoise.IsNone || !Cleans, RhinoReason.Unsupported, (extent, SourceDenoise)))
-           from reach in whole.Reach.Match(Some: IO.pure, None: () => Unbounded<EffectReach>(whole.Unbounded))
-           from cells in IO.lift(Cells(renderer.Largest, reach))
-           from chosen in IO.lift(choose(whole))
+           from reached in run.Reached(renderer, chain, extent, held)
+           from chosen in IO.lift(choose(reached.Graph))
            let drawn = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None)
-           let ahead = int.Max(1, (int)long.Min(2L * reach.Pixels, HeldBytes / (16L * output.Width * int.Max(1, chosen.Pictures.Count))))
+           let ahead = int.Max(1, (int)long.Min(2L * reached.Reach.Pixels, HeldBytes / (16L * output.Width * int.Max(1, chosen.Pictures.Count))))
            select (chosen.Pictures.Map((picture, index) => PixelStream.Declared(output, Cut(picture.Pass, window).Content.Encoded(Some(picture.Encoding))) with {
                Read = region => from latest in drawn.ValueIO
                                 from found in latest.Filter(row => row.Part.Contains(region)).Match(
                                     Some: static row => IO.pure(row.Frames),
                                     None: () => {
                                         Rectangle part = region with { Height = int.Clamp(ahead, region.Height, output.Height - region.Y) };
-                                        return run.Part(renderer, chain, frame, extent, held, reach, cells, window.Location, part, output, graph => choose(graph).Map(static held => held.Pictures))
+                                        return run.Part(renderer, chain, frame, extent, held, reached.Reach, reached.Cells, window.Location, part, output, graph => choose(graph).Map(static held => held.Pictures))
                                             .Bind(frames => drawn.SwapIO(_ => Some((part, frames))).Map(_ => frames));
                                     })
                                 select found[index],
@@ -300,18 +313,24 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private static IO<T> Unbounded<T>(Seq<Effect> effects) => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, effects.Map(static effect => effect.Kind.Key).Distinct().Strict()));
 
-    private static Fin<Func<Rectangle, Seq<Rectangle>>> Cells(PixelExtent largest, EffectReach reach) {
+    internal static Fin<Func<Rectangle, Seq<Rectangle>>> Cells(PixelExtent largest, EffectReach reach) {
         long margin = 2L * (reach.Pixels + reach.Grid - 1L);
-        long side = long.Min(long.Min(largest.Width, largest.Height), (long)double.Sqrt(DrawnPixels)) - margin;
-        return Fault.Unless(side > 0L, RhinoReason.OutOfRange, reach).Map<Func<Rectangle, Seq<Rectangle>>>(_ => part => {
-            int down = (int)((part.Height - 1L) / side + 1L);
+        long drawn = long.Min(long.Min(largest.Width, largest.Height), long.Max((long)double.Sqrt(DrawnPixels), margin + margin / 2L));
+        return Fault.Unless(drawn > margin, RhinoReason.OutOfRange, reach).Map<Func<Rectangle, Seq<Rectangle>>>(_ => part => {
+            int down = (int)((part.Height - 1L) / (drawn - margin) + 1L);
             int height = (part.Height - 1) / down + 1;
-            int width = (int)long.Min(largest.Width - margin, DrawnPixels / (height + margin) - margin);
+            int width = (int)(long.Min(largest.Width, drawn * drawn / (height + margin)) - margin);
             return toSeq(from top in Enumerable.Sequence(part.Top, part.Bottom - 1, height)
                          from left in Enumerable.Sequence(part.Left, part.Right - 1, width)
                          select Rectangle.Intersect(part, new Rectangle(left, top, width, height))).Strict();
         });
     }
+
+    internal static Rectangle Widened(Rectangle cell, EffectReach reach, PixelExtent extent)
+        => Rectangle.FromLTRB(
+            int.Max(0, cell.Left - reach.Pixels) / reach.Grid * reach.Grid, int.Max(0, cell.Top - reach.Pixels) / reach.Grid * reach.Grid,
+            (int)long.Min(extent.Width, ((long)cell.Right + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid),
+            (int)long.Min(extent.Height, ((long)cell.Bottom + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid));
 
     private IO<Seq<PixelFrame>> Part(MetalRenderer renderer, EffectChain chain, IRenderedFrame frame, PixelExtent extent, Seq<RenderGuide> held, EffectReach reach,
         Func<Rectangle, Seq<Rectangle>> cells, System.Drawing.Point origin, Rectangle part, PixelExtent output,
@@ -323,10 +342,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                        .Slice(row.Cell.Y - origin.Y - part.Y, row.Cell.X - origin.X - part.X, row.Cell.Height, row.Cell.Width))))).Strict();
 
         IO<Seq<PixelFrame>> Cell(Rectangle cell)
-            => from drawn in IO.pure(Rectangle.FromLTRB(
-                   int.Max(0, cell.Left - reach.Pixels) / reach.Grid * reach.Grid, int.Max(0, cell.Top - reach.Pixels) / reach.Grid * reach.Grid,
-                   (int)long.Min(extent.Width, ((long)cell.Right + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid),
-                   (int)long.Min(extent.Height, ((long)cell.Bottom + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid)))
+            => from drawn in IO.pure(Widened(cell, reach, extent))
                from size in IO.lift(PixelExtent.Validated(drawn.Width, drawn.Height))
                from shown in IO.lift(PixelExtent.Validated(cell.Width, cell.Height))
                from light in frame.Plane(RenderChannel.Rgba, FramePlanes.Light(Working), drawn)

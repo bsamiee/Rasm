@@ -124,7 +124,12 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            from environment in Environment.Traverse(id => Contents.Find<RenderEnvironment>(doc, id)).As()
            let resolved = this with { SourceId = None, View = source }
            from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
-           select resolved.Job with { Camera = camera };
+           from memory in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
+           select resolved.Job with {
+               Camera = camera,
+               Tiles = Conversions.Present((Region, source) is (RenderRegion.Full, not RenderView.Snapshot),
+                   RenderTiles.Within(memory / 4, new ChannelRequest.Listed(GradedFrame.CaptureChannels.Map(static channel => channel.Id)))),
+           };
 
     internal IO<RenderView> Source(RhinoDoc doc)
         => SourceId.Match(Some: id => View switch {

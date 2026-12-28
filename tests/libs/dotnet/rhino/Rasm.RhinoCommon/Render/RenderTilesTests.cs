@@ -68,10 +68,10 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         int tiles = cut.Tiles.Bind(static held => held.Of(s_picture).ToOption()).Map(static held => held.Count).IfNone(0);
         FolderPath kept = FolderPath.From(folder.FullName).ThrowIfFail();
 
-        Memory2D<float> expected = await RhinoHost.RunAsync(whole.Render(doc, Pixels));
+        Memory2D<float> expected = await RhinoHost.RunAsync(RhinoHost.Native(whole.Render(doc, Pixels)));
         ignore(drawn.Swap(static _ => 0));
-        await Expect.FailReasonAsync((cut with { Renderer = new Renderer.Own(Sights(drawn, 2)) }).Render(doc, Pixels, kept), RhinoReason.Unfinished);
-        Memory2D<float> joined = await RhinoHost.RunAsync(cut.Render(doc, Pixels, kept));
+        await Expect.FailReasonAsync(RhinoHost.Native((cut with { Renderer = new Renderer.Own(Sights(drawn, 2)) }).Render(doc, Pixels, kept)), RhinoReason.Unfinished);
+        Memory2D<float> joined = await RhinoHost.RunAsync(RhinoHost.Native(cut.Render(doc, Pixels, kept)));
 
         Assert.Equal(tiles + 1, drawn.Value);
         Assert.Equal((expected.Width, expected.Height), (joined.Width, joined.Height));
@@ -94,7 +94,7 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
             IO.pure(Seq(new FrameSave.Encoded(FileExtension.Create(".raw"), static (frame, stream) => frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))).Staged(view.Frame)))) {
             Kept = Some(kept),
         };
-        IO<BatchProgress> Run(int limit) => new RenderBatch([Cut(limit)]) { Clock = TimeProvider.System }.Run(doc, static _ => unitIO).OnMainThread;
+        IO<BatchProgress> Run(int limit) => RhinoHost.Native(new RenderBatch([Cut(limit)]) { Clock = TimeProvider.System }.Run(doc, static _ => unitIO));
 
         await Expect.FailReasonAsync(Run(2), RhinoReason.Unfinished);
         int left = Directory.GetFiles(kept.To(), "*", SearchOption.AllDirectories).Length;
