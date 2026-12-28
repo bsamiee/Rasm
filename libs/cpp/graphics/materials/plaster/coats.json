@@ -123,7 +123,7 @@
                 "seed": 71
             },
             "thickness": 0.004,
-            "source": "studies/evidence/masonry/cement.md, Stone of 6 to 14 mm in the thrown mix, relief of 0.46 mm at 16 to 31 mm",
+            "source": "studies/evidence/masonry/cement.md, Stone of 6 to 14 mm in the thrown mix. How far a lump stands out is an estimate",
             "leveling": 0.6
         },
         "skimmed": {
@@ -307,7 +307,7 @@
                     "leveling": 1.0
                 }
             ],
-            "source": "studies/evidence/masonry/cement.md, Skip trowel wall: 1 to 99% of its height within 6.3 mm of the median, most relief at 250 to 500 mm"
+            "source": "A coat of 4 mm laid in short arcs of the trowel that skip what lies low. Load, arcs and skips are estimates"
         },
         "knockdown": {
             "coats": [
@@ -339,7 +339,7 @@
                     "leveling": 1.0
                 }
             ],
-            "source": "studies/evidence/masonry/cement.md, Dragged stucco wall: 1 to 99% of its height within 1.2 mm of the median, 0.27 mm at 16 to 31 mm across the drag"
+            "source": "A coat of 3.5 mm whose stones the float dragged upward. Its thickness and the length of a drag are estimates"
         },
         "stucco_coarse": {
             "coats": [
