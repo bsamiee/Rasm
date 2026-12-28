@@ -95,7 +95,7 @@ public sealed record DocumentView(string Source) : View.Component {
         View Row(Key key) {
             int row = page.RowOf(key);
             Option<int> target = seen.Filter(part => page.RowOf(part) == row);
-            string heading = string.Concat(folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Text[part]))).ToSeq());
+            string heading = folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Leaves[part].Content))).IfNone("");
             View drawn = new Layers(Drawn(page.Rows[row])) {
                 Behavior = Behavior.None with { Interaction = target.Map<Interaction>(static part => new Interaction.Choose([PartKey(part)]) { Anchor = PartKey(part) }) },
             }.Stretched(PhysicalAxis.Horizontal);
@@ -224,7 +224,7 @@ public sealed record DocumentView(string Source) : View.Component {
     private sealed class Page {
         internal sealed record Leaf(int Row, Seq<(string Text, Option<StyleRole> Role, Option<string> Address)> Runs, bool Code, bool Captions,
             Option<string> Language, Option<int> Level, Seq<string> Notes, Option<IHtmlImageElement> Picture) {
-            internal string Content => string.Concat(Runs.Map(static run => run.Text));
+            internal string Content { get; } = string.Concat(Runs.Map(static run => run.Text));
         }
 
         private const string LanguagePrefix = "language-";
@@ -249,6 +249,7 @@ public sealed record DocumentView(string Source) : View.Component {
             TagNames.Colgroup, TagNames.Datalist, TagNames.Select, TagNames.Textarea, TagNames.Canvas, TagNames.Object, TagNames.Link, TagNames.Meta];
 
         private readonly FrozenDictionary<INode, int> _parts;
+        private readonly ILookup<int, int> _byRow;
         private readonly FrozenDictionary<string, int> _named;
         private readonly FrozenDictionary<Key, int> _rows;
 
@@ -269,6 +270,7 @@ public sealed record DocumentView(string Source) : View.Component {
                     static nodes => nodes is [IElement element] && IsBlock(element) ? Grouped(element) : []))
                 .Filter(static nodes => nodes is not [IElement element] || !IsBlock(element)).Map(nodes => (Row: index, Nodes: nodes))).Flatten().Strict();
             Leaves = written.Map(static leaf => Read(leaf.Row, leaf.Nodes)).Strict();
+            _byRow = Leaves.Index().ToLookup(static entry => entry.Item.Row, static entry => entry.Index);
             Text = SourceText.Of(Leaves.Map(static leaf => leaf.Content));
             _parts = written.Map(static (leaf, part) => leaf.Nodes.Map(node => (Node: node, Part: part))).Flatten()
                 .ToFrozenDictionary(static row => row.Node, static row => row.Part);
@@ -298,7 +300,7 @@ public sealed record DocumentView(string Source) : View.Component {
             Key.Ordinal { } or Key.Position { } or Key.Slot { } or Key.Path { } => None,
         };
 
-        internal Option<int> PartIn(int row) => Leaves.Map(static (leaf, part) => (leaf.Row, Part: part)).Find(leaf => leaf.Row == row).Map(static leaf => leaf.Part);
+        internal Option<int> PartIn(int row) => toSeq(_byRow[row]).Head;
 
         internal int RowOf(int part) => Leaves[part].Row;
 
@@ -306,7 +308,7 @@ public sealed record DocumentView(string Source) : View.Component {
 
         internal float Estimated(int row, Func<string, float> prose, Func<string, float> code, float line)
             => Rows[row] is [IHtmlTableElement table] ? table.Rows.Length * line
-                : float.Max(prose(""), Rows[row].Bind(node => PartsOf(toSeq(node.GetDescendantsAndSelf()))).Distinct().Sum(part => (Leaves[part].Code ? code : prose)(Text[part])));
+                : float.Max(prose(""), _byRow[row].Sum(part => (Leaves[part].Code ? code : prose)(Leaves[part].Content)));
 
         // --- [BLOCKS]
 

@@ -50,6 +50,8 @@ internal sealed class SourceText {
 
     // --- [PLACES]
 
+    internal int Length(int part) => _ends[part] - _starts[part];
+
     internal int PartAt(int offset) => int.Clamp(_starts.UpperBound(offset) - 1, 0, int.Max(0, Count - 1));
 
     internal System.Range Bounded(System.Range parts) {

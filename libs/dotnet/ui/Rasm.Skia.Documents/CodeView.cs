@@ -109,7 +109,7 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         string source = Source[at];
         Seq<LineMark> marks = (_marks.Find(at).IfNone([]) + view.MarksAt(at) + changes).Strict();
         Option<string> help = AccessibilityProperties.Joined(marks.Choose(static mark => mark.Help));
-        Seq<View> gutter = numbers.Map<View>(number => new View.Text(string.Concat(number.Map(line => reader.Culture.Figure(line + 1)).ToSeq())) {
+        Seq<View> gutter = numbers.Map<View>(number => new View.Text(number.Map(line => reader.Culture.Figure(line + 1)).IfNone("")) {
             Role = TypeRole.Note,
             Alignment = TextAlignment.End,
             Width = new Sizing.Fixed(new StyleLength(Figures)),

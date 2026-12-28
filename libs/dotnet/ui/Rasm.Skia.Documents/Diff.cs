@@ -128,11 +128,11 @@ internal sealed class Comparison {
     internal Comparison(SourceText original, SourceText modified, Option<Seq<(System.Range Original, System.Range Modified)>> hunks,
         Option<Seq<(System.Range Original, System.Range Modified)>> moves, Option<Func<string, string>> normal, Func<string, Seq<int>> breaks, bool unified, Option<int> context) {
         (Original, Modified, _breaks) = (original, modified, breaks);
-        (string[] before, string[] after) = (Lines(original, normal), Lines(modified, normal));
-        Seq<(System.Range Original, System.Range Modified)> changes = hunks.Map(Ordered).IfNone(() => Changes(before, after));
+        (string[] Before, string[] After) lines = hunks.IsSome && moves.IsSome ? ([], []) : (Lines(original, normal), Lines(modified, normal));
+        Seq<(System.Range Original, System.Range Modified)> changes = hunks.Map(Ordered).IfNone(() => Changes(lines.Before, lines.After));
         _partners = Crossed(Facing(changes));
         _moves = Crossed(moves.Map(stated => Facing(stated.Map(block => (Original: original.Bounded(block.Original), Modified: modified.Bounded(block.Modified)))))
-            .IfNone(() => Relocated(before, after, changes)));
+            .IfNone(() => Relocated(lines.Before, lines.After, changes)));
         Rows = (0..0, 0..0).Cons(changes).Zip(changes.Add((original.Count..original.Count, modified.Count..modified.Count)), (last, next) =>
                 Paired(last.Item1.End..next.Original.Start, last.Item2.End..next.Modified.Start).Map(static pair => (pair.Original, pair.Modified, Changed: false))
                 + (unified ? Paired(next.Original, 0..0) + Paired(0..0, next.Modified) : Paired(next.Original, next.Modified)).Map(static pair => (pair.Original, pair.Modified, Changed: true)))
@@ -216,7 +216,7 @@ internal sealed class Comparison {
     internal Seq<System.Range> Differing(bool original, int line)
         => (original ? _partners.ToModified : _partners.ToOriginal).Find(line).Map(other => original
                 ? Refined(line, other).Map(static change => change.Original) : Refined(other, line).Map(static change => change.Modified))
-            .IfNone([]).Filter(range => Length(range) > 0 && Length(range) < (original ? Original : Modified)[line].Length).Strict();
+            .IfNone([]).Filter(range => Length(range) > 0 && Length(range) < (original ? Original : Modified).Length(line)).Strict();
 
     private Seq<(System.Range Original, System.Range Modified)> Refined(int original, int modified)
         => _refined.FindOrAdd((original, modified), () => {
