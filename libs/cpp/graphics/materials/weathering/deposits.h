@@ -147,8 +147,12 @@ struct Deposit {
         return {left, age, mottle, mound * safe_div(left.value, depth.value)};
     }
 
-    MEANING("The layer over a share of a face, in what earlier matter left of its color, pores and wetness") auto laid(
-        const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state;
+    MEANING("The layer over the area in view, raising the face by its mean extent over the texel") auto laid(
+        const Surface_state held, const material_deposit matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state;
+
+    [[gnu::always_inline]] auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
+        return laid(held, matter, area, area, kind);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -209,11 +213,11 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     });
 }
 
-[[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
+[[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_tone shown = matter.tone(*this);
         const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
-        const Dual<2> lying = depth * area;
+        const Dual<2> lying = depth * mean;
         const Dual<2> hides = -expm1(depth * -matter.scattering);
         const Dual<2> open = mix(held.pores, matter.porosity, hides);
         const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
