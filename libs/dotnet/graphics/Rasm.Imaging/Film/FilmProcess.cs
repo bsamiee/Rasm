@@ -5,6 +5,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
@@ -14,6 +15,25 @@ using static UnitsNet.Length;
 namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum<string>]
+public sealed partial class FilmStock {
+    [Display(Name = "Vision3 500T")] public static readonly FilmStock Vision3Tungsten500 = new(nameof(Vision3Tungsten500));
+    [Display(Name = "Vision3 250D")] public static readonly FilmStock Vision3Daylight250 = new(nameof(Vision3Daylight250));
+    [Display(Name = "Ektachrome 100D")] public static readonly FilmStock Ektachrome100 = new(nameof(Ektachrome100));
+    [Display(Name = "Portra 400")] public static readonly FilmStock Portra400 = new(nameof(Portra400));
+    [Display(Name = "Ektar 100")] public static readonly FilmStock Ektar100 = new(nameof(Ektar100));
+    [Display(Name = "Tri-X 400")] public static readonly FilmStock TriX400 = new(nameof(TriX400));
+    [Display(Name = "Vision 2383")] public static readonly FilmStock Vision2383 = new(nameof(Vision2383));
+    [Display(Name = "Kodachrome 64")] public static readonly FilmStock Kodachrome64 = new(nameof(Kodachrome64));
+    [Display(Name = "Three-strip negative")] public static readonly FilmStock ThreeStrip = new(nameof(ThreeStrip));
+    [Display(Name = "Dye transfer print")] public static readonly FilmStock DyeTransfer = new(nameof(DyeTransfer));
+    [Display(Name = "Color infrared")] public static readonly FilmStock ColorInfrared = new(nameof(ColorInfrared));
+    [Display(Name = "Instant print")] public static readonly FilmStock Instant = new(nameof(Instant));
+    [Display(Name = "Color paper")] public static readonly FilmStock ColorPaper = new(nameof(ColorPaper));
+    [Display(Name = "Silver paper")] public static readonly FilmStock SilverPaper = new(nameof(SilverPaper));
+    [Display(Name = "Inverting scanner")] public static readonly FilmStock Scanner = new(nameof(Scanner));
+}
 
 [SmartEnum<string>]
 public sealed partial class FilmImage {
@@ -130,4 +150,33 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
 
     internal Fin<Picture> Table(Gamut working)
         => Admitted().Map<Picture>(process => new Picture.Generated(s_table, new ProceduralField.FilmTable(process, working)));
+}
+
+public sealed record FilmPhotograph(FilmProcess Process, FilmFrame Frame) : IEffect<FilmPhotograph> {
+    public static FilmPhotograph Default { get; } = new(FilmProcess.Default, FilmFrame.Cinema35);
+    public static FilmPhotograph Portrait { get; } = new(FilmProcess.Nostalgia, FilmFrame.Still35);
+    public static FilmPhotograph Slide { get; } = new(FilmProcess.Slide, FilmFrame.Still35);
+    public static FilmPhotograph NightStreet { get; } = new(FilmProcess.RemovedBacking, FilmFrame.Still35);
+    public static FilmPhotograph AuthenticVintage { get; } = new(FilmProcess.Tungsten, FilmFrame.Super16 with { PrintWear = FilmWear.Vintage, Gate = FilmGate.Default });
+    public static FilmPhotograph RetroGrainy { get; } = new(FilmProcess.Tungsten with { Negative = new(Push: 2f), Exposure = -2f }, FilmFrame.Super8);
+    public static FilmPhotograph Damaged { get; } = new(FilmProcess.Default, FilmFrame.Cinema35 with { CameraWear = FilmWear.Dusty, PrintWear = FilmWear.Damaged, Gate = FilmGate.Default });
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Needs;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
+        return Process.Developed(context.Decoded(input), extent, Frame.At(Clock.At(context).Held), context.Working, origin, stream: context.Stream).Map(picture => Some<EffectResult>(context.Encoded(picture)));
+    }
+
+    public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class FilmLimits {
+    internal static Fin<T> Admitted<T>(T state) where T : notnull
+        => Property.Derived<T>().Choose(control => control.Number(state).Bind(number => control.Measure(state).Bind(scale => scale.Nearest(number).Refusal))).Head
+            .Match<Fin<T>>(Some: error => Fault.Of(ImagingReason.Range, state, inner: error), None: () => state);
 }
