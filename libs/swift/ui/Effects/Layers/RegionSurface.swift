@@ -25,7 +25,7 @@ public struct RegionSurface: View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
         let program: MetalSurfaceProgram<[RegionGroup]> = .main(
             .session { [effects] graph, drawable, size, _, groups, context, budget, session throws(RenderingError) in
-                let (sheet, frame, target) = (RegionSheet(groups: groups), EffectFrame(size: size, context: context, budget: budget), drawable.texture)
+                let (sheet, frame, target) = (RegionSheet(groups: groups).settled(in: context), EffectFrame(size: size, context: context, budget: budget), drawable.texture)
                 switch effects {
                 case nil: try sheet.encode(EffectTextures(destination: target, session: session), in: frame, into: &graph)
                 case let effects?:

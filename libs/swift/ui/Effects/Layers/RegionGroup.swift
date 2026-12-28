@@ -40,6 +40,17 @@ extension RegionGroup {
             && left.distances === right.distances
     }
 
+    public func spread(in context: EffectContext = .idle) -> CGFloat { isDrawable ? unsafe CGFloat(body.lowered(in: EffectFrame(bounds: frame, context: context)).spread) : 0 }
+
+    internal func covers(_ other: Self) -> Bool { frame == other.frame && outline == other.outline && style.styles.contains(where: \.fillsRegion) }
+
+    internal func solid(over covered: Bool) -> Self {
+        var group = self
+        group.style.surface = covered && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
+        group.style.styles = (style.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + style.styles
+        return group
+    }
+
     internal var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
 
     internal var body: LayerBody { LayerBody(outline: outline, surface: style.surface, styles: style.styles) }
@@ -70,6 +81,8 @@ extension SurfaceRegion {
 }
 
 extension LayerStyle {
+    fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side_over }
+
     fileprivate var depth: Float? {
         switch (line, style.side) {
         case (let line?, _): effect_layer_line_depth(line.line) + max(abs(style.offset.x), abs(style.offset.y)) + max(-style.spread, 0)
