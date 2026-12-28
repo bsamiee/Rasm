@@ -53,8 +53,13 @@ internal static class PictureOperations {
                  select unit).Bracket()),
             LocalToneFilter { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
-            var filter => Work.Operation((pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
-                stable: filter is not (HatchFilter { Lead.Motion.IsSome: true } or StippleFilter { Lead.Motion.IsSome: true } or PaintFilter { Lead.Motion.IsSome: true })),
+            ImageFilter.Gaussian or SmearFilter or ImageFilter.Correlation or EdgeResponse or ImageFilter.Scale or ImageFilter.Transpose or ImageFilter.CumulativeSum or ImageFilter.NormalScores
+                or FilmFilter or FilmBurnFilter or FilmWearFilter or CaptureFilter or BrightPass or DefocusFilter or GlareFilter or Brushwork or GlassFilter or LocalToneFilter
+                or ImageFilter.Extremum or ImageFilter.Dilate or NoiseReduction or DefectSearch or RepairFilter or DeblurFilter or ForegroundFilter or CannyEdges or CoherentLines
+                or NetworkGrade or ImageFilter.Guided or KuwaharaFilter or HatchFilter or StippleFilter or PaintFilter or ReliefMap or ReliefPadding or Outlines or AdaptiveSharpen
+                or EdgeMatte or FringeRemoval or FlickerRemoval or ImageFilter.Residual
+                => Work.Operation((pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
+                    stable: pass.Filter is not (HatchFilter { Lead.Motion.IsSome: true } or StippleFilter { Lead.Motion.IsSome: true } or PaintFilter { Lead.Motion.IsSome: true })),
         };
 
     [Description("Work of a picture a plan generates. What its settings refuse by themselves is refused here, before anything is recorded")]
@@ -87,11 +92,11 @@ internal static class PictureOperations {
             ImageFilter.Correlation correlation => Correlated(input, [correlation], imaging_correlation_joining.sum),
             EdgeResponse { Operator: var edge } => Correlated(input, edge.Kernels, edge.Strongest ? imaging_correlation_joining.strongest : imaging_correlation_joining.norm, edge.Gain),
             ImageFilter.Scale scale => Resized(input, size, scale.Extent, new imaging_resizing {
-            region = scale.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
-            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
-            pixels = new shading_color_pixel { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
-            numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
-        }),
+                region = scale.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
+                shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
+                pixels = new shading_color_pixel { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
+                numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
+            }),
             ImageFilter.Transpose => Resized(input, size, size.Transposed, new imaging_resizing {
                 shrinking = Resampling.Nearest.Parameters(), growing = Resampling.Nearest.Parameters(), across = WrapMode.Clamp, down = WrapMode.Clamp, numbers = 1u,
                 orientation = imaging_orientation.left_mirrored,
