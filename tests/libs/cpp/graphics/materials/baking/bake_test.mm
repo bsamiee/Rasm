@@ -317,7 +317,7 @@ TEST_CASE("each channel of a plane holds its own lane in the range the plane sta
 
 TEST_CASE("a plane that asks for shade holds that of its relief, though no stage wears or shelters it", "[native][gpu][materials]") {
     constexpr std::array channels{material_lane{.property = material_property_visibility}, material_lane{.property = material_property_height}};
-    const auto program = checked(library().program(checked(library().formed(R"([{"stage": "specimen_ground", "base": "mineral", "shelter": 0}])"))));
+    const auto program = checked(library().program(std::array{test::material::Node{.stage = "specimen_ground", .text = R"({"stage": "specimen_ground", "base": "mineral", "shelter": 0})"}}));
     const auto plane = drawn(*opened(*program, square(side)), channels, side);
     const auto [low, high] = std::ranges::minmax(plane, {}, [](simd_float4 held) static { return held.y; });
     CHECK(low.x < high.x);
