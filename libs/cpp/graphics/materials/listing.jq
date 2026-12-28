@@ -24,6 +24,9 @@ def channels($book): [$book.enumerations.material_property.cases[]? | .notes as 
 } + ($notes | limits("float32") | {unit: .unit, code: $book.codes[.unit], least: (.least | if . == null then null else {measured: "FLOAT(\(.))"} end), most: (.most | if . == null then null else {measured: "FLOAT(\(.))"} end)} | with_entries(select(.value != null)))
   + {unformed: [range($channel[1].value) | lane("float"; "unformed"; $channel[0].value + .)]}];
 
+def colors($book): [$book.constants | to_entries[] | .key as $type | (if $book.scalars[$type] == null then $book.records[$type].fields[0]? // {} | {type, place: ".\(.name)"} else {type: $type, place: ""} end) as $first
+    | ($book.scalars[$first.type // ""] // {}) as $scalar | select($scalar.scalar == "float32" and $scalar.lanes == 3) | .value | keys[] | {key: ., value: [range(3) as $lane | lane($scalar.lane; "\(.)\($first.place)"; $lane)]}] | from_entries;
+
 def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
     | ([.[].properties | keys_unsorted[]] | unique - [$book.enumerations.material_property.cases[]?.name]) as $strangers
     | ([.[].properties[][] | .conversion | strings] | unique - $book.operations) as $unknown
@@ -41,5 +44,5 @@ def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | 
     | {title: ($name | titled), family: ($path | family($book)), role: (if $formed == [] then $roles[-1].role else "substance" end), width: ($formed + $roles | map(.width) | max)} + (if type == "array" then {stages: .} else . end)
     | with_entries(select(.value != null)))] | from_entries;
 
-def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), deliveries: deliveries($book)} + pictures($book) end)
+def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book)} + pictures($book) end)
     + {chains: chains($book)} + interface($book; ["material_"]; ["texture_memory"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);
