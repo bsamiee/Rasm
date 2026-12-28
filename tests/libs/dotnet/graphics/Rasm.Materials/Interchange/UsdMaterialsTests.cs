@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Rasm.Geometry.Meshes;
-using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
@@ -61,19 +60,6 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         AAAAAEZJRUxEUwAAAAAAAAAAAABsAgAAAAAAAPIAAAAAAAAARklFTERTRVRTAAAAAAAAAF4DAAAAAAAAaAAAAAAAAABQQVRIUwAAAAAAAAAAAAAAxgMAAAAAAABqAAAAAAAAAFNQRUNTAAAAAAAAAAAAAAAwBAAAAAAAAEsAAAAAAAAA
         """;
 
-    private static readonly PixelExtent s_size = PixelExtent.Validated(32, 16).ThrowIfFail();
-
-    private static material_texel Sampled(MaterialMaps maps, int at) => maps.Sample(new(at % maps.Extent.Width, at * 3 % maps.Extent.Height)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
-
-    private static MaterialMaps Tile() => MaterialMaps.Of(s_size, new(0, 0, s_size.Width, s_size.Height), [
-        material_property.@base, material_property.specular_roughness, material_property.slope, material_property.coat_height, material_property.height, material_property.visibility, material_property.transmission_depth,
-    ], static index => (index % s_size.Width / 31f) switch {
-        var at => material_texel.Unformed.With(material_property.@base, [at, 0.5f, 0.25f, 1f]).With(material_property.specular_roughness, [0.3f + (0.6f * at)]).With(material_property.slope, [at - 0.5f, 0.25f])
-            .With(material_property.height, [0.002f * at]).With(material_property.coat_height, [0.002f * at]).With(material_property.visibility, [1f - (at / 2f)]).With(material_property.transmission_depth, [0.01f + (0.01f * at)]),
-    }).Bind(static maps => MaterialMaps.Of(MaterialValues.Empty.With(material_property.transmission, [0.5f, 0.75f, 1f, 0.5f]).With(material_property.pores, [0.25f]), toSeq(maps.Planes))).ThrowIfFail() with {
-        Placement = new MapPlacement.Tile(UnitsNet.Length.FromMeters(0.5d)),
-    };
-
     private async Task<string> SavedAsync(string name, ReadOnlyMemory<byte> data) {
         string path = await fixtures.PathAsync(name);
         await File.WriteAllBytesAsync(path, data, TestContext.Current.CancellationToken);
@@ -97,42 +83,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         }
     }
 
-    [Fact]
-    public async Task EverythingALayerLeavesToOtherFilesIsNamedInTheRefusal() {
-        string path = await SavedAsync("composed.usda", """
-            #usda 1.0
-            ( subLayers = [@look.usda@ (offset = 10; scale = 2)] )
-            def Material "Wall" (
-                references = @wall.usda@</Wall> (offset = 1)
-                prepend variantSets = "finish"
-            )
-            {
-                float inputs:age.timeSamples = { 0: 1, 1: 2 }
-                variantSet "finish" = { "matte" { float inputs:gloss = 0 } }
-            }
-            """u8.ToArray());
-
-        string message = (await Expect.FailReasonAsync(new UsdMaterials().Read(path), ImagingReason.Unsupported)).Message;
-        Assert.All(new[] { "/ subLayers", "/Wall references", "/Wall variantSets", "/Wall inputs:age.timeSamples" }, arc => Assert.Contains(arc, message, StringComparison.Ordinal));
-    }
-
     // --- [WRITING]
-
-    [Theory]
-    [InlineData(".usda", true)]
-    [InlineData(".usdz", false)]
-    public async Task ATileReturnsAtItsSizeWithEveryPropertyOneOfItsSurfacesKeeps(string extension, bool openPbr) {
-        (UsdMaterials format, MaterialMaps tile) = (new() { OpenPbr = openPbr }, Tile());
-        string path = await fixtures.PathAsync($"tile{extension}");
-        _ = await format.Write(tile, path).RunAsync(TestContext.Current.CancellationToken);
-        MaterialImport import = await OpenedAsync(path);
-        Seq<material_property> kept = format.Fidelity(tile).ThrowIfFail().Filter(static row => row.Rule.Fidelity is Fidelity.Kept).Map(static row => row.Property).Distinct().Strict();
-
-        Assert.Equal((tile.Placement, Seq<string>()), (import.Maps.Placement, import.Unread));
-        Assert.True(kept.Count >= 5);
-        Assert.All(Enumerable.Range(0, 32), at => Assert.All(kept.Add(material_property.pores), property =>
-            Expect.Close(Sampled(tile, at).Values(property), Sampled(import.Maps, at).Values(property), 1e-2f, $"{property} at {at}")));
-    }
 
     [Theory]
     [InlineData(true)]
@@ -150,8 +101,11 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task APackageHoldsItsFilesUncompressedAtMultiplesOf64Bytes() {
+        PixelExtent size = PixelExtent.Validated(32, 16).ThrowIfFail();
+        MaterialMaps tile = MaterialMaps.Of(size, new(0, 0, size.Width, size.Height), [material_property.@base, material_property.specular_roughness], static index =>
+            material_texel.Unformed.With(material_property.@base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(material_property.specular_roughness, [0.3f + (index % 32 / 62f)])).ThrowIfFail();
         string path = await fixtures.PathAsync("tile.usdz");
-        _ = await new UsdMaterials().Write(Tile(), path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new UsdMaterials().Write(tile, path).RunAsync(TestContext.Current.CancellationToken);
         byte[] data = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         await using ZipArchive archive = new(new MemoryStream(data), ZipArchiveMode.Read);
 

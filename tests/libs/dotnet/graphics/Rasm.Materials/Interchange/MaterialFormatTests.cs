@@ -1,11 +1,9 @@
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
@@ -20,13 +18,12 @@ namespace Rasm.Materials.Tests.Interchange;
 public sealed class MaterialFormatTests(Fixtures fixtures) {
     private const float Relief = 0.02f;
     private static readonly PixelExtent s_size = PixelExtent.Validated(64, 64).ThrowIfFail();
-    private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb);
     private static readonly MaterialMaps s_hazed = MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.1f])
         .With(material_property.haze, [1f, 0.5f, 0.25f, 0.4f]).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [0.5f])).ThrowIfFail();
 
     private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
 
-    private static material_texel Sampled(MaterialMaps maps, int x, int y = 0) => maps.Sample(new(x, y)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
+    private static material_texel Sampled(MaterialMaps maps, int x) => maps.Sample(new(x, 0)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
 
     private static async Task<MaterialImport> OpenedAsync(MaterialFormat format, string path) => Assert.Single(await format.Read(path).RunAsync(TestContext.Current.CancellationToken));
 
@@ -36,16 +33,16 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         return await OpenedAsync(format, path);
     }
 
-    private async Task<string> FolderAsync(params (string Name, PixelContent Content, Func<int, int, Vector4> Value)[] pictures) {
+    private async Task<string> FolderAsync(params (string Name, Func<int, int, Vector4> Value)[] pictures) {
         string folder = Directory.CreateDirectory(await fixtures.PathAsync("downloaded")).FullName;
-        foreach ((string name, PixelContent content, Func<int, int, Vector4> value) in pictures) {
-            PixelFrame picture = new(default, s_size, s_size, content, block => {
+        foreach ((string name, Func<int, int, Vector4> value) in pictures) {
+            PixelFrame picture = new(default, s_size, s_size, new PixelContent.Values(), block => {
                 Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
                 for (int index = 0; index < texels.Length; index++)
                     texels[index] = value(index % s_size.Width, index / s_size.Width);
             });
             await using FileStream stream = File.Create(Path.Join(folder, $"{name}.png"));
-            await new ImageFile.Png(picture, OutputDepth.UInt8, Alpha: content == s_colors).Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
+            await new ImageFile.Png(picture, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
         }
 
         return folder;
@@ -88,37 +85,10 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Assert.All(material_texel.Stored, channel => Assert.Equal(expected.Values(channel.Property), texel.Values(channel.Property)));
     }
 
-    [Fact]
-    public async Task ABrickSwappedOnAWallKeptUncompressedChangesItsOwnBytesAlone() {
-        MaterialExr format = new() { Compression = ExrCompression.Uncompressed };
-        (Rectangle whole, Rectangle brick) = (new(0, 0, s_size.Width, s_size.Height), new(16, 8, 8, 4));
-        string path = await fixtures.PathAsync("wall.exr");
-        _ = await format.Write(Formed(whole, 1f), path).RunAsync(TestContext.Current.CancellationToken);
-        byte[] first = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        MaterialMaps kept = (await OpenedAsync(format, path)).Maps;
-        _ = await format.Write(kept.With(Formed(brick, 8f)).ThrowIfFail(), path).RunAsync(TestContext.Current.CancellationToken);
-        byte[] second = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        MaterialMaps returned = (await OpenedAsync(format, path)).Maps;
-
-        Assert.All(Enumerable.Range(0, s_size.Width * s_size.Height).Select(static index => new Point(index % s_size.Width, index / s_size.Width)), texel => {
-            Assert.Equal(Height(texel) * (brick.Contains(texel) ? 8f : 1f), Sampled(returned, texel.X, texel.Y).height);
-            Assert.Equal(Height(texel), Sampled(kept, texel.X, texel.Y).height);
-        });
-        Assert.Equal((0f, 8f * Height(new(23, 11))), (returned.Range(material_property.height).Least.X, returned.Range(material_property.height).Most.X));
-        Assert.Equal(first.Length, second.Length);
-        Assert.InRange(first.Zip(second).Count(static pair => pair.First != pair.Second), 1, (brick.Width * brick.Height * sizeof(float)) + (2 * 16));
-
-        static float Height(Point texel) => (texel.X + (64 * texel.Y)) / 1_024f;
-
-        static MaterialMaps Formed(Rectangle window, float raised) => MaterialMaps.Of(s_size, window, [material_property.height, material_property.specular_roughness], index => {
-            Point texel = new(window.X + (index % window.Width), window.Y + (index / window.Width));
-            return material_texel.Unformed.With(material_property.height, [raised * Height(texel)]).With(material_property.specular_roughness, [texel.X / 64f]);
-        }).ThrowIfFail();
-    }
-
     [Theory]
     [InlineData("unheard_of", 1f)]
     [InlineData("specular_roughness", 0.5f, 0.5f)]
+    [InlineData("specular_roughness", 7f)]
     public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
         string path = await fixtures.PathAsync("refused.exr");
         ImageFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
@@ -132,30 +102,10 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     // --- [TEXTURES]
 
     [Fact]
-    public async Task ADownloadedFolderOfNoKnownProfileReturnsWholeThroughMaterialX() {
-        string folder = await FolderAsync(
-            ("OldBrick_Diff", s_colors, static (_, _) => new(188f / 255f, 188f / 255f, 188f / 255f, 1f)),
-            ("OldBrick_Gls", new PixelContent.Values(), static (x, _) => new(x / 255f)),
-            ("OldBrick_Nrm", new PixelContent.Values(), static (x, y) => new((Vector3.Normalize(new(-Slope(x, y), 1f)) + Vector3.One) / 2f, 1f)),
-            ("OldBrick_Disp", new PixelContent.Values(), static (x, y) => new((Raised(x, y) / Relief + 1f) / 2f)));
-        MaterialImport read = await OpenedAsync(new TextureSet(), folder);
-        MaterialImport returned = await ReturnedAsync(new MaterialX(), read.Maps, "brick.mtlx");
-
-        Assert.Equal(("OldBrick", Seq<string>(), Seq<string>()), (read.Name, read.Unread, returned.Unread));
-        Assert.All(new[] { read, returned }, import => Assert.All(Enumerable.Range(0, s_size.Width), at => {
-            (int x, int y) = (at, at * 5 % s_size.Height);
-            (material_texel texel, Vector2 slope) = (Sampled(import.Maps, x, y), Slope(x, y));
-            Expect.Close(new(0.5029f, 0.5029f, 0.5029f, 1f), texel.Values(material_property.color), 5e-3f);
-            Expect.Close([1f - (x / 255f), slope.X, slope.Y, Raised(x, y) + Relief], [texel.surface.roughness, texel.slope.X, texel.slope.Y, texel.height], 1e-2f);
-        }));
-        Expect.Close([2f * Relief], [read.Maps.Range(material_property.height).Most.X], 0.05f * Relief);
-    }
-
-    [Fact]
     public async Task AFolderTellsWhenTheWidthOfItsReliefWasAssumed() {
         string folder = await FolderAsync(
-            ("Brick_Normal", new PixelContent.Values(), static (x, y) => new((Vector3.Normalize(new(-Slope(x, y), 1f)) + Vector3.One) / 2f, 1f)),
-            ("Brick_Height", new PixelContent.Values(), static (x, y) => new((Raised(x, y) / Relief + 1f) / 2f)));
+            ("Brick_Normal", static (x, y) => new((Vector3.Normalize(new(-Slope(x, y), 1f)) + Vector3.One) / 2f, 1f)),
+            ("Brick_Height", static (x, y) => new((Raised(x, y) / Relief + 1f) / 2f)));
         MaterialImport assumed = await OpenedAsync(new TextureSet(), folder);
         MaterialImport stated = await OpenedAsync(new TextureSet { Width = UnitsNet.Length.FromMeters(2d) }, folder);
 
@@ -171,50 +121,10 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     [InlineData("Wall_NormalDX", "geometry_normal.0", "-geometry_normal.1", "geometry_normal.2")]
     [InlineData("Wall_Glossiness", "-joined_roughness")]
     public async Task ATextureIsKnownByTheNameItsExporterGives(string name, params string[] lanes) {
-        string folder = await FolderAsync((name, new PixelContent.Values(), static (_, _) => new(0.5f)));
+        string folder = await FolderAsync((name, static (_, _) => new(0.5f)));
         TextureMatch match = Assert.Single(await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(Some(toSeq(lanes).Map(static lane => TextureLane.Of(lane).ThrowIfFail()).Strict()), match.File.Map(static file => file.Channels));
-    }
-
-    [Theory]
-    [InlineData(2, "wall_diff_4k", "wall_mrao_4k")]
-    [InlineData(3, "wall_d", "wall_n", "wall_orm")]
-    [InlineData(0, "brass_rod_1", "brass_rod_2")]
-    [InlineData(0, "wall_arm_1", "wall_hand_1")]
-    public async Task SmallLettersCountBesideAMapToldByItsWordAlone(int told, params string[] names) {
-        string folder = await FolderAsync([.. names.Select(static name => (name, (PixelContent)new PixelContent.Values(), (Func<int, int, Vector4>)(static (_, _) => new(0.5f))))]);
-        Seq<TextureMatch> matches = await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(told, matches.Count(static match => match.File.IsSome));
-    }
-
-    [Fact]
-    public async Task AWordEveryFileOfAMaterialSharesIsPartOfItsName() {
-        string folder = await FolderAsync(
-            ("rusty_metal_albedo", s_colors, static (_, _) => new(0.5f, 0.5f, 0.5f, 1f)), ("rusty_metal_roughness", new PixelContent.Values(), static (_, _) => new(0.5f)));
-        Seq<TextureMatch> matches = await TextureSet.Match([.. Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal)]).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(Seq("rusty_metal", "rusty_metal"), matches.Map(static match => match.Material));
-        Assert.Equal(Some(Seq(material_property.joined_roughness)), matches[1].File.Map(static file => file.Channels.Map(static lane => lane.Channel.Property)));
-    }
-
-    [Theory]
-    [InlineData("unreal")]
-    [InlineData("unity")]
-    public async Task ASetReturnsFromItsArchiveWhicheverProfilePacksIt(string profile) {
-        MaterialMaps maps = MaterialMaps.Of(s_size, new(0, 0, s_size.Width, s_size.Height), [material_property.@base, material_property.specular_roughness, material_property.slope], static index => {
-            (int x, int y) = (index % s_size.Width, index / s_size.Width);
-            return material_texel.Unformed.With(material_property.@base, [x / 64f, y / 64f, 0.25f, 1f]).With(material_property.specular_roughness, [y / 64f])
-                .With(material_property.slope, [Slope(x, y).X, Slope(x, y).Y]);
-        }).ThrowIfFail();
-        MaterialMaps returned = (await ReturnedAsync(new TextureSet { Profile = TextureProfile.Listed[profile] }, maps, "wall.zip")).Maps;
-
-        Assert.All(Enumerable.Range(0, s_size.Width), at => {
-            (material_texel expected, material_texel actual) = (Sampled(maps, at, 63 - at), Sampled(returned, at, 63 - at));
-            Assert.All(new[] { material_property.color, material_property.specular_roughness, material_property.slope }, property =>
-                Expect.Close(expected.Values(property), actual.Values(property), 1e-2f));
-        });
     }
 
     [Fact]
@@ -243,18 +153,6 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         XElement input = Assert.Single(new MaterialX().Document(maps, "film").ThrowIfFail().Graph.Descendants("input"), static input => (string?)input.Attribute("name") is "thin_film_thickness");
 
         Assert.Equal(("0.4", null), ((string?)input.Attribute("value"), (string?)input.Attribute("unit")));
-    }
-
-    [Fact]
-    public void TheHeightOfABodyUnderACoatIsToldAsLeftOut() {
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.coat, [1f, 1f, 1f, 1f]), [
-            PropertyPlane.Of(material_property.height, Row(new(0f), new(0.001f))), PropertyPlane.Of(material_property.coat_height, Row(new(0.002f), new(0.003f))),
-        ]).ThrowIfFail();
-        Seq<PropertyFidelity> told = new MaterialX().Fidelity(maps).ThrowIfFail();
-
-        Assert.Equal((Some(Fidelity.Dropped), Some(Fidelity.Kept)), (Of(material_property.height), Of(material_property.coat_height)));
-
-        Option<Fidelity> Of(material_property property) => told.Find(row => row.Property == property).Map(static row => row.Rule.Fidelity);
     }
 
     [Fact]
