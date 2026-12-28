@@ -9,7 +9,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[host_name("imaging_ink_table")]] [[kernel]] void ink_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_print_process& process [[buffer(0)]]) {
+[[host_name("imaging_ink_table")]] [[kernel]] void ink_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint2 position = grid_position();
     const device imaging_print_plate& plate = print_plates(process)[metal::min(position.y, uint(imaging_plate_limit_count) - 1U)];
     const Ink_layer ink = ink_layer(plate.ink, plate.press.film);
@@ -22,7 +23,9 @@
 }
 
 [[kernel]] void imaging_lamp_table(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_print_process& process [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(2)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const printing [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(2)]]) {
+    const device imaging_print_process& process = print_process(printing);
+
     struct Light {
         float3 seen;
         float3 white;

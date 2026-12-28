@@ -168,8 +168,9 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swells [[texture(21)]],
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swell_waves [[texture(29)]],
     metal::texture2d<float, metal::access::read> mark [[texture(37)]],
-    const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* const printing [[buffer(0)]],
     const device uchar* fields [[buffer(1)]]) {
+    const device imaging_print_process& process = print_process(printing);
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;

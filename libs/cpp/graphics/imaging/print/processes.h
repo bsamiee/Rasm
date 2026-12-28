@@ -318,6 +318,8 @@ static inline imaging_plate_extent imaging_plate_setter_extent(const imaging_pla
 
 // --- [JOB]
 
+static inline auto print_process(const device uchar* const bytes) -> const device imaging_print_process& { return *reinterpret_cast<const device imaging_print_process*>(bytes); }
+
 static inline auto print_plates(const device imaging_print_process& process) -> const device imaging_print_plate* {
     const device uchar* const bytes = reinterpret_cast<const device uchar*>(&process);
     return reinterpret_cast<const device imaging_print_plate*>(bytes + sizeof(imaging_print_process));

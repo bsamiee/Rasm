@@ -620,10 +620,11 @@ template <typename Reached>
     metal::texture2d<float, metal::access::sample> back [[texture(17)]],
     metal::texture2d<float, metal::access::sample> stock_face [[texture(18)]],
     metal::texture2d<float, metal::access::sample> stock_light [[texture(19)]],
-    const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* const printing [[buffer(0)]],
     const device imaging_print_process& around [[buffer(1)]],
     const device uchar* const given [[buffer(2)]],
     const device uchar* fields [[buffer(3)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint2 position = grid_position();
     const imaging_paper_stock stock = process.stock;
     const Paper_rows rows{given};

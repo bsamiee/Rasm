@@ -182,7 +182,8 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
 [[host_name("imaging_separation_table")]] [[kernel]] void separation_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> inks [[texture(1)]],
     metal::texture2d<float, metal::access::read> coarser [[texture(2)]],
-    const device imaging_print_process& process [[buffer(0)]]) {
+    const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     constexpr uint opening_rounds = 24U;
     constexpr uint refining_rounds = 6U;
     const uint2 position = grid_position();
@@ -307,7 +308,8 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d<float, metal::access::sample> picture [[texture(1)]],
     metal::texture2d<float, metal::access::read> films [[texture(2)]],
     metal::texture2d_array<float, metal::access::sample> artwork [[texture(3)]],
-    const device imaging_print_process& process [[buffer(0)]]) {
+    const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint3 position = grid_index();
     const float2 uv = graphics::shading::sample_position(position.xy) / float2(texture_extent(output));
     const float4 color = unpremultiply(picture.sample(smooth, uv));
@@ -323,7 +325,8 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
 [[kernel]] void imaging_plate_traps(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
     metal::texture2d<float, metal::access::read> inks [[texture(2)]],
-    const device imaging_print_process& process [[buffer(0)]]) {
+    const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     constexpr uint taps = 16U;
     const uint3 position = grid_index();
     const device imaging_print_plate* const plates = print_plates(process);
@@ -361,7 +364,8 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
 }
 
 [[kernel]] void imaging_overprint_chart(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> inks [[texture(1)]], const device imaging_print_process& process [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> inks [[texture(1)]], const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint2 position = grid_position();
     const uint combination = position.y * output.get_width() + position.x;
     const auto over = [&](const uint index, const Laid_inks& held) __attribute__((always_inline)) {
@@ -390,9 +394,10 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swells [[texture(22)]],
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swell_waves [[texture(30)]],
     metal::texture2d<float, metal::access::read> mark [[texture(38)]],
-    const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* const printing [[buffer(0)]],
     const device uchar* fields [[buffer(1)]],
     constant imaging_plate_setter& setter [[buffer(2)]]) {
+    const device imaging_print_process& process = print_process(printing);
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::nearest);
     constexpr uint patches = 11U;
     const uint3 position = grid_index();
@@ -444,8 +449,9 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d_array<float, metal::access::read> tracks [[texture(5)]],
     metal::texture2d<float, metal::access::read> places [[texture(6)]],
     metal::texture2d<float, metal::access::read> toner [[texture(7)]],
-    const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* const printing [[buffer(0)]],
     const device uchar* fields [[buffer(1)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint3 position = grid_index();
     const uint group = position.z;
     const uint groups = print_groups(process);
@@ -513,7 +519,9 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     output.write(films[1], position.xy, group + groups);
 }
 
-[[kernel]] void imaging_film_refusal(metal::texture2d_array<float, metal::access::read_write> impressions [[texture(0)]], const device imaging_print_process& process [[buffer(0)]]) {
+[[kernel]] void imaging_film_refusal(metal::texture2d_array<float, metal::access::read_write> impressions [[texture(0)]], const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
+
     struct Laid {
         Wet_ink wet;
         float4 film;
@@ -538,7 +546,8 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
 
 [[kernel]] void imaging_print_relief(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> impressions [[texture(1)]],
-    const device imaging_print_process& process [[buffer(0)]]) {
+    const device uchar* const printing [[buffer(0)]]) {
+    const device imaging_print_process& process = print_process(printing);
     const uint2 position = grid_position();
     const auto films_at = [&](const uint group) { return plate_films(impressions, position, group, print_groups(process)); };
     const float height = fold_plates(process, 0.0F, films_at, [&](const uint index, const uint lane, const Plate_films films, const float raised) {
