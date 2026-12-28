@@ -103,21 +103,12 @@ public sealed class RingStability {
            from gaps in Fault.Unless(section.JointsFit, MasonryReason.JointsWide, section.Ring.Joint)
            from supported in Fault.Unless(wall.ForAll(static load => load.Valid), MasonryReason.LoadBroken, wall)
            from active in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-           let rise = Complex.ImaginaryOne * gravity / Complex.Abs(gravity)
-           from above in wall.Filter(_ => rise.Real > ArchProfile.Tolerance).Map(load => load.Over(section, rise)).IfNone(Fin.Succ(Seq<Option<Load>>()))
-           from blocks in section.Faces.Map((face, index) =>
-               from ready in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-               from stone in Load.Region(face, 1d)
-               let loads = above.At(index).Flatten().ToSeq().Add(stone)
-               select toSeq(loads.OrderBy(load => (Complex.Conjugate(rise) * load.At).Real))
-                   .Map(load => load with { Force = -load.Force.Imaginary * gravity }).Strict()).Traverse(identity).As()
-           let beds = section.Beds.Map(section.Across).Strict()
-           let ends = section.Stones.Map((_, stone) => section.StoneEnds(stone)).Strict()
-           let left = Option<Joint>.None.Cons(ends.Map(static stone => Some(stone.End)))
-           let right = ends.Map(static stone => Some(stone.Start)).Add(None)
-           let faces = beds.Zip(left.Zip(right), static (bed, sides) => (sides.First.ToSeq() + sides.Second.ToSeq())
-               .Filter(face => face != bed).Distinct().Strict()).Strict()
-           from ring in RigidBlockRing.Validated(beds, blocks, ArchProfile.Tolerance, faces)
+           from above in wall.Filter(_ => -gravity.Imaginary > ArchProfile.Tolerance * Complex.Abs(gravity))
+               .Map(load => load.Over(section, gravity)).IfNone(Fin.Succ(Seq<Seq<Load>>()))
+           from ring in RigidBlockRing.Of(section.Faces.Map((face, stone) => {
+               (Joint start, Joint end) = section.StoneEnds(stone);
+               return new Block(start, end, face);
+           }).Strict(), 1d, ArchProfile.Tolerance, above, gravity)
            select ring;
 
     public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, CancellationToken token) {

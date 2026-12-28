@@ -56,6 +56,20 @@ public sealed class RigidBlockRingTests {
     }
 
     [Fact]
+    public void ABedBesideARaisedKeystoneIsReadWhereBothBlocksMeet() {
+        static Joint Upright(double at, double top) => new(new(at, -1d), new(at, top));
+        static Block Boxed(double from, double top) => new(Upright(from, top), Upright(from + 1d, top),
+            [new(from, -1d), new(from + 1d, -1d), new(from + 1d, top), new(from, top)]);
+        RigidBlockRing ring = RigidBlockRing.Of([Boxed(0d, 1d), Boxed(1d, 2d), Boxed(2d, 1d)], 1d, 1e-9).ThrowIfFail();
+
+        ThrustLine least = ring.Range(token: TestContext.Current.CancellationToken).ThrowIfFail().Least.ToFin().ThrowIfFail();
+
+        Assert.Equal(1.25d, least.Thrust, 1e-8);
+        Assert.Equal([Upright(0d, 1d), Upright(1d, 1d), Upright(2d, 1d), Upright(3d, 1d)], least.Joints.Map(static joint => joint.Joint));
+        Assert.Equal(Upright(1d, 1d), least.Joints[1].Governing().Joint);
+    }
+
+    [Fact]
     public void AnInvertedArchCannotCarryDownwardLoadsInCompression() {
         CancellationToken token = TestContext.Current.CancellationToken;
         RigidBlockRing inverted = RigidBlockRing.Validated(
