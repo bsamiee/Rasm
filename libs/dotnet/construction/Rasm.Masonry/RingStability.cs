@@ -5,9 +5,36 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using SuperLinq;
 
-namespace Rasm.Masonry.Stability;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record WallLoad {
+    public sealed record Uniform(double Height, double Depth) : WallLoad;
+
+    public sealed record Profile(Seq<(double At, double Height, double Depth)> Stations) : WallLoad;
+
+    internal bool Valid => this switch {
+        Uniform { Height: var height, Depth: > 0d and < double.PositiveInfinity } => double.IsFinite(height),
+        Uniform => false,
+        Profile { Stations: var stations } => stations.Count > 1
+            && stations.ForAll(static station => double.IsFinite(station.At) && double.IsFinite(station.Height) && station.Depth is >= 0d and < double.PositiveInfinity)
+            && stations.Zip(stations.Tail).ForAll(static pair => pair.First.At < pair.Second.At),
+    };
+
+    internal Fin<Seq<Seq<Load>>> Over(RingSection section, Complex gravity) {
+        Seq<(double From, double To, double Raised)> parts = section.RoofParts;
+        Seq<Seq<Complex>> edges = section.Beds.Zip(section.Beds.Tail, (start, end) => section.RoofBetween(parts, start, end)).Strict();
+        Seq<Option<Complex>> joints = edges.Zip(edges.Skip(1), static (left, right) =>
+            from end in left.Last from start in right.Head select (end + start) / 2d).Strict();
+        Seq<Seq<Complex>> roofs = edges.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None)), (edge, ends) =>
+            (ends.First.ToSeq() + edge + ends.Second.ToSeq()).Strict()).Strict();
+        return Load.Fill(roofs, this switch {
+            Uniform uniform => Seq((At: 0d, uniform.Height, uniform.Depth)),
+            Profile profile => profile.Stations,
+        }, 1d, gravity);
+    }
+}
 
 public enum BedPressure {
     Central,

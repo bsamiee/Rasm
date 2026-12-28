@@ -2,7 +2,7 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Masonry.Stability;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;

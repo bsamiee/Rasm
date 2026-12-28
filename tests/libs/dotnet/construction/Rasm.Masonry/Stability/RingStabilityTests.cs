@@ -1,6 +1,5 @@
 using System.Numerics;
 using Rasm.Masonry.Arches;
-using Rasm.Masonry.Stability;
 using Xunit;
 
 namespace Rasm.Masonry.Tests.Stability;

@@ -10,7 +10,6 @@ using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
-using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Settings;

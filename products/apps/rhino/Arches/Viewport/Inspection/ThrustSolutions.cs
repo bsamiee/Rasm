@@ -7,7 +7,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
-using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Widgets;
 
 namespace Arches.Viewport.Inspection;
