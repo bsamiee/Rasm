@@ -89,8 +89,8 @@ typedef struct SUBJECT(age) material_corrosion_system {
     material_fronts attack MEANING("Where the metal starts to corrode and how that spreads, its age ruling every form below");
     material_crust crust MEANING("Texture of the crust");
     material_pitting pitting MEANING("Attack that goes inward");
-    float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance dissolved metal soaks past the front") USUAL(0.0F, 0.02F);
     material_detachment shedding MEANING("Where the crust lifts and lets go, for how long and in what sheets");
+    float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance dissolved metal soaks past the front") USUAL(0.0F, 0.02F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Rate at which bared ground corrodes again over the first, above 1 where salt stays on it. Its new crust falls once it is a sheet thick")
         USUAL(0.2F, 6.0F);
     float corrosivity PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of the loss over what the standard gives for this air, above 0 where spray strikes or salt gathers that no rain washes off")
@@ -125,9 +125,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
 } material_protective_paint;
 
 static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 52U);
-static_assert(sizeof(material_corrosion_system)
-              == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
-                     + sizeof(material_detachment) + sizeof(material_streaking) + 24U);
+static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2048U && __builtin_offsetof(material_corrosion_system, streaking) == 1672U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 4U);
 
 #ifdef __METAL_VERSION__
