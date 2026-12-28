@@ -507,8 +507,8 @@ inline auto material_bearing::lying(const thread Surface_state& held, const Dual
         const Dual<2> bank = (brink + edge * wall).without_unresolved_variance();
         const Dual<2> above = brink - mix(floor, bank, shape_coverage(floor - bank));
         const Dual<2> left = brink - positive_part(above);
-        const float standing = 1.0F - positive_share(above).value;
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * standing, brink.slope_covariance * standing);
+        const float spared = 1.0F - positive_share(above).value;
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * spared, brink.slope_covariance * spared);
     };
     const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * rim * reached; };
     const auto unseen = [&] {
