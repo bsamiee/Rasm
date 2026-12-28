@@ -1,73 +1,31 @@
 #include "aces.h"
-#include "dither.h"
-#include "gamuts.h"
 #include "grading.h"
-#include "graphics/imaging/masks/keying.h"
 #include "graphics/imaging/print/separations.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "layers.h"
 #include "luts.h"
-#include "night_vision.h"
 #include "program.h"
 #include "tone.h"
-#include "transfers.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
 
-template <auto& Applied>
+template <auto& Applied, metal_pixel_alpha Alpha>
 [[stitchable]] auto color_step(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return run<Applied>(color, {shading::sample_position(position), float2(extent)}, step);
+    return color_worked<Applied, Alpha>(color, {shading::sample_position(position), float2(extent)}, step);
 }
 
-#define INSTANTIATE_COLOR_STEP(name) INSTANTIATE(#name, stitchable, color_step, name##_applied)
-#define INSTANTIATE_TONE_CURVE(name, parameters) INSTANTIATE(#name, stitchable, color_step, tone_curve_applied<name##_shown, name##_restored, parameters>)
+#define INSTANTIATE_COLOR_STEP(code, name, alpha, texture, view) INSTANTIATE(name, stitchable, color_step, texture, metal_pixel_alpha_##alpha);
 
-INSTANTIATE_COLOR_STEP(cube);
-INSTANTIATE_COLOR_STEP(channel_curve);
-INSTANTIATE_COLOR_STEP(range);
-INSTANTIATE_COLOR_STEP(cdl);
-INSTANTIATE_COLOR_STEP(affine);
-INSTANTIATE_COLOR_STEP(log);
-INSTANTIATE_COLOR_STEP(exponent);
-INSTANTIATE_COLOR_STEP(transfer_gamma);
-INSTANTIATE_COLOR_STEP(transfer_pq);
-INSTANTIATE_COLOR_STEP(transfer_hlg);
-INSTANTIATE_COLOR_STEP(transfer_aces_cc);
-INSTANTIATE_COLOR_STEP(transfer_log);
-INSTANTIATE_COLOR_STEP(gamut_compression);
-INSTANTIATE_COLOR_STEP(gamut_check);
-INSTANTIATE_COLOR_STEP(primary);
-INSTANTIATE_COLOR_STEP(tone);
-INSTANTIATE_COLOR_STEP(rgb_curve);
-INSTANTIATE_COLOR_STEP(hue_curve);
-INSTANTIATE_COLOR_STEP(hue_range);
-INSTANTIATE_COLOR_STEP(hue_weight);
-INSTANTIATE_COLOR_STEP(selective_color);
-INSTANTIATE_COLOR_STEP(wheels);
-INSTANTIATE_COLOR_STEP(ramp);
-INSTANTIATE_COLOR_STEP(eetf);
-INSTANTIATE_COLOR_STEP(negative_desaturation);
-INSTANTIATE_COLOR_STEP(photoreceptor);
-INSTANTIATE_COLOR_STEP(aces);
-INSTANTIATE_COLOR_STEP(chroma_key);
-INSTANTIATE_COLOR_STEP(threshold_matte);
-INSTANTIATE_COLOR_STEP(color_fill);
-INSTANTIATE_COLOR_STEP(night_sight);
-INSTANTIATE_COLOR_STEP(quantized);
-INSTANTIATE_COLOR_STEP(halftone);
-INSTANTIATE("imaging_selective_grade", stitchable, color_step, selective_grade_applied);
-INSTANTIATE("imaging_color_moves", stitchable, color_step, color_moves_applied);
-INSTANTIATE("imaging_gamut_fit", stitchable, color_step, gamut_fit_applied);
-INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_rational, Tone_curve_rational_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_logarithmic, Tone_curve_logarithmic_parameters);
-INSTANTIATE_TONE_CURVE(pbr_neutral, Tone_curve_parameters);
+IMAGING_COLOR_STEPS(INSTANTIATE_COLOR_STEP)
+INSTANTIATE("hue_range", stitchable, color_step, hue_range_applied, metal_pixel_alpha_straight);
+INSTANTIATE("hue_weight", stitchable, color_step, hue_weight_applied, metal_pixel_alpha_straight);
+INSTANTIATE("photoreceptor", stitchable, color_step, photoreceptor_applied, metal_pixel_alpha_straight);
+INSTANTIATE("aces", stitchable, color_step, aces_applied, metal_pixel_alpha_straight);
+INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_alpha_straight);
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color); }
 

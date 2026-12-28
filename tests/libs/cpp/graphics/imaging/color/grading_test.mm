@@ -19,6 +19,7 @@
 
 extern "C" {
 #include "graphics/imaging/color/grading.h"
+#include "graphics/imaging/color/program.h"
 #include "graphics/imaging/masks/selection.h"
 }
 
@@ -43,11 +44,11 @@ constexpr Imaging_selective_grade untouched{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto stepped(const Image& image, std::string function, const auto& record, std::span<const std::byte> trailing, std::span<const std::array<float, 4>> colors) {
-    constexpr auto unit = sizeof(metal_step_header);
+auto stepped(const Image& image, std::string function, const auto& record, std::span<const std::byte> trailing, std::span<const std::array<float, 4>> colors, float kept = 0) {
+    constexpr auto unit = sizeof(Imaging_color_step);
     const auto body = std::as_bytes(std::span{&record, 1UZ});
     const auto padding = std::views::repeat(std::byte{}, (unit - body.size() % unit) % unit);
-    const metal_step_header header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .reserved = {}};
+    const Imaging_color_step header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .code = {}, .space = {}, .kept = kept};
     const auto bytes = std::views::concat(std::as_bytes(std::span{&header, 1UZ}), body, padding, trailing) | std::ranges::to<std::vector>();
     return image.color_program(std::vector{std::move(function)}, checked(image.gpu.upload(bytes)), colors);
 }
@@ -110,6 +111,15 @@ TEST_CASE("A selective grade fades the rest to gray when isolated and otherwise 
             CAPTURE(isolated, hue_wheel[x], weights[x]);
             CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{expected.x, expected.y, expected.z, alpha}, test::Tolerance{5e-6, 5e-6}));
         });
+    });
+}
+
+TEST_CASE("A step mixes in light with the share of the color it keeps", "[gpu][color]") {
+    constexpr auto colors = std::to_array<std::array<float, 4>>({{0.25F, 0.5F, 1, 1}});
+    constexpr Imaging_exposure exposure{.stops = {.x = 1, .y = 0, .z = -1}};
+    with_image(colors.size(), 1, [&](const Image& image) {
+        CHECK_THAT(stepped(image, "imaging_exposure", exposure, {}, colors)[0], Catch::Matchers::RangeEquals(std::array{0.5F, 0.5F, 0.5F, 1.0F}, test::Tolerance{1e-6}));
+        CHECK_THAT(stepped(image, "imaging_exposure", exposure, {}, colors, 0.25F)[0], Catch::Matchers::RangeEquals(std::array{0.4375F, 0.5F, 0.625F, 1.0F}, test::Tolerance{1e-6}));
     });
 }
 

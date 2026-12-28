@@ -52,4 +52,9 @@ static_assert(sizeof(Matte_parameters) == 8U && alignof(Matte_parameters) == 8U)
 static inline auto channel_routed(const float4 input, const float4 source, const Channel_source_code route) -> float {
     return route < channel_source_code_source_red ? input[uint(route)] : source[uint(route) - uint(channel_source_code_source_red)];
 }
+
+inline auto channels_from(const float4 color, const float2, const Channels_parameters routes) -> float4 {
+    const auto picked = [&](const Channel_source_code route) { return channel_routed(color, float4(0.0F), route); };
+    return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
+}
 #endif
