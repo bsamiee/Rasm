@@ -2,15 +2,14 @@ internal import AVFoundation
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Containers
 @unsafe @preconcurrency internal import CoreImage
-internal import CoreImage.CIFilterBuiltins
 internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
 public import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 internal import Synchronization
 internal import VideoToolbox
 
@@ -25,8 +24,7 @@ public actor ClipDecoder {
 
     enum Step: Hashable, Sendable {
         case still
-        case mixed(Float)
-        case moved(Float, Imaging_flow)
+        case between(Float, Imaging_flow?)
         case flowing(from: Int, Imaging_flow)
     }
 
@@ -64,8 +62,8 @@ public actor ClipDecoder {
     public nonisolated let headroom: Float
     nonisolated let isReduced: Bool
     nonisolated let queue: ImagingQueue
-    private nonisolated let looks: Mutex<(made: BoundedCache<Look, ImageTexture>, latest: [ClipEdit.Reading: ImageTexture])>
-    private nonisolated let making = SharedTasks<Look, ImageTexture, RenderingError>()
+    private nonisolated let looks: RasterCache<Look, ImageTexture>
+    private nonisolated let shown = Mutex<[ClipEdit.Reading: ImageTexture]>([:])
     private let starts: [Int]
     private let asset: AVURLAsset
     private let track: AVAssetTrack
@@ -100,7 +98,7 @@ public actor ClipDecoder {
         headroom = description?.clipHeadroom ?? 1
         starts = frames.indices.filter { index in index == 0 || frames[index].isWhole }
         room = max(2, min(memory.bytes / 8 / (Int(size.width * size.height) * 4), 120))
-        looks = Mutex((made: BoundedCache(costLimit: max(memory.bytes / 8, 8 * picture)) { _, picture in (cost: picture.texture.allocatedSize, pinned: false) }, latest: [:]))
+        looks = RasterCache(.init(bytes: max(memory.bytes / 8, 8 * picture))) { picture in picture.texture.allocatedSize }
     }
 
     private static func frames(of track: AVAssetTrack, in asset: AVURLAsset) async throws(any Error) -> [(time: Duration, isWhole: Bool)] {
@@ -129,19 +127,15 @@ public actor ClipDecoder {
 
     // --- [LOOKS]
 
-    nonisolated func made(_ look: Look) -> ImageTexture? { looks.withLock { looks in looks.made[look] } }
+    nonisolated func made(_ look: Look) -> ImageTexture? { looks[look] }
 
-    nonisolated func latest(_ reading: ClipEdit.Reading) -> ImageTexture? { looks.withLock { looks in looks.latest[reading] } }
+    nonisolated func latest(_ reading: ClipEdit.Reading) -> ImageTexture? { shown.withLock { shown in shown[reading] } }
 
     nonisolated func look(_ look: Look, backward: Bool = false) async throws(RenderingError) -> ImageTexture {
-        switch made(look) {
-        case let made?: made
-        case nil:
-            try await making.value(for: look) { [self] () async throws(RenderingError) in
-                let made = try await make(look, backward: backward)
-                looks.withLock { looks in (looks.made[look], looks.latest[look.reading]) = (made, made) }
-                return made
-            }
+        try await looks.prepare(look) { [self] () async throws(RenderingError) in
+            let made = try await make(look, backward: backward)
+            shown.withLock { shown in shown[look.reading] = made }
+            return made
         }
     }
 
@@ -151,19 +145,13 @@ public actor ClipDecoder {
         }
         switch look.step {
         case .still: return try await drawn(sample(look.index, backward: backward), as: look.reading, eye: look.eye)
-        case .mixed(let share):
+        case .between(let share, let flow):
             let (first, second) = (try await still(look.index, as: look.reading), try await still(look.index + 1, as: look.reading))
-            let mix = CIFilter.dissolveTransition()
-            (mix.inputImage, mix.targetImage, mix.time) = (try first.image(), try second.image(), share)
-            return switch mix.outputImage {
-            case let mixed?: try await drawn(mixed, as: look.reading)
-            case nil: throw .renderFailed(nil)
-            }
-        case .moved(let share, let flow):
-            let (first, second) = (try await still(look.index, as: look.reading), try await still(look.index + 1, as: look.reading))
-            let seconds = (timeline.time(of: look.index + 1) - timeline.time(of: look.index)) / .seconds(1)
+            let unmoved = motion_field(across: .zero, down: .zero, span: 1, moment: 0, confident: 0, fit: .stretched)
+            let seconds = Float((timeline.time(of: look.index + 1) - timeline.time(of: look.index)) / .seconds(1))
+            let between = Imaging_frame_between(at: share, of: seconds, flow: flow ?? .footage, forward: flow == nil ? unmoved : motion_field())
             let texture = try queue.makeTexture(width: width, height: height)
-            try await run(Imaging_frame_between(at: share, of: Float(seconds), flow: flow).plan(between: first.texture, and: second.texture, into: texture))
+            try await run(between.plan(between: first.texture, and: second.texture, forward: flow == nil ? first.texture : nil, into: texture))
             return ImageTexture(texture, colorSpace: first.colorSpace, orientation: first.orientation, alpha: first.alpha)
         case .flowing(let before, let flow):
             let (first, second) = (try await still(before, as: .light), try await still(look.index, as: .light))

@@ -11,6 +11,10 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public protocol PictureSequence: Sendable { func picture(at time: Duration, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture }
+
+extension ImageTexture: PictureSequence { public func picture(at _: Duration, eye _: ImageFrame.Eye?) -> Self { self } }
+
 public struct ImageFrame: Sendable {
     public enum Eye: Int, CaseIterable, Sendable {
         case left
@@ -134,14 +138,9 @@ extension ImagingQueue {
 
 extension URL {
     fileprivate func numbered(_ count: Int) -> [String] {
-        let digits = max(4, String(count).count)
-        let (stem, type) = (deletingPathExtension().lastPathComponent, pathExtension)
-        return count == 1
-            ? [lastPathComponent]
-            : (1...count).map { number in
-                let text = String(number)
-                return "\(stem)-\(String(repeating: "0", count: digits - text.count))\(text).\(type)"
-            }
+        let (stem, type, digits) = (deletingPathExtension().lastPathComponent, pathExtension, max(4, String(count).count))
+        let numbers = (1...count).map { number in "\(number)" }.map { number in String(repeating: "0", count: digits - number.count) + number }
+        return count == 1 ? [lastPathComponent] : numbers.map { number in "\(stem)-\(number).\(type)" }
     }
 }
 

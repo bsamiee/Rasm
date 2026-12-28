@@ -88,7 +88,7 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     public var keepsPitch: Bool = true
 }
 
-public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, Sendable {
+public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
     public enum Ending: String, Codable, Hashable, Sendable {
         case hold
         case loop
@@ -190,12 +190,6 @@ extension ClipEdit: Codable {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
         self.init(try stated.decode(forKey: .cuts), ending: try stated.decode(forKey: .ending, default: .loop))
     }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var stated = encoder.container(keyedBy: CodingKeys.self)
-        try stated.encode(cuts, forKey: .cuts)
-        try stated.encode(ending, forKey: .ending)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -219,13 +213,7 @@ extension ClipCut {
         let passed: Double = (timeline.time(of: index) - place) / .seconds(1)
         let part: Double = isPaired && between != .held ? min(passed / apart, 1) : 0
         let share = (Float(part) * shares).rounded() / shares
-        let step: ClipDecoder.Step =
-            switch (reading, between) {
-            case (.motion, _): .flowing(from: other, flow)
-            case (_, .mixed) where share > 0: .mixed(share)
-            case (_, .moved) where share > 0: .moved(share, flow)
-            case (_, .held), (_, .mixed), (_, .moved): .still
-            }
+        let step: ClipDecoder.Step = reading == .motion ? .flowing(from: other, flow) : share > 0 ? .between(share, between == .moved ? flow : nil) : .still
         let look = ClipDecoder.Look(index: index, reading: reading, eye: eye, step: step)
         return reading == .motion && !isPaired ? nil : ClipEdit.Source(clip: clip, look: look, isBackward: pace < 0, pace: reading == .motion ? pace / apart : 1)
     }
@@ -284,9 +272,9 @@ extension ClipEdit {
 
     public var encoding: ClipEncoding {
         var encoding = cuts.first?.clip.encoding ?? ClipEncoding()
-        let (held, widest) = (cuts.map(\.clip.encoding.range), [ClipEncoding.Range.hdr10(), .hlg(), .displayP3])
-        encoding.range = widest.first { range in held.contains(range) } ?? .sdr
-        let isHeld = encoding.range.light == nil || encoding.codec.traits.isDeep
+        let (held, widest) = (cuts.map(\.clip.encoding.range), [ClipEncoding.Range.hdr10(), .hlg(), .displayP3, .sdr])
+        encoding.range = widest.first { range in held.contains(range) }
+        let isHeld = encoding.range?.ceiling == nil || encoding.codec.isDeep
         encoding.codec = isHeld ? encoding.codec : encoding.alpha == .opaque ? .hevc10 : .proRes4444
         return encoding
     }
@@ -333,7 +321,7 @@ extension ImagingQueue {
         default:
             let asked = timeline ?? edit.timeline()
             var written = encoding ?? edit.encoding
-            written.range = written.range == .preserve ? edit.encoding.range : written.range
+            written.range = written.range ?? edit.encoding.range
             try await export(
                 to: url, as: written, over: asked, width: width ?? edit.width, height: height ?? edit.height, sounds: edit.sounds(over: asked) + sounds, headroom: edit.headroom, within: memory, pace: pace,
                 progress: progress

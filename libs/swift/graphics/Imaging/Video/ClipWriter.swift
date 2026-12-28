@@ -56,10 +56,12 @@ private actor ClipWriter {
         try RenderingError.require(holdsSound, .unfit, at: "sound", stating: "A \(file.pathExtension) file holds no sound with these settings")
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         (input.mediaTimeScale, writer.movieTimeScale) = (ImageTimeline.ticksPerSecond, ImageTimeline.ticksPerSecond)
+        var buffers = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: encoding.pixelFormat), size: format.size, compatibility: .metalTexture)
+        buffers.backing = .ioSurface
         let pictures: any PictureReceiver =
             switch encoding.stereo {
-            case nil: writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: format.buffers)
-            case .some: writer.inputTaggedPixelBufferGroupReceiver(for: input, pixelBufferAttributes: format.buffers)
+            case nil: writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: buffers)
+            case .some: writer.inputTaggedPixelBufferGroupReceiver(for: input, pixelBufferAttributes: buffers)
             }
         sound =
             switch try await mix?.samples(until: timeline.shown(timeline.count)) {
@@ -100,9 +102,9 @@ private actor ClipWriter {
                 buffer.attachments.update(from: format.tags)
                 let levels = try buffer.withUnsafeBuffer { pixels -> SIMD2<Float>? in
                     let destination = CIRenderDestination(pixelBuffer: pixels)
-                    (destination.isFlipped, destination.colorSpace, destination.alphaMode, destination.isDithered) = (true, format.space, alpha, !format.encoding.codec.traits.isDeep)
+                    (destination.isFlipped, destination.alphaMode, destination.isDithered) = (true, alpha, !format.encoding.codec.isDeep)
                     _ = try context.startTask(toRender: image, from: CGRect(origin: .zero, size: CGSize(format.size)), to: destination, at: .zero).waitUntilCompleted()
-                    let measured = format.encoding.range.isMeasured ? context.calculateHDRStats(for: CIImage(cvPixelBuffer: pixels)) : nil
+                    let measured = format.range.isMeasured ? context.calculateHDRStats(for: CIImage(cvPixelBuffer: pixels)) : nil
                     return measured.map { picture in SIMD2(picture.contentHeadroom, picture.contentAverageLightLevel) * referenceWhite }
                 }
                 return (CVReadOnlyPixelBuffer(buffer), levels)
@@ -142,16 +144,25 @@ private actor ClipWriter {
         await writer.finishWriting()
         switch (writer.status, levels) {
         case (.completed, nil): ()
-        case (.completed, let levels?): try await describe(format.encoding.range.described(by: levels))
+        case (.completed, let levels?): try await describe(levels)
         default: throw .unwritten(writer.error as NSError?)
         }
     }
 
-    private func describe(_ light: [CMFormatDescription.Extensions.Key: Data]) async throws(RenderingError) {
+    private func describe(_ levels: SIMD2<Float>) async throws(RenderingError) {
+        let light = format.range.described(by: levels)
+        let content = light.map { light in CMFormatDescription.Extensions.Value.data(light.content as CFData) }
+        let display = light?.display.map { display in CMFormatDescription.Extensions.Value.data(display as CFData) }
         try await RenderingError.bridging(as: RenderingError.unwritten) {
             let movie = try AVMutableMovie(url: writer.outputURL, options: nil, error: ())
             try await movie.loadTracks(withMediaType: .video).async.forEach { track async throws(any Error) in
-                try await track.load(.formatDescriptions).forEach { description throws(any Error) in track.replaceFormatDescription(description, with: try description.stating(light)) }
+                try await track.load(.formatDescriptions).forEach { description throws(any Error) in
+                    var stated = description.extensions
+                    (stated[.verbatimSampleDescription], stated[.verbatimISOSampleEntry]) = (nil, nil)
+                    (stated[.contentLightLevelInfo], stated[.masteringDisplayColorVolume]) = (content, display)
+                    let (type, size) = (description.mediaSubType, description.dimensions)
+                    track.replaceFormatDescription(description, with: try CMFormatDescription(videoCodecType: type, width: Int(size.width), height: Int(size.height), extensions: stated))
+                }
             }
             try movie.writeHeader(to: writer.outputURL, fileType: writer.outputFileType, options: .addMovieHeaderToDestination)
         }
@@ -159,15 +170,6 @@ private actor ClipWriter {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CMFormatDescription {
-    fileprivate func stating(_ facts: [Extensions.Key: Data]) throws(any Swift.Error) -> CMFormatDescription {
-        var stated = extensions
-        [.verbatimSampleDescription, .verbatimISOSampleEntry].forEach { (key: Extensions.Key) in stated[key] = nil }
-        facts.forEach { key, value in stated[key] = .data(value as CFData) }
-        return try CMFormatDescription(videoCodecType: mediaSubType, width: Int(dimensions.width), height: Int(dimensions.height), extensions: stated)
-    }
-}
 
 extension ImagingQueue {
     public func export(
