@@ -1,7 +1,8 @@
-"""Controls of a shader listing as Blender properties, in scene units with their limits and menus."""
+"""Records of a shader listing by path, and their controls as Blender properties in scene units."""
 
 from collections.abc import Iterable, Iterator, Mapping
-from functools import lru_cache
+from functools import lru_cache, reduce
+from itertools import starmap
 from math import floor, log10
 import re
 from typing import Final, TYPE_CHECKING
@@ -15,7 +16,7 @@ import numpy
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.iterables import grouped
 from rasm.records.names import label
-from rasm.textures.materials.listing import Control, Listing, Part, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Choice, Control, Listing, Part, Preset, SlotKind, Stage, Value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -34,16 +35,19 @@ class Outline(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     parts: Mapping[str, Part]
     pictures: tuple[str, ...]
     guides: tuple[str, ...]
-    lists: tuple[str, ...]
+    lists: Mapping[str, str]
+    responses: tuple[str, ...]
+    fields: tuple[str, ...]
+    surfaces: tuple[str, ...]
 
     def usual(self, bases: Mapping[str, str], /) -> Mapping[str, Value]:
         """Value of every control under the presets of the records around it, the nearest one deciding."""
         presets = {path: preset for path, base in bases.items() if path in self.parts and (preset := self.parts[path].bases.get(base)) is not None}
 
         def stated(control: Control, /) -> Value:
-            around = max((path for path in presets if not path or control.path.startswith(f"{path}.")), key=len, default=None)
-            values = presets[around].values if around is not None else {}
-            return control.stated(values.get(control.path[len(around) + 1 if around else 0 :], (0,) * control.lanes))
+            around = max((path for path in presets if not path or control.path.startswith(f"{path}.")), key=len, default="")
+            preset, path = presets.get(around, Preset("")), control.path.removeprefix(f"{around}.") if around else control.path
+            return preset.names.get(path, "") if control.named else control.stated(preset.values.get(path, (0,) * control.lanes))
 
         return {path: stated(control) for path, control in self.controls.items()}
 
@@ -56,6 +60,21 @@ class Outline(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 def path_steps(path: str, /) -> tuple[str | int, ...]:
     """Splits a control path into the names and positions it passes."""
     return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
+
+
+def stated(document: object, path: str, /) -> object:
+    """Reads what a record states at a path, `None` where it states nothing."""
+
+    def entered(held: object, step: str | int, /) -> object:
+        match held, step:
+            case Mapping(), str():
+                return held.get(step)
+            case list(), int() if step < len(held):
+                return held[step]
+            case _:
+                return None
+
+    return reduce(entered, path_steps(path), document)
 
 
 def nested(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
@@ -75,9 +94,18 @@ def records(part: Part, listing: Listing, sizes: Mapping[str, int], prefix: str 
                 yield from records(listing.parts[slot.part], listing, sizes, f"{prefix}{slot.path}[{index}].")
 
 
-def list_size(paths: Iterable[str], slot: str, /) -> int:
-    """Counts the entries a list needs to hold every path below it."""
-    return max((int(path[len(slot) + 1 :].partition("]")[0]) + 1 for path in paths if path.startswith(f"{slot}[")), default=0)
+def preset_sizes(stage: Stage, listing: Listing, base: str, sizes: tuple[tuple[str, int], ...] = (), /) -> tuple[tuple[str, int], ...]:
+    """Counts the entries a preset gives every list of a stage, lists inside entries after those around them."""
+    preset = stage.bases.get(base, Preset(""))
+    paths = (*preset.values, *preset.names)
+    found = tuple((path, max((int(held[len(path) + 1 :].partition("]")[0]) + 1 for held in paths if held.startswith(f"{path}[")), default=0)) for path in outline(stage, listing, sizes).lists)
+    return found if found == sizes else preset_sizes(stage, listing, base, found)
+
+
+def document_sizes(stage: Stage, listing: Listing, document: Mapping[str, object], sizes: tuple[tuple[str, int], ...] = (), /) -> tuple[tuple[str, int], ...]:
+    """Counts the entries of every list a record states, lists inside entries after those around them."""
+    found = tuple((path, len(rows) if isinstance(rows := stated(document, path), list) else 0) for path in outline(stage, listing, sizes).lists)
+    return found if found == sizes else document_sizes(stage, listing, document, found)
 
 
 @lru_cache(maxsize=512)
@@ -93,8 +121,23 @@ def outline(stage: Stage, listing: Listing, sizes: tuple[tuple[str, int], ...] =
         parts={path: part for prefix, part in held for path, part in ((prefix.removesuffix("."), part), *((f"{prefix}{member.path}", listing.parts[member.part]) for member in part.parts))},
         pictures=slots(SlotKind.PICTURE),
         guides=slots(SlotKind.GUIDE),
-        lists=slots(SlotKind.ROWS),
+        lists={f"{prefix}{slot.path}": slot.part for prefix, part in held for slot in part.slots if slot.kind is SlotKind.ROWS},
+        responses=slots(SlotKind.RESPONSE),
+        fields=slots(SlotKind.FIELD),
+        surfaces=slots(SlotKind.SURFACE),
     )
+
+
+@lru_cache(maxsize=8)
+def answer_choices(listing: Listing, /) -> Mapping[str, Control]:
+    """Choices an answer to a field holds beside its points, such as how it blends and where the field is read."""
+    interface = listing.interface
+    members = (member for name in ("field_response", "field_control") if name in interface.records for member in interface.records[name].members.values())
+    return {
+        member.name: Control(path=member.name, offset=member.offset, scalar="uint32", lanes=1, code="1", color=False, cases=tuple(starmap(Choice, interface.cases[member.type].items())))
+        for member in members
+        if member.type.startswith("field_") and member.type in interface.cases
+    }
 
 
 # --- [CONVERSION]
@@ -119,8 +162,9 @@ def control_value(control: Control, held: object, unit: float, /) -> Value:
         return held
     if control.cases and isinstance(held, int):
         return control.cases[held].name
-    lanes = tuple(control.number(lane * unit if control.code == "m" else lane) for lane in numpy.ravel(numpy.asarray(held, numpy.float64)).tolist())
-    return lanes if control.lanes > 1 else lanes[0]
+    numbers = numpy.asarray(held, numpy.float64)
+    lanes = tuple(control.number(lane * unit if control.code == "m" else lane) for lane in numbers.ravel().tolist())
+    return lanes if numbers.ndim else lanes[0]
 
 
 def _lane(control: Control, unit: float, value: float, /) -> float:
