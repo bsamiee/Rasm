@@ -176,6 +176,11 @@ public closed record ProceduralField {
         [Description("Unit normals of what the light falls on, to the right, down and out of the picture")] public Option<Picture> Normals { get; init; }
     }
 
+    [Description("A picture under a net of light. Linear Rec.709")]
+    public sealed record LightNet(Skies.LightNet Settings, Picture Scene, double Time) : ProceduralField {
+        [Description("Size of the whole picture this one is a part of, and the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    }
+
     [Description("A scene with water in it. Linear Rec.709")]
     public sealed record Sea(Skies.Sea Settings, Picture Scene, Camera Camera) : ProceduralField {
         public Option<Picture> Depth { get; init; }
