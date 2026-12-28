@@ -53,12 +53,21 @@ Plane::Plane(const Library& library, const material_plane& stated)
         const float scale = ranged ? 1.0F / (lane.most - lane.least) : 1.0F;
         std::span{lanes.each}[channel] = {.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
     });
+    const bool lit = stated.light != nullptr && stated.light->emitter.spectrum != lamp_spectrum_color;
+    lanes.light = lit ? shading_lamp_viewed(*stated.light) : lamp_rendering{};
+    lanes.lit = std::ranges::fold_left(std::views::enumerate(channels()), 0U, [&](std::uint32_t held, const auto& entry) {
+        const auto& [channel, lane] = entry;
+        const bool reflects =
+            lane.property != material_property_emission && lane.property != material_property_fluorescence
+            && std::ranges::any_of(library.catalog->channels, [&](const material_channel& known) { return known.property == static_cast<material_property>(lane.property) && known.color != 0U; });
+        return held | static_cast<std::uint32_t>(lit && reflects) << static_cast<std::uint32_t>(channel);
+    });
 }
 
 auto Plane::rows() const -> std::uint64_t {
-    return std::ranges::fold_left(channels(), lanes.missing != 0U ? material_property_rows(material_property_coverage) : std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static {
-        return held | material_property_rows(static_cast<material_property>(lane.property));
-    });
+    const auto beside = (lanes.missing != 0U ? material_property_rows(material_property_coverage) : 0U) | (lanes.lit != 0U ? material_property_rows(material_property_metamerism) : 0U);
+    return std::ranges::fold_left(
+        channels(), beside, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
 }
 
 auto Plane::kept() const -> std::uint32_t {
