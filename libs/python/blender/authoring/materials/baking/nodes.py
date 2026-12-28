@@ -33,7 +33,7 @@ from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import emptied, new_group_node, new_node, remove_item, tree_of
 from rasm.nodes.trees.links import interface_of, links_of, new_link
-from rasm.rasters.analysis.texture import height_slope
+from rasm.rasters.frames import slope
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.transactions import unwrap
 from rasm.textures.errors import TextureReason
@@ -179,7 +179,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         planes[name][down[part], across[part]] = lanes
         if "height" not in planes:
             return planes
-        rise = height_slope(planes["height"][..., 0], covered, pitch) if pitch > 0.0 else numpy.zeros((1, 1, 2), numpy.float32)
+        rise = slope(planes["height"][..., 0], (pitch, pitch), covered=covered) if pitch > 0.0 else numpy.zeros((1, 1, 2), numpy.float32)
         return planes | {name: planes[name] + rise if name in planes else rise for name in ("slope", "coat_slope")} | {"coat_height": planes["height"]}
 
 
