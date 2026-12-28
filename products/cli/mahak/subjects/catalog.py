@@ -47,7 +47,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         name, said = _parted(self.folder, word)
         match self.found(name), Entry.chain(word):
             case Ok(path), _:
-                return self.read(Place.of(path, said))
+                return self.read(Place.of(path, said.removeprefix("#")))
             case Error((Fault(reason=Reason.ABSENT),)), Entry() as chained if self.presets:
                 return (self.entered(chained, word, Place(path=self.folder, word=word)),)
             case Error((Fault(reason=Reason.ABSENT, cause=None) as lost,)), chained:
@@ -142,17 +142,17 @@ def _there(path: Path, /) -> bool:
     return catch(Path.exists, exception=OSError)(path).default_value(value=False)
 
 
-def _parted(folder: Path, word: str, /) -> tuple[str, str]:
-    """Parts a word from what stands behind its name: at the last `#` a path ends before, as a file can hold one in its name, else at the first."""
-    ends = tuple((word[: found.start()], word[found.end() :]) for found in re.finditer(r"#|\Z", word))
+def _parted(folder: Path, word: str, mark: str = "#", /) -> tuple[str, str]:
+    """Parts the name in a word from the rest: at the last mark a path ends before, as a file can hold one in its name, else at the first."""
+    ends = tuple((word[: found.start()], word[found.start() :]) for found in re.finditer(rf"{mark}|\Z", word))
     return next((parts for parts in reversed(ends) if _there(folder / Path(parts[0]).expanduser())), ends[0])
 
 
 def lasting(word: str, /) -> str:
-    """Spells a word that names a file so that it names it from any folder, with what stands behind it."""
-    name, said = _parted(Path(), word)
+    """Spells a word that names a file so that it names it from any folder, with what stands behind it or, as in `noon.exr:60`, the side a sky is turned to."""
+    name, rest = _parted(Path(), word, r"#|:(?=-?\d{1,3}\Z)")
     path = Path(name).expanduser()
-    return "#".join(filter(None, (spelled(path.resolve()), said))) if _there(path) else word
+    return f"{spelled(path.resolve())}{rest}" if _there(path) else word
 
 
 def owned(name: str, faults: Faults, /) -> Faults:

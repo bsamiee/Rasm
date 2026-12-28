@@ -20,7 +20,7 @@ from scipy import stats
 from rasm.mahak.comparisons.comparison import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
 from rasm.mahak.judging.questions import Defect, Difference, fitted, rubric, stated
-from rasm.mahak.rubric.attributes import Attribute, CONTESTS, Discrimination, FEWEST, HALVES
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALVES
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, displayed
 from rasm.mahak.subjects.sources import Anchor, Provenance
@@ -396,10 +396,11 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         ))
         yield from (f"{judge} {cause}" for judge in self.counted for cause in self.uncovered[judge])
 
-        own, proves = wanted[Side.CANDIDATE], judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent >= (FEWEST if real else CONTESTS))
+        own, (samples, _) = wanted[Side.CANDIDATE], comparison.claim
+        proves = judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent >= samples)
         told = untold.least <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"
-        contest = f"wanted in {own.held:.3g} of {own.of}, {_contest(comparison, wanted)}. To stand beside a made thing takes {_SHARE * CONTESTS:.0f} of {CONTESTS}"
-        applies, said = told if real else (own.held < _SHARE * max(own.of, CONTESTS), contest)
+        contest = f"wanted in {own.held:.3g} of {own.of}, {_contest(comparison, wanted)}. To stand beside a made thing takes {_SHARE * samples:.0f} of {samples}"
+        applies, said = told if real else (own.held < _SHARE * max(own.of, samples), contest)
         yield from stated(((proves and applies, said),))
 
     def memory(self) -> Iterator[str]:
