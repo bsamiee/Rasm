@@ -17,8 +17,9 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.materials.interchange.meshes import BoundMeshes, Placement
+from rasm.materials.interchange.meshes import BoundMeshes, CANDELA, Placement
 from rasm.materials.interchange.values import interchange_space
+from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
@@ -185,8 +186,10 @@ def _appearance(node: Node, /) -> Appearance:
             raise MaterialXError(node.getNamePath(), "Preview Surface has no counterpart", category)
 
 
-def _raised(node: Node, size: float, /) -> Appearance:
+def _raised(node: Node, size: float | None, /) -> Appearance:
     """Shows how far a surface moves along its normal, in units of the world."""
+    if size is None:
+        raise MaterialXError(node.getNamePath(), "The objects that wear it differ in scale")
     vector = (port := node.getInput("displacement")) is not None and port.getType() == "vector3"
     return Appearance(lambda read: {"displacement": read(node, "displacement")[..., [-1]] * read(node, "scale") * size}, approximated=("how it moves sideways",) if vector else ())
 
@@ -447,7 +450,7 @@ def _corner(tile: str, /) -> Samples:
 
 
 def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> tuple[Fault, ...]:
-    """Authors a Preview Surface under a material prim in place of the one Blender wrote, images it needs beside the stage.
+    """Authors a Preview Surface under a material prim, images it needs beside the stage.
 
     Returns:
         What Preview Surface left out or shows only approximately.
@@ -479,11 +482,12 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
 def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], meshes: BoundMeshes, /) -> None:
     """Writes the shaders of a Preview Surface and connects them to the outputs every program reads."""
     stage, material, types = usd.Prim.GetStage(prim), shade.Material(prim), sdf.ValueTypeNames
-    folder = _free(stage, usd.Prim.GetPath(prim), "Preview")
+    folder = usd.Prim.GetPath(prim).AppendChild("Preview")
     shade.NodeGraph.Define(stage, folder)
 
     def shader(identifier: str, stem: str, /, **inputs: tuple[object, object]) -> object:
-        built = shade.Shader.Define(stage, _free(stage, folder, stem))
+        paths = (folder.AppendChild(f"{stem}_{index}" if index else stem) for index in count())
+        built = shade.Shader.Define(stage, next(path for path in paths if not stage.GetPrimAtPath(path)))
         built.CreateIdAttr(identifier)
         for name, (kind, value) in inputs.items():
             port = built.CreateInput(name, kind)
@@ -542,6 +546,8 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
     for name, (kind, _) in constants.items():
         if kind == types.Color3f:
             surface.GetInput(name).GetAttr().SetColorSpace(REC709_SCENE)
+    if light := surface.GetInput("emissiveColor"):
+        light.GetAttr().SetCustomDataByKey(CANDELA, REFERENCE_WHITE)
     if "normal" in values and meshes.primary:
         material.CreateInput("frame:stPrimvarName", types.String).Set(meshes.primary)
     material.CreateSurfaceOutput().ConnectToSource(surface.CreateOutput("surface", types.Token))
@@ -561,12 +567,6 @@ def _shared(samples: Mapping[str, Sample], /) -> tuple[tuple[dict[int, tuple[flo
         return (*nodes[:index], ({**held, **used}, {**links, name: output}), *nodes[index + 1 :])
 
     return reduce(placed, samples.items(), ())
-
-
-def _free(stage: object, parent: object, stem: str, /) -> object:
-    """Finds a path under a prim that none has yet."""
-    paths = (parent.AppendChild(f"{stem}_{index}" if index else stem) for index in count())
-    return next(path for path in paths if not stage.GetPrimAtPath(path))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

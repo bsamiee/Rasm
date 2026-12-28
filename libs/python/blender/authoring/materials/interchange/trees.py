@@ -7,7 +7,7 @@ from typing import Final
 
 import bpy
 from expression import NOTHING, option
-from MaterialX.PyMaterialXCore import Node, NodeDef
+from MaterialX.PyMaterialXCore import Node, NodeDef, PortElement
 import msgspec
 from msgspec import Struct
 import numpy
@@ -154,21 +154,20 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
 
 
 def remember(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> None:
-    """Keeps a Blender node on the definition that stands for it, or on a node with what that one states now and the units it was counted in. A link says the node only restates another."""
+    """Keeps a Blender node on the node or definition that stands for it, with what that one states now and the units it was counted in. A link says a node only restates another."""
     element.setAttribute(_RECORD, msgspec.json.encode(record).decode())
-    if isinstance(element, Node):
-        element.setAttribute(_STATE, _stated(element, record, units))
+    element.setAttribute(_STATE, _stated(element, record, units))
 
 
-def remembered(element: Node | NodeDef, units: tuple[float, ...] = (), /) -> Record | Link | None:
-    """Finds the Blender node kept on a definition or a node, none on a node that states another value than when it was written or is counted in other units."""
+def remembered(element: Node | NodeDef, units: tuple[float, ...] | None = (), /) -> Record | Link | None:
+    """Finds the Blender node kept on a node or definition, none on one that states another value than when it was written or is counted in other `units`, which `None` ignores."""
     text = element.getAttribute(_RECORD)
     record = msgspec.json.decode(text, type=Record | Link) if text else None
-    return None if record is not None and isinstance(element, Node) and element.getAttribute(_STATE) != _stated(element, record, units) else record
+    return record if record is None or units is None or element.getAttribute(_STATE) == _stated(element, record, units) else None
 
 
-def _stated(node: Node, record: Record | Link, units: tuple[float, ...], /) -> str:
-    """Hashes what a node states down to the nodes its record links to."""
+def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...], /) -> str:
+    """Hashes what a node, or the graph of a definition, states down to the nodes its record links to."""
 
     def names(term: Term, /) -> frozenset[str]:
         match term:
@@ -181,19 +180,17 @@ def _stated(node: Node, record: Record | Link, units: tuple[float, ...], /) -> s
 
     ends = names(record)
 
-    def read(held: Node, /) -> object:
-        ports = ((port.getName(), port.getConnectedNode(), port.getValue()) for port in held.getInputs())
-        return (
-            held.getCategory(),
-            sorted(
-                (name, source.getName() if source.getName() in ends else read(source))
-                if source is not None
-                else (name, value if isinstance(value, bool | str) else numpy.ravel(numpy.asarray(value, float)).tolist())
-                for name, source, value in ports
-            ),
-        )
+    def read(port: PortElement, /) -> object:
+        source, value = port.getConnectedNode(), port.getValue()
+        if source is not None:
+            return source.getName() if source.getName() in ends else held(source)
+        return port.getInterfaceName() or (value if isinstance(value, bool | str) else numpy.ravel(numpy.asarray(value, float)).tolist())
 
-    return content_hash(Record, read(node), units).hex()[:16]
+    def held(node: Node, /) -> object:
+        return node.getCategory(), sorted((port.getName(), read(port)) for port in node.getInputs())
+
+    body = element.getImplementation() if isinstance(element, NodeDef) else None
+    return content_hash(Record, held(element) if body is None else [read(port) for port in body.getOutputs()], units).hex()[:16]
 
 
 # --- [TREES]

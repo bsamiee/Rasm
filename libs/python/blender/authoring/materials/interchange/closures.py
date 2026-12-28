@@ -1,7 +1,8 @@
 """Write what a Blender material shades as OpenPBR surfaces, volumes and displacement of MaterialX, and read any MaterialX shading back as Blender shaders."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, partial
+from functools import cache, partial, reduce
+from itertools import starmap
 from math import tau
 from types import MappingProxyType
 from typing import Final
@@ -13,7 +14,7 @@ import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.materials.interchange.models import index_of_refraction, MODELS, Told
-from rasm.materials.interchange.trees import Link, LiveTree, recorded, remember, Term
+from rasm.materials.interchange.trees import Link, LiveTree, Record, recorded, remember, remembered, Term
 from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, Inputs, packed, PortValue, Scene
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product
@@ -148,16 +149,9 @@ def shader_writer(
         lit = tuple((color, product(strength, gain)) for color, strength in (own, *lights) if strength not in {None, 0.0})
         if lights and terms.get("geometry_opacity") == 0.0:
             terms |= _PASSING
-        match lit:
-            case ():
-                pass
-            case ((color, strength),):
-                terms |= {"emission_color": color, "emission_luminance": strength}
-            case (first, *rest):
-                total = _scaled(*first)
-                for color, strength in rest:
-                    total = simplified(vector_math("ADD", total, _scaled(color, strength)))
-                terms |= {"emission_color": total, "emission_luminance": 1.0}
+        if lit:
+            color, strength = lit[0] if len(lit) == 1 else (reduce(lambda held, more: simplified(vector_math("ADD", held, more)), starmap(_scaled, lit)), 1.0)
+            terms |= {"emission_color": color, "emission_luminance": strength}
         if lights and any(terms.get(name, 0.0) != 0.0 for name in ("coat_weight", "fuzz_weight")):
             told(expr, "the light added to it", "OpenPBR sends all light through the coat and the fuzz")
         if gain != 1.0:
@@ -401,9 +395,20 @@ def read_closure(scene: Scene, category: str, kind: str, inputs: Inputs, node: N
         case "displacement":
             return _displaced(scene, inputs)
         case _ if (model := MODELS.get(category)) is not None:
-            return _dimmed(_surface(model(scene, inputs, told)), terms.get("weight", 1.0))
+            found, origin = model(scene, inputs, told), remembered(node, None)
+            principled = isinstance(origin, Record) and origin.node == rna_definition(bpy.types.ShaderNodeBsdfPrincipled).identifier and _is_principled(found)
+            return replace(bsdf(found), members=origin.members) if principled else _dimmed(_surface(found), terms.get("weight", 1.0))
         case _:
             raise MaterialXError(node.getNamePath(), "Blender has no shader like it", category)
+
+
+def _is_principled(terms: Mapping[str, Input], /) -> bool:
+    """Whether a surface another program changed still is all a Principled BSDF holds."""
+    clear, fleshy, coated = (terms[f"{lobe}_weight"] != 0.0 for lobe in ("transmission", "subsurface", "coat"))
+    color, tint = terms["base_color"], terms["transmission_color"]
+    rooted = isinstance(color, tuple) and isinstance(tint, tuple) and numpy.allclose(numpy.square(tint), color, atol=1e-5) and terms["transmission_depth"] == 0.0
+    whole = terms["base_weight"] == 1.0 and terms["thin_film_weight"] in {0.0, 1.0}
+    return whole and (not clear or rooted) and (not fleshy or terms["subsurface_color"] == color) and (not coated or terms["coat_darkening"] == terms["coat_roughness_anisotropy"] == 0.0)
 
 
 def _surface(terms: Mapping[str, Input], /) -> Expr:
