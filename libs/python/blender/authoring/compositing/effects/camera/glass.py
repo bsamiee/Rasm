@@ -23,7 +23,6 @@ from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -123,8 +122,6 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         seen = self.sampling.read(blurred(color, frame.pixel_size(self.blur)), frame.shifted(shift), frame)
         covered = math("MAXIMUM", drop, behind * edged(sideways)) * gain * present
         return Ok(mix(covered, color, seen))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -126,7 +126,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
         return Ok(set_alpha(vector_math("SCALE", light, coverage), coverage))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

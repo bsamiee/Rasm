@@ -113,8 +113,13 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
 
     @property
     def requested(self) -> PassRequest | None:
-        """Render passes and precision the graph needs, of the view layer the group reads."""
+        """Render passes the graph needs, of the view layer the group reads."""
         return None
+
+    @property
+    def standalone(self) -> bool:
+        """Whether a picture is all the effect reads, as a strip of the sequencer has no render and no step before it."""
+        return self.requested is None and not needs_preparation(self)
 
     @property
     def operation_space(self) -> Name | None:

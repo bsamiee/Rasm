@@ -30,7 +30,6 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -422,8 +421,6 @@ class DrawnShape(CompositorRecord, frozen=True, kw_only=True):
     edge: Edge = Edge()
     invert: Annotated[Input[bool], msgspec.Meta(description="Paint everything outside the area")] = False
 
-    requested = PassRequest(precise=True)
-
     @abstractmethod
     def area(self, frame: FrameSpace, /) -> Region:
         """Builds the area to paint, over greater frame sides."""
@@ -548,8 +545,6 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
     """Fills the frame with a gradient, one color, four corner colors or a grid of cells."""
 
     fill: Fill = Fill(paint=FillPaint.GRADIENT)
-
-    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
