@@ -210,7 +210,8 @@ auto until_settled(const Video_receiver& receiver, const Video_raster& raster) -
     constexpr auto settled = 8.0;
     const double fields = imaging_raster_fields(raster.active);
     const auto lines = raster.lines / fields;
-    const auto eased = receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : double{video_pull_in} * lines / std::max(double{receiver.vertical_slip}, 0.0);
+    const auto eased =
+        receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : double{video_pull_in} * lines / std::max(double{receiver.vertical_slip}, 0.0);
     return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
 }
 
@@ -246,12 +247,14 @@ auto over(const char* function, const scheduling_resource& image) -> scheduling_
 }
 
 auto along_lines(const Studio& studio, const char* function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
-    return {.function = function,
+    return {
+        .function = function,
         .grid = {groups, studio.signal.extent[1], 1U},
         .unit = unit,
         .group = {unit == scheduling_unit_groups ? std::uint32_t{video_lanes} : 0U, 1U, 1U},
         .cut = scheduling_axis_flags_y,
-        .weight = weight};
+        .weight = weight
+    };
 }
 
 auto lined(const Studio& studio, const Stage& stage) -> scheduling_pass {
@@ -290,8 +293,7 @@ auto swept(Plan& plan, const Studio& studio, Resource received, Video_wiring wir
     const Record receiver{studio.path.receiver};
     const auto timing =
         plan.kept(imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.receiver, studio.path.standard.raster)));
-    const auto pulses =
-        plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
+    const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
         {.resources = {pulses, timing.previous}, .records = {signal, receiver}},

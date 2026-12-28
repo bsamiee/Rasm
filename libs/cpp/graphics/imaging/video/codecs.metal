@@ -495,9 +495,8 @@ template <typename Read>
 
 // --- [JPEG]
 
-[[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant imaging_jpeg_save& save [[buffer(0)]]) {
+[[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant imaging_jpeg_save& save [[buffer(0)]]) {
     threadgroup float4 texels[jpeg::tile_texels];
     threadgroup float samples[jpeg::tile_samples];
     const jpeg::Coding coding(save.coding);

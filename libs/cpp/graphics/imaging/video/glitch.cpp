@@ -40,9 +40,9 @@ auto fitted(const Glitch& glitch, std::uint32_t width, std::uint32_t height) -> 
 auto accepted(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
     const auto& glitch = asked.glitch;
-    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
-        within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear))
-        .and_then([&] { return fitted(glitch, request.width, request.height); });
+    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures), within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear)).and_then([&] {
+        return fitted(glitch, request.width, request.height);
+    });
 }
 
 auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

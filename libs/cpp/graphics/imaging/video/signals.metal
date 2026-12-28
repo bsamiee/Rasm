@@ -636,9 +636,7 @@ template <typename Read>
     const uint line = grid_position().y;
     const auto clock = video::Raster_clock::of(sent, signal.get_width());
     const uint kind = uint(clock.order(line) & 1U);
-    const auto turned = [&](const uint column) {
-        return metal::clamp(signal.read(uint2(column, line)).yz[kind] * video::secam_deviation[kind], -video::secam_swing, video::secam_swing) / clock.rate;
-    };
+    const auto turned = [&](const uint column) { return metal::clamp(signal.read(uint2(column, line)).yz[kind] * video::secam_deviation[kind], -video::secam_swing, video::secam_swing) / clock.rate; };
     simd_scan<video_sample_limit / least_lanes>(signal.get_width(), turned, [&](const uint column, const float through) {
         modulated.write(float4(signal.read(uint2(column, line)).x, through - turned(column), 0.0F, 1.0F), uint2(column, line));
     });
