@@ -260,7 +260,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
     def _import(self, call: Call) -> Outcome[OperatorResult]:
         """Copy preset files into the saved presets."""
         added = accumulated(self.preset.imported(call.addon, path) for path in call.paths)
-        return self._written(call.addon, added.map(lambda paths: Finished(reports=tuple(note for path in paths for note in _noted("Added {}", path).notes))))
+        return self._written(call.addon, added.map(lambda paths: Finished(reports=tuple(note for path in paths for note in _noted("Added {}", path).reports))))
 
     def _export(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Write the preset to a file."""
