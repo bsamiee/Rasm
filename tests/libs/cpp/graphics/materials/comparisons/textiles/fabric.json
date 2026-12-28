@@ -8,13 +8,18 @@
             {
                 "base": "canvas",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.7, 0.62, 0.5], "diameter": 0.00445, "slubs": [{ "name": "slub", "frequency": 72, "length": 0.007, "swell": 0.45 }], "looseness": 0.31 }, "pitch": 0.00695, "crimp": 0.25, "compression": 0.29 },
-                "weft": { "yarn": { "color": [0.406, 0.312, 0.236], "diameter": 0.00131 }, "pitch": 0.00151, "compression": 0.29 },
-                "ends": { "runs": [] },
-                "picks": { "runs": [] },
-                "ground": { "base": "squared", "columns": 2, "squares": ["x.", "x.", "x.", "x.", ".x", ".x", ".x", ".x"] },
-                "rise": 0.14,
-                "hairs": { "base": "wool", "strands": { "density": 0.08 } }
+                "warp": {
+                    "yarn": { "color": [0.69, 0.605, 0.493], "diameter": 0.00286, "slubs": [{ "name": "slub", "frequency": 83, "length": 0.0074, "swell": 0.76 }], "looseness": 0.432, "base": "aran", "plies": 1, "twist": 29, "unevenness": 0.132 },
+                    "pitch": 0.00695,
+                    "crimp": 0.48,
+                    "compression": 0.819,
+                    "squeeze": 0.28
+                },
+                "weft": { "yarn": { "color": [0.49, 0.4, 0.301], "diameter": 0.000747, "base": "fine_cotton", "twist": 177 }, "pitch": 0.00151, "compression": 0.78 },
+                "ground": { "base": "squared", "columns": 2, "squares": ["xx", "xx", "x.", "x.", "xx", "xx", ".x", ".x"] },
+                "rise": 0.072,
+                "hairs": { "base": "wool", "strands": { "density": 0.19 } },
+                "distortion": 0.00047
             }
         ]
     },
@@ -562,7 +567,16 @@
             }
         ]
     },
-    { "name": "polyhaven-ribbed-corduroy", "seed": 452, "reference": "Ribbed Corduroy_Poly Haven", "width": 0.2664041751752189, "formed": [{ "chain": "cotton_corduroy" }] },
+    {
+        "name": "polyhaven-ribbed-corduroy",
+        "seed": 452,
+        "reference": "Ribbed Corduroy_Poly Haven",
+        "width": 0.2664041751752189,
+        "formed": [
+            { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.234, 0.215, 0.147] } }, "weft": { "yarn": { "color": [0.234, 0.215, 0.147] } } },
+            { "stage": "material_pile", "base": "corduroy", "wale": { "depth": 0.000378 }, "tufts": { "pitch": [0.00234, 0.00028], "level": 1, "compression": 0.56, "crimp": 0.53 }, "nap": { "length": 0.0008, "lean": 0.067, "disorder": 0.042, "hollow": 0.57 }, "yarn": { "diameter": 0.00035, "shade": 0.055 } }
+        ]
+    },
     {
         "name": "canvas",
         "seed": 453,
@@ -713,10 +727,10 @@
             {
                 "stage": "material_pile",
                 "base": "felt",
-                "yarn": { "color": [0.71, 0.487, 0.291], "melange": [], "diameter": 0.0007, "looseness": 0.55 },
-                "tufts": { "pitch": [0.0009, 0.0009], "strands": 84, "disorder": 0.46, "crimp": 1.25, "crimp_length": 0.0005 },
-                "nap": { "length": 0.0021, "clump": 0.0026, "disorder": 0.4, "hollow": 0.24 },
-                "hairs": { "strands": { "density": 0.15 } }
+                "yarn": { "color": [0.6, 0.421, 0.252], "melange": [], "shade": 0.043 },
+                "tufts": { "pitch": [0.00024, 0.00024], "height_spread": 0.032, "unevenness": 0.018, "level": 1 },
+                "nap": { "length": 0.00143, "clump": 0.0048, "disorder": 0.213, "cover": 1 },
+                "hairs": { "strands": { "density": 0.11 } }
             }
         ]
     },

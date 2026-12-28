@@ -229,16 +229,15 @@
                 "base": "surface_dressing",
                 "stones": {
                     "aggregate": {
-                        "packing": { "volume": 0.69, "clustering": { "contrast": 0.16 }, "grading": { "sieves": [{ "opening": 0.028, "passing": 1 }, { "opening": 0.018, "passing": 0.61 }, { "opening": 0.01, "passing": 0.12 }, { "opening": 0.005 }] } },
-                        "parts": { "porphyry": { "share": 0.94 }, "granite": { "share": 0.002 } }
+                        "packing": { "volume": 0.54, "clustering": { "contrast": 0.51 }, "grading": { "sieves": [{ "opening": 0.028, "passing": 1 }, { "opening": 0.018, "passing": 0.61 }, { "opening": 0.01, "passing": 0.12 }, { "opening": 0.005 }] } },
+                        "parts": { "porphyry": { "share": 0.94, "kind": { "body": { "color": [0.198, 0.055, 0.023] } } }, "granite": { "share": 0.002 } }
                     },
                     "roughness": 0.86,
-                    "exposure": { "recess": 0.0052, "proud": 0.4, "cut": 0.0053 },
-                    "stripping": 0.44
+                    "exposure": { "recess": 0.0032, "proud": 0.171, "cut": 0.00175 }
                 },
-                "fines": { "body": { "color": [0.058, 0.046, 0.039] }, "skin": { "thickness": 0 }, "mottle": 0.026, "speckle": 0.17, "pitch": 0.009, "relief": 0.00017 }
+                "fines": { "body": { "color": [0.066, 0.054, 0.046] }, "skin": { "thickness": 0 }, "mottle": 0.026, "speckle": 0.12, "pitch": 0.009, "relief": 0.00017 }
             },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 8 }
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 }
         ]
     },
     {

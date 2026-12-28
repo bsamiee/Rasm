@@ -65,11 +65,12 @@
         "reference": "Zigzag Tread Rubber Tire_12034_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013], "roughness": 0.84 } },
+            { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.006, 0.0064, 0.009], "roughness": 0.84 } },
             { "stage": "material_marks", "base": "vdi_30" },
             { "stage": "material_stamping", "base": "vent_hairs" },
-            { "stage": "material_tread_face", "base": "road", "tread": { "spacing": 0.1, "depth": 0.0038, "draft": 0.002, "period": 0.102, "width": [0.004, 0.01], "notch": 0.003 } },
-            { "stage": "material_bloom", "base": "wax", "name": "wax", "cover": 0.04, "contrast": 0.09 }
+            { "stage": "material_tread_face", "base": "road", "tread": { "spacing": 0.1, "depth": 0.0024, "draft": 0.0053, "width": [0.005, 0.013], "notch": 0.0046 } },
+            { "stage": "material_bloom", "base": "wax", "cover": 0.04, "contrast": 0.09 },
+            { "stage": "material_dust", "base": "household", "years": 0.0034, "up": [0, 0, 1], "preference": { "seam": 2.35, "pit": 3.4, "reach": 0.003 }, "sizes": { "contrast": 0.16, "most": 0.007, "reach": 0.011 } }
         ]
     }
 ]

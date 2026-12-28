@@ -126,7 +126,13 @@
         "reference": "Old Flemish Bond Brick Wall, Multicolor_10101_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.225, 0.0703], "joint": [0.013, 0.013], "edge": "worn", "tolerance": "molded", "lots": { "burnt": { "share": 0.005 } } }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.1, 0.052, 0.043] } } } } } },
+            {
+                "stage": "material_fired_clay",
+                "base": "handmade",
+                "units": { "size": [0.225, 0.0703], "joint": [0.013, 0.013], "edge": { "base": "worn", "depth": 0.00149, "width": 0.005, "corner": 0.0077 }, "lots": { "burnt": { "share": 0.005 } }, "tolerance": "machined" },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.1, 0.052, 0.043] } } }, "bow": 0.094 } },
+                "formings": { "handmade": { "swell": { "amplitude": 0.00048 } } }
+            },
             {
                 "stage": "material_shade_variation",
                 "shades": [
@@ -134,7 +140,7 @@
                     { "name": "headers", "kind": "header", "tint": [0.67, 0.756, 0.803] }
                 ]
             },
-            { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.001, "splay": 0.003 }, "mortar": { "matrix": { "body": { "color": [0.218, 0.193, 0.151] }, "relief": 0.00064 } } }
+            { "stage": "material_pointing", "base": "cement", "joint": { "base": "flush", "recess": 0.00135, "feather": 0.41 }, "mortar": { "matrix": { "body": { "color": [0.17, 0.145, 0.107] }, "relief": 0.00043, "mottle": 0.235 } }, "smear": 0.25, "reach": 0.009 }
         ]
     },
     {
@@ -446,8 +452,14 @@
         "reference": "BrickWallEnglish_9158_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "clinker", "units": { "size": [0.17, 0.054], "joint": [0.0085, 0.0085], "lots": { "salmon": { "share": 0.04 } } }, "clays": { "iron_rich": { "body": { "matrix": { "body": { "color": [0.078, 0.05, 0.035] }, "relief": 0.000095, "mottle": 0.14 } } } } },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.018, 0.016, 0.017] } } }, "joint": { "recess": 0.0007 } }
+            {
+                "stage": "material_fired_clay",
+                "base": "clinker",
+                "units": { "size": [0.17, 0.054], "joint": [0.0085, 0.0085], "lots": { "salmon": { "share": 0.04 } }, "edge": { "base": "crisp", "depth": 0.00077 }, "tolerance": { "base": "machined", "thickness": 0.00012, "bow": 0.00007 } },
+                "clays": { "iron_rich": { "body": { "matrix": { "body": { "color": [0.061, 0.043, 0.038] }, "relief": 0.000095, "mottle": 0.24 } }, "bow": 0.038 } },
+                "formings": { "waterstruck": { "swell": { "amplitude": 0.00025 } } }
+            },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.023, 0.021, 0.022] } } }, "joint": { "base": "flush", "recess": 0.00154, "feather": 0.22 } }
         ]
     }
 ]

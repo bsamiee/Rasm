@@ -40,13 +40,13 @@
         "reference": "Wooden Planks_Textures",
         "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [2.397, 0.117], "angle": 1.5708 },
+            { "stage": "material_units", "base": "plank_floor", "size": [4.1, 0.112], "angle": 1.5708, "joint": [0, 0.006], "bond": "stack", "edge": { "depth": 0.00089, "width": 0.0028 }, "tolerance": { "thickness": 0.00034 } },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "larch", "grain": { "fibers": { "variety": 0.053, "clouding": 0.048 } } },
-            { "stage": "material_tooling", "base": "planed" },
+            { "stage": "material_log", "base": "larch", "grain": { "fibers": { "variety": 0.125, "clouding": 0.158, "contrast": 0.27 } }, "stem": { "base": "knotty_conifer", "branches": { "limbs": { "whorls": { "size": 0.142, "spacing": 0.39 } } } }, "wood": { "latewood_density": 0.553 } },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00021 },
             { "stage": "material_greying", "base": "fresh", "years": 0.36, "checks": { "aperture": 0.00018, "depth": 0.0005 } },
-            { "stage": "material_oiling", "base": "ebonized", "tint": [0.172, 0.098, 0.075] },
-            { "stage": "material_pointing", "base": "cladding_dirt" }
+            { "stage": "material_oiling", "base": "ebonized", "tint": [0.14, 0.091, 0.083] },
+            { "stage": "material_pointing", "base": "floor_dirt", "joint": { "recess": 0.00174 } }
         ]
     },
     {

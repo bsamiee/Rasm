@@ -1,5 +1,22 @@
 [
-    { "name": "ambientcg-carpet-016", "seed": 425, "reference": "Carpet 016_ambientCG#scan", "width": 1.7, "formed": [{ "chain": "loop_carpet" }] },
+    {
+        "name": "ambientcg-carpet-016",
+        "seed": 425,
+        "reference": "Carpet 016_ambientCG#scan",
+        "width": 1.7,
+        "formed": [
+            { "stage": "material_weave", "base": "hessian" },
+            {
+                "stage": "material_pile",
+                "base": "carpet_loop",
+                "tufts": { "pitch": [0.00968, 0.0099], "compression": 0.84, "scatter": 0.14, "turn": 0.23, "reach": 0.35 },
+                "nap": { "length": 0.00114, "clump": 0.0098 },
+                "yarn": { "diameter": 0.00825, "unevenness": 0.058, "color": [0.506, 0.452, 0.325] },
+                "heather_share": 0.05,
+                "dyes": [{ "color": [0.404, 0.29, 0.151] }]
+            }
+        ]
+    },
     {
         "name": "polyhaven-dirty-carpet",
         "seed": 426,
