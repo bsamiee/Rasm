@@ -1,6 +1,7 @@
 import { extname, join, resolve } from 'node:path';
 import { cloneFile } from '@rasm/files/clone-file';
 import { install } from '@rasm/nx/delivery/install';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
@@ -23,7 +24,7 @@ const packExecutor = executor(
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative directory receiving the new Yak archives in place of earlier ones' }),
         platform: executor.withDefault(Schema.Literals(['mac', 'win', 'any']), 'any', 'Yak --platform target derived from MSBuild SupportedPlatform'),
         outputs: executor.outputs,
-    }).annotate({ description: "Builds a Rhino Yak archive from the project's publish directory for its supported platforms" }),
+    }).annotate({ description: "Builds a Rhino Yak archive from the project's publish directory for its supported platforms, with the same bytes for the same files" }),
     function* ({ source, outputPath, platform, __unparsed__ }, context) {
         const fs = yield* FileSystem.FileSystem;
         const publishRoot = yield* findPlugInFolder(context, source);
@@ -33,6 +34,7 @@ const packExecutor = executor(
         yield* runProcess(['yak', 'build', '--platform', platform, ...__unparsed__], { cwd: stage });
         const builtArchive = yield* NxError.single(yield* fs.glob(YAK_ARCHIVES, { root: stage }), 'archive of yak build', context.project.name);
         const name = yield* Effect.fromNullishOr(packageName(builtArchive)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${builtArchive}`)));
+        yield* ZipArchive.normalize(join(stage, builtArchive));
         const earlierArchives = (yield* fs.glob(YAK_ARCHIVES, { root: destination })).filter((file) => packageName(file) === name);
         const output = earlierArchives.includes(builtArchive) ? builtArchive : (earlierArchives.find((file) => file.toLowerCase() === builtArchive.toLowerCase()) ?? builtArchive);
         yield* install([[join(stage, builtArchive), join(destination, output)], ...earlierArchives.filter((file) => file !== output).map((file) => [undefined, join(destination, file)] as const)]);

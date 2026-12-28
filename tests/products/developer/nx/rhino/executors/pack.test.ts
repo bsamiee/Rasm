@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-rhino';
 import { packExecutor } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -12,6 +13,15 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 
 const manifest = (name: string, version: string) => `name: ${name}\nversion: ${version}\nauthors:\n- Suite\ndescription: '${name} plug-in'\nkeywords:\n- guid:a0000000-0000-4000-8000-000000000001\n`;
 const arches = manifest('Arches', '0.1.0');
+const archived = async (file: string) => {
+    await using zip = await ZipFile.open(file);
+    return await Promise.all(
+        [...zip.keys()].map(async (name) => {
+            const entry = await zip.get(name);
+            return [name, new TextDecoder().decode(await entry.content())];
+        }),
+    );
+};
 
 const it = Workspace.it.extend('pack', ({ workspace }) => {
     const graph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
@@ -22,8 +32,9 @@ const it = Workspace.it.extend('pack', ({ workspace }) => {
 
 describe('pack executor', () => {
     it('builds the archive from the publish folder without its old archives, and replaces only the earlier archives of the same package', async ({ workspace, pack }) => {
+        await workspace.zip('built.zip', { 'manifest.yml': arches, 'Arches.rhp': 'plug-in' });
         workspace
-            .commands({ yak: `printf '%s\n' "$@" > '${workspace.root}/yak.log'\nfind . -type f | LC_ALL=C sort > ../listing\nmv ../listing arches-0.1.0-rh9_0-mac.yak` })
+            .commands({ yak: `{ printf '%s\n' "$@"; find . -type f | LC_ALL=C sort; } > '${workspace.root}/yak.log'\ncp '${workspace.root}/built.zip' arches-0.1.0-rh9_0-mac.yak` })
             .write({
                 'out/publish/manifest.yml': arches,
                 'out/publish/Arches.rhp': 'plug-in',
@@ -37,20 +48,26 @@ describe('pack executor', () => {
         const { success } = await pack('mac');
 
         expect(success).toBe(true);
-        expect(['yak.log', 'out/package/arches-0.1.0-rh9_0-mac.yak'].map((file) => readFileSync(join(workspace.root, file), 'utf-8'))).toStrictEqual(['build\n--platform\nmac\n', './Arches.rhp\n./manifest.yml\n']);
+        expect(readFileSync(join(workspace.root, 'yak.log'), 'utf-8')).toBe('build\n--platform\nmac\n./Arches.rhp\n./manifest.yml\n');
+        await expect(archived(join(workspace.root, 'out/package/arches-0.1.0-rh9_0-mac.yak'))).resolves.toStrictEqual([
+            ['Arches.rhp', 'plug-in'],
+            ['manifest.yml', arches],
+        ]);
         expect([...workspace.files()].filter((file) => file.startsWith('out/package/')).toSorted()).toStrictEqual(['out/package/arches-0.1.0-rh9_0-mac.yak', 'out/package/arches-studio-0.1.0-rh9_0-mac.yak', 'out/package/notes.txt']);
     });
 
     it('finds the publish folder by the manifest the build outputs, where no source is set', async ({ workspace }) => {
+        await workspace.zip('built.zip', { 'manifest.yml': manifest('Marker', '1.2.3') });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
-            .commands({ yak: 'find . -type f | LC_ALL=C sort > ../listing\nmv ../listing marker-1.2.3-any-any.yak' })
+            .commands({ yak: `find . -type f | LC_ALL=C sort > '${workspace.root}/yak.log'\ncp '${workspace.root}/built.zip' marker-1.2.3-any-any.yak` })
             .write({ 'rhino/Marker.csproj': rhinoPlugIn(), 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }), 'out/publish/manifest.yml': manifest('Marker', '1.2.3'), 'out/publish/Marker.rhp': 'plug-in' })
             .graph(plugin, { outputPath: 'out/package' });
 
         await workspace.execute(packExecutor, { graph, project: 'Marker', target: 'pack' });
 
-        expect(readFileSync(join(workspace.root, 'out/package/marker-1.2.3-any-any.yak'), 'utf-8')).toBe('./Marker.rhp\n./manifest.yml\n');
+        expect(readFileSync(join(workspace.root, 'yak.log'), 'utf-8')).toBe('./Marker.rhp\n./manifest.yml\n');
+        await expect(archived(join(workspace.root, 'out/package/marker-1.2.3-any-any.yak'))).resolves.toStrictEqual([['manifest.yml', manifest('Marker', '1.2.3')]]);
     });
 
     it.for([
