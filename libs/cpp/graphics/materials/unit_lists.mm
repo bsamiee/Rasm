@@ -515,7 +515,7 @@ auto reason_of(material_unit_listing listing) -> std::string_view {
     case material_unit_listing_arched:
         return "a pattern with an arch in it is not listed yet";
     case material_unit_listing_drawn:
-        return "random ashlar and setts in fans are not listed yet";
+        return "setts laid in rings are not listed yet";
     }
     __builtin_verbose_trap("material_unit_listing", "the listing is no enumerator");
 }

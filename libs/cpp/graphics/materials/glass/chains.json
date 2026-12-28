@@ -92,17 +92,17 @@
             { "stage": "material_came", "base": "narrow_lead" }
         ],
         "leaded_roundels": [
-            { "stage": "material_units", "base": "quarries", "cell": "roundel", "size": [0.189, 0.189], "angle": 0.0, "tolerance": { "tilt": [0.008, 0.008], "reach": 0.1, "span": 1.0 } },
+            { "stage": "material_units", "base": "quarries", "bond": "roundel", "size": [0.189, 0.189], "angle": 0.0, "tolerance": { "tilt": [0.008, 0.008], "reach": 0.1, "span": 1.0 } },
             { "stage": "material_glass", "base": "roundel", "tint_spread": 0.35, "pane": 1 },
             { "stage": "material_came", "base": "lead" }
         ],
         "stained_lights": [
-            { "stage": "material_units", "base": "quarries", "cell": "hexagon", "size": [0.09, 0.09], "angle": 0.0 },
+            { "stage": "material_units", "base": "quarries", "bond": "hexagon", "size": [0.09, 0.09], "angle": 0.0 },
             { "stage": "material_glass", "base": "stained_lights" },
             { "stage": "material_came", "base": "lead" }
         ],
         "fused_glass_tiles": [
-            { "stage": "material_units", "base": "quarries", "angle": 0.0, "cell": "stack", "size": [0.03, 0.03], "joint": [0.0, 0.0], "edge": { "width": 0.004, "depth": 0.0012, "fullness": 2.0, "corner": 0.002 }, "depth": 0.0 },
+            { "stage": "material_units", "base": "quarries", "angle": 0.0, "bond": "stack", "size": [0.03, 0.03], "joint": [0.0, 0.0], "edge": { "width": 0.004, "depth": 0.0012, "fullness": 2.0, "corner": 0.002 }, "depth": 0.0 },
             { "stage": "material_glass", "base": "fused_tiles" }
         ],
         "old_leaded_window": {

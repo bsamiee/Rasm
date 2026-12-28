@@ -97,7 +97,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing :
     material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
     material_unit_listing_turned MEANING("The pattern lies at an angle, and the edges of a wall would cut its units aslant"),
     material_unit_listing_arched MEANING("An arch cuts the pattern"),
-    material_unit_listing_drawn MEANING("Its units are drawn by halving blocks or in fans"),
+    material_unit_listing_drawn MEANING("Its units are setts laid in rings"),
     material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall still to be cut into them")
 } material_unit_listing;
 

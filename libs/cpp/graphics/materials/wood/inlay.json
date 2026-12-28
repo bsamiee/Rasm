@@ -70,77 +70,49 @@
         }
     },
     "field_figure": { "turned": { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.0, 0.0], "[1]": [0.0, 0.0] } }, "second": [1.0, 0.0, 1.0, 0.0] } } },
-    "material_cell": {
+    "material_bond": {
         "tumbling_blocks": {
-            "corners": [
-                {},
-                { "reach": [0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [-0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [-0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, -0.6666667] },
-                {},
-                { "reach": [-0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, -0.6666667] },
-                { "reach": [0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [0.5, 0.0, 0.0, 0.3333333] },
-                {}
-            ],
-            "parts": [
-                { "sides": 4, "kind": "top" },
-                { "sides": 4, "kind": "left" },
-                { "sides": 4, "kind": "right" }
-            ],
-            "along": [1.0, 0.0, 0.0, 0.0],
-            "up": [0.5, 0.0, 0.0, 1.0],
-            "ratio": 1.1547005
+            "kinds": [{ "name": "top" }, { "name": "left" }, { "name": "right" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{}, { "place": [0.5, 0, 0, 0.3333333] }, { "place": [0, 0, 0, 0.6666667] }, { "place": [-0.5, 0, 0, 0.3333333] }], "kind": "top" },
+                    { "corners": [{ "place": [-0.5, 0, 0, -0.3333333] }, { "place": [0, 0, 0, -0.6666667] }, {}, { "place": [-0.5, 0, 0, 0.3333333] }], "kind": "left" },
+                    { "corners": [{ "place": [0, 0, 0, -0.6666667] }, { "place": [0.5, 0, 0, -0.3333333] }, { "place": [0.5, 0, 0, 0.3333333] }, {}], "kind": "right" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 1]
+            }
         },
         "paired_hexagons": {
-            "corners": [
-                {},
-                { "reach": [0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [1.0, 0.0, 0.0, 0.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [0.5, 0.0, 0.0, 1.0] },
-                { "reach": [0.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [1.0, 0.0, 0.0, 0.0] },
-                { "reach": [1.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [2.0, 0.0, 0.0, 0.0] },
-                { "reach": [2.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [1.5, 0.0, 0.0, 1.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.6666667] }
-            ],
-            "parts": [{ "sides": 6 }, { "sides": 6, "kind": "shaded" }],
-            "along": [2.0, 0.0, 0.0, 0.0],
-            "up": [0.5, 0.0, 0.0, 1.0],
-            "ratio": 1.1547005
+            "kinds": ["plain", { "name": "shaded" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{}, { "place": [0.5, 0, 0, -0.3333333] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 0.6666667] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 0.6666667] }], "kind": "plain" },
+                    { "corners": [{ "place": [1, 0, 0, 0] }, { "place": [1.5, 0, 0, -0.3333333] }, { "place": [2, 0, 0, 0] }, { "place": [2, 0, 0, 0.6666667] }, { "place": [1.5, 0, 0, 1] }, { "place": [1, 0, 0, 0.6666667] }], "kind": "shaded" }
+                ],
+                "along": [2, 0, 0, 0],
+                "up": [0.5, 0, 0, 1]
+            }
         },
         "khatam": {
-            "corners": [
-                { "reach": [1.0, 0.0, 0.0, 0.5] },
-                { "reach": [0.75, 0.0, 0.0, 1.0] },
-                { "reach": [0.25, 0.0, 0.0, 1.0] },
-                { "reach": [0.0, 0.0, 0.0, 0.5] },
-                { "reach": [0.25, 0.0, 0.0, 0.0] },
-                { "reach": [0.75, 0.0, 0.0, 0.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.5] },
-                { "reach": [1.25, 0.0, 0.0, 1.0] },
-                { "reach": [0.75, 0.0, 0.0, 1.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.5] },
-                { "reach": [0.75, 0.0, 0.0, 0.0] },
-                { "reach": [1.25, 0.0, 0.0, 0.0] }
-            ],
-            "parts": [{ "sides": 6 }, { "sides": 3, "kind": "filling" }, { "sides": 3, "kind": "filling" }],
-            "along": [1.0, 0.0, 0.0, 0.0],
-            "up": [0.5, 0.0, 0.0, 1.0],
-            "ratio": 1.1547005
+            "kinds": ["plain", { "name": "filling" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [0.75, 0, 0, 1] }, { "place": [0.25, 0, 0, 1] }, { "place": [0, 0, 0, 0.5] }, { "place": [0.25, 0, 0, 0] }, { "place": [0.75, 0, 0, 0] }], "kind": "plain" },
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [1.25, 0, 0, 1] }, { "place": [0.75, 0, 0, 1] }], "kind": "filling" },
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [0.75, 0, 0, 0] }, { "place": [1.25, 0, 0, 0] }], "kind": "filling" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 1],
+                "stray": 0.0721688
+            }
         }
     },
     "material_units": {
-        "tumbling_blocks": { "source": "Lozenges of 60 and 120 degrees with sides of 50 mm, three to a block. The size is a choice", "cell": "tumbling_blocks", "edge": "square", "size": [0.0866025, 0.075], "depth": 2e-5, "turns": 2, "seed": 81 },
+        "tumbling_blocks": { "source": "Lozenges of 60 and 120 degrees with sides of 50 mm, three to a block. The size is a choice", "bond": "tumbling_blocks", "edge": "square", "size": [0.0866025, 0.075], "depth": 2e-5, "turns": 2, "seed": 81 },
         "fan_inlay": {
             "source": "A half fan of 13 rays let into one sheet of veneer. The sizes are a choice",
-            "cell": "stack",
+            "bond": "stack",
             "edge": "square",
             "arch": { "spring": [0.125, -0.18], "span": 0.016, "rise": 0.008, "ring": 0.1, "voussoirs": 13, "kind": "ray" },
             "size": [0.25, 0.25],
@@ -150,7 +122,7 @@
         },
         "veneer_samples": {
             "source": "Each wood drawn from its lot, every second piece shaded in sand",
-            "cell": "paired_hexagons",
+            "bond": "paired_hexagons",
             "edge": "square",
             "size": [0.06, 0.0519615],
             "depth": 2e-5,
@@ -168,11 +140,10 @@
         },
         "khatam_strips": {
             "source": "Rods of 60 to 80 beads with sides near 1.6 mm, point to point in strips one rod high that lie half a rod apart: Wulff, The Traditional Crafts of Persia, pages 92 to 97. A strip slips by half a bead at most, an estimate",
-            "cell": "khatam",
+            "bond": "khatam",
             "edge": "square",
             "size": [0.0110851, 0.0096],
             "depth": 2e-5,
-            "stagger": 0.0721688,
             "turns": 1,
             "seed": 83
         }

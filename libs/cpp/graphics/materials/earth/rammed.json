@@ -137,13 +137,26 @@
             "size": [0.16, 0.052],
             "joint": [0.008, 0.008],
             "depth": 0.1,
-            "cell": {
-                "corners": [{ "reach": [0.0, 0.0, 0.0, 0.0] }, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [0.4, 0.0, 0.0, 4.0] }, { "reach": [1.4, 0.0, 0.0, 5.0] }, { "reach": [0.7, 0.0, 0.0, 10.0] }, { "reach": [1.7, 0.0, 0.0, 11.0] }],
-                "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
-                "along": [1.0, 0.0, 0.0, 0.0],
-                "up": [0.3, 0.0, 0.0, 18.0]
+            "bond": {
+                "base": "running",
+                "kinds": ["stretcher", "open_joint"],
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "span": [0, 1, 0], "inside": "bricks_low" },
+                            { "span": [0, 3, 0], "kind": "open_joint" },
+                            { "span": [0, 1, 0], "inside": "bricks_middle" },
+                            { "span": [0, 5, 0], "kind": "open_joint" },
+                            { "span": [0, 1, 0], "inside": "bricks_high" },
+                            { "span": [0, 7, 0], "kind": "open_joint" }
+                        ]
+                    },
+                    { "name": "bricks_low", "axis": "along", "joint": "perpend", "shift": [0, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] },
+                    { "name": "bricks_middle", "axis": "along", "joint": "perpend", "shift": [0.3, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] },
+                    { "name": "bricks_high", "axis": "along", "joint": "perpend", "shift": [0.5, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] }
+                ]
             },
-            "scatter": [0.25, 0.0],
             "tolerance": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "tilt": [0.02, 0.03], "turn": 0.01, "thickness": 0.003, "wander": 0.0012, "reach": 0.05, "raggedness": 0.5, "drift": 0.003, "span": 1.5 },
             "edge": { "base": "handled", "chips": { "share": 0.3 } },
             "cut": [8.0, 8.0, 1.0],

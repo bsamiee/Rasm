@@ -70,7 +70,7 @@
             "seed": 7
         },
         "fishscale_tile": {
-            "cell": "fishscale",
+            "bond": "fishscale",
             "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0002, "wander": 0.00012, "reach": 0.03, "raggedness": 0.5 },
             "edge": { "width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008 },
             "size": [0.076, 0.1765],
@@ -79,12 +79,12 @@
             "cut": [1.0, 1.0, 1.0],
             "seed": 61
         },
-        "penny_tile": { "base": "fishscale_tile", "cell": "penny", "size": [0.0485, 0.0485], "seed": 62 },
-        "roundel_tile": { "base": "fishscale_tile", "cell": "roundel", "size": [0.3095, 0.3095], "seed": 63 },
+        "penny_tile": { "base": "fishscale_tile", "bond": "penny", "size": [0.0485, 0.0485], "seed": 62 },
+        "roundel_tile": { "base": "fishscale_tile", "bond": "roundel", "size": [0.3095, 0.3095], "seed": 63 },
         "large_tile": { "base": "wall_tile", "size": [0.2285, 0.2285], "joint": [0.0015, 0.0015], "edge": { "width": 0.0012, "depth": 0.0006 } },
         "mosaic": {
             "base": "fishscale_tile",
-            "cell": "octagon",
+            "bond": "octagon",
             "size": [0.0993, 0.0993],
             "joint": [0.0007, 0.0007],
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.012, 0.012], "turn": 0.006, "thickness": 0.0005, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
