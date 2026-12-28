@@ -85,32 +85,35 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
            let scale = Quantities.As(UnitsNet.Length.FromMeters(1), Units)
            let ring = toSeq(Enumerable.Range(0, sides)).Map(side => double.SinCosPi(2d * side / sides)).Strict()
            from trees in Scopes.Transfer(Specimens.Map((row, index) =>
-               from stations in IO.lift(() => grow(row.Plant.Height, row.Plant.Crown, row.Plant.Stem, row.Plant.ClearStem, index))
-               let places = stations.Map(station => (At: row.At + scale * (station.Position.X * Ground.XAxis + station.Position.Y * Ground.YAxis + station.Position.Z * Ground.ZAxis),
-                   Radius: scale * station.Radius, station.Parent)).Strict()
-               from tree in Scopes.Transfer(static () => new Mesh(), mesh => Calls.Of(() => {
-                   mesh.Vertices.UseDoublePrecisionVertices = true;
-                   _ = places.Filter(static end => end.Parent > 0u).Iter(end => {
-                       (Point3d at, double radius, _) = places[(int)end.Parent - 1];
-                       Plane plane = new(at, end.At - at);
-                       int first = mesh.Vertices.Count;
-                       _ = ring.Iter(turn => {
-                           (double sine, double cosine) = turn;
-                           Vector3d radial = cosine * plane.XAxis + sine * plane.YAxis;
-                           _ = mesh.Vertices.Add(at + radius * radial);
-                           _ = mesh.Vertices.Add(end.At + end.Radius * radial);
-                       });
-                       _ = mesh.Faces.AddFaces(Enumerable.Range(0, sides).Select(side => {
-                           int here = first + 2 * side;
-                           int next = first + 2 * ((side + 1) % sides);
-                           return new MeshFace(here, next, next + 1, here + 1);
-                       }));
-                   });
-                   _ = mesh.Normals.ComputeNormals();
-                   return mesh;
-               }))
-               select tree))
+             IO.lift(() => grow(row.Plant.Height, row.Plant.Crown, row.Plant.Stem, row.Plant.ClearStem, index))
+                 .Bind(stations => Branches(row.At, scale, ring, stations))))
            select Shapes<Mesh>.Corresponding(trees);
+
+    private IO<Mesh> Branches(Point3d foot, double scale, Seq<(double SinPi, double CosPi)> ring, Seq<(System.Numerics.Vector3 Position, float Radius, uint Parent)> stations) {
+        Seq<(Point3d At, double Radius, uint Parent)> places = stations.Map(station =>
+            (foot + scale * (station.Position.X * Ground.XAxis + station.Position.Y * Ground.YAxis + station.Position.Z * Ground.ZAxis),
+              scale * station.Radius, station.Parent)).Strict();
+        return IO.lift(Calls.Each(places.Filter(static end => end.Parent > 0u), (end, index) =>
+                 from start in places.At((int)(end.Parent - 1u)).ToFin(Fault.Of(RhinoReason.Missing, end.Parent, index))
+                 let plane = new Plane(start.At, end.At - start.At)
+                 from axis in Fault.Unless(plane.IsValid, RhinoReason.Invalid, end.At, index)
+                 select (Plane: plane, Start: start.Radius, end.At, end.Radius)))
+            .Bind(limbs => Scopes.Transfer(static () => new Mesh(), shape => Calls.Of(() => {
+                shape.Vertices.UseDoublePrecisionVertices = true;
+                shape.Vertices.AddVertices(limbs.Bind(limb => ring.Bind(turn => {
+                    Vector3d radial = turn.CosPi * limb.Plane.XAxis + turn.SinPi * limb.Plane.YAxis;
+                    return Seq(limb.Plane.Origin + limb.Start * radial, limb.At + limb.Radius * radial);
+                })));
+                _ = shape.Faces.AddFaces(from branch in Enumerable.Range(0, limbs.Count)
+                                         from side in Enumerable.Range(0, ring.Count)
+                                         let first = 2 * branch * ring.Count
+                                         let here = first + 2 * side
+                                         let next = first + 2 * ((side + 1) % ring.Count)
+                                         select new MeshFace(here, next, next + 1, here + 1));
+                _ = shape.Normals.ComputeNormals();
+                return shape;
+            })));
+    }
 
     // --- [SCATTER]
 
