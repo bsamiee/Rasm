@@ -1,5 +1,24 @@
 {
     "chains": {
+        "lost_pieces": {
+            "width": 1.0,
+            "synonyms": ["lost tiles", "missing tiles", "fallen brick ends"],
+            "source": "Pieces that fell out before the joints were filled again, their bed of rough gypsum left 18 mm down. Share and depth are estimates. Among follows the pieces that may go, as the glazed ends of a wall alone",
+            "fields": {
+                "lost": { "stage": "field_value", "value": 0.05, "least": 0.0, "most": 1.0 },
+                "among": { "stage": "field_value", "value": 1.0 },
+                "depth": { "stage": "field_value", "value": -0.018, "least": -0.1, "most": 0.0, "unit": "meter" },
+                "gypsum": { "stage": "field_value", "value": [0.68, 0.64, 0.57, 1.0] },
+                "draw": { "stage": "material_identity", "base": "piece_by_piece" },
+                "fallen": { "stage": "field_combination", "operation": "above", "first": "lost", "second": "draw", "share": 1.0 },
+                "gone": { "stage": "field_combination", "operation": "product", "first": "fallen", "second": "among", "share": 1.0 },
+                "rim": { "stage": "material_edge", "base": "rim" },
+                "bed": { "stage": "field_combination", "operation": "product", "first": "gone", "second": "rim", "share": 1.0 }
+            },
+            "stages": [
+                { "stage": "material_layer", "name": "lost", "share": { "field": "bed", "knots": [[0.0005, 0.0], [0.0015, 1.0]], "blend": "linear" }, "thickness": { "field": "depth" }, "leveling": 1.0, "with": [{ "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": { "field": "gypsum" } } } } } } }] }
+            ]
+        },
         "wall_by_kiln_heat": {
             "width": 1.2,
             "synonyms": ["brick firing series", "kiln temperature"],

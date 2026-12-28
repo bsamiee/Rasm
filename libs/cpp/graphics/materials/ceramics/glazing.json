@@ -19,6 +19,7 @@
             }
         },
         "clay_smoked": { "base": "clay_stoneware", "matrix": { "body": { "color": [0.025, 0.022, 0.02] }, "porosity": 0.2, "mottle": 0.25 } },
+        "gypsum": { "base": "grout_pale", "source": "Gach, burnt gypsum, one mix for the joints of brick, tile and mosaic. Color and hardness are estimates", "matrix": { "body": { "color": [0.68, 0.64, 0.57], "hardness": 0.2 } } },
         "grout_pale": {
             "matrix": { "body": { "color": [0.5, 0.47, 0.42], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.3, "relief": 0.0002, "pitch": 0.01, "hurst": 0.74, "mottle": 0.08, "patch": 0.04, "mottle_hurst": 0.42, "seed": 4 },
             "aggregate": {
@@ -92,10 +93,12 @@
             "turns": 1,
             "seed": 64
         },
+        "star_mosaic": { "base": "mosaic", "source": "Pieces of 30 to 55 mm, studies/evidence/masonry/clay.md, cut_tile, give a net of about 20 cm. An estimate", "bond": "eight_pointed_stars", "size": [0.1993, 0.1993], "seed": 65 },
+        "muaqqali": { "base": "mosaic", "source": "studies/evidence/masonry/bonds.md: squares of 4 cm in joints of 8 mm, so a piece of three is 136 mm long", "bond": "muaqqali", "size": [0.136, 0.04], "joint": [0.008, 0.008], "seed": 66 },
         "bannai": { "base": "wall_tile", "bond": "bannai", "joint": [0.004, 0.004], "size": [0.2, 0.047], "turns": 1 }
     },
     "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
-    "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.68, 0.64, 0.57] } } }, "joint": "zellige" } },
+    "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": "gypsum", "joint": "zellige" }, "gypsum_hollow": { "base": "lime", "source": "studies/evidence/masonry/bonds.md, Joints: the face of an ordinary joint is hollow, tu-gerd", "mortar": "gypsum", "joint": "concave" } },
     "material_forming": {
         "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
         "chiseled": { "name": "chiseled", "pores": { "size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5 }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
@@ -122,7 +125,9 @@
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mosaic_pieces": { "base": "maiolica_tile", "units": "mosaic" },
-        "bannai_brick": { "base": "terracotta_tile", "clays": ["limy"], "units": "bannai", "kiln": { "temperature": 1363.0 } },
+        "bannai_brick": { "base": "square_brick", "source": "Bricks of the wall itself, of its clay and out of its kiln, their ends glazed. Joints of 6 to 8 mm, studies/evidence/masonry/bonds.md", "units": { "bond": "bannai", "joint": [0.008, 0.008], "size": [0.2, 0.045] } },
+        "muaqqali_tile": { "base": "bannai_brick", "units": "muaqqali" },
+        "star_mosaic_pieces": { "base": "mosaic_pieces", "units": "star_mosaic" },
         "fishscale_tile": { "base": "wall_tile", "units": "fishscale_tile" },
         "penny_tile": { "base": "wall_tile", "units": "penny_tile" },
         "roundel_tile": { "base": "wall_tile", "units": "roundel_tile" },
@@ -438,6 +443,9 @@
         "honey": { "base": "clear", "source": "An iron glaze of lead", "glazes": [{ "glaze": "honey" }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
         "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
+        "old_glazed_headers": { "base": "glazed_headers", "source": "One end in fifteen never glazed, and a fifth of the glaze worn off the rest. Estimates", "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }] },
+        "muaqqali": { "base": "glazed_headers", "source": "Letters in cobalt on a ground of plain brick", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": "cobalt_blue" }] },
+        "star_mosaic": { "base": "cut_mosaic", "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate", "glazes": [{ "pieces": { "kind": "petal" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } }, { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white", "stray": 0.1 } }, { "pieces": { "kind": "star" }, "glaze": { "base": "honey", "stray": 0.1 } }, { "pieces": { "kind": "hexagon" }, "glaze": { "base": "turquoise", "stray": 0.1 } }, { "pieces": { "kind": "upright_hexagon" }, "glaze": { "base": "zellige_green", "stray": 0.1 } }] },
         "cut_mosaic": {
             "base": "clear",
             "source": "Pieces of single glazes, each cut from a tile of its own. Neighbors differ by 0.17 in the logarithm of luminance over 371 cobalt pieces and by 0.12 over 260 turquoise ones, and 2.4 percent of the cobalt is slate and 1.6 percent violet, measured on the flat wall of the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg. The recipes of slate and violet are estimates",
@@ -482,6 +490,8 @@
         },
         "haft_rangi": {
             "base": "clear",
+            "source": "A medallion drawn over four by four tiles of 23 cm, joints included, and again beside it",
+            "panel": { "middle": [0.46, 0.46], "repeat": [0.92, 0.92] },
             "glazes": [{ "glaze": "turquoise" }],
             "decorations": [
                 { "base": "cobalt_cell", "name": "ground", "motif": "medallion" },
@@ -684,6 +694,41 @@
                 { "stage": "material_fired_clay", "base": "bannai_brick" },
                 { "stage": "material_ceramic_glazing", "base": "glazed_headers" },
                 { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "star_mosaic_panel": {
+            "source": "Mu'arraq in the net of eight, a glaze to each kind of piece",
+            "synonyms": ["mu'arraq", "girih mosaic", "gereh-e hasht", "معرق"],
+            "width": 0.8,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "star_mosaic_pieces" },
+                { "stage": "material_ceramic_glazing", "base": "star_mosaic" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
+        "muaqqali_panel": {
+            "source": "studies/evidence/masonry/bonds.md, Banna'i and mu'aqqali: every square a piece of its own, in joints of 8 mm",
+            "synonyms": ["moaqqali", "square Kufic", "معقلی"],
+            "width": 0.77,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "muaqqali_tile" },
+                { "stage": "material_ceramic_glazing", "base": "muaqqali" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
+        "old_bannai_panel": {
+            "source": "Banna'i some of whose ends were never glazed, lost their glaze or fell out. Shares are estimates",
+            "synonyms": ["worn banna'i", "weathered glazed brick"],
+            "width": 1.44,
+            "fields": {
+                "lost": { "stage": "field_value", "value": 0.05, "least": 0.0, "most": 1.0 },
+                "ends": { "stage": "material_identity", "source": "kind", "named": "glazed" }
+            },
+            "stages": [
+                { "stage": "material_fired_clay", "base": "bannai_brick" },
+                { "stage": "material_ceramic_glazing", "base": "old_glazed_headers" },
+                { "chain": "lost_pieces", "fields": { "lost": "lost", "among": "ends" } },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
             ]
         },
         "luster_tile": {

@@ -11,6 +11,7 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #endif
@@ -79,8 +80,12 @@ typedef struct ROLE(finish, 0.6F) SUBJECT(light) material_ceramic_glazing {
     material_piece_glaze_rows glazes MEANING("Glazes by piece, the first that holds a piece covering it. A piece none holds stays bare clay");
     material_decoration_rows decorations MEANING("What was painted and dipped on and what kept the glaze off, in the order it was done");
     material_cut_tile tile MEANING("Tile the pieces were cut from once it was glazed");
+    material_motif_panel panel MEANING("Where a drawing laid over the whole panel lies on it");
     float chipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces whose arrises broke after the glaze was fired, the rest glazed over their breaks");
     uint32_t seed SEED("Draw of the cuts and the breaks");
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(panel.repeat))}}; }
+#endif
     STAGE
 } material_ceramic_glazing;
 
@@ -172,7 +177,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
     enum Stream : uint { breaking = 1U, covering = 16U };
 
     constexpr float flux = 1.5F;
-    const Tile_frame frame = Tile_frame::of(held.unit, tile, seed);
+    const Tile_frame frame = Tile_frame::of(held.unit, tile, seed, panel);
     const uint chosen = row_where(glazes, [&](const uint index) {
         const material_piece_selection pieces = glazes.first[index].pieces;
         return pieces.holds(held.unit, branch(seed, covering + index));
