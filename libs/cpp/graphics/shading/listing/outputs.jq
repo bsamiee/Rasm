@@ -88,7 +88,7 @@ def ranged: . as $book | ([$book.kinds[] | keys[] | select($book.homes[.].path |
             else (if .count == null then "" else range(.count) | "[\(.)]" end) as $index | $part.fields as $fields | $fields[] | select(apart($fields) | not)
                 | limited($table; "\($named)\($index).\(.name)" | ltrimstr("."); "\($at)\($index).\(.name)" | ltrimstr(".")) end;
       def table($called; rows): [rows] | select(. != []) | specialized($called; "Limit"; .[]);
-      headers("#include \"graphics/shading/limits.hpp\"", (if $followed == [] then empty else "#include \"graphics/shading/fields/members.hpp\"" end)), ($followed[] as $record | specialized("field_members<\($record)>"; "field_member"; $book | field_members($record))),
+      headers("#include <array>\n#include <cstddef>\n#include <span>\n\n#include \"graphics/shading/limits.hpp\"", (if $followed == [] then empty else "#include \"graphics/shading/fields/members.hpp\"" end)), ($followed[] as $record | specialized("field_members<\($record)>"; "field_member"; $book | field_members($record))),
       "\nnamespace graphics::shading {",
       ($book.records | to_entries[] | select(.value != null and ($book.homes[.key].path | owned($book.own))) | .key as $record | .value.fields as $fields
           | table("limits_of<\($record)>"; {type: $record, notes: {}} | limited($record; ""; "")),

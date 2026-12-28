@@ -9,7 +9,7 @@ add_library(${PROJECT_NAME} STATIC ${units})
 target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME} graphics/shading)
 target_presets(${PROJECT_NAME} graphics/shading)
-target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS FILES limits.hpp)
+target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS FILES fields/members.hpp limits.hpp)
 target_sources(${PROJECT_NAME} INTERFACE FILE_SET listing TYPE SOURCES BASE_DIRS ../.. FILES ${generator})
 target_link_libraries(${PROJECT_NAME} PRIVATE "$<BUILD_LOCAL_INTERFACE:rasm-outcomes>")
 
