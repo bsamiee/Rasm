@@ -194,7 +194,7 @@ static inline auto region_outside(const float2 point, const effect_layer_region 
     return metal::max(metal::max(beyond.x, beyond.y) - region.growth, 0.0F);
 }
 
-static inline auto region_contour(const Site at, const effect_layer_region region) -> Shape_contour {
+static inline auto region_contour(const Site& at, const effect_layer_region region) -> Shape_contour {
     const float2 point = at.local();
     const auto walled = [&]() -> Shape_contour {
         const device effect_layer_side* const rows = reinterpret_cast<const device effect_layer_side*>(at.payload + region.first_side);
@@ -237,7 +237,7 @@ struct Layer_outline {
 
     auto measured() const -> bool { return source != effect_layer_outline_source_alpha || count > 0U; }
 
-    MEANING("Place on the outline as it is stated of a place on it as it is stretched") auto unstretched(const Site at) const -> Site {
+    MEANING("Place on the outline as it is stated of a place on it as it is stretched") auto unstretched(const Site& at) const -> Site {
         return with<&Site::position>(at, at.bounds.xy + middle + (at.local() - middle) * inverse);
     }
 
@@ -248,7 +248,7 @@ struct Layer_outline {
     }
 
     MEANING("The regions as they run together, each with what it carries into the joint") template <typename Carried, typename Fill>
-    [[gnu::always_inline]] auto joined(const Site at, const Fill fill) const -> Shape_join<Carried> {
+    [[gnu::always_inline]] auto joined(const Site& at, const Fill fill) const -> Shape_join<Carried> {
         return fold(Steps<effect_layer_most_regions>(count), Shape_join<Carried>{flow, Carried(0.0F)}, [&](const uint index, const Shape_join<Carried> held) {
             const effect_layer_region region = regions[index];
             const auto nearby = [&] {
@@ -259,7 +259,7 @@ struct Layer_outline {
         });
     }
 
-    MEANING("The one region it is, or the rectangle around all of it") auto around(const Site at) const -> effect_layer_region {
+    MEANING("The one region it is, or the rectangle around all of it") auto around(const Site& at) const -> effect_layer_region {
         const auto spanned = [&] {
             const float4 corners = fold(Steps<effect_layer_most_regions>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint index, const float4 held) {
                 const float4 rectangle = regions[index].rectangle;
@@ -270,7 +270,7 @@ struct Layer_outline {
         return source == effect_layer_outline_source_bounds || !measured() ? effect_layer_region{.rectangle = float4(float2(0.0F), at.bounds.zw)} : count == 1U ? regions[0] : spanned();
     }
 
-    MEANING("Distance to it as it is stated. Opacity has a distance where one region reads it from the picture beside the layer") auto contour(const Site at) const -> Shape_contour {
+    MEANING("Distance to it as it is stated. Opacity has a distance where one region reads it from the picture beside the layer") auto contour(const Site& at) const -> Shape_contour {
         const auto run_together = [&] { return joined<float>(at, [](const uint, const Shape_contour) { return 0.0F; }).contour(); };
         return source == effect_layer_outline_source_bounds || count == 1U ? region_contour(at, around(at)) : run_together();
     }
@@ -280,12 +280,12 @@ struct Layer_mark {
     Shape_contour contour;
     float cover MEANING("Share of the pixel inside it, by the opacity of the layer where that is the outline");
 
-    static auto of(const Site at, const effect_layer_shape shape, const device effect_layer_region* const regions) -> Layer_mark {
+    static auto of(const Site& at, const effect_layer_shape shape, const device effect_layer_region* const regions) -> Layer_mark {
         const Shape_contour contour = Layer_outline{shape.source, shape.flow, regions, shape.regions}.contour(at);
         return {contour, shape.source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel))};
     }
 
-    static auto of(const Site at, const effect_layer_shape shape) -> Layer_mark { return of(at, shape, at.items<effect_layer_region>()); }
+    static auto of(const Site& at, const effect_layer_shape shape) -> Layer_mark { return of(at, shape, at.items<effect_layer_region>()); }
 };
 
 #endif

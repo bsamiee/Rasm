@@ -95,7 +95,7 @@ struct Mosaic_cell {
 
 // --- [PICTURES]
 
-static inline auto drawn(const effect_image record, const Site at) -> float4 {
+static inline auto drawn(const effect_image record, const Site& at) -> float4 {
     const float4 margin(record.margin);
     const float2 whole = at.extent() + margin.xy + margin.zw;
     const float2 place = at.position - at.bounds.xy + margin.xy;
@@ -135,7 +135,7 @@ template <typename Read>
     return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel, uint2(at.texel())}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
-static inline auto drawn(const imaging_gain_map record, const Site at) -> float4 {
+static inline auto drawn(const imaging_gain_map record, const Site& at) -> float4 {
     const auto boosted = [&] {
         const shading_color_encoding light{at.encoding.primaries, shading_color_transfer_linear};
         const float4 lit = record.shown(convert_display_encoding(at.color, at.encoding, light), at.image.sample(at.uv()));
@@ -233,7 +233,7 @@ template <typename Layer, typename Read>
 
 // --- [LINES]
 
-static inline auto drawn(const thread imaging_hatching& record, const Site at) -> float4 {
+static inline auto drawn(const thread imaging_hatching& record, const Site& at) -> float4 {
     const float2 point = at.position - at.bounds.xy;
     const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };

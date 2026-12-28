@@ -268,7 +268,7 @@ static inline auto drawn(const thread effect_background_studio& record, const Si
     return grained.laid(float4(fill.rgb * (1.0F - shadow), fill.a));
 }
 
-static inline auto drawn(const thread effect_background_curtains& record, const Site at) -> Lit_layer {
+static inline auto drawn(const thread effect_background_curtains& record, const Site& at) -> Lit_layer {
     const float2 uv = at.uv();
     const auto curtain = [&](const uint place, const float4 sum) {
         const float index = float(place);
@@ -323,7 +323,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
     return grained.laid(float4(color.rgb * record.ambient + glint, color.a));
 }
 
-static inline auto drawn(const thread effect_background_strands& record, const Site at) -> Lit_layer {
+static inline auto drawn(const thread effect_background_strands& record, const Site& at) -> Lit_layer {
     const float2 uv = at.uv();
     const auto wave = [&](const float2 bends, const uint seed) {
         const float4 noise = perlin_noise<float4>(float3(uv.x * bends.x, bends.y * bearing(math_tau * record.phase)), seed);
