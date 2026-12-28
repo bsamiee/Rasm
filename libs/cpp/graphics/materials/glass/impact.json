@@ -1,12 +1,43 @@
 {
     "field_star_crack": {
-        "stone": { "source": "Forks of 32.4 degrees as in a bent strip, NIST SP 960-16e3 table 4.1. The rest is chosen", "unevenness": 0.75, "straying": 0.45, "forks": 3, "forking": 0.11, "fork_angle": 0.565, "first": 0.014, "growth": 1.75, "concentric": 0.7, "reach": 0.16, "chord": 0.85, "arc": 1.5, "drift": 0.5, "stepping": 0.03 },
+        "stone": {
+            "source": "Forks of 32.4 degrees as in a bent strip, NIST SP 960-16e3 table 4.1. The rest is chosen",
+            "unevenness": 0.75,
+            "straying": 0.45,
+            "forks": 3,
+            "forking": 0.11,
+            "fork_angle": 0.565,
+            "first": 0.014,
+            "growth": 1.75,
+            "concentric": 0.7,
+            "reach": 0.16,
+            "chord": 0.85,
+            "arc": 1.5,
+            "drift": 0.5,
+            "stepping": 0.03
+        },
         "hammer": { "base": "stone", "unevenness": 0.65, "forking": 0.16, "first": 0.022, "growth": 1.55, "concentric": 0.85, "reach": 0.26, "chord": 0.8, "arc": 2.2, "drift": 0.4, "stepping": 0.02, "source": "Chosen for a blunt head that cracks a wider ring than a stone" },
         "bullet": { "unevenness": 0.85, "straying": 0.3, "forks": 1, "forking": 0.03, "fork_angle": 0.565, "first": 0.005, "growth": 1.42, "concentric": 0.95, "reach": 0.045, "chord": 0.7, "arc": 1.2, "drift": 0.6, "stepping": 0.03 },
         "laminated": { "unevenness": 0.75, "straying": 0.4, "forks": 3, "forking": 0.05, "fork_angle": 0.565, "first": 0.006, "growth": 1.38, "concentric": 1.0, "reach": 0.22, "chord": 0.8, "arc": 1.8, "drift": 0.6, "stepping": 0.03 },
-        "toughened": { "source": "NIST SP 960-16e3 table 4.1 has forks of 111 degrees, wider than a branch leaves its crack here. The rest is chosen", "unevenness": 0.9, "straying": 0.5, "forks": 4, "forking": 0.007, "fork_angle": 1.45, "first": 0.006, "growth": 1.5, "concentric": 0.8, "reach": 0.3, "chord": 0.6, "arc": 0.8, "drift": 0.3, "stepping": 0.05 },
+        "toughened": {
+            "source": "NIST SP 960-16e3 table 4.1 has forks of 111 degrees, wider than a branch leaves its crack here. The rest is chosen",
+            "unevenness": 0.9,
+            "straying": 0.5,
+            "forks": 4,
+            "forking": 0.007,
+            "fork_angle": 1.45,
+            "first": 0.006,
+            "growth": 1.5,
+            "concentric": 0.8,
+            "reach": 0.3,
+            "chord": 0.6,
+            "arc": 0.8,
+            "drift": 0.3,
+            "stepping": 0.05
+        },
         "chip": { "unevenness": 0.55, "straying": 0.5, "forks": 1, "forking": 0.012, "fork_angle": 0.565, "first": 0.004, "growth": 2.0, "concentric": 0.0, "reach": 0.02 }
     },
+    "material_strands": { "crack_hairs": { "length": 0.012, "length_spread": 1.3, "width": 6e-5, "width_spread": 0.7, "orientation": 1.5708, "orientation_spread": 0.07, "density": 0.012, "density_spread": 0.8, "taper": 0.8 } },
     "material_glass_blow": {
         "stone": { "cracks": { "base": "stone", "center": [0.15, 0.15], "radials": 16 }, "hole": 0.006, "spall": 0.015, "depth": 0.8, "crushed": 0.0015, "haired": 0.05, "dropped": 0.12 },
         "hammer": { "cracks": { "base": "hammer", "center": [0.15, 0.15], "radials": 22 }, "hole": 0.016, "crater": 0.02, "spall": 0.03, "depth": 0.7, "crushed": 0.009, "haired": 0.07, "dropped": 0.35 },
@@ -23,13 +54,24 @@
             "lean": 0.28,
             "hackle": 0.0018,
             "stretch": 5.0,
-            "hairs": { "length": 0.012, "length_spread": 1.3, "width": 6e-5, "width_spread": 0.7, "orientation": 1.5708, "orientation_spread": 0.07, "density": 0.012, "density_spread": 0.8, "taper": 0.8, "seed": 31 },
+            "hairs": { "base": "crack_hairs", "seed": 31 },
             "crumb": 0.0011,
             "tilt": 0.009,
             "share": 0.12,
             "scatter": 0.7,
             "seed": 1,
             "source": "Radial cracks grow with the root of the speed and the cube root of the thickness, Vandenberghe, Vermorel and Villermaux, Phys. Rev. Lett. 110, 174302 (2013), which gives 24 at 5 m/s through 4 mm. Their glass was 0.15 mm thick, so the count is chosen. Forks, tilt and roughness are chosen"
+        },
+        "strain_crack": {
+            "blows": [{ "cracks": { "radials": 2, "unevenness": 0.6, "straying": 0.9, "forks": 1, "forking": 0.05, "fork_angle": 0.36, "first": 0.02, "growth": 2.0, "reach": 0.1 } }],
+            "plies": 1,
+            "broken": 1,
+            "opening": 8e-5,
+            "lean": 0.12,
+            "share": 0.2,
+            "scatter": 0.5,
+            "seed": 18,
+            "source": "Chosen for a pane strained by heat or a slammed sash, one crack that wanders from edge to edge with a clean face. Forks of 20.8 degrees as under twist, NIST SP 960-16e3 table 4.1"
         },
         "second_blow": {
             "base": "stone",
@@ -41,23 +83,21 @@
             "source": "Cracks of a second impact end at those formed before it, Tennessee Bureau of Investigation, Order of Breakage Determination, 2022. Radial counts as for one stone"
         },
         "bullet": {
+            "base": "stone",
             "blows": ["bullet"],
-            "plies": 1,
-            "broken": 1,
             "opening": 0.00015,
             "roughness": 0.2,
             "lean": 0.4,
             "hackle": 0.0009,
             "stretch": 4.0,
-            "hairs": { "length": 0.006, "length_spread": 1.3, "width": 5e-5, "width_spread": 0.7, "orientation": 1.5708, "orientation_spread": 0.07, "density": 0.03, "density_spread": 0.8, "taper": 0.8, "seed": 32 },
             "crumb": 0.0007,
             "tilt": 0.012,
-            "share": 0.12,
-            "scatter": 0.7,
             "seed": 2,
-            "source": "Holes 4.1 to 6.7 mm wide from a 4.5 mm air rifle, doi 10.1186/s41935-019-0128-4, and more concentric than radial cracks, doi 10.1186/s41935-026-00608-8. Lengths and roughness are chosen"
+            "source": "Holes 4.1 to 6.7 mm wide from a 4.5 mm air rifle, doi 10.1186/s41935-019-0128-4, and more concentric than radial cracks, doi 10.1186/s41935-026-00608-8. Lengths and roughness are chosen",
+            "hairs": { "base": "crack_hairs", "length": 0.006, "width": 5e-5, "density": 0.03, "seed": 32 }
         },
         "laminated": {
+            "base": "stone",
             "blows": [{ "cracks": { "base": "laminated", "center": [0.15, 0.15], "radials": 22 }, "crater": 0.004, "depth": 0.5, "crushed": 0.004, "dropped": 0.06, "haired": 0.045 }],
             "plies": 2,
             "broken": 2,
@@ -66,13 +106,11 @@
             "lean": 0.3,
             "hackle": 0.0012,
             "stretch": 6.0,
-            "hairs": { "length": 0.011, "length_spread": 1.3, "width": 6e-5, "width_spread": 0.7, "orientation": 1.5708, "orientation_spread": 0.07, "density": 0.03, "density_spread": 0.8, "taper": 0.8, "seed": 33 },
             "crumb": 0.0008,
             "tilt": 0.006,
-            "share": 0.12,
-            "scatter": 0.7,
             "seed": 3,
-            "source": "Chosen for two plies that cracked apart and stayed on their interlayer"
+            "source": "Chosen for two plies that cracked apart and stayed on their interlayer",
+            "hairs": { "base": "crack_hairs", "length": 0.011, "density": 0.03, "seed": 33 }
         },
         "shop_window": {
             "base": "laminated",

@@ -26,6 +26,10 @@
             "up": [0.0, 0.0, 0.0, 2.0]
         }
     },
+    "material_units": {
+        "modules": { "cell": "stack", "tolerance": { "shift": [0.001, 0.001], "tilt": [0.0015, 0.0015], "turn": 0.0006, "reach": 0.1, "span": 1.0 }, "edge": "square", "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
+        "cells": { "cell": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "square", "turns": 1 }
+    },
     "material_electrode": {
         "silver_fingers": { "color": [0.72, 0.71, 0.68], "roughness": 0.45, "width": 4e-5, "rise": 1.5e-5, "count": 100, "overhang": -0.0012 },
         "fine_fingers": { "base": "silver_fingers", "width": 2.7e-5, "count": 140, "source": "27 um, standard in 2023, ITRPV 15th edition" },
@@ -33,27 +37,23 @@
         "wires": { "color": [0.82, 0.81, 0.79], "roughness": 0.25, "width": 0.00026, "rise": 0.00022, "count": 16, "overhang": 0.0016, "source": "Round copper wire of 260 um, standard in 2025, ITRPV 17th edition" },
         "collectors": { "color": [0.82, 0.81, 0.79], "roughness": 0.32, "width": 0.005, "rise": 0.0003, "overhang": 0.006 }
     },
-    "material_module_frame": { "silver_frame": { "metal": { "color": [0.72, 0.73, 0.74], "roughness": 0.42, "ior": 1.5, "metalness": 1.0 }, "width": 0.011, "rise": 0.0015 }, "black_frame": { "metal": { "color": [0.012, 0.012, 0.013], "roughness": 0.4, "ior": 1.65 }, "width": 0.011, "rise": 0.0015 } },
-    "material_face": { "solar": { "base": "rolled", "figures": [{ "pitch": [0.0012, 0.0012], "depth": 2e-5, "rounding": 0.6, "scatter": 0.6, "spread": 0.4 }], "roughness": 0.08, "seed": 1 } },
     "material_photovoltaic": {
         "monocrystalline": {
-            "modules": { "cell": "stack", "tolerance": { "shift": [0.001, 0.001], "tilt": [0.0015, 0.0015], "turn": 0.0006, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [0.992, 1.65], "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
-            "cells": { "cell": "pseudo_square", "tolerance": { "shift": [0.0002, 0.0002], "turn": 0.001, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [0.15675, 0.15675], "joint": [0.002, 0.002], "turns": 1 },
+            "modules": { "base": "modules", "size": [0.992, 1.65] },
+            "cells": { "base": "cells", "cell": "pseudo_square", "tolerance": { "shift": [0.0002, 0.0002], "turn": 0.001 }, "size": [0.15675, 0.15675], "joint": [0.002, 0.002] },
             "columns": 6,
             "rows": 10,
             "wafer": { "absorber": "conductor_silicon", "roughness": 0.42, "texture": 0.92, "film": 0.075, "film_ior": 2.05, "film_drift": 0.02, "film_spread": 0.02, "seed": 1 },
             "fingers": "silver_fingers",
             "busbars": "busbars",
             "collectors": "collectors",
-            "backing": [0.78, 0.79, 0.78],
-            "backing_roughness": 0.6,
-            "cover": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032 },
-            "frame": "silver_frame",
-            "source": "60 cells. Wafer of 156.75 mm from ingots 210 mm across is the trade's M2 size, no source read. Silicon from Aspnes at refractiveindex.info, CC0. Nitride film near 75 nm is chosen"
+            "source": "60 cells. Wafer of 156.75 mm from ingots 210 mm across is the trade's M2 size, no source read. Silicon from Aspnes at refractiveindex.info, CC0. Nitride film near 75 nm is chosen",
+            "backing": { "color": [0.78, 0.79, 0.78], "roughness": 0.6 },
+            "ambient": 1.49
         },
         "half_cut": {
-            "modules": { "cell": "stack", "tolerance": { "shift": [0.001, 0.001], "tilt": [0.0015, 0.0015], "turn": 0.0006, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [1.134, 1.722], "joint": [0.02, 0.02], "depth": 0.03, "turns": 1 },
-            "cells": { "cell": "half_cut", "tolerance": { "shift": [0.00015, 0.00015], "turn": 0.0008, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [0.182, 0.091], "joint": [0.0015, 0.0015], "turns": 1 },
+            "modules": { "base": "modules", "size": [1.134, 1.722], "depth": 0.03 },
+            "cells": { "base": "cells", "cell": "half_cut", "tolerance": { "shift": [0.00015, 0.00015], "turn": 0.0008 }, "size": [0.182, 0.091], "joint": [0.0015, 0.0015] },
             "columns": 6,
             "rows": 18,
             "parting": 0.014,
@@ -61,14 +61,12 @@
             "fingers": "fine_fingers",
             "busbars": "wires",
             "collectors": "collectors",
-            "backing": [0.78, 0.79, 0.78],
-            "backing_roughness": 0.6,
-            "cover": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032 },
-            "frame": "silver_frame",
-            "source": "108 half cells of 182 mm in 1722 by 1134 by 30 mm with cells 1.5 mm apart, M10 module datasheets"
+            "source": "108 half cells of 182 mm in 1722 by 1134 by 30 mm with cells 1.5 mm apart, M10 module datasheets",
+            "backing": { "color": [0.78, 0.79, 0.78], "roughness": 0.6 },
+            "ambient": 1.49
         },
-        "black": { "base": "half_cut", "wafer": { "film": 0.071, "seed": 3 }, "backing": [0.012, 0.012, 0.013], "backing_roughness": 0.5, "collectors": { "color": [0.03, 0.03, 0.032], "roughness": 0.5 }, "frame": "black_frame", "source": "Half-cut module with a black sheet, black collectors and a black frame" },
-        "bifacial": { "base": "half_cut", "modules": { "size": [1.134, 2.278] }, "rows": 24, "see_through": 1.0, "wafer": { "seed": 4 }, "cover": { "thickness": 0.002 }, "source": "144 half cells between two sheets of 2 mm glass. Length follows the cells" },
+        "black": { "base": "half_cut", "wafer": { "film": 0.071, "seed": 3 }, "collectors": { "color": [0.03, 0.03, 0.032], "roughness": 0.5 }, "source": "Half-cut module with a black sheet and black collectors", "backing": { "color": [0.012, 0.012, 0.013], "roughness": 0.5 } },
+        "bifacial": { "base": "half_cut", "modules": { "size": [1.134, 2.278] }, "rows": 24, "wafer": { "seed": 4 }, "source": "144 half cells between two sheets of 2 mm glass. Length follows the cells", "backing": "low_iron_glass", "backing_thickness": 0.002 },
         "shingled": {
             "base": "monocrystalline",
             "modules": { "size": [1.0, 1.64] },
@@ -77,11 +75,10 @@
             "rows": 53,
             "busbars": { "count": 0 },
             "fingers": { "overhang": 0.0 },
-            "backing": [0.012, 0.012, 0.013],
             "collectors": { "overhang": 0.003 },
-            "frame": "black_frame",
             "wafer": { "seed": 5 },
-            "source": "Cells cut in 5 strips that lap by 1.4 mm. Lap and module size are chosen"
+            "source": "Cells cut in 5 strips that lap by 1.4 mm. Lap and module size are chosen",
+            "backing": { "color": [0.012, 0.012, 0.013] }
         },
         "back_contact": {
             "base": "monocrystalline",
@@ -93,9 +90,8 @@
             "busbars": { "count": 0 },
             "collectors": { "width": 0.0 },
             "wafer": { "texture": 0.97, "film": 0.07, "seed": 6 },
-            "backing": [0.012, 0.012, 0.013],
-            "frame": "black_frame",
-            "source": "All metal behind the cells, so the face shows wafers alone. 104 cells of 125 mm, module size chosen"
+            "source": "All metal behind the cells, so the face shows wafers alone. 104 cells of 125 mm, module size chosen",
+            "backing": { "color": [0.012, 0.012, 0.013] }
         },
         "polycrystalline": {
             "base": "monocrystalline",
@@ -104,8 +100,8 @@
             "source": "Mean crystals of 3.4 to 8.2 mm on wafers of 156 mm, PubMed 22966635 and Sol. Energy Mater. Sol. Cells S0927024818302976. Etching, twins and spread are chosen"
         },
         "cadmium_telluride": {
-            "modules": { "cell": "stack", "tolerance": { "shift": [0.001, 0.001], "tilt": [0.0015, 0.0015], "turn": 0.0006, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [1.232, 2.009], "joint": [0.02, 0.02], "depth": 0.048, "turns": 1 },
-            "cells": { "cell": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [1.196, 0.00705], "joint": [0.0, 0.0003], "turns": 1 },
+            "modules": { "base": "modules", "size": [1.232, 2.009], "depth": 0.048 },
+            "cells": { "base": "cells", "size": [1.196, 0.00705], "joint": [0.0, 0.0003] },
             "columns": 1,
             "rows": 264,
             "wafer": {
@@ -120,15 +116,13 @@
                 "seed": 8
             },
             "collectors": { "color": [0.05, 0.05, 0.055], "roughness": 0.5, "width": 0.004, "rise": 0.0001, "overhang": 0.006 },
-            "backing": [0.02, 0.02, 0.022],
-            "backing_roughness": 0.4,
-            "cover": { "glass": "low_iron_glass", "face": "floated", "thickness": 0.0028 },
-            "frame": "black_frame",
-            "source": "264 cells in 2009 by 1232 mm, First Solar Series 6. Sputtered CdTe over a CdS window, Treharne et al. 2011 at refractiveindex.info, CC0. Window thickness is chosen"
+            "source": "264 cells in 2009 by 1232 mm, First Solar Series 6. Sputtered CdTe over a CdS window, Treharne et al. 2011 at refractiveindex.info, CC0. Window thickness is chosen",
+            "backing": { "color": [0.02, 0.02, 0.022], "roughness": 0.4 },
+            "ambient": 1.49
         },
         "amorphous_silicon": {
-            "modules": { "cell": "stack", "tolerance": { "shift": [0.001, 0.001], "tilt": [0.0015, 0.0015], "turn": 0.0006, "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [1.1, 1.3], "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
-            "cells": { "cell": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "square", "size": [0.0102, 1.26], "joint": [0.0003, 0.0], "turns": 1 },
+            "modules": { "base": "modules", "size": [1.1, 1.3] },
+            "cells": { "base": "cells", "size": [0.0102, 1.26], "joint": [0.0003, 0.0] },
             "columns": 103,
             "rows": 1,
             "wafer": {
@@ -143,24 +137,22 @@
                 "film_drift": 0.03,
                 "seed": 9
             },
-            "backing": [0.02, 0.018, 0.018],
-            "backing_roughness": 0.4,
-            "cover": { "glass": "low_iron_glass", "face": "floated", "thickness": 0.0032 },
-            "source": "Film from Pierce and Spicer 1972 at refractiveindex.info, CC0. Oxide window, strips and size are chosen, without a frame"
+            "source": "Film from Pierce and Spicer 1972 at refractiveindex.info, CC0. Oxide window, strips and size are chosen, without a frame",
+            "backing": { "color": [0.02, 0.018, 0.018], "roughness": 0.4 },
+            "ambient": 1.49
         },
         "encapsulated": {
             "base": "monocrystalline",
             "modules": { "size": [1.2, 1.8] },
-            "see_through": 1.0,
-            "cover": { "face": "floated", "thickness": 0.006 },
-            "frame": { "width": 0.0 },
             "cells": { "joint": [0.025, 0.025] },
             "columns": 6,
             "rows": 9,
             "busbars": { "overhang": 0.03 },
             "collectors": { "overhang": 0.02 },
             "wafer": { "seed": 10 },
-            "source": "Cells spread between two sheets of glass for a roof that lets light in. Spacing is chosen"
+            "source": "Cells spread between two sheets of glass for a roof that lets light in. Spacing is chosen",
+            "backing": "low_iron_glass",
+            "backing_thickness": 0.006
         },
         "aged": {
             "base": "polycrystalline",
@@ -175,18 +167,9 @@
                 "browned": [0.86, 0.68, 0.3],
                 "browning": 0.75,
                 "bleached": 0.0065,
-                "dust": [0.36, 0.31, 0.24],
-                "veil": 0.05,
-                "band": 0.022,
-                "caked": 0.62,
                 "seed": 12
             },
-            "source": "Snail trails 5 to 9 mm wide on silver at cracks and cell edges, Energy Procedia 38, 498 (2013). Browning over the middle of cells with a clear band of 3 to 10 mm, US 6093757. Its depth, the cracks and the dust are chosen"
+            "source": "Snail trails 5 to 9 mm wide on silver at cracks and cell edges, Energy Procedia 38, 498 (2013). Browning over the middle of cells with a clear band of 3 to 10 mm, US 6093757. Its depth and the cracks are chosen"
         }
-    },
-    "material_cover_glass": {
-        "solar": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032, "source": "Glass 3.2 mm thick, module datasheets" },
-        "picture": { "glass": "clear_glass", "face": "floated", "thickness": 0.002, "source": "Chosen for the glass over a framed print" },
-        "tabletop": { "glass": "clear_glass", "face": "floated", "thickness": 0.01, "source": "Chosen for a sheet over a table" }
     }
 }

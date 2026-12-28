@@ -1,11 +1,9 @@
 #pragma once
 
-#include "cover.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/parameter.h"
@@ -16,9 +14,7 @@
 typedef enum material_photovoltaic_constituent : uint32_t {
     material_photovoltaic_constituent_cell,
     material_photovoltaic_constituent_metal,
-    material_photovoltaic_constituent_backing,
-    material_photovoltaic_constituent_frame,
-    material_photovoltaic_constituent_dust
+    material_photovoltaic_constituent_backing
 } material_photovoltaic_constituent;
 
 typedef struct material_electrode {
@@ -53,12 +49,6 @@ typedef struct material_wafer {
 #endif
 } material_wafer;
 
-typedef struct material_module_frame {
-    material_constituent metal MEANING("Anodized or painted metal");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Breadth of its lip over the glass, 0 for a module without one") USUAL(0.008F, 0.015F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of the lip above the glass") USUAL(0.001F, 0.003F);
-} material_module_frame;
-
 typedef struct material_module_wear {
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cells with cracks through the wafer");
     field_star_crack cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
@@ -69,10 +59,6 @@ typedef struct material_module_wear {
     packed_float3 browned COLOR("Light sealant over the middle of a cell lets through once, linear Rec.709");
     float browning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that browning reached so far");
     float bleached PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from an edge or a crack over which air keeps the sealant clear") USUAL(0.003F, 0.01F);
-    packed_float3 dust COLOR("Color of the dust on the glass, linear Rec.709");
-    float veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it stops over the whole face") USUAL(0.0F, 0.1F);
-    float band PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height of the band that rain left drying behind the lower lip, 0 for none") USUAL(0.005F, 0.06F);
-    float caked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it stops in that band");
     uint32_t seed MEANING("Draw of the wear");
 } material_module_wear;
 
@@ -86,18 +72,15 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
     material_electrode fingers MEANING("Fine lines that gather the current");
     material_electrode busbars MEANING("Ribbons or wires across them that lead it from cell to cell");
     material_electrode collectors MEANING("Ribbons across both ends and the middle of a module that join its strings, the overhang giving their distance from the last cell");
-    packed_float3 backing COLOR("Color of the sheet behind the cells, linear Rec.709");
-    float backing_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that sheet");
-    float see_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light between the cells that passes through the module, 1 for glass on both sides");
-    material_cover_glass cover MEANING("Glass and sealant over the cells, bare cells where it has no thickness");
-    material_module_frame frame;
+    material_constituent backing MEANING("Sheet behind the cells, or the glass that lets light through between them");
+    float backing_thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of that sheet") USUAL(0.0003F, 0.006F);
+    float ambient PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of what lies on the cells, 1 for bare ones and 1.49 for sealant under a cover");
     material_module_wear wear;
     STAGE
 } material_photovoltaic;
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -205,69 +188,40 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const Dual<2> crack = cracked ? star.nearest().distance : Dual<2>(INFINITY);
     const float sheltered = metal::min(-bare.edge.value, crack.value);
 
+    const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
+    const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
+    const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) {
+        return before.replaced(ribbon.surface(passed * stained), cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
+    };
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);
         const float drift = wafer.film_drift > 0.0F && side > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(branch(wafer.seed, cell), 4U)).standard().x : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
-        const float3 color = wafer.reflected(coating, wafer.etched(at, cell), cover.thickness > 0.0F ? cover.glass.index() : 1.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
-            metallic_beneath(dielectric_surface(), color, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);
+            metallic_beneath(dielectric_surface(), wafer.reflected(coating, wafer.etched(at, cell), ambient) * passed, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);
         const float turned = wear.trail > 0.0F ? wear.trailed * (1.0F - smootherstep(0.6F * wear.trail, wear.trail, sheltered)) : 0.0F;
-        const Dual<2> silver = fingers.line(y, x, extent.yx);
-        const Surface_state gathered =
-            sound.replaced(fingers.surface(metal::mix(float3(1.0F), float3(wear.stain), turned)), silver, material_photovoltaic_constituent_metal).raised(silver * fingers.rise);
+        const Surface_state gathered = strung(sound, fingers, fingers.line(y, x, extent.yx), metal::mix(float3(1.0F), float3(wear.stain), turned));
         const Dual<2> split = cracked ? outline_coverage(crack, wear.opening) : Dual<2>();
         return gathered.replaced(dielectric_surface(float3(0.0F), 1.0F), split, material_photovoltaic_constituent_cell);
     };
-    const auto sheet = dielectric_surface(float3(backing), backing_roughness);
-    const auto back = see_through > 0.0F ? phase_mixed(sheet, cover.glass.filling(dielectric_surface(float3(1.0F), 0.0F), cover.thickness), see_through) : sheet;
+    const auto back = backing.filling(dielectric_surface(float3(1.0F), backing.roughness), backing_thickness);
     const Surface_state open = panel.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::site>(back, uint(material_photovoltaic_constituent_backing), held.site);
     const Surface_state wafered = on_cell.value > 0.0F ? celled() : open;
-    const bool covered = on_cell.value >= 0.5F;
-    const Surface_state joined = (covered ? wafered : open)
+    const Surface_state joined = (on_cell.value >= 0.5F ? wafered : open)
                                      .with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(
                                          phase_mixed(back, wafered.surface, on_cell.value), mix(open.height, wafered.height, on_cell), mix(open.coat, wafered.coat, on_cell));
 
-    const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover) {
-        return before.replaced(ribbon.surface(), cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
-    };
     const Dual<2> from_middle = abs(plane_axis(middle, float2(0.0F, 1.0F)));
     const Dual<2> from_last = from_middle - (field.y + 0.5F * parting + collectors.overhang);
     const Dual<2> reaching = mounted && rows > 0U ? shape_coverage(from_last) : Dual<2>(1.0F);
-    const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching) : joined;
+    const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching, 1.0F) : joined;
     const auto collected = [&] {
         const Dual<2> end = outline_coverage(from_last, collectors.width);
         const Dual<2> center = parting > collectors.width ? outline_coverage(from_middle, collectors.width) : Dual<2>();
-        return strung(ribboned, collectors, max(end, center) * shape_coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x));
+        return strung(ribboned, collectors, max(end, center) * shape_coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x), 1.0F);
     };
     const Surface_state wired = mounted && collectors.width > 0.0F && metal::all(counts > 0.0F) ? collected() : ribboned;
-
-    const auto glazed = [&] {
-        const Surface_state sealed = cover.laid(wired, open.coat);
-        const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
-        const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
-        return sealed.with<&Surface_state::surface>(with<&metal_surface_properties::coat>(sealed.surface, float4(sealed.surface.coat.rgb * passed, sealed.surface.coat.a)));
-    };
-    const Surface_state module = cover.thickness > 0.0F ? glazed() : wired;
-
-    const auto soiled = [&] {
-        const float pixel = held.site.footprint();
-        const float low = middle.point.y - (panel.unit.half_extent[1] - frame.width);
-        const float tide = wear.band * (1.0F + 0.35F * undulation(held.site, float3(4.0F * wear.band), branch(wear.seed, 5U)).value);
-        const float caked = mounted && wear.band > 0.0F ? wear.caked * (1.0F - smootherstep(0.6F * tide, tide, -low)) : 0.0F;
-        const float share = 1.0F - (1.0F - caked) * (1.0F - metal::saturate(wear.veil * uneven(held.site.point, 0.2F, brownian, 0.6F, pixel, branch(wear.seed, 6U))));
-        return module.replaced(dielectric_surface(float3(wear.dust), 1.0F), share, material_photovoltaic_constituent_dust)
-            .with<&Surface_state::height>(select(module.height, module.coat, share > 0.5F));
-    };
-    const Surface_state outdoors = metal::max(wear.veil, wear.caked * wear.band) > 0.0F ? soiled() : module;
-    const auto framed = [&] {
-        const Dual<2> lip = unit_coverage(-panel.edge - frame.width);
-        const Dual<2> top = panel.coat + cover.thickness + frame.rise;
-        return outdoors.replaced(frame.metal.surface(), lip, material_photovoltaic_constituent_frame)
-            .with<&Surface_state::height, &Surface_state::coat>(mix(outdoors.height, top, lip), mix(outdoors.coat, top, lip));
-    };
-    const Surface_state whole = mounted && frame.width > 0.0F ? framed() : outdoors;
-    return mounted ? pierced(whole.with<&Surface_state::edge, &Surface_state::unit>(panel.edge, panel.unit)) : whole;
+    return pierced(wired.with<&Surface_state::edge, &Surface_state::bed, &Surface_state::unit>(panel.edge, panel.bed, panel.unit));
 }
 
 #endif

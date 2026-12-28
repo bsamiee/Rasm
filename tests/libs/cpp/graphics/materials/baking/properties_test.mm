@@ -135,7 +135,8 @@ auto specimens() {
             observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
             observe(
                 @{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
-            observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F), observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
+            observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F),
+            observe(@{@"stage" : @"material_glass_enamel", @"base" : @"frit"}, 0x1p-10F, {-0.15F, 0.15F}, "material_units/panes+material_glass/low_iron"),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
             observe(@{@"stage" : @"material_hide", @"base" : @"calf", @"folds" : @"crushed"}, 0x1p-11F),
@@ -198,11 +199,9 @@ auto specimens() {
                 {},
                 "material_sawing/quarter+material_bark/oak"),
             observe(
-                @{
-                    @"stage" : @"material_panel",
+                @{@"stage" : @"material_panel",
                     @"base" : @"oak_veneered",
-                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}
-                },
+                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}},
                 0x1p-12F,
                 {},
                 "material_units/wall_tile"),
