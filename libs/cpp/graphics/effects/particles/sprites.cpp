@@ -102,7 +102,7 @@ auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const
 auto draw(Plan& plan, const effect_sprites& settings, const scheduling_request& request, const Sprite_reads& reads, const Sprite_pictures& into) -> void {
     auto drawing = settings;
     auto& iris = drawing.bokeh.iris;
-    iris.circumradius = iris.blades >= 3 && iris.squeeze > 0.0F ? imaging_iris_circumradius(iris.blades, iris.roundness) : iris.circumradius;
+    iris.circumradius = iris.blades >= 3 && iris.squeeze > 0.0F ? imaging_iris_circumradius(iris.blades, iris.roundness) : 0.0F;
     const auto tiles = Tiles::of(drawing, request);
     const auto listing = listed(plan, drawing, tiles, reads);
     const auto go_on = [&](this const auto& self, std::uint32_t round, const scheduling::Groups& groups, Resource resumed, Resource waits) -> void {
