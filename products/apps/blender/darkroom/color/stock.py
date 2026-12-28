@@ -18,7 +18,7 @@ from rasm.datablocks.rna.values import Value
 from ..effects.finish import edges, patterns
 from ..effects.formation.film import FilmStock, STOCKS
 from ..effects.grade.colorimetry import TEMPERATURE, white_balance
-from ..effects.grade.exposure import exposure, STOPS
+from ..effects.grade.exposure import Exposure
 from ..effects.grade.grain import FILM, grain, GRANULARITY
 from ..effects.grade.primary import GAIN, OFFSET, primary, S_CONTRAST, saturation, SCALE, SLOPE, VIBRANCE, zones
 from ..effects.optics import glare
@@ -69,10 +69,10 @@ def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amo
 looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
     name: authored_look(name, *effects)
     for name, effects in {
-        "Daylight": ((exposure, {STOPS.key: 0.35}), (white_balance, {TEMPERATURE.key: 5600.0}), (primary, {SLOPE.key: 1.04}), (saturation, {SCALE.key: 0.98, VIBRANCE.key: 0.08})),
+        "Daylight": (Exposure(stops=0.35), (white_balance, {TEMPERATURE.key: 5600.0}), (primary, {SLOPE.key: 1.04}), (saturation, {SCALE.key: 0.98, VIBRANCE.key: 0.08})),
         "Overcast": (
             (glare.bloom, {MIX: 0.45, glare.SCATTER.key: 0.045, glare.SIZE.key: 0.26}),
-            (exposure, {STOPS.key: 0.45}),
+            Exposure(stops=0.45),
             (white_balance, {TEMPERATURE.key: 6200.0}),
             (primary, {SLOPE.key: 0.92, OFFSET_MASTER: 0.008}),
             (saturation, {SCALE.key: 0.84}),
@@ -80,7 +80,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         "Dusk": (
             (glare.bloom, {MIX: 0.65, glare.SCATTER.key: 0.06, glare.SIZE.key: 0.3}),
             (vignette, shaded_corners(mix=0.85, size=(0.44, 0.44), feather=0.36, amount=0.58, highlights=0.72)),
-            (exposure, {STOPS.key: 0.25}),
+            Exposure(stops=0.25),
             (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.45}),
             (white_balance, {TEMPERATURE.key: 7400.0}),
             (primary, {SLOPE.key: 1.08, GAIN_COLOR: (1.04, 0.98, 0.91, 1.0)}),
@@ -89,7 +89,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         "Night": (
             (glare.bloom, {MIX: 0.72, glare.SCATTER.key: 0.08, glare.SIZE.key: 0.34}),
             (vignette, shaded_corners(mix=0.75, size=(0.46, 0.46), feather=0.38, amount=0.45, highlights=0.8)),
-            (exposure, {STOPS.key: -0.65}),
+            Exposure(stops=-0.65),
             (grain, {GRAIN_AMOUNT: 0.05, MIX: 0.5}),
             (white_balance, {TEMPERATURE.key: 4400.0}),
             (primary, {SLOPE.key: 1.18, OFFSET_MASTER: -0.008, GAIN_COLOR: (0.9, 0.96, 1.06, 1.0)}),
@@ -107,14 +107,14 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
                     path_key(glare.HALO_HIGHLIGHTS, glare.SMOOTHNESS): 0.8,
                 },
             ),
-            (exposure, {STOPS.key: 0.35}),
+            Exposure(stops=0.35),
             (grain, {GRAIN_AMOUNT: 0.06, MIX: 0.85}),
             (white_balance, {TEMPERATURE.key: 5900.0}),
             film("Film"),
         ),
         "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), (zones, {S_CONTRAST.key: 1.12}), (primary, {SLOPE.key: 1.14}), (saturation, {SCALE.key: 0.0})),
         "Cyanotype": (
-            (exposure, {STOPS.key: 0.25}),
+            Exposure(stops=0.25),
             (
                 edges.edges,
                 {
@@ -134,7 +134,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             ),
         ),
         "Newsprint": (
-            (exposure, {STOPS.key: 0.15}),
+            Exposure(stops=0.15),
             (primary, {SLOPE.key: 1.12}),
             (
                 patterns.pattern,
@@ -150,7 +150,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         ),
         "High Key": (
             (glare.bloom, {MIX: 0.4, glare.SCATTER.key: 0.04, glare.SIZE.key: 0.22}),
-            (exposure, {STOPS.key: 0.85}),
+            Exposure(stops=0.85),
             (white_balance, {TEMPERATURE.key: 5800.0}),
             (primary, {SLOPE.key: 0.88, OFFSET_MASTER: 0.015}),
             (saturation, {SCALE.key: 0.82}),
@@ -163,13 +163,13 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         ),
         "Warm Plaster": (
             (glare.bloom, {MIX: 0.35, glare.SCATTER.key: 0.035, glare.SIZE.key: 0.2}),
-            (exposure, {STOPS.key: 0.3}),
+            Exposure(stops=0.3),
             (white_balance, {TEMPERATURE.key: 7100.0}),
             (primary, {SLOPE.key: 0.95, GAIN_COLOR: (1.04, 1.0, 0.94, 1.0)}),
             (saturation, {SCALE.key: 0.88, VIBRANCE.key: 0.06}),
         ),
         "Cool Steel": (
-            (exposure, {STOPS.key: 0.1}),
+            Exposure(stops=0.1),
             (white_balance, {TEMPERATURE.key: 4900.0}),
             (zones, {S_CONTRAST.key: 1.1}),
             (primary, {SLOPE.key: 1.15, GAIN_COLOR: (0.94, 0.98, 1.04, 1.0)}),

@@ -23,12 +23,13 @@ from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 
 from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
-from .exposure import exposure, STOPS
+from .exposure import Exposure, exposure
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -253,7 +254,7 @@ zones: Final = CompositorEffect(
 )
 tone_deck: Final = ToneDeck(
     controls=(
-        ToneControl(label="Light", effect=exposure, key=STOPS.key),
+        ToneControl(label="Light", effect=exposure, key=item_key(Exposure.stops)),
         ToneControl(label="Warmth", effect=white_balance, key=TEMPERATURE.key),
         ToneControl(label="Contrast", effect=primary, key=SLOPE.key),
     )

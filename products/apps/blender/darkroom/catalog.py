@@ -37,8 +37,9 @@ from .effects.formation.film import film_stock
 from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
 from .effects.grade.colorimetry import gamut_compression, primaries, white_balance
 from .effects.grade.curves import curves, hue_curves
-from .effects.grade.exposure import exposure, flicker, levels, local_exposure
+from .effects.grade.exposure import exposure, flicker, levels
 from .effects.grade.grain import grain
+from .effects.grade.local_exposure import local_exposure
 from .effects.grade.luts import cdl, lookup
 from .effects.grade.primary import primary, saturation, zones
 from .effects.optics.detail import filtering, sharpen, spatial_denoise

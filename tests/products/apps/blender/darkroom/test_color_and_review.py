@@ -97,7 +97,7 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
     assert developed.negative.density == pytest.approx(film_mod.STOCKS["Film Silver"].negative.density)
 
     exposure = extension.module("effects.grade.exposure")
-    entry = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 0.5})
+    entry = place_effect(camera_scene, exposure.exposure, values={"stops": 0.5})
     camera_scene.compositor_effects.active = entry
     stepped = settled(comparison.stepped(identity, camera_scene))
     strip = settled(extension.module("review.comparison").STRIP.bound(identity)).struct(camera_scene)
@@ -119,12 +119,12 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     tone_mod = extension.module("effects.formation.tone")
     masks = extension.module(blended.__module__)
 
-    exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    disabled_exp = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0})
+    exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 1.0})
+    disabled_exp = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0})
     disabled_exp.enable_for_render = False
 
     mixed_exp = place_effect(camera_scene, exposure_mod.exposure, values={extension.module(entered.__module__).path_key(masks.BLEND, masks.OPACITY): 0.5})
-    spatial_entry = place_effect(camera_scene, exposure_mod.local_exposure)
+    spatial_entry = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
 
     kept, faults = luts.selected(offered, identity, camera_scene, NOTHING)
@@ -226,9 +226,9 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
 
     assert exposure_mod.exposure.title in str(refused(call_operator(identity.name(bpy.types.Operator, metering.meter_exposure.key), {}), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
 
-    exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.0})
+    exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
-    place_effect(camera_scene, exposure_mod.local_exposure)
+    place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
 
     assert auto_exposure.viewport_entries(identity, camera_scene) == (neutral_entry,)
 
@@ -312,7 +312,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
         expect_slot(0.0, 0.0)
 
         slots.active = slots.new(name="Brighter")
-        place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 1.0})
+        place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
         assert settled(render.rendered(identity, camera_scene, request)) == {"FINISHED"}
         expect_slot(1.0, 100.0)
 

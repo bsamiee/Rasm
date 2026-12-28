@@ -24,7 +24,7 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.entries import Enabled
-from rasm.compositing.effects.inputs import entered, entry_value, path_key
+from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.evaluation.transforms import matrix_rows
@@ -42,7 +42,6 @@ from rasm.editors.image_editor.quads import QuadEdit, QuadHandles
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import display_color, Metrics, Spacing
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import Meter, Samples
 from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.lattices import Lattice, Logarithmic
@@ -52,6 +51,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
+from rasm.records.fields import Identifier
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.editors.viewers import READ
 from rasm.render_sessions.previews.cache import PreviewCache
@@ -251,7 +251,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     rows: SceneEffects
     exposure: CompositorEffect
-    stops: Socket
+    stops: Identifier
     gain: Gain
     title: str = "Meter Exposure"
     attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
@@ -342,7 +342,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return (
                 metering.meter
                 .stops(config, file.pixels, working=file.colorspace)
-                .bind(lambda measured: measured.map(lambda stops: entered(identity, entry, {path_key(self.stops): stops + metering.bias})).default_value(Ok(False)))
+                .bind(lambda measured: measured.map(lambda stops: entered(identity, entry, {self.stops: stops + metering.bias})).default_value(Ok(False)))
                 .map(lambda changed: Some(self.title) if changed else NOTHING)
             )
 
@@ -354,8 +354,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def nudge(entry: bpy.types.SceneCompositorEffect, offset: float, /) -> Outcome[Option[str]]:
             return (
                 entry_value(identity, entry, self.stops)
-                .bind(lambda held: converted_value(held, float, self.stops.key))
-                .bind(lambda stops: entered(identity, entry, {path_key(self.stops): stops + offset}).map(lambda _: NOTHING))
+                .bind(lambda held: converted_value(held, float, self.stops))
+                .bind(lambda stops: entered(identity, entry, {self.stops: stops + offset}).map(lambda _: NOTHING))
             )
 
         def move(target: float, scene: bpy.types.Scene, metering: Metering) -> Outcome[Option[str]]:

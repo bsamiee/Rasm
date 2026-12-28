@@ -34,6 +34,7 @@ from rasm.nodes.graphs.content import Edited, SocketMap
 from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
 from rasm.nodes.interfaces.declarations import Interface, record_interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.interfaces.ports import value_types
 from rasm.nodes.interfaces.records import bound, controls, decoded, item_key, Part
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import endpoints, links_of
@@ -91,11 +92,16 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     registers: tuple[Declaration, ...] = ()
 
     def __post_init__(self) -> None:
-        """Reads the interface from the record unless one is stated, and the key of the main control from its field path."""
+        """Reads the interface from the record unless one is stated, the key of the main control from its field path, and the range it usually covers from its field."""
         if self.interface is FROM_RECORD and self.default is not None:
             msgspec.structs.force_setattr(self, "interface", record_interface(self.default))
         if isinstance(self.main, tuple):
             msgspec.structs.force_setattr(self, "main", item_key(*self.main))
+        if self.usual is None and self.default is not None:
+            metadata = (
+                entry for key, part in controls(self.default) if key == self.main for _, entries in value_types(part.annotation) for entry in reversed(entries) if isinstance(entry, msgspec.Meta)
+            )
+            msgspec.structs.force_setattr(self, "usual", next((extra["usual"] for entry in metadata if (extra := entry.extra) is not None and "usual" in extra), None))
 
     @property
     def record(self) -> type[R]:

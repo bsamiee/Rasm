@@ -21,11 +21,12 @@ from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.editors.layout.text import Label
 from rasm.editors.rectangles import Rect
+from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 
 from ..catalog import effect_chain
-from ..effects.grade.exposure import exposure, gain, STOPS
+from ..effects.grade.exposure import Exposure, exposure, gain
 from .viewport_exposure import AutoExposure
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -58,7 +59,7 @@ def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[Answer]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-auto_exposure: Final = AutoExposure(rows=effect_chain.rows, exposure=exposure, stops=STOPS, gain=gain)
+auto_exposure: Final = AutoExposure(rows=effect_chain.rows, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
 meter_pick: Final = rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
 meter: Final = Section(
     key=AutoExposure.attachment.key,

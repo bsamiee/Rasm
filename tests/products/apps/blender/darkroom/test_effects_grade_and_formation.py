@@ -47,7 +47,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
 ) -> None:
     """`Exposure` multiplies RGB by `2**stops` across SDR, HDR, and translucent pixels while preserving alpha bit-for-bit."""
     exposure_mod = extension.module("effects.grade.exposure")
-    entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: stops})
+    entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": stops})
     plane = numpy.tile(numpy.asarray(((0.18, 0.36, 0.09, 1.0), (2.5, 0.5, 4.0, 1.0), (0.2, 0.1, 0.4, 0.5), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
     out = sampler((entry,), plane, alpha=True)
 
@@ -63,9 +63,9 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = extension.module("effects.grade.exposure")
     masks = extension.module(blended.__module__)
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, extension.vendored(path_key)(masks.BLEND, masks.OPACITY): 0.5})
-    disabled = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 4.0})
+    place_effect(camera_scene, exposure_mod.exposure, values={"stops": 1.0})
+    place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0, extension.vendored(path_key)(masks.BLEND, masks.OPACITY): 0.5})
+    disabled = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 4.0})
     disabled.enable_for_render = False
 
     assert settled(exposure_mod.gain(identity, camera_scene)) == pytest.approx(math.log2(5.0), abs=1e-5)
@@ -84,12 +84,12 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
     assert_pixels_close(leveled[..., :3], expected_levels[..., :3], rtol=0.0, atol=2e-4, label="levels-affine")
 
     uniform = numpy.full((16, 16, 4), (0.18, 0.18, 0.18, 1.0), dtype=numpy.float32)
-    local_neutral = place_effect(camera_scene, exposure_mod.local_exposure)
+    local_neutral = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
     assert_pixels_close(sampler((local_neutral,), uniform), uniform, rtol=0.0, atol=2e-3, label="local-exposure-constant")
 
     step_plane = numpy.full((16, 16, 4), (0.12, 0.12, 0.12, 1.0), dtype=numpy.float32)
     step_plane[:, 8:, :3] = 0.30
-    local_clarity = place_effect(camera_scene, exposure_mod.local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
+    local_clarity = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
     boosted = sampler((local_clarity,), step_plane)
     assert float(boosted[8, 9, 0] - boosted[8, 6, 0]) > float(step_plane[8, 9, 0] - step_plane[8, 6, 0])
     assert_pixels_close(boosted[..., 3], step_plane[..., 3], rtol=0.0, atol=1e-5, label="local-exposure-alpha")
