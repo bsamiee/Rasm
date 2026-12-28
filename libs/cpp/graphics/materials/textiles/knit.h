@@ -128,20 +128,23 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
 
     auto loop_length() const -> float { return metal::length(float2(loop.gauge.x, 4.0F * loop.gauge.y * loop.height)); }
 
+    MEANING("Courses after which its cables and its shaping come round again") auto returning() const -> uint {
+        const uint shaped = fold(Steps<field_rows_limit>(shaping.count), 1U, [&](const uint index, const uint held) { return yarn_repeat(held, shaping.first[index].returning); });
+        return fold(Steps<field_rows_limit>(cables.count), shaped, [&](const uint index, const uint held) {
+            return yarn_repeat(yarn_repeat(held, 2U * cables.first[index].courses), cables.first[index].returning);
+        });
+    }
+
     auto spacings() const -> metal::array<Pattern_steps, 3> {
         const auto stood = [&](const float height) { return height * float2(-loop.skew, 1.0F); };
         const float2 repeat = chart_repeat();
         const float2 across(repeat.x * loop.gauge.x, 0.0F);
         const Pattern_steps dyed = yarn.dyeing.steps(loop.gauge.y);
         const float drawn = loop.gauge.x / loop_length();
-        const uint shaped = fold(Steps<field_rows_limit>(shaping.count), 1U, [&](const uint index, const uint held) { return yarn_repeat(held, shaping.first[index].returning); });
-        const uint turn = fold(Steps<field_rows_limit>(cables.count), shaped, [&](const uint index, const uint held) {
-            return yarn_repeat(yarn_repeat(held, 2U * cables.first[index].courses), cables.first[index].returning);
-        });
-        const float cabled = float(turn > 1U);
+        const float cabled = float(returning() > 1U);
         return {{
             {across, stood(repeat.y * loop.gauge.y), 0.0F},
-            {cabled * across, cabled * stood(float(turn) * loop.gauge.y), 0.0F},
+            {cabled * across, cabled * stood(float(returning()) * loop.gauge.y), 0.0F},
             {drawn * float2(dyed.along), stood(dyed.up.y) + float2(drawn * dyed.up.x, 0.0F), 0.0F},
         }};
     }
@@ -207,12 +210,6 @@ struct Knit_lattice {
 
     // --- [CHART]
 
-    struct Average {
-        float3 color = 0.0F;
-        Dual<2> opened MEANING("Share that opens a hole") = 0.0F;
-        Dual<2> purled = 0.0F;
-    };
-
     auto charted(const float wale, const float course) const -> material_stitch {
         const float2 size(knit.chart.extent());
         const float2 at = float2(wale, course) - size * metal::floor(float2(wale, course) / size);
@@ -240,37 +237,6 @@ struct Knit_lattice {
         const float2 most =
             fold(Steps<Knit_course::window>(), float2(0.0F), [&](const uint index, const float2 held) { return metal::max(held, float2(stitches[index].raise, metal::abs(stitches[index].shift))); });
         return {number, home.y * int(repeat.y) + int(number - cell * repeat.y), home.x * int(repeat.x), first, most.x, most.y, stitches};
-    }
-
-    MEANING("Stitches a width in stitches takes in, four of them near and the whole chart from afar") [[gnu::always_inline]] auto average(const float2 at, const float width, const float3 plain) const
-        -> Average {
-        constexpr uint sampled = 64U;
-        constexpr float2 golden(0.7548776662F, 0.5698402910F);
-        const float2 size(knit.chart.extent());
-        const float2 lost = metal::smoothstep(0.25F * repeat, repeat, float2(width));
-        const float far = metal::max(lost.x, lost.y);
-        const auto striped = [&](const float2 courses) { return order_color(knit.stripes, plain, knit.dyes, courses); };
-        const auto joined = [&](const Average sum, const float2 at_stitch, const float3 own, const Dual<2> share) -> Average {
-            const material_stitch stitch = charted(at_stitch.x, at_stitch.y);
-            return {sum.color + share.value * dyed_yarn(knit.dyes, stitch.dye, own), sum.opened + share * float(stitch.opened), sum.purled + share * float(stitch.purled)};
-        };
-        const float2 cell = metal::floor(at - 0.5F);
-        const float span = metal::clamp(width, FLT_EPSILON, 1.0F);
-        const auto part = Dual_vector<2, 2>::made([&](const int axis) { return smoothstep(0.0F, 1.0F, 0.5F + Dual<2>::variable(at[axis] - cell[axis] - 1.0F, axis) / span); });
-        const auto beside = [&](const uint index, const Average sum) {
-            const bool2 past = (uint2(index, index >> 1U) & 1U) != 0U;
-            const float2 stitch = cell + float2(past);
-            return joined(sum, stitch, striped(stitch.y + float2(0.0F, 1.0F)), (1.0F - far) * select(1.0F - part[0], part[0], past.x) * select(1.0F - part[1], part[1], past.y));
-        };
-        const Average near = far < 1.0F ? fold(Steps<4U>(), Average{}, beside) : Average{};
-        const Steps<sampled> taps(size.x * size.y);
-        const float3 own = striped(at.y + 0.5F * metal::max(width, 1.0F) * float2(-1.0F, 1.0F));
-        const auto over = [&](const uint index, const Average sum) {
-            const float2 counted(index % uint(size.x), index / uint(size.x));
-            const float2 stitch = size.x * size.y > float(sampled) ? metal::floor(metal::fract(0.5F + float(index) * golden) * size) : counted;
-            return joined(sum, stitch, own, far / float(taps.count));
-        };
-        return far > 0.0F ? fold(taps, near, over) : near;
     }
 
     // --- [LOOPS]
@@ -424,7 +390,9 @@ struct Knit_lattice {
 
 inline auto material_knit::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint loops = 7U;
-    constexpr uint floating = 3U;
+    constexpr uint pieces = 8U;
+    constexpr uint row = 4U;
+    constexpr uint middle_course = uint(material_stitch_held) + 1U;
     const Pattern_period period = held.period.on(held.stock);
     const Knit_lattice fabric = Knit_lattice::of(*this, period);
     const Repeating_lattice stretches = repeating(spacings()[2], period);
@@ -441,14 +409,28 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
         return yarn.dyeing(yarn.color, (stretches.inverse * place).x, held.stock, place, way, float(home), width * loop_length / gauge.x, seed);
     };
 
-    const auto near = [&](const float2 point, const metal::float2x2 footprint) {
+    const auto tapped = [&](const float2 point, const metal::float2x2 footprint, const bool afar) {
         const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto looped = [&](const Knit_coordinates place, const bool beneath) {
             const float2 middle = place.at.value();
-            const float start = metal::floor(middle.y) - float(material_stitch_held + 1);
+            const float start = metal::floor(middle.y) - float(middle_course);
             const auto local = place.at * gauge;
-            const auto courses = collected<loops>([&](const uint index) { return fabric.course(start + float(index), middle.x, beneath); });
+            const auto courses = collected<loops>([&](const uint index) { return afar && index != middle_course ? Knit_course{} : fabric.course(start + float(index), middle.x, beneath); });
             const auto thread_key = [&](const thread Knit_course& course, const uint stream) { return pcg(uint4(0U, as_type<uint>(course.home), seed, stream)).x; };
+            const auto spun = [&](const thread Knit_course& course, const float wale) {
+                return order_color(stripes, dyed(float2(wale, course.number + 0.5F), course.home, pixel), dyes, course.number + float2(0.0F, 1.0F));
+            };
+            const auto counted = [&]() -> float4 {
+                constexpr uint stitches = 8U;
+                const Knit_course course = courses[middle_course];
+                const float3 own = spun(course, middle.x);
+                const float wide = beneath && held.stock.footprint() >= fabric.repeat.x * gauge.x ? fabric.repeat.x : 0.0F;
+                return fold(Steps<stitches>(), float4(0.0F), [&](const uint index, const float4 sum) {
+                    const material_stitch stitch = fabric.charted(metal::floor(middle.x + wide * ((float(index) + 0.5F) / float(stitches) - 0.5F)), course.number);
+                    return sum + float4(dyed_yarn(dyes, stitch.dye, own), float(stitch.opened)) / float(stitches);
+                });
+            };
+            const float4 mean = afar ? counted() : float4(0.0F);
             const auto traced = [&](const uint index) {
                 const Knit_course course = courses[index];
                 const float search = metal::max(1.0F, 0.5F + loop.bulge + radius / gauge.x) + course.widest;
@@ -465,18 +447,36 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
                 const bool reached = offset >= -loop.height - margin && offset <= loop.height + course.highest + margin;
                 return reached && ends.x < ends.y ? found() : Yarn_section{};
             };
+            const auto pieced = [&](const uint index) {
+                const Knit_course course = courses[middle_course];
+                const float turn = metal::floor(middle.x) + (float((index + pieces - row / 2U) % pieces) + 0.5F) / float(pieces);
+                const Yarn_crest at = fabric.loop(Dual<2>::variable(turn, 0), course);
+                const float2 run(at.dx.value, at.dy.value);
+                const float2 way = inverted(metal::transpose(metal::float2x2(local[0].slope, local[1].slope))) * run;
+                const Yarn_path path{
+                    .along = loop_length * (turn + float(course.start)),
+                    .across = 0.0F,
+                    .heading = safe_normalize(way),
+                    .lift = Dual<2>(at.lift.value + place.lift.value, way * safe_div(at.climb.value, metal::length_squared(way))),
+                    .flatness = flatness,
+                    .radius = at.radius.value,
+                    .key = thread_key(course, 0U),
+                    .round = around
+                };
+                return yarn_section(yarn, path, footprint, float(pieces) * gauge.x * gauge.y / metal::length(run)).covered(1.0F - (0.3F + 0.5F * opening) * mean.w);
+            };
             const auto floating_dye = [&](const thread Knit_course& course) {
                 const float wale = metal::floor(middle.x);
                 const uint own = course[wale].dye;
                 return fold(Steps<8U>(), own, [&](const uint step, const uint other) { return other == own ? fabric.charted(wale + float(step + 1U), course.number).dye : other; });
             };
             const auto floated = [&](const uint index) {
-                const Knit_course course = courses[index + uint(material_stitch_held)];
+                const Knit_course course = courses[index];
                 const float wale = metal::floor(middle.x);
                 const float along = middle.x - wale;
                 const Yarn_path path{
                     .along = (place.at[0] + float(course.start)) * gauge.x,
-                    .across = (place.at[1] - (course.number + 0.5F - 0.35F * loop.height) + slack * along * (1.0F - along)) * gauge.y,
+                    .across = afar ? Dual<2>() : (place.at[1] - (course.number + 0.5F - 0.35F * loop.height) + slack * along * (1.0F - along)) * gauge.y,
                     .heading = float2(1.0F, 0.0F),
                     .lift = place.lift + (reverse != 0U ? 1.0F : -1.0F) * yarn.diameter * (loop.depth + 0.8F),
                     .flatness = flatness,
@@ -484,66 +484,42 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
                     .key = thread_key(course, 1U)
                 };
                 const bool reached = metal::abs(path.across.value) < radius + pixel && wale >= place.wales.x && wale < place.wales.y;
-                return carried != 0U && reached && floating_dye(course) != course[wale].dye ? yarn_section(yarn, path, footprint) : Yarn_section{};
+                return reached && floating_dye(course) != course[wale].dye ? yarn_section(yarn, path, footprint, afar ? gauge.y : 0.0F) : Yarn_section{};
             };
-            const auto sections = collected<loops + floating>([&](const uint index) { return index < loops ? traced(index) : floated(index - loops); });
-            return composite_yarn_sections(
+            const auto numbered = [&](const uint index) { return index >= pieces ? index - pieces + uint(material_stitch_held) : afar ? middle_course : 2U * index - loops * (index / row); };
+            const auto sections = collected<pieces + row>([&](const uint index) {
+                const uint own = numbered(index);
+                const bool present = index < pieces ? afar || own < loops : carried != 0U && index < pieces + 3U && (!afar || own == middle_course);
+                return !present ? Yarn_section{} : index >= pieces ? floated(own) : afar ? pieced(index) : traced(own);
+            });
+            return composite_yarn_sections<row>(
                 sections,
                 [&](const uint index) {
                     const Yarn_section section = sections[index];
-                    const bool loose = index >= loops;
-                    const Knit_course course = courses[loose ? index - loops + uint(material_stitch_held) : index];
-                    const float wale = loose ? middle.x : section.along / loop_length - float(course.start);
-                    const uint dye = loose ? floating_dye(course) : course[metal::floor(wale)].dye;
-                    const float3 own = order_color(stripes, dyed(float2(wale, course.number + 0.5F), course.home, pixel), dyes, course.number + float2(0.0F, 1.0F));
+                    const bool loose = index >= pieces;
+                    const Knit_course course = courses[numbered(index)];
+                    const float wale = loose || afar ? middle.x : section.along / loop_length - float(course.start);
+                    const float3 color = afar && !loose ? mean.rgb : dyed_yarn(dyes, loose ? floating_dye(course) : course[metal::floor(wale)].dye, spun(course, wale));
                     const float depth = metal::max(loop.depth * yarn.diameter + place.lift.value - section.height.value, 0.0F);
-                    return with<&Cloth_sample::open>(shade_yarn_section(yarn, section, dyed_yarn(dyes, dye, own), footprint), 1.0F - fiber_horizon(depth, gauge.y));
+                    return with<&Cloth_sample::open>(shade_yarn_section(yarn, section, color, footprint), 1.0F - fiber_horizon(depth, gauge.y));
                 },
                 footprint);
         };
         const auto at = fabric.gathered(lattice * Dual_vector<2, 2>::variables(point));
-        const float beside = 0.5F + loop.bulge + (radius + pixel) / gauge.x;
+        const float beside = afar ? 0.0F : 0.5F + loop.bulge + (radius + pixel) / gauge.x;
         return fold(Steps<2U * field_rows_limit>(1U + 2U * cables.count), Cloth_sample{}, [&](const uint layer, const Cloth_sample below) __attribute__((always_inline)) {
             const Knit_coordinates place = layer == 0U ? fabric.ground(at) : fabric.strand(at, layer - 1U);
             const float across = place.at[0].value;
             return across > place.wales.x - beside && across < place.wales.y + beside ? stacked(below, looped(place, layer == 0U), footprint) : below;
         });
     };
-    const auto far = [&](const float width) {
-        const auto place = fabric.gathered(lattice * Dual_vector<2, 2>::variables(held.stock.point.xy));
-        const metal::float2x2 grade = metal::transpose(metal::float2x2(place[0].slope, place[1].slope));
-        const metal::float2x2 skewed = Dual<2>::diagonal(gauge) * grade;
-        const float2 at = place.value();
-        const float reach = width / metal::min(gauge.x, gauge.y);
-        const float wale = metal::floor(at.x);
-        const Knit_course course = fabric.course(metal::floor(at.y), wale);
-        const Knit_lattice::Average stitches = fabric.average(at, reach, dyed(float2(at.x, course.number + 0.5F), course.home, width));
-        const Dual<2> hole = (0.3F + 0.5F * opening) * stitches.opened;
-        const Dual<2> rib = 0.5F * ribbing * yarn.diameter * (reverse != 0U ? 2.0F * stitches.purled - 1.0F : 1.0F - 2.0F * stitches.purled);
-        const Dual<2> cabled = fold(Steps<2U * field_rows_limit>(2U * cables.count), Dual<2>(), [&](const uint number, const Dual<2> highest) {
-            const Knit_coordinates strand = fabric.strand(place, number);
-            const float across = strand.at[0].value;
-            return across >= strand.wales.x && across < strand.wales.y ? max(highest, strand.lift) : highest;
-        });
-        const Dual<2> rise = rib.pulled_back(grade) + cabled * frequency_clamp(reach / fabric.repeat.x);
-        const Cloth_sample average = average_yarn_appearance(yarn, stitches.color, float2(1.0F, 0.0F), 0.0F, loop.compression);
-        const float projected = average_yarn_width(yarn) * metal::rsqrt(flatness) * metal::abs(metal::determinant(grade));
-        constexpr uint segments = 8U;
-        const auto points = collected<segments + 1U>([&](const uint index) {
-            const Yarn_crest center = fabric.loop(wale + float(index) / float(segments), course);
-            return float3(center.x.value, center.y.value, center.lift.value);
-        });
-        const Cloth_sample mean = fold(Steps<segments>(), Cloth_sample{}, [&](const uint index, const Cloth_sample sum) {
-            const float3 way = points[index + 1U] - points[index];
-            const float run = metal::max(metal::length(way.xy), FLT_MIN);
-            const float climb = way.z / run;
-            const auto level = with<&Cloth_sample::height, &Cloth_sample::power>(average, rise.value, average.power + float3(climb * climb, 0.0F, 0.0F));
-            return sum + level.warped(metal::transpose(rotation(way.xy / run)) * skewed, rise.slope) * (run * projected);
-        });
-        const float contact = yarn.diameter / metal::min(gauge.x, gauge.y);
-        const float filled = metal::min(mean.cover, 1.0F);
-        const float area = filled / (1.0F + 0.25F * metal::saturate(contact) * filled);
-        return mean.resolved() * (area * (1.0F - hole.pulled_back(grade)));
+    const float2 center = held.stock.point.xy;
+    const metal::float2x2 texel(held.stock.dx.xy, held.stock.dy.xy);
+    const float2 repeats(fabric.repeat.x, float(yarn_repeat(uint(fabric.repeat.y), returning())));
+    const auto near = [&](const float2 point, const metal::float2x2 footprint) { return tapped(point, footprint, false); };
+    const auto far = [&](const float) {
+        const auto stitched = lattice * Dual_vector<2, 2>::variables(center);
+        return sample_repeating_cloth<32U>(Dual_vector<2, 2>{{{stitched[1], stitched[0]}}}, repeats.yx, texel, [&](const float2 step) { return tapped(center + step, texel * 0.25F, true); });
     };
     const float thickness = yarn.diameter * (loop.depth + 0.5F * ribbing + 0.5F);
     const Surface_state knitted = sample_filtered_cloth<3U>(held.stock, metal::min(metal::min(gauge.x, gauge.y), yarn.diameter), near, far).over(held, thickness);

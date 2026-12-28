@@ -21,4 +21,4 @@ target_link_libraries(
 
 # --- [LISTING]
 
-target_listing(${PROJECT_NAME} EXPORTS mesh_ PACKAGES ${PROJECT_NAME} FROM graphics/shading)
+target_listing(${PROJECT_NAME} geometry/meshes EXPORTS mesh_)

@@ -6,7 +6,7 @@ internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,6 +71,7 @@ public struct EffectDraw: Sendable {
     private let reach: CGSize
     private let spread: CGSize
     private let reads: [any MTLTexture]
+    private let needsTextures: Bool
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
@@ -83,22 +84,22 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [],
-        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil,
-        refusals: [RenderingError.Refusal] = []
+        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false,
+        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
-            refusal: refusal)
+            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, needsTextures: needsTextures,
+            time: time, dithers: dithers, refusal: refusal)
         stated = refusals
     }
 
     internal init(
         authored: AuthoredRecord, in bundle: ShaderBundle = EffectLibrary.bundle, colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil,
-        reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
+        reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
-            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, time: time, limit: nil, refusal: refusal)
+            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil, refusal: refusal)
     }
 
     internal func limited(by outer: EffectLimit) -> Self {
@@ -136,7 +137,7 @@ extension EffectDraw {
     }
 
     private func placed(
-        in frame: EffectFrame, passes: Int, encoding: shading_color_encoding = .init(), limit outer: EffectLimit? = nil,
+        in frame: EffectFrame, passes: Int, on isTexture: Bool = false, encoding: shading_color_encoding = .init(), limit outer: EffectLimit? = nil,
         preparing prepare: (Field) throws(RenderingError) -> Field? = { _ throws(RenderingError) in nil }
     ) throws(RenderingError) -> Placed {
         let limit = limit?.within(outer) ?? outer ?? EffectLimit()
@@ -151,9 +152,9 @@ extension EffectDraw {
         case nil: ()
         }
         let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
-        let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in !lowered.pictures.contains(picture) }
+        let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
-        settled.image = picture.flatMap { picture in pictures.firstIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
+        settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
@@ -175,10 +176,10 @@ extension EffectDraw {
     // --- [DRAWING]
 
     private func placed(viewing frame: EffectFrame, passes: Int) throws(RenderingError) -> Placed {
-        switch (refusal, reads.isEmpty) {
+        switch (refusal, needsTextures) {
         case (let refusal?, _): throw refusal
-        case (nil, false): throw .textureInputs
-        case (nil, true): return try placed(in: frame, passes: passes)
+        case (nil, true): throw .textureInputs
+        case (nil, false): return try placed(in: frame, passes: passes)
         }
     }
 
@@ -238,20 +239,25 @@ extension EffectDraw {
         case .some, nil: ()
         }
         let encoding = frame.context.destination.stored(in: destination.pixelFormat).displayEncoding
-        let placed = try placed(in: frame, passes: passes, encoding: encoding, limit: textures.limit) { field throws(RenderingError) in
+        let placed = try placed(in: frame, passes: passes, on: true, encoding: encoding, limit: textures.limit) { field throws(RenderingError) in
             frame.laid(try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame))
         }
-        let held = try placed.pictures.map { picture throws(RenderingError) in
-            try picture.texture(on: destination.device) { made throws(RenderingError) in try graph.standing(for: made, in: textures, of: frame) }
+        let space = metal_pixel_encoding(encoding: encoding, alpha: .premultiplied)
+        let held = try placed.pictures.enumerated().map { index, picture throws(RenderingError) -> (texture: any MTLTexture, part: PicturePart) in
+            switch try index + 1 == placed.placement.image ? graph.texture(of: picture, as: space, over: textures, in: frame) : nil {
+            case let own?: return (own, PicturePart())
+            case nil:
+                let texture = try picture.texture(on: destination.device) { made throws(RenderingError) in try graph.standing(for: made, in: textures, of: frame) }
+                return (texture, PicturePart(of: texture, in: picture.part))
+            }
         }
-        let parts = zip(held, placed.pictures).map { texture, picture in PicturePart(of: texture, in: picture.region) }
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: frame.context, for: destination.pixelFormat)) }
         let read = { (textures: [any MTLTexture]) in textures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) } }
         let bindings = Pass.bindings(
             [destination, source, nil],
             buffers: [
-                .bytes(Array(placed.placement.laid(parts, chain: placed.chain))), .bytes(Array(placed.record), accesses: read([source].compactMap(\.self) + reads)), .array(palette),
-                .array(held.isEmpty ? [MTLResourceID()] : held.map(\.gpuResourceID), accesses: read(held))
+                .bytes(Array(placed.placement.laid(held.map(\.part), chain: placed.chain))), .bytes(Array(placed.record), accesses: read([source].compactMap(\.self) + reads)), .array(palette),
+                .array(held.isEmpty ? [MTLResourceID()] : held.map(\.texture.gpuResourceID), accesses: read(held.map(\.texture)))
             ])
         try graph.encode(Pass(placed.function(function.kernel), bindings: bindings, library: .bundle(function.bundle)), label: "Effects.\(function.kernel)")
     }

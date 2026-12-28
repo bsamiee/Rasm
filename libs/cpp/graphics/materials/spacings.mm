@@ -284,7 +284,7 @@ auto pattern_records(const Graph& graph, const Catalog& catalog, const std::func
         const auto stated = catalog.record(node.stage).transform([&](const Definition& stage) { return parts_of(stage, bytes, {}, node.place); }).value_or(std::vector<Part>{});
         const auto kernel_of = [](const Part& part) static { return part.definition->name + "_spacings"; };
         std::ranges::for_each(stated | std::views::filter([&](const Part& part) { return std::invoke(published, kernel_of(part)); }), [&](const Part& part) {
-            const auto numbers = parts_of(*part.definition, bytes, part.at, part.place) | std::views::transform([&](const Part& inner) { return numbers_of(inner, bytes); }) | std::views::join;
+            auto numbers = parts_of(*part.definition, bytes, part.at, part.place) | std::views::transform([&](const Part& inner) { return numbers_of(inner, bytes); }) | std::views::join;
             records.push_back({.kernel = kernel_of(part), .place = part.place, .node = static_cast<std::size_t>(index), .at = part.at, .numbers = numbers | std::ranges::to<std::vector>()});
         });
     });

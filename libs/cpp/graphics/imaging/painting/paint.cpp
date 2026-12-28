@@ -23,6 +23,7 @@
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 
 namespace graphics::imaging {
 
@@ -101,7 +102,7 @@ auto planes(scheduling_format format, std::uint32_t width, std::uint32_t height,
 auto drying_time(const imaging_paint_water& water, float depth) -> float { return water.drying * depth / dried_film; }
 
 auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
-    constexpr auto weight = 9810.0F;
+    constexpr auto weight = 1000.0F * standard_gravity;
     const auto& water = studio.medium.water;
     const auto time = std::min(seconds, drying_time(water, depth));
     const auto speed = weight * depth * depth / (3.0F * water.viscosity);
@@ -111,21 +112,20 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
     return reach > 0.0F ? std::min({wanted, static_cast<std::uint32_t>(side), std::uint32_t{imaging_paint_limit_scales}}) : 0U;
 }
 
-auto rimmed(Plan& plan, const Studio& studio, const Resource passages) -> Resource {
+auto rimmed(Plan& plan, const Studio& studio, const imaging_paint_water& water, const Resource passages) -> Resource {
     const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto sites = Nearest_sites::of(plan, edges, passages, studio.flat.extent[0], studio.flat.extent[1]);
     return plan.run(
-        {.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{studio.medium.water}, Record{studio.work.sheet}}});
+        {.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{water}, Record{studio.work.sheet}}});
 }
 
-auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource passages, float depth, float seconds) -> Resource {
-    const auto& water = studio.medium.water;
+auto run(Plan& plan, const Studio& studio, const imaging_paint_water& water, const Resource wet, const Resource passages, float depth, float seconds) -> Resource {
     const auto pixel = studio.work.sheet.pixel;
     const auto count = scales(studio, depth, seconds);
     const auto time = drying_time(water, depth);
     const bool dries = seconds >= time;
     const auto left = dries ? std::exp2(-0.5F) : std::pow(1.0F - (seconds / time), 1.0F / static_cast<float>(count));
-    std::vector<Scale> levels{{.paint = wet, .passages = rimmed(plan, studio, passages), .content = studio.paint}};
+    std::vector<Scale> levels{{.paint = wet, .passages = rimmed(plan, studio, water, passages), .content = studio.paint}};
     std::ranges::for_each(std::views::indices(std::max(count, 2U) - 2U), [&](std::uint32_t) {
         const auto& finer = levels.back();
         const auto content = halved(finer.content);
@@ -169,15 +169,18 @@ auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource pa
 // --- [STEPS]
 
 auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Drawing& drawing, const Painting& held) -> Painting {
+    constexpr auto apart = 0x9E3779B9U;
     const auto depth = held.depth + step.wash.water;
+    auto water = studio.medium.water;
+    water.seed += apart * step.wash.seed;
     const bool runs = scales(studio, depth, step.seconds) > 0U;
     const std::array outputs{studio.paint, runs ? studio.flat : scheduling_resource{}};
     const auto laid = plan.run({.function = "imaging_paint_lay"},
         outputs,
         {.resources = {held.paint, drawing.deposit, studio.picture, studio.mixtures, studio.optics, studio.labels, studio.numbers, studio.outlines},
-            .records = {Record{step.wash}, Record{studio.work.sheet}, Record{studio.medium.water}}});
-    const auto left = std::max(depth - (step.seconds / studio.medium.water.drying * dried_film), 0.0F);
-    return {.paint = runs ? run(plan, studio, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left, .brushes = held.brushes, .medium = held.medium};
+            .records = {Record{step.wash}, Record{studio.work.sheet}, Record{water}}});
+    const auto left = std::max(depth - (step.seconds / water.drying * dried_film), 0.0F);
+    return {.paint = runs ? run(plan, studio, water, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left, .brushes = held.brushes, .medium = held.medium};
 }
 
 auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, float side, const Painting& held) -> Resource {
@@ -218,7 +221,7 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
         {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, studio, brush, side, held), drawing.deposit, drawing.contact, studio.optics, studio.labels, studio.numbers},
             .records = {Record{brush}, Record{studio.work.sheet}, Record{side}}});
     const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U), .medium = held.medium};
-    return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F}}, {}, painted) : painted;
+    return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }
 
 auto glazed(Plan& plan, const Studio& below, const Studio& studio, const Painting& held) -> Painting {

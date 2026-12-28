@@ -83,7 +83,8 @@
     },
     "Paper_rip": {
         "opened": { "source": "Slits of 1 to 3 mm where the folds of a railroad map of 1891, Library of Congress 95682120, public domain wore through. The rest estimated", "count": 2, "action": "opened", "opening": 0.002, "following": 0.5, "straying": 0.004, "core": 6e-4, "lift": 4e-4 },
-        "corner": { "source": "Estimated", "count": 2, "action": "removed", "following": 0.5, "straying": 0.004, "core": 0.0022, "lift": 6e-4 }
+        "corner": { "source": "Estimated", "count": 2, "action": "removed", "following": 0.5, "straying": 0.004, "core": 0.0022, "lift": 6e-4 },
+        "pasted": { "source": "Estimated. The face of a poster in a stack goes first, and its gray back by a border of its own some way behind, by eye on photographs of old stacks", "base": "corner", "following": 0.7, "straying": 0.008, "core": 0.0015, "ply": 0.015, "lift": 0.0 }
     },
     "Paper_stock": {
         "coated": {

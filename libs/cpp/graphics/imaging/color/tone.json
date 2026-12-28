@@ -1,1 +1,7 @@
-{ "Night_sight": { "moonlit": { "title": "Moonlit", "source": "Jensen et al. 2000, Night Rendering, rods from 10^-2 to 10^0.6 cd/m2, shown at x = y = 0.25", "candela": 0.1, "rods_alone": 0.01, "cones_alone": 3.98, "share": 1, "cast": [0.25, 0.25] } } }
+{
+    "Tone_curve_rational_parameters": {
+        "reinhard": { "title": "Reinhard", "source": "Reinhard et al. 2002, Photographic Tone Reproduction for Digital Images, equation 4", "tone_curve": { "peak": 1, "middle_gray": 0.18, "mirrored": 1 }, "exposure": 1, "white": 4, "role": "bent", "ceiling": 3.4028235e38, "numerator": [0, 1], "denominator": [0, 1, 1] },
+        "aces_fitted": { "title": "ACES, fitted", "source": "Narkowicz 2015, ACES Filmic Tone Mapping Curve", "tone_curve": { "peak": 1, "middle_gray": 0.18 }, "exposure": 0.6, "white": 1, "role": "none", "ceiling": 1, "numerator": [2.51, 0.03], "denominator": [2.43, 0.59, 0.14] }
+    },
+    "Night_sight": { "moonlit": { "title": "Moonlit", "source": "Jensen et al. 2000, Night Rendering, rods from 10^-2 to 10^0.6 cd/m2, shown at x = y = 0.25", "candela": 0.1, "rods_alone": 0.01, "cones_alone": 3.98, "share": 1, "cast": [0.25, 0.25] } }
+}

@@ -89,9 +89,9 @@ struct Key {
 struct Made {
     Key key;
     id effect;
+    id<MTLResidencySet> resident;
     id _Nullable scaler{};
     std::array<id<MTLTexture> _Nullable, most_inputs + 1UZ> copies{};
-    id<MTLResidencySet> _Nullable resident{};
     bool started{};
 
     auto serves(const Key& wanted, id _Nullable joined) const -> bool { return key == wanted && scaler == joined; }
@@ -115,13 +115,8 @@ struct Building {
 };
 
 struct Copy {
-    id<MTLTexture> from;
-    id<MTLTexture> into;
-};
-
-struct Binding {
-    id<MTLTexture> _Nullable used;
-    std::optional<Copy> copy{};
+    id<MTLTexture> _Nullable from;
+    id<MTLTexture> _Nullable into;
 };
 
 template <typename Descriptor, typename Scaler>
@@ -524,46 +519,46 @@ auto make_effect(const Key& key, const Building& with) -> std::expected<Made, Fa
         descriptor.outputWidth = key.shown.width;
         descriptor.outputHeight = key.shown.height;
         form.describe(descriptor, key, with);
-        return required(form.make(descriptor, with), nil, "MetalFX makes no effect between these sizes and formats", Cause::unsupported).transform([&](id effect) {
-            return Made{.key = key, .effect = effect, .scaler = with.scaler};
-        });
+        NSError* error = nil;
+        const id<MTLResidencySet> resident = [with.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
+        const auto keeping = [&](id effect) {
+            return required(resident, error, "the copies of a frame could not be made resident").transform([&](id<MTLResidencySet> set) {
+                return Made{.key = key, .effect = effect, .resident = set, .scaler = with.scaler};
+            });
+        };
+        return required(form.make(descriptor, with), nil, "MetalFX makes no effect between these sizes and formats", Cause::unsupported).and_then(keeping);
     });
 }
 
 // --- [ENCODING]
 
-auto hand_over(NSArray* held, id<MTLCommandBuffer> _Nullable keeper, void* _Nullable* _Nullable resources) -> void {
-    const auto alone = resources == nullptr ? filled(keeper) : std::nullopt;
-    std::ranges::for_each(alone, [&](id<MTLCommandBuffer> commands) {
-        [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
-            (void)held;
-        }];
-    });
-    std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
-}
-
-auto batch_of(std::span<const Copy> copies) -> std::optional<std::span<const Copy>> { return copies.empty() ? std::nullopt : std::optional{copies}; }
-
-auto encode_copies(std::span<const Copy> copies, id<NSObject> commands, reconstruction_commands kind, id<MTLFence> _Nullable fence) -> void {
+auto encode_copies(std::span<const Copy> pairs, id<NSObject> commands, reconstruction_commands kind, id<MTLFence> _Nullable fence) -> void {
+    const auto copies = pairs | std::views::filter([](const Copy& pair) static { return pair.from != pair.into; }) | std::ranges::to<std::vector>();
     const auto order = filled(fence);
-    const auto copy = [](std::span<const Copy> batch, auto encoder) static { std::ranges::for_each(batch, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; }); };
-    const auto classic = [&](std::span<const Copy> batch) {
+    const auto copy = [&](auto encoder) {
+        std::ranges::for_each(copies, [&](const Copy& pair) {
+            const id<MTLTexture> from = pair.from;
+            const id<MTLTexture> into = pair.into;
+            [encoder copyFromTexture:from toTexture:into];
+        });
+    };
+    const auto classic = [&] {
         const id<MTLBlitCommandEncoder> encoder = [static_cast<id<MTLCommandBuffer>>(commands) blitCommandEncoder];
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held]; });
-        copy(batch, encoder);
+        copy(encoder);
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder updateFence:held]; });
         [encoder endEncoding];
     };
-    const auto modern = [&](std::span<const Copy> batch) {
+    const auto modern = [&] {
         const id<MTL4ComputeCommandEncoder> encoder = [static_cast<id<MTL4CommandBuffer>>(commands) computeCommandEncoder];
         [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageBlit]; });
-        copy(batch, encoder);
+        copy(encoder);
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder updateFence:held afterEncoderStages:MTLStageBlit]; });
         [encoder barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionDevice];
         [encoder endEncoding];
     };
-    std::ranges::for_each(batch_of(copies), [&](std::span<const Copy> batch) { kind == reconstruction_commands_metal4 ? modern(batch) : classic(batch); });
+    std::ranges::for_each(copies | std::views::take(1), [&](const Copy&) { kind == reconstruction_commands_metal4 ? modern() : classic(); });
 }
 
 auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> commands, id<MTLDevice> device, bool restarts) -> std::expected<NSArray*, Failure> {
@@ -574,61 +569,56 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
         const auto copy_for = [&](std::size_t place, id<MTLTexture> image, MTLTextureUsage usage) -> std::expected<id<MTLTexture>, Failure> {
             const id<MTLTexture> kept = made.copies[place];
             const auto keep = [&](id<MTLTexture> fresh) {
-                NSError* error = nil;
-                const id<MTLResidencySet> known = made.resident;
-                const id<MTLResidencySet> opened = known != nil ? known : [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-                return required(opened, error, "the copies of a frame could not be made resident").transform([&](id<MTLResidencySet> set) {
-                    [set addAllocation:fresh];
-                    [set commit];
-                    made.resident = set;
-                    made.copies[place] = fresh;
-                    return fresh;
-                });
+                [made.resident addAllocation:fresh];
+                [made.resident commit];
+                made.copies[place] = fresh;
+                return fresh;
             };
             return kept != nil ? std::expected<id<MTLTexture>, Failure>{kept}
-                               : graphics::scheduling::texture({.device = device}, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).and_then(keep);
+                               : graphics::scheduling::texture({.device = device}, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).transform(keep);
         };
-        const auto bound = [&](const auto& entry) -> std::expected<Binding, Failure> {
+        const auto bound = [&](const auto& entry) {
             const auto& [index, input] = entry;
             const id<MTLTexture> image = input.read(frame);
             const auto usage = input.usage(scaler);
-            const auto copied = [&](id<MTLTexture> into) { return Binding{.used = into, .copy = Copy{.from = image, .into = into}}; };
-            return image == nil || grants(image, usage) ? std::expected<Binding, Failure>{Binding{.used = image}} : copy_for(static_cast<std::size_t>(index), image, usage).transform(copied);
+            const bool direct = image == nil || grants(image, usage);
+            return (direct ? std::expected<id<MTLTexture>, Failure>{image} : copy_for(static_cast<std::size_t>(index), image, usage)).transform([&](id<MTLTexture> used) {
+                return Copy{.from = image, .into = used};
+            });
         };
-        const auto targeted = [&](const std::vector<Binding>& inputs) -> std::expected<Binding, Failure> {
+        const auto targeted = [&](const std::vector<Copy>& inputs) {
             const MTLTextureUsage usage = scaler.outputTextureUsage;
-            const bool shared = std::ranges::any_of(inputs, [&](const Binding& input) { return graphics::scheduling::aliases(input.used, output); });
-            const auto copied = [&](id<MTLTexture> written) { return Binding{.used = written, .copy = Copy{.from = written, .into = output}}; };
-            return output.storageMode == MTLStorageModePrivate && grants(output, usage) && !shared ? std::expected<Binding, Failure>{Binding{.used = output}}
-                                                                                                   : copy_for(most_inputs, output, usage).transform(copied);
+            const bool shared = std::ranges::any_of(inputs, [&](const Copy& input) { return graphics::scheduling::aliases(input.into, output); });
+            const bool direct = output.storageMode == MTLStorageModePrivate && grants(output, usage) && !shared;
+            return (direct ? std::expected<id<MTLTexture>, Failure>{output} : copy_for(most_inputs, output, usage)).transform([&](id<MTLTexture> drawn) {
+                return Copy{.from = drawn, .into = output};
+            });
         };
-        const auto record = [&](const std::vector<Binding>& inputs, const Binding& target) -> NSArray* {
-            const auto copies = inputs | std::views::transform(&Binding::copy) | std::views::join | std::ranges::to<std::vector>();
+        const auto record = [&](const std::vector<Copy>& inputs, const Copy& target) -> NSArray* {
             NSMutableArray* const held = [NSMutableArray arrayWithObject:made.effect];
             const auto keep = [&](id _Nullable object) { std::ranges::for_each(filled(object), [&](id resource) { [held addObject:resource]; }); };
-            std::ranges::for_each(std::array<id, 5>{made.scaler, made.resident, frame.fence, output, target.used}, keep);
-            std::ranges::for_each(inputs, keep, &Binding::used);
-            std::ranges::for_each(copies, keep, &Copy::from);
-            std::ranges::for_each(filled(made.resident), [&](id<MTLResidencySet> set) {
-                kind == reconstruction_commands_metal4 ? [static_cast<id<MTL4CommandBuffer>>(commands) useResidencySet:set] : [static_cast<id<MTLCommandBuffer>>(commands) useResidencySet:set];
-            });
-            encode_copies(copies, commands, kind, frame.fence);
+            std::ranges::for_each(std::array<id, 5>{made.scaler, made.resident, frame.fence, target.from, target.into}, keep);
+            std::ranges::for_each(inputs, keep, &Copy::from);
+            std::ranges::for_each(inputs, keep, &Copy::into);
+            kind == reconstruction_commands_metal4 ? [static_cast<id<MTL4CommandBuffer>>(commands) useResidencySet:made.resident]
+                                                   : [static_cast<id<MTLCommandBuffer>>(commands) useResidencySet:made.resident];
+            encode_copies(inputs, commands, kind, frame.fence);
             std::ranges::for_each(std::views::zip(form.inputs, inputs), [&](const auto& entry) {
-                const auto& [input, binding] = entry;
-                input.bind(scaler, binding.used);
+                const auto& [input, given] = entry;
+                input.bind(scaler, given.into);
             });
             form.configure(scaler, frame, made.key, restarts || !made.started);
-            scaler.outputTexture = target.used;
+            scaler.outputTexture = target.from;
             scaler.fence = frame.fence;
             form.encode(scaler, commands, kind);
-            std::ranges::for_each(target.copy, [&](const Copy& delivered) { encode_copies(std::span{&delivered, 1UZ}, commands, kind, frame.fence); });
+            encode_copies(std::span{&target, 1UZ}, commands, kind, frame.fence);
             std::ranges::for_each(form.inputs, [&](const auto& input) { input.bind(scaler, nil); });
             scaler.outputTexture = nil;
             scaler.fence = nil;
             return held;
         };
-        return traverse(std::views::enumerate(form.inputs), bound).and_then([&](const std::vector<Binding>& inputs) {
-            return targeted(inputs).transform([&](const Binding& target) { return record(inputs, target); });
+        return traverse(std::views::enumerate(form.inputs), bound).and_then([&](const std::vector<Copy>& inputs) {
+            return targeted(inputs).transform([&](const Copy& target) { return record(inputs, target); });
         });
     });
 }
@@ -751,12 +741,19 @@ auto reconstruction_scaler_encode(
         const bool modern = [commands conformsToProtocol:@protocol(MTL4CommandBuffer)];
         const bool classic = [commands conformsToProtocol:@protocol(MTLCommandBuffer)] && static_cast<id<MTLCommandBuffer>>(commands).status <= MTLCommandBufferStatusEnqueued;
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
-        const id<MTLCommandBuffer> keeper = classic ? static_cast<id<MTLCommandBuffer>>(commands) : nil;
+        const auto keep = [&](NSArray* held) {
+            std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
+            std::ranges::for_each(resources == nullptr ? filled(static_cast<id<MTLCommandBuffer>>(commands)) : std::nullopt, [&](id<MTLCommandBuffer> keeper) {
+                [keeper addCompletedHandler:^(id<MTLCommandBuffer>) {
+                    (void)held;
+                }];
+            });
+        };
         return valid({{.holds = modern || classic, .reason = "must be a command buffer still open for encoding", .control = "commands"},
                          {.holds = !modern || resources != nullptr, .cause = Cause::missing, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources"}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
-            .transform([&](NSArray* held) { hand_over(held, keeper, resources); });
+            .transform(keep);
     });
 }
 

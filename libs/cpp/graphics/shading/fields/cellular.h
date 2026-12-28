@@ -203,6 +203,7 @@ struct Elongated_norm {
 // --- [STATISTICS]
 
 constexpr constant float2 level_samples{0.30F, 0.50F};
+constexpr constant float cut_spacing MEANING("Distance between the cells a flat cut opens over that between the solid ones, which matches the area their walls cover in a model of 21 nets") = 0.86F;
 
 // --- [WALLS]
 
@@ -582,10 +583,18 @@ struct Cellular {
 
     // --- [WALLS]
 
-    [[gnu::always_inline]] auto wall(const Site beyond, const float nearest, const metal::vec<float, L> frequency = 1.0F) const -> Dual<L> {
-        const metal::vec<float, L> toward = beyond.from - first.from;
-        const float apart = metal::length(toward * frequency);
+    MEANING("Way out of a cut through solid cells, in whose plane their walls are measured, 0 for cells that lie in a plane") auto outward() const -> metal::vec<float, L> {
+        if constexpr (Rank == 3 && At::filtered) {
+            return safe_normalize(metal::cross(at.displacement(0).value(), at.displacement(1).value()));
+        } else {
+            return 0.0F;
+        }
+    }
+
+    [[gnu::always_inline]] auto wall(const Site beyond, const float nearest, const metal::vec<float, L> normal = 0.0F) const -> Dual<L> {
         constexpr float tolerance = 0x1p-8F;
+        const metal::vec<float, L> toward = beyond.from - first.from;
+        const float apart = metal::max(metal::length(toward - metal::dot(toward, normal) * normal), tolerance * tolerance);
         const auto met_at = [&](const metal::vec<float, L> point) __attribute__((always_inline)) {
             const float gap = metal::length(point);
             return Dual<L>{gap, gap > tolerance * tolerance ? -point / gap : -toward / apart};
@@ -631,15 +640,15 @@ struct Cellular {
         return {gap + reach(cells.norm.quadratic() ? span * span - first.weight : first.order + gap * cells.norm.limits(Rank).y), metal::max(cells.norm.ball(), 2.0F)};
     }
 
-    [[gnu::always_inline]] auto nearest_wall(const metal::vec<float, L> frequency = 1.0F) const -> Wall {
+    [[gnu::always_inline]] auto nearest_wall() const -> Wall {
         struct Nearest {
             float gap;
             metal::vec<int, L> beyond;
         };
 
-        const auto bound = [&](const Nearest held) { return within(metal::max(held.gap, 0.0F) * frequency[highest_lane(frequency)]); };
+        const auto bound = [&](const Nearest held) { return within(metal::max(held.gap, 0.0F)); };
         const auto level = [&](const Batch sites) {
-            const auto toward = collected<uint(L)>([&](const uint axis) { return (sites.from[axis] - first.from[int(axis)]) * frequency[int(axis)]; });
+            const auto toward = collected<uint(L)>([&](const uint axis) { return sites.from[axis] - first.from[int(axis)]; });
             return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
         };
         const auto halved = [&] { return ranked<1U>(lattice.local, first.offset, level, [&](const float gap) { return bound(Nearest{gap, first.offset}); }).first; };
@@ -659,7 +668,7 @@ struct Cellular {
         };
         const auto found = cells.norm.quadratic() ? halved() : walked();
         const auto beyond = site(found);
-        return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY, frequency), beyond};
+        return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond};
     }
 
     auto border_spectrum(const float mean, const float variance) const -> Spectrum {
@@ -676,6 +685,8 @@ struct Cellular {
 
     [[gnu::always_inline]] auto face(const Cell_walls walls) const -> Dual<N> {
         constexpr float negligible = 8.0F;
+        const auto normal = outward();
+        const float spacing = metal::any(normal != 0.0F) ? cut_spacing : 1.0F;
         const float rounding = walls.rounding();
         const float further = 0.5F * walls.width * (1.0F + walls.spread) + negligible * rounding;
         const auto met = searched(
@@ -685,11 +696,11 @@ struct Cellular {
                 const auto faced = [&] {
                     const Site beyond = site(offset);
                     const float drawn = unit_draws(pcg(first.words + beyond.words)).x;
-                    return held.joined(wall(beyond, INFINITY) - 0.5F * walls.width * (1.0F + walls.spread * (2.0F * drawn - 1.0F)), rounding);
+                    return held.joined(wall(beyond, INFINITY, normal) * (1.0F / spacing) - 0.5F * walls.width * (1.0F + walls.spread * (2.0F * drawn - 1.0F)), rounding);
                 };
                 return metal::all(offset == first.offset) ? held : faced();
             },
-            [&](const Rounded_least<L> held) { return within(held.least + further); });
+            [&](const Rounded_least<L> held) { return within((held.least + further) * spacing); });
         return lifted(met.level(rounding));
     }
 
@@ -1005,8 +1016,8 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
     return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));
 }
 
-MEANING("Cells with walls that have a body, which close where they cover all. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked,
-    typename At>
+MEANING("Cells with walls that have a body, which close where they cover all. Each further set stands in the walls of the one before, its cells smaller by the ratio. Solid ones show what the cut "
+        "through them opens, whose spacing is then the unit") template <uint Ranked, typename At>
 static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F) -> Walled_cell<At::variables> {
     constexpr uint most = 3U;
     constexpr int N = At::variables;

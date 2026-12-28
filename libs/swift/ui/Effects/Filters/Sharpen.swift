@@ -1,5 +1,6 @@
 internal import Color
 internal import Encoding
+internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 internal import Rendering

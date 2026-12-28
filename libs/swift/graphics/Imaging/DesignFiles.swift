@@ -1,5 +1,5 @@
 internal import Concurrency
-@unsafe @preconcurrency internal import CoreImage
+@unsafe @preconcurrency package import CoreImage
 public import Foundation
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -43,7 +43,7 @@ extension FieldPicture {
         case .texture(let texture):
             switch CIImage(mtlTexture: texture, options: [.colorSpace: NSNull()]) {
             case let image?: return try await written(image.oriented(.downMirrored), in: folder, named: name, by: context)
-            case nil: throw .refused(.init(.unfit, at: name, stating: "A \(texture.pixelFormat) texture is no picture a file holds"))
+            case nil: throw .refused(.init(.unfit, at: name, stating: "This texture is in no format a picture file is made of"))
             }
         case .content, .made: throw .refused(.init(.unfit, at: name, stating: "A picture made for each frame has no file a design can name"))
         }

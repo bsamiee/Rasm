@@ -4,7 +4,7 @@ internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import Vector
@@ -51,14 +51,12 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
     }
 
-    @MemberwiseInit(.public) public struct Brush: WarpStep {
-        private struct Laid: WarpStep {
-            let offsets: any MTLTexture
+    @DefaultedCodable @MemberwiseInit(.public) public struct Brush: WarpStep {
+        private struct Laid: UnkeptEffect, WarpStep {
+            let offsets: FieldPicture
             let share: Varying
 
-            func maps(in frame: EffectFrame) -> [WarpMap] { [WarpMap(.texture(offsets), reading: .offsets, sampling: .cubic, in: frame)] }
-
-            static func == (lhs: Self, rhs: Self) -> Bool { lhs.offsets === rhs.offsets && lhs.share == rhs.share }
+            func maps(in frame: EffectFrame) -> [WarpMap] { [WarpMap(.picture(offsets), reading: .offsets, sampling: .cubic, in: frame)] }
         }
 
         private static let mostTraced = 20
@@ -77,7 +75,7 @@ extension Warp {
                 let detail = min(shape.min(), exp2(log2(strokes.detail(over: picture)).rounded(.up)))
                 let size = SIMD2<Int>((shape * detail / shape.min()).rounded(.up))
                 let planes = try session.resources(of: Self.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
-                return Laid(offsets: try planes.laid(strokes, over: picture, into: &graph), share: share)
+                return Laid(offsets: .texture(try planes.laid(strokes, over: picture, into: &graph)), share: share)
             }
         }
     }
@@ -229,12 +227,12 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Displacement: WarpStep {
-        public enum Source: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Displacement: WarpStep {
+        @TaggedCodable(tag: "kind") public enum Source: Equatable, Sendable {
             case light
-            case field(Following)
-            case offsets(WarpMap.Plane)
-            case places(WarpMap.Plane, isUpward: Bool = true)
+            case field(_ height: Following)
+            case offsets(_ plane: WarpMap.Plane)
+            case places(_ plane: WarpMap.Plane, isUpward: Bool = true)
         }
 
         public var source: Source = .field(.clouds(scale: 0.15))
@@ -268,23 +266,15 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Motion: WarpStep {
-        public enum Vectors: Equatable, Sendable {
-            case texture(any MTLTexture)
-            case grid([SIMD4<Float>], columns: Int)
+    @DefaultedCodable @MemberwiseInit(.public) public struct Motion: WarpStep {
+        @TaggedCodable(tag: "kind") public enum Vectors: Equatable, Sendable {
+            case picture(_ picture: FieldPicture)
+            case grid(_ texels: [SIMD4<Float>], columns: Int)
 
             internal var isWhole: Bool {
                 switch self {
-                case .texture: true
+                case .picture: true
                 case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
-                }
-            }
-
-            public static func == (lhs: Self, rhs: Self) -> Bool {
-                switch (lhs, rhs) {
-                case (.texture(let left), .texture(let right)): left === right
-                case (.grid(let left, let across), .grid(let right, let columns)): across == columns && left == right
-                case (.texture, _), (.grid, _): false
                 }
             }
         }
@@ -307,7 +297,7 @@ extension Warp {
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
             return switch vectors {
             case _ where seconds == 0 || !seconds.isFinite || field.span == 0: []
-            case .texture(let texture): [WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: texture)]
+            case .picture(let picture): [WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture)]
             case .grid(let texels, let columns): vectors.isWhole ? [carried(texels, columns: columns, in: frame)] : []
             }
         }

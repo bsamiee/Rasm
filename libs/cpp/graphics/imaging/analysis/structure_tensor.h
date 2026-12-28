@@ -126,6 +126,14 @@ struct Orientation {
 
     static auto of(const float3 tensor) -> Orientation { return of(doubled(tensor)); }
 
+    static auto trust(const float coherence) -> float { return metal::smoothstep(0.05F, 0.4F, coherence); }
+
+    MEANING("Direction a tensor shows, taken in a share, and that of the hand where it shows none") static auto led(const float3 tensor, const float hand, const float following) -> Orientation {
+        const float2 turn = doubled(tensor);
+        const float shown = metal::length(turn);
+        return of(metal::mix(bearing(2.0F * hand), safe_div(turn, float2(shown)), following * trust(shown)));
+    }
+
     static auto tensor(const float2 turn) -> float3 { return 0.5F * float3(1.0F - turn.x, -turn.y, 1.0F + turn.x); }
 };
 

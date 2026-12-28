@@ -1,13 +1,14 @@
+internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Storm: Sendable {
-    @MemberwiseInit(.public) public struct Shelter: Sendable {
-        public var depth: any MTLTexture
+@DefaultedCodable @MemberwiseInit(.public) public struct Storm: Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Shelter: Sendable {
+        public var depth: FieldPicture
         public var camera: Camera
     }
 
@@ -43,7 +44,13 @@ extension Storm {
         return storm
     }
 
-    internal func shelterView() throws(RenderingError) -> shading_camera_view {
-        try shelter.map { shelter throws(RenderingError) in try shelter.camera.placed(width: shelter.depth.width, height: shelter.depth.height) } ?? shading_camera_view()
+    internal func sheltered(
+        by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
+        let depth = try graph.texture(of: shelter?.depth.holding(.data), over: textures, in: frame)
+        switch (shelter, depth) {
+        case (let shelter?, let depth?): return (depth, try shelter.camera.placed(width: depth.width, height: depth.height))
+        case (nil, _), (_, nil): return (nil, shading_camera_view())
+        }
     }
 }

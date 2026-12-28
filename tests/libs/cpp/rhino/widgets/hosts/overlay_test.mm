@@ -61,8 +61,8 @@ auto grips_at(CRhinoViewport& viewport, std::span<const test::Placed_primitive> 
 auto choices(CRhinoViewport& viewport, double current, rhino_part_flags action = rhino_part_flags_disabled) -> std::shared_ptr<List> {
     const std::array grips{
         test::Placed_primitive{.input = test::Placed_primitive::command(rhino_input_kind_choose)},
-        test::Placed_primitive{.origin = {1.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_choose, 1.0)},
-        test::Placed_primitive{.origin = {2.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .flags = action}
+        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_choose, 1.0)},
+        test::Placed_primitive{.origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .flags = action}
     };
     return grips_at(viewport, grips, {.components = {{}}, .values = {current}});
 }
@@ -169,7 +169,7 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
     ON::Begin();
     CRhinoViewport viewport;
     const auto grip = [](double depth, bool offers) static {
-        return test::Placed_primitive{.origin = {0.0, 0.0, depth}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.count = offers ? 1U : 0U}};
+        return test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, depth}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.count = offers ? 1U : 0U}};
     };
     const auto list = grips_at(viewport, std::array{grip(8.0, secondary), grip(2.0, !secondary)});
     CRhinoDisplayPipeline pipeline{viewport};
@@ -194,7 +194,7 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
 TEST_CASE("Entry positions count only editable fields on accepted labels and follow viewport scale", "[rhino][entry]") {
     ON::Begin();
     CRhinoViewport viewport;
-    const std::array grips{test::Placed_primitive{}, test::Placed_primitive{.origin = {1.0, 0.0, 0.0}}};
+    const std::array grips{test::Placed_primitive{}, test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}}};
     const auto list = grips_at(viewport, grips, {.components = {{}, {.flags = rhino_component_flags_locked}, {}}});
     auto& layout = list->evaluations.emplace_back(std::move(list->measurements.back()));
     const ON_BoundingBox box{ON_3dPoint{8.0, 12.0, 0.0}, ON_3dPoint{16.0, 20.0, 0.0}};

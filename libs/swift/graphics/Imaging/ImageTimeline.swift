@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreMedia
 internal import Rendering
 
@@ -38,6 +39,10 @@ public struct ImageTimeline: Equatable, Sendable {
 
     public func time(of index: Int) -> Duration { loops && count > 0 ? start + span * index / count : start + mark(index) }
 
+    var times: [Duration] { (0..<count).map(time(of:)) }
+
+    func index(at time: Duration) -> Int { max(0, (0..<count).partitioningIndex { index in self.time(of: index) > time } - 1) }
+
     private func mark(_ index: Int) -> Duration { marks.map { marks in marks[index] } ?? interval * index }
 
     // --- [FILES]
@@ -52,21 +57,24 @@ public struct ImageTimeline: Equatable, Sendable {
     }
 
     func requireFrames() throws(RenderingError) {
-        switch count {
-        case 1...: ()
-        default:
-            throw .refused(
-                RenderingError.Refusal(.invalid, at: "timeline", stating: "The timeline holds no frame. Its span and its frames per second have to be above 0, and stated times have to rise up to its end"))
-        }
+        try RenderingError.require(
+            count > 0, .invalid, at: "timeline", stating: "The timeline holds no frame. Its span and its frames per second have to be above 0, and stated times have to rise up to its end")
     }
 
     // --- [RATES]
 
-    private static func count(of interval: Duration, in span: Duration) -> Int { interval > .zero && span > .zero ? Int(exactly: max(1, (span / interval).rounded())) ?? 0 : 0 }
+    private static func count(of interval: Duration, in span: Duration) -> Int {
+        let steps: Double = max(1, (span / interval).rounded())
+        return interval > .zero && span > .zero ? Int(exactly: steps) ?? 0 : 0
+    }
 
     private static func interval(_ perSecond: Double) -> Duration {
         let nominal = (perSecond * 1.001).rounded()
-        let isBroadcast = nominal > 0 && abs(perSecond * 1.001 - nominal) < 2e-4 * nominal
-        return perSecond.isFinite && perSecond > 0 ? isBroadcast ? .seconds(1_001) / (nominal * 1_000) : .seconds(1) / perSecond : .zero
+        let distance: Double = abs(perSecond * 1.001 - nominal)
+        return switch (perSecond.isFinite && perSecond > 0, nominal > 0 && distance < 2e-4 * nominal) {
+        case (true, true): Duration.seconds(1_001) / (nominal * 1_000)
+        case (true, false): Duration.seconds(1) / perSecond
+        case (false, _): .zero
+        }
     }
 }

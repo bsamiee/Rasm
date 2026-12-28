@@ -23,6 +23,7 @@
 extern "C" {
 #include "graphics/imaging/color/aces.h"
 #include "graphics/imaging/color/tone.h"
+#include "graphics/imaging/presets.h"
 #include "graphics/shading/color/spaces.h"
 }
 
@@ -37,7 +38,13 @@ constexpr float endless = std::numeric_limits<float>::infinity();
 
 constexpr auto sigmoid = [](Tone_curve_parameters display) static { return Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}; };
 
-constexpr auto reinhard = [](Tone_curve_parameters display) static { return tone_curve_reinhard(display, endless); };
+constexpr auto rational = [](Tone_curve_rational_parameters curve, Tone_curve_parameters display, float white) static {
+    curve.tone_curve = display;
+    curve.white = white;
+    return curve;
+};
+
+constexpr auto reinhard = [](Tone_curve_parameters display) static { return rational(Tone_curve_rational_parameters_reinhard, display, endless); };
 
 constexpr auto neutral = [](Tone_curve_parameters display) static { return display; };
 
@@ -61,9 +68,9 @@ TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]
     const auto apart = [](auto curve) static { return [curve](const std::array<double, 3>& light) { return std::array{curve(light[0]), curve(light[1]), curve(light[2])}; }; };
     const auto hable = [](double x) static { return (x * (0.15 * x + 0.1 * 0.5) + 0.2 * 0.02) / (x * (0.15 * x + 0.5) + 0.2 * 0.3) - 0.02 / 0.3; };
     published("imaging_tone_curve_rational", reinhard(paper), apart([](double x) static { return x / (1 + x); }));
-    published("imaging_tone_curve_rational", tone_curve_reinhard(paper, float(white)), apart([](double x) static { return x * (1 + x / (white * white)) / (1 + x); }));
+    published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_reinhard, paper, float(white)), apart([](double x) static { return x * (1 + x / (white * white)) / (1 + x); }));
     published("imaging_tone_curve_rational", tone_curve_hable(paper, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, float(white)), apart([hable](double x) { return hable(x) / hable(white); }));
-    published("imaging_tone_curve_rational", tone_curve_aces_fitted(paper), apart([](double x) static {
+    published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_aces_fitted, paper, 1), apart([](double x) static {
         const double exposed = 0.6 * x;
         return std::min(exposed * (2.51 * exposed + 0.03) / (exposed * (2.43 * exposed + 0.59) + 0.14), 1.0);
     }));
@@ -141,7 +148,7 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
         returns(
             "imaging_tone_curve_sigmoid", [](Tone_curve_parameters display) static { return Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
         returns("imaging_tone_curve_rational", reinhard);
-        returns("imaging_tone_curve_rational", [](Tone_curve_parameters display) static { return tone_curve_reinhard(display, 16); });
+        returns("imaging_tone_curve_rational", [](Tone_curve_parameters display) static { return rational(Tone_curve_rational_parameters_reinhard, display, 16); });
         returns("imaging_tone_curve_rational", [](Tone_curve_parameters display) static { return tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });
         returns("imaging_tone_curve_logarithmic", [](Tone_curve_parameters display) static { return Tone_curve_logarithmic_parameters{.tone_curve = display, .white = 11.2F, .bias = 0.85F}; });
         returns("imaging_tone_curve_neutral", neutral);

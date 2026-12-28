@@ -164,8 +164,8 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
             rows_of(scene.elements) | std::views::transform([size = scene.size](const imaging_flare_element& element) { return sized_by(element, size); }) | std::ranges::to<std::vector>();
         auto flare = scene.flare;
         flare.elements = static_cast<std::uint32_t>(drawn.size());
-        flare.lens.pupil.iris = opened(flare.lens.pupil.iris);
         flare.lens.focus.focal_length = scene.glass.count > 0U ? focal_length(scene.glass) : flare.lens.focus.focal_length;
+        flare.lens = lens_stopped(flare.lens, whole.extent[0], whole.extent[1]);
         const auto lit = drawn.empty() && scene.glass.count == 0U && cast + imaged > 0U ? 0U : scene.lamps.count;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, std::max(scene.lamps.count, 1U), 1U));
         const Record part{seen.part};

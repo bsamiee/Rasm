@@ -3,7 +3,7 @@ internal import EffectsLayout
 internal import Encoding
 public import Imaging
 internal import ImagingLayout
-public import Rendering
+internal import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

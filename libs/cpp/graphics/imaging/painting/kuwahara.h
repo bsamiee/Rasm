@@ -17,10 +17,6 @@ extern "C" {
 #endif
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) imaging_kuwahara {
@@ -129,16 +125,6 @@ struct Brush_reader {
 template <typename Tap>
 Brush_reader(Tap, float4, float3) -> Brush_reader<Tap>;
 
-template <uint Most, typename Tap>
-static inline auto brushed(const Steps<Most> pairs, const Tap tap, const float4 pixel, const metal::float2x2 reach, const float sharpness) -> float4 {
-    const float3 straight = unpremultiply(pixel).rgb;
-    const Brush_reader read{tap, pixel, straight};
-    return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) {
-        const float2 disk = fibonacci_point(index, pairs.count).disc();
-        return held.with(Brush_sectors::weights(disk), read(reach * disk));
-    }).flattened(pixel, straight, sharpness);
-}
-
 inline auto imaging_kuwahara::reach(const Orientation flow) const -> float2 {
     const float stretch = 1.0F + eccentricity * flow.coherence;
     return float2(radius * stretch, radius / stretch);
@@ -160,8 +146,13 @@ template <typename Tap>
         const Orientation flow = Orientation::of(brush.eccentricity != 0.0F ? averaged() : float3(0.0F));
         const float2 reach = brush.reach(flow);
         const metal::float2x2 spread(reach.x * flow.along, reach.y * float2(-flow.along.y, flow.along.x));
-        const float covered = 0.5F * M_PI_F * brush.radius * brush.radius / (pixel * pixel);
-        return brushed(Steps<imaging_kuwahara_pairs>(metal::max(covered, 1.0F)), tap, center, spread, brush.sharpness);
+        const Steps<64U> pairs(metal::max(0.5F * M_PI_F * brush.radius * brush.radius / (pixel * pixel), 1.0F));
+        const float3 straight = unpremultiply(center).rgb;
+        const Brush_reader read{tap, center, straight};
+        return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) {
+            const float2 disk = fibonacci_point(index, pairs.count).disc();
+            return held.with(Brush_sectors::weights(disk), read(spread * disk));
+        }).flattened(center, straight, brush.sharpness);
     };
     return brush.radius >= 0.75F * pixel && center.a > 0.0F ? painted() : center;
 }

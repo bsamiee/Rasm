@@ -48,9 +48,11 @@ extension SurfaceRegion: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
         let radii: [CGFloat] = try stated.decode(forKey: .radii, default: Array(repeating: 0, count: 4))
-        self.init(
-            try stated.decode(forKey: .frame), radii: try RectangleCornerRadii(stated: radii, at: stated.codingPath + [CodingKeys.radii]), smoothness: try stated.decode(forKey: .smoothness, default: 1),
-            hole: try stated.decode(forKey: .hole, default: 0), arc: try stated.decode(forKey: .arc), rounding: try stated.decode(forKey: .rounding, default: 0))
+        self.init(try stated.decode(CGRect.self, forKey: .frame), radii: try RectangleCornerRadii(stated: radii, at: stated.codingPath + [CodingKeys.radii]))
+        smoothness = try stated.decode(forKey: .smoothness, default: smoothness)
+        hole = try stated.decode(forKey: .hole, default: hole)
+        arc = try stated.decodeIfPresent(Arc.self, forKey: .arc)
+        rounding = try stated.decode(forKey: .rounding, default: rounding)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

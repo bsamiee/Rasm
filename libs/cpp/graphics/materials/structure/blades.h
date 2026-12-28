@@ -16,7 +16,8 @@ struct Blade_shape {
 
     auto margin(const Dual<2> half_width) const -> Dual<2> {
         const Dual<2> from_side = abs(beside) - half_width * fullness;
-        return max(from_side, max(-along, along - length));
+        const Dual<2> beyond = max(-along, along - length);
+        return metal::min(from_side.value, beyond.value) > 0.0F ? ::length(from_side, beyond) : max(from_side, beyond);
     }
 };
 

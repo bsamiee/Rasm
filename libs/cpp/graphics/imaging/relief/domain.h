@@ -14,7 +14,7 @@ enum { relief_planes = 8, relief_side = 1U << 15U, relief_directions = 8U, relie
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Relief_domain {
-    packed_float2 texel_size MEANING("Width and height of a texel in meters");
+    packed_float2 texel_size PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Width and height of a texel");
     metal_wrap_mode_code across MEANING("What lies past the left and right edges");
     metal_wrap_mode_code down MEANING("What lies past the top and bottom edges");
 } Relief_domain;
@@ -30,18 +30,11 @@ static_assert(__builtin_offsetof(Relief_domain, across) == 8U && __builtin_offse
 
 static inline auto wraps(const Relief_domain domain, const metal_wrap_mode_code wrap) -> bool2 { return bool2(domain.across == wrap, domain.down == wrap); }
 
-static inline auto texels(const Relief_domain domain, const float meters) -> float { return safe_div(meters, metal::sqrt(domain.texel_size.x * domain.texel_size.y)); }
-
 static inline auto texel_index(const Relief_domain domain, const int2 at, const uint2 extent) -> int2 {
     return int2(wrapped_index(domain.across, at.x, int(extent.x)), wrapped_index(domain.down, at.y, int(extent.y)));
 }
 
 static inline auto span_level(const float span) -> float { return metal::max(0.0F, metal::log2(span)); }
-
-static inline auto disc_level(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const float radius) -> float {
-    const float reach = texels(domain, radius);
-    return metal::min(cubic_bspline_level(0.25F * reach * reach), float(heights.get_num_mip_levels() - 1U));
-}
 
 // --- [SAMPLES]
 
@@ -61,7 +54,8 @@ template <typename Texture>
 }
 
 static inline auto relief_dual(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const float2 at, const float radius) -> Dual<2> {
-    const float level = disc_level(heights, domain, radius);
+    const float squared = safe_div(radius * radius, domain.texel_size.x * domain.texel_size.y);
+    const float level = metal::min(cubic_bspline_level(0.25F * squared), float(heights.get_num_mip_levels() - 1U));
     const uint below = uint(level);
     const float share = level - float(below);
     const auto fine = image_duals(heights, domain, at, below)[0];

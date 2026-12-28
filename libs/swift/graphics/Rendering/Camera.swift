@@ -205,7 +205,7 @@ public struct CameraPose: Equatable, Sendable {
 
 // --- [CAMERAS] -------------------------------------------------------------------------
 
-public struct Camera: Equatable, Sendable {
+public struct Camera: Codable, Equatable, Sendable {
     public let origin: SIMD3<Double>
     public let visibleHeight: Double?
     private let placement: shading_camera_pose

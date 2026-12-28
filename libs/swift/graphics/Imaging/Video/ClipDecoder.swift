@@ -2,15 +2,14 @@ internal import AVFoundation
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Containers
 @unsafe @preconcurrency internal import CoreImage
-internal import CoreImage.CIFilterBuiltins
 internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
 public import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 internal import Synchronization
 internal import VideoToolbox
 
@@ -23,30 +22,17 @@ public actor ClipDecoder {
         public let time: Duration
     }
 
-    enum Form: Hashable, Sendable {
-        case working
-        case light
+    enum Step: Hashable, Sendable {
+        case still
+        case between(Float, Imaging_flow?)
+        case flowing(from: Int, Imaging_flow)
     }
 
-    enum Look: Hashable, Sendable {
-        case frame(Int, form: Form, eye: ImageFrame.Eye?)
-        case mixed(Int, share: Float, form: Form, eye: ImageFrame.Eye?)
-        case moved(Int, share: Float, flow: Imaging_flow, form: Form, eye: ImageFrame.Eye?)
-        case motion(from: Int, to: Int, flow: Imaging_flow)
-
-        var form: Form? {
-            switch self {
-            case .frame(_, let form, _), .mixed(_, _, let form, _), .moved(_, _, _, let form, _): form
-            case .motion: nil
-            }
-        }
-
-        var isBetween: Bool {
-            switch self {
-            case .mixed, .moved: true
-            case .frame, .motion: false
-            }
-        }
+    struct Look: Hashable, Sendable {
+        let index: Int
+        let reading: ClipEdit.Reading
+        var eye: ImageFrame.Eye? = nil
+        var step: Step = .still
     }
 
     private struct Sample: Sendable {
@@ -55,23 +41,14 @@ public actor ClipDecoder {
     }
 
     private struct Run {
-        let reader: AVAssetReader
-        let samples: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+        let samples: ClipSamples
         var held: [Sample] = []
-        var isOver = false
 
-        func taking(_ sample: Sample?, keeping room: Int) -> Self {
-            Self(reader: reader, samples: samples, held: held.suffix(sample == nil ? room : room - 1) + [sample].compactMap(\.self), isOver: sample == nil)
-        }
+        var last: Int { held.last?.index ?? -1 }
 
-        func holds(_ index: Int) -> Bool { held.first.map { first in first.index <= index } == true && held.last.map { last in index <= last.index } == true }
+        func holds(_ index: Int) -> Bool { index <= last && held.contains { sample in sample.index <= index } }
 
-        func reaches(_ index: Int, from start: Int) -> Bool { holds(index) || held.last.map { last in last.index < index && start <= last.index + ClipDecoder.opening } == true }
-    }
-
-    private struct Looks {
-        var made: BoundedCache<Look, ImageTexture>
-        var latest: [Form: ImageTexture] = [:]
+        func reaches(_ index: Int, from start: Int) -> Bool { holds(index) || !held.isEmpty && last < index && start <= last + ClipDecoder.opening }
     }
 
     private static let opening = 8
@@ -83,11 +60,10 @@ public actor ClipDecoder {
     public nonisolated let timeline: ImageTimeline
     public nonisolated let encoding: ClipEncoding
     public nonisolated let headroom: Float
-    nonisolated let times: [Duration]
     nonisolated let isReduced: Bool
     nonisolated let queue: ImagingQueue
-    private nonisolated let looks: Mutex<Looks>
-    private nonisolated let making = SharedTasks<Look, ImageTexture, RenderingError>()
+    private nonisolated let looks: RasterCache<Look, ImageTexture>
+    private nonisolated let shown = Mutex<[ClipEdit.Reading: ImageTexture]>([:])
     private let starts: [Int]
     private let asset: AVURLAsset
     private let track: AVAssetTrack
@@ -120,16 +96,13 @@ public actor ClipDecoder {
         (self.width, self.height, self.timeline) = (width, height, timeline)
         encoding = description?.clipEncoding ?? ClipEncoding()
         headroom = description?.clipHeadroom ?? 1
-        times = frames.map(\.time)
         starts = frames.indices.filter { index in index == 0 || frames[index].isWhole }
         room = max(2, min(memory.bytes / 8 / (Int(size.width * size.height) * 4), 120))
-        looks = Mutex(Looks(made: BoundedCache(costLimit: max(memory.bytes / 8, 8 * picture)) { _, picture in (cost: picture.texture.allocatedSize, pinned: false) }))
+        looks = RasterCache(.init(bytes: max(memory.bytes / 8, 8 * picture))) { picture in picture.texture.allocatedSize }
     }
 
     private static func frames(of track: AVAssetTrack, in asset: AVURLAsset) async throws(any Error) -> [(time: Duration, isWhole: Bool)] {
-        let reader = try AVAssetReader(asset: asset)
-        let references = reader.outputProvider(for: AVAssetReaderSampleReferenceOutput(track: track))
-        try reader.start()
+        let references = try ClipSamples(AVAssetReaderSampleReferenceOutput(track: track), of: asset)
         var frames: [(time: Duration, isWhole: Bool)] = []
         while let buffer = try await references.next() {
             frames.append(contentsOf: buffer.sampleProperties.compactMap { sample in sample.timing.presentationTimeStamp.duration.map { time in (time, !sample.attachments.isNotSync) } })
@@ -141,87 +114,64 @@ public actor ClipDecoder {
 
     // --- [FRAMES]
 
-    public nonisolated var length: Duration { times[0] + timeline.span }
+    public nonisolated var length: Duration { timeline.start + timeline.span }
 
     public nonisolated var sound: ClipSound { ClipSound(url) }
 
-    public nonisolated func index(at time: Duration) -> Int { index(of: time + ClipEdit.rounding) }
-
-    nonisolated func index(of place: Duration) -> Int { max(0, times.partitioningIndex { start in start > place } - 1) }
+    public nonisolated func index(at time: Duration) -> Int { timeline.index(at: time + ClipEdit.rounding) }
 
     public nonisolated func frame(at time: Duration, eye: ImageFrame.Eye? = nil) async throws(RenderingError) -> Frame {
         let index = index(at: time)
-        return Frame(picture: try await look(.frame(index, form: .working, eye: eye)), index: index, time: times[index])
+        return Frame(picture: try await look(Look(index: index, reading: .picture, eye: eye)), index: index, time: timeline.time(of: index))
     }
 
     // --- [LOOKS]
 
-    nonisolated func made(_ look: Look) -> ImageTexture? { looks.withLock { looks in looks.made[look] } }
+    nonisolated func made(_ look: Look) -> ImageTexture? { looks[look] }
 
-    nonisolated func latest(_ form: Form) -> ImageTexture? { looks.withLock { looks in looks.latest[form] } }
+    nonisolated func latest(_ reading: ClipEdit.Reading) -> ImageTexture? { shown.withLock { shown in shown[reading] } }
 
     nonisolated func look(_ look: Look, backward: Bool = false) async throws(RenderingError) -> ImageTexture {
-        switch made(look) {
-        case let made?: made
-        case nil:
-            try await making.value(for: look) { [self] () async throws(RenderingError) in
-                let made = try await make(look, backward: backward)
-                looks.withLock { looks in
-                    looks.made[look] = made
-                    switch look.form {
-                    case let form?: looks.latest[form] = made
-                    case nil: ()
-                    }
-                }
-                return made
-            }
+        try await looks.prepare(look) { [self] () async throws(RenderingError) in
+            let made = try await make(look, backward: backward)
+            shown.withLock { shown in shown[look.reading] = made }
+            return made
         }
     }
 
     private nonisolated func make(_ look: Look, backward: Bool) async throws(RenderingError) -> ImageTexture {
-        switch look {
-        case .frame(let index, let form, let eye): return try await drawn(sample(index, backward: backward), as: form, eye: eye)
-        case .mixed(let index, let share, let form, let eye):
-            let (first, second) = try await neighbors(of: index, form: form, eye: eye, backward: backward)
-            let mix = CIFilter.dissolveTransition()
-            mix.inputImage = try first.image()
-            mix.targetImage = try second.image()
-            mix.time = share
-            return switch mix.outputImage {
-            case let mixed?: try await drawn(mixed, as: form)
-            case nil: throw .renderFailed(nil)
-            }
-        case .moved(let index, let share, let flow, let form, let eye):
-            let (first, second) = try await neighbors(of: index, form: form, eye: eye, backward: backward)
-            let between = Imaging_frame_between(at: share, of: Float((times[index + 1] - times[index]) / .seconds(1)), flow: flow)
+        func still(_ index: Int, as reading: ClipEdit.Reading) async throws(RenderingError) -> ImageTexture {
+            try await self.look(Look(index: index, reading: reading, eye: look.eye), backward: backward)
+        }
+        switch look.step {
+        case .still: return try await drawn(sample(look.index, backward: backward), as: look.reading, eye: look.eye)
+        case .between(let share, let flow):
+            let (first, second) = (try await still(look.index, as: look.reading), try await still(look.index + 1, as: look.reading))
+            let unmoved = motion_field(across: .zero, down: .zero, span: 1, moment: 0, confident: 0, fit: .stretched)
+            let seconds = Float((timeline.time(of: look.index + 1) - timeline.time(of: look.index)) / .seconds(1))
+            let between = Imaging_frame_between(at: share, of: seconds, flow: flow ?? .footage, forward: flow == nil ? unmoved : motion_field())
             let texture = try queue.makeTexture(width: width, height: height)
-            try await run(between.plan(between: first.texture, and: second.texture, into: texture))
+            try await run(between.plan(between: first.texture, and: second.texture, forward: flow == nil ? first.texture : nil, into: texture))
             return ImageTexture(texture, colorSpace: first.colorSpace, orientation: first.orientation, alpha: first.alpha)
-        case .motion(let from, let to, let flow):
-            let first = try await self.look(.frame(from, form: .light, eye: nil), backward: backward)
-            let second = try await self.look(.frame(to, form: .light, eye: nil), backward: backward)
+        case .flowing(let before, let flow):
+            let (first, second) = (try await still(before, as: .light), try await still(look.index, as: .light))
             let texture = try queue.makeTexture(width: width, height: height, pixelFormat: .rgba32Float)
             try await run(flow.plan(from: first.texture, to: second.texture, forward: texture))
             return ImageTexture(texture, colorSpace: nil, orientation: .downMirrored, alpha: .opaque)
         }
     }
 
-    private nonisolated func neighbors(of index: Int, form: Form, eye: ImageFrame.Eye?, backward: Bool) async throws(RenderingError) -> (ImageTexture, ImageTexture) {
-        let first = try await look(.frame(index, form: form, eye: eye), backward: backward)
-        return (first, try await look(.frame(index + 1, form: form, eye: eye), backward: backward))
-    }
-
     private nonisolated func run(_ plan: Pass.Plan) async throws(RenderingError) {
         _ = try await queue.ring.submit(label: "Imaging.Clip") { graph throws(RenderingError) in try graph.encode([.plan(plan)]) }.completion()
     }
 
-    private nonisolated func drawn(_ image: CIImage, as form: Form) async throws(RenderingError) -> ImageTexture {
+    private nonisolated func drawn(_ image: CIImage, as reading: ClipEdit.Reading) async throws(RenderingError) -> ImageTexture {
         let texture = try queue.makeTexture(width: width, height: height)
-        switch form {
-        case .working:
+        switch reading {
+        case .picture:
             try await queue.render(image, to: texture)
             return try queue.picture(rendered: texture)
-        case .light:
+        case .light, .motion:
             let space = PixelColorSpace.extendedLinearSRGB.cgColorSpace
             try await queue.ciContext.render(image, to: texture, bounds: nil, on: queue.commandQueue) { destination in
                 (destination.isFlipped, destination.alphaMode, destination.colorSpace) = (true, .unpremultiplied, space)
@@ -230,71 +180,49 @@ public actor ClipDecoder {
         }
     }
 
-    private func drawn(_ sample: Sample, as form: Form, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture {
+    private func drawn(_ sample: Sample, as reading: ClipEdit.Reading, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture {
         let coded = sample.images[min(eye?.rawValue ?? 0, sample.images.count - 1)].withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
         let shown = CGAffineTransform(scaleX: size.width / coded.extent.width, y: -size.height / coded.extent.height).concatenating(CGAffineTransform(translationX: 0, y: size.height))
             .concatenating(turn).concatenating(CGAffineTransform(scaleX: 1, y: -1))
-        return try await drawn(coded.transformed(by: shown).fitted(longestSide: longestSide ?? .max).image, as: form)
+        return try await drawn(coded.transformed(by: shown).fitted(longestSide: longestSide ?? .max).image, as: reading)
     }
 
     // --- [READING]
 
-    private func start(of index: Int) -> Int { starts[max(0, starts.partitioningIndex { start in start > index } - 1)] }
-
     private func sample(_ index: Int, backward: Bool) async throws(RenderingError) -> Sample {
-        let start = start(of: index)
-        let place = runs.lastIndex { run in run.reaches(index, from: start) }
-        switch (place, earlier) {
-        case (nil, let earlier?) where earlier.index == index:
-            await earlier.read.value
-            self.earlier = nil
-            return try await sample(index, backward: backward)
-        default:
-            let run = try await read(place.map { place in runs.remove(at: place) }, to: index, backward: backward)
-            switch run.held.last(where: { sample in sample.index <= index }) ?? run.held.first {
-            case let sample?:
-                let before = run.held[0].index - 1
-                let isAsked = backward && before >= 0 && earlier?.index != before && !runs.contains { run in run.holds(before) }
-                earlier = isAsked ? (before, Task { _ = await Result { () async throws(RenderingError) in try await read(nil, to: before, backward: true) } }) : earlier
-                return sample
-            case nil: throw .unreadable(url, as: "a clip")
-            }
+        await (earlier?.index == index ? earlier.take() : nil)?.read.value
+        let run = try await read(to: index, backward: backward)
+        let before = (run.held.first?.index ?? 0) - 1
+        let isAsked = backward && before >= 0 && earlier?.index != before && !runs.contains { run in run.holds(before) }
+        earlier = isAsked ? (before, Task { _ = await Result { () async throws(RenderingError) in try await read(to: before, backward: true) } }) : earlier
+        switch run.held.last(where: { sample in sample.index <= index }) ?? run.held.first {
+        case let sample?: return sample
+        case nil: throw .unreadable(url, as: "a clip")
         }
     }
 
-    @discardableResult private func read(_ held: Run?, to index: Int, backward: Bool) async throws(RenderingError) -> Run {
-        let started =
-            switch held {
-            case let held?: held
-            case nil: try opened(at: backward ? max(index - room + 1, start(of: index)) : index)
+    private func read(to index: Int, backward: Bool) async throws(RenderingError) -> Run {
+        let start = starts[max(0, starts.partitioningIndex { start in start > index } - 1)]
+        var run =
+            switch runs.lastIndex(where: { run in run.reaches(index, from: start) }) {
+            case let place?: runs.remove(at: place)
+            case nil: try opened(at: backward ? max(index - room + 1, start) : index)
             }
-        let run = try await advanced(started, to: index, keeping: backward ? room : 2)
+        while let sample = try await run.last < index ? next(from: run.samples) : nil { run.held = run.held.suffix((backward ? room : 2) - 1) + [sample] }
         runs = runs.suffix(Self.mostRuns - 1) + [run]
         return run
     }
 
-    private func advanced(_ run: Run, to index: Int, keeping room: Int) async throws(RenderingError) -> Run {
-        switch run.isOver || run.held.last.map({ last in last.index >= index }) == true {
-        case true: run
-        case false: try await advanced(run.taking(next(from: run.samples), keeping: room), to: index, keeping: room)
-        }
-    }
-
     private func opened(at index: Int) throws(RenderingError) -> Run {
-        try RenderingError.bridging(as: Self.refusal(of: url)) {
-            let reader = try AVAssetReader(asset: asset)
-            reader.timeRange = CMTimeRange(start: CMTime(times[index]), duration: .positiveInfinity)
-            var settings: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: encoding.pixelFormat, kCVPixelBufferMetalCompatibilityKey as String: true, AVVideoAllowWideColorKey: true
-            ]
-            settings[AVVideoDecompressionPropertiesKey] = encoding.stereo.map { _ in [kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs as String: ImageFrame.Eye.allCases.map(\.rawValue)] }
-            let samples = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: settings))
-            try reader.start()
-            return Run(reader: reader, samples: samples)
-        }
+        var settings: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: encoding.pixelFormat, kCVPixelBufferMetalCompatibilityKey as String: true, AVVideoAllowWideColorKey: true
+        ]
+        settings[AVVideoDecompressionPropertiesKey] = encoding.stereo.map { _ in [kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs as String: ImageFrame.Eye.allCases.map(\.rawValue)] }
+        let range = CMTimeRange(start: CMTime(timeline.time(of: index)), duration: .positiveInfinity)
+        return Run(samples: try RenderingError.bridging(as: Self.refusal(of: url)) { try ClipSamples(AVAssetReaderTrackOutput(track: track, outputSettings: settings), of: asset, in: range) })
     }
 
-    private func next(from samples: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>) async throws(RenderingError) -> Sample? {
+    private func next(from samples: ClipSamples) async throws(RenderingError) -> Sample? {
         let buffer = try await RenderingError.bridging(as: Self.refusal(of: url)) { try await samples.next() }
         return switch (buffer?.content, buffer?.presentationTimeStamp.duration) {
         case (.pixelBuffer(let image)?, let time?): Sample(index: index(at: time), images: [image])
@@ -303,6 +231,22 @@ public actor ClipDecoder {
         case (nil, _): nil
         }
     }
+}
+
+struct ClipSamples {
+    private let reader: AVAssetReader
+    private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+
+    init(_ output: AVAssetReaderOutput, of asset: AVAsset, in range: CMTimeRange = CMTimeRange(start: .zero, duration: .positiveInfinity)) throws(any Error) {
+        reader = try AVAssetReader(asset: asset)
+        reader.timeRange = range
+        provider = reader.outputProvider(for: output)
+        try reader.start()
+    }
+
+    func next() async throws(any Error) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? { try await provider.next() }
+
+    func cancel() { reader.cancelReading() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -322,6 +266,7 @@ extension [CMTaggedDynamicBuffer] {
             case .pixelBuffer(let image): image
             case .pixelSampleBuffer(let sample): sample.content
             case .dataSampleBuffer: nil
+            @unknown default: nil
             }
         }
     }
@@ -332,6 +277,6 @@ extension CMTaggedDynamicBuffer { fileprivate var isLeft: Bool { tags.firstValue
 extension CMTime {
     init(_ time: Duration) { self.init(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC)) }
 
-    var duration: Duration? { isNumeric && timescale > 0 ? .seconds(1) * value / Int64(timescale) : nil }
+    var duration: Duration? { isNumeric && timescale > 0 ? Duration.seconds(1) * value / Int64(timescale) : nil }
 }
 

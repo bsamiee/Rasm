@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

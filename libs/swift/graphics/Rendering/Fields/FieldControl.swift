@@ -160,6 +160,8 @@ extension FieldNumber { public static var lanes: Int { 1 } }
 
 extension Float: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_float32 } }
 
+extension Float16: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_float16 } }
+
 extension UInt32: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_uint32 } }
 
 extension Int32: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_int32 } }

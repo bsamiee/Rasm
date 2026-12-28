@@ -32,7 +32,6 @@ set(exports
 
 add_library(${PROJECT_NAME} SHARED presets.cpp session.mm)
 target_interface(${PROJECT_NAME})
-target_presets(${PROJECT_NAME} graphics/effects graphics/imaging graphics/shading graphics/vector)
 target_components(${PROJECT_NAME} ${packages})
 target_exports(${PROJECT_NAME} ${exports})
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
@@ -44,4 +43,4 @@ target_metallib(${PROJECT_NAME} INCLUDE_TARGETS ${packages} EMBEDDED_IN session.
 
 # --- [LISTING]
 
-target_listing(${PROJECT_NAME} EXPORTS ${exports} PACKAGES ${packages} ${PROJECT_NAME})
+target_listing(${PROJECT_NAME} graphics/session EXPORTS ${exports})

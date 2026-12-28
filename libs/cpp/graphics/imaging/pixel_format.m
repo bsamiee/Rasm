@@ -8,17 +8,11 @@
 // --- [LAYOUT]
 
 static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
-    switch (options) {
-    case MTLBlitOptionNone:
-        return format;
-    case MTLBlitOptionDepthFromDepthStencil:
-        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
-    case MTLBlitOptionStencilFromDepthStencil:
-        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid;
-    case MTLBlitOptionRowLinearPVRTC:
-    default:
-        return MTLPixelFormatInvalid;
-    }
+    const bool parted = format == MTLPixelFormatDepth32Float_Stencil8;
+    return options == MTLBlitOptionNone                                ? format
+           : parted && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
+           : parted && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
+                                                                       : MTLPixelFormatInvalid;
 }
 
 #define TEXEL(Component, Scalar, Channels, Sampled, ...) \
@@ -47,6 +41,11 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
         TEXEL(Int, int32_t, Count, Int); \
     case MTLPixelFormat##Format##32##Float: \
         TEXEL(Float, float, Count, Float)
+#define BLOCKS(Bytes, Width, Height, Format) \
+    case MTLPixelFormat##Format##_sRGB: \
+        BLOCK(Bytes, Width, Height, Float, true); \
+    case MTLPixelFormat##Format: \
+        BLOCK(Bytes, Width, Height, Float)
 #define ASTC(Width, Height) \
     case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
         BLOCK(16, Width, Height, Float, true); \
@@ -89,48 +88,32 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatRG11B10Float:
     case MTLPixelFormatRGB9E5Float:
     case MTLPixelFormatBGR10A2Unorm:
-    case MTLPixelFormatBGR10_XR:
         BLOCK(4, 1, 1, Float);
-    case MTLPixelFormatBGR10_XR_sRGB:
-        BLOCK(4, 1, 1, Float, true);
-    case MTLPixelFormatBGRA10_XR:
-        BLOCK(8, 1, 1, Float);
-    case MTLPixelFormatBGRA10_XR_sRGB:
-        BLOCK(8, 1, 1, Float, true);
     case MTLPixelFormatGBGR422:
     case MTLPixelFormatBGRG422:
         BLOCK(4, 2, 1, Float);
-    case MTLPixelFormatBC1_RGBA:
     case MTLPixelFormatBC4_RUnorm:
     case MTLPixelFormatBC4_RSnorm:
     case MTLPixelFormatEAC_R11Unorm:
     case MTLPixelFormatEAC_R11Snorm:
-    case MTLPixelFormatETC2_RGB8:
-    case MTLPixelFormatETC2_RGB8A1:
         BLOCK(8, 4, 4, Float);
-    case MTLPixelFormatBC1_RGBA_sRGB:
-    case MTLPixelFormatETC2_RGB8_sRGB:
-    case MTLPixelFormatETC2_RGB8A1_sRGB:
-        BLOCK(8, 4, 4, Float, true);
-    case MTLPixelFormatBC2_RGBA:
-    case MTLPixelFormatBC3_RGBA:
     case MTLPixelFormatBC5_RGUnorm:
     case MTLPixelFormatBC5_RGSnorm:
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
-    case MTLPixelFormatBC7_RGBAUnorm:
     case MTLPixelFormatEAC_RG11Unorm:
     case MTLPixelFormatEAC_RG11Snorm:
-    case MTLPixelFormatEAC_RGBA8:
-    case MTLPixelFormatASTC_4x4_LDR:
-    case MTLPixelFormatASTC_4x4_HDR:
         BLOCK(16, 4, 4, Float);
-    case MTLPixelFormatBC2_RGBA_sRGB:
-    case MTLPixelFormatBC3_RGBA_sRGB:
-    case MTLPixelFormatBC7_RGBAUnorm_sRGB:
-    case MTLPixelFormatEAC_RGBA8_sRGB:
-    case MTLPixelFormatASTC_4x4_sRGB:
-        BLOCK(16, 4, 4, Float, true);
+        BLOCKS(4, 1, 1, BGR10_XR);
+        BLOCKS(8, 1, 1, BGRA10_XR);
+        BLOCKS(8, 4, 4, BC1_RGBA);
+        BLOCKS(8, 4, 4, ETC2_RGB8);
+        BLOCKS(8, 4, 4, ETC2_RGB8A1);
+        BLOCKS(16, 4, 4, BC2_RGBA);
+        BLOCKS(16, 4, 4, BC3_RGBA);
+        BLOCKS(16, 4, 4, BC7_RGBAUnorm);
+        BLOCKS(16, 4, 4, EAC_RGBA8);
+        ASTC(4, 4);
         ASTC(5, 4);
         ASTC(5, 5);
         ASTC(6, 5);
@@ -150,6 +133,7 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 }
 
 #undef ASTC
+#undef BLOCKS
 #undef CHANNELS
 #undef NORMAL
 #undef BLOCK
@@ -163,9 +147,7 @@ pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_
     const size_t columns = pixel_transfer_row_blocks(block, extent.width);
     const bool valid_shape = columns != 0U && block.bytes != 0U && block.height != 0U && extent.height != 0U && extent.depth != 0U;
     const bool supplied = image_stride.packing == pixel_plane_packing_supplied;
-    const bool automatic = image_stride.packing == pixel_plane_packing_tight || image_stride.packing == pixel_plane_packing_pitched;
-    const bool valid_packing = (supplied && image_stride.bytes != 0U) || (automatic && image_stride.bytes == 0U);
-    const bool aligned = valid_shape && valid_packing && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
+    const bool aligned = valid_shape && supplied == (image_stride.bytes != 0U) && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
 
     size_t row_bytes = 0U;
     const bool row_fits = aligned && (row_stride == 0U || row_stride / block.bytes >= columns) && !ckd_mul(&row_bytes, columns, block.bytes);

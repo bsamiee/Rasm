@@ -30,7 +30,9 @@ typedef struct SUBJECT(age) Film_marks {
     film_mark_code shape;
     film_place_code place MEANING("Whether the marks travel with the strip or sit in the gate");
     Film_span span MEANING("Frames the marks are there. One set by hand on the strip lies on the first of them");
-    float density PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter of film, on average. 0 sets one mark by hand") USUAL(0.0F, 100.0F);
+    float density PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter of new film, on average. One mark is set by hand where this and what a run adds are 0")
+        USUAL(0.0F, 100.0F);
+    float gained PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter each run through a projector adds, in place beside those before") USUAL(0.0F, 1.0F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the film left clear between bursts of marks, 0 spreads them evenly");
     float burst PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+7F, "Size of a burst");
     float size PARAMETER(
@@ -78,6 +80,7 @@ typedef struct Film_point {
 typedef struct SUBJECT(age) Film_marking {
     Film_frame frame SUPPLIED("Film the marks lie on, and where the frame lies on it");
     float amount PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Scattered marks against the number each population states") USUAL(0.0F, 2.0F);
+    uint32_t runs PARAMETER(parameter_unit_one, 0, 1000000, "Times the film has run through a projector, by which each population gains its marks") USUAL(0, 500);
     packed_float2 lamp PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Travel of a shadow across the picture for each um of height, the slant of the lamp") USUAL(-2.0F, 2.0F) LANES("across", "down");
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um of height, the reciprocal of the f-number of the lens that looks at the film") USUAL(0.1F, 0.5F);
     float wetting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a scratch the liquid of a wet gate fills, which keeps its walls from turning light away");
@@ -119,9 +122,9 @@ typedef struct SUBJECT(motion) Film_gate {
     int32_t stood SUPPLIED("Frames the shutter showed while the film stood still, through which the lamp flickers on");
 } Film_gate;
 
-static_assert(sizeof(Film_marks) == 136U && alignof(Film_marks) == 4U);
-static_assert(sizeof(Film_event) == 16U && sizeof(Film_point) == 16U && sizeof(Film_marking) == 84U && sizeof(Film_slip) == 12U);
-static_assert(sizeof(Film_damage) == 124U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 152U && alignof(Film_gate) == 4U);
+static_assert(sizeof(Film_marks) == 140U && alignof(Film_marks) == 4U);
+static_assert(sizeof(Film_event) == 16U && sizeof(Film_point) == 16U && sizeof(Film_marking) == 88U && sizeof(Film_slip) == 12U);
+static_assert(sizeof(Film_damage) == 128U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 156U && alignof(Film_gate) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -595,7 +598,7 @@ struct Film_marked {
 
     auto density(const thread Film_marks& kind) const -> float {
         constexpr float square_centimeter = 1.0e+8F;
-        return marking.amount * kind.density / square_centimeter;
+        return marking.amount * (kind.density + float(marking.runs) * kind.gained) / square_centimeter;
     }
 
     auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
@@ -603,7 +606,7 @@ struct Film_marked {
         const Film_marks kind = rows.marks[order];
         const Film_frame frame = marking.frame;
         const bool strip = kind.place == film_place_code_strip;
-        const bool scattered = kind.density > 0.0F;
+        const bool scattered = kind.density > 0.0F || kind.gained > 0.0F;
         const metal::float2x2 turned = axes();
         const float2 center = turned * point;
         const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));

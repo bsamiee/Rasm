@@ -11,11 +11,11 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Ribbons: SurfaceEffect, ComputeEffect, Simulated {
-    public enum Flow: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Ribbons: SurfaceEffect, ComputeEffect, Simulated {
+    @TaggedCodable(tag: "kind") public enum Flow: Equatable, Sendable {
         case swirls(across: Double)
-        case field(Field)
-        case volume(Field, corner: SIMD3<Float>, size: SIMD3<Float>, seen: Camera)
+        case field(_ along: Field)
+        case volume(_ along: Field, corner: SIMD3<Float>, size: SIMD3<Float>, seen: Camera)
     }
 
     @TaggedCodable(tag: "kind") public enum Width: Equatable, Sendable {

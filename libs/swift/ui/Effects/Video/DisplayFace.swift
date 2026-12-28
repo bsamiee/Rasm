@@ -4,8 +4,8 @@ internal import Foundation
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-public import Rendering
-public import SwiftUI
+internal import Rendering
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

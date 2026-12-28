@@ -91,10 +91,6 @@ public struct ColorStep: Equatable, Sendable {
         return step
     }
 
-    private var isStill: Bool { mix.follows == nil && body.controls.isEmpty && body.members.isEmpty }
-
-    public var followsColorAlone: Bool { isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight }
-
     package var authored: AuthoredRecord {
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
         let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
@@ -158,12 +154,12 @@ extension ColorStep {
 
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
-        _ members: FieldMember<Lens_vignette>...
+        _ members: FieldMember<imaging_vignette>...
     ) -> Self {
         var lens = Lens()
         (lens.projection.center, lens.projection.size, lens.pupil.barrel) = (SIMD2(0.5 - center.x, center.y - 0.5), SIMD2(1, max(roundness, .ulpOfOne)), barrel)
         let light = color.linearRGBA(.sRGB)
-        let record = Lens_vignette(color: .init(), lens: lens, opacity: strength * light.w, strength: reach, highlights: highlights)
+        let record = imaging_vignette(color: .init(), shape: .init(), lens: lens, falloff: 0, opacity: strength * light.w, strength: reach, highlights: highlights)
         return Self(record, tables: [ColorTable([[SIMD4(SIMD3(light.x, light.y, light.z), 1)]])], members)
     }
 }
@@ -316,6 +312,13 @@ extension ColorStep {
         Self(Imaging_transfer(curve: curve, inverted: inverted ? 1 : 0), in: space)
     }
 
+    public static func camera(_ curve: shading_transfer, _ primaries: shading_primaries, inverted: Bool = false) -> [Self] {
+        let (codes, gamut) = (shading_transfer.power(2.4, offset: 0.055, below: .continued), shading_gamut(primaries))
+        return inverted
+            ? [Self(Affine_parameters(from: rec709_gamut, to: gamut)), .transfer(codes, inverted: true, in: .display), .transfer(curve, in: .display)]
+            : [.transfer(curve, inverted: true, in: .display), .transfer(codes, in: .display), Self(Affine_parameters(from: gamut, to: rec709_gamut))]
+    }
+
     public static func quantized(
         levels: Float = 6, into colors: [PerceptualColor] = [], mixing mixture: UInt32 = 0, amount: Float = 0.85, by pattern: Dither_parameters = .init(.threshold_code_sequence, period: 1),
         thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0, curve: shading_transfer = .sRGB, in space: imaging_working_space = .display, _ members: FieldMember<Quantized>...
@@ -393,7 +396,7 @@ extension ColorStep: Codable {
             Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self, Cube_parameters.self,
             Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self, Imaging_transfer.self,
             Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self, Tone_curve_parameters.self,
-            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
+            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, imaging_vignette.self
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -470,7 +473,7 @@ extension Threshold_matte: ColorStepRecord { public static let code = imaging_co
 extension Quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
 extension Channels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
 extension Film_parameters: ColorStepRecord { public static let code = imaging_color_step_code.film }
-extension Lens_vignette: ColorStepRecord { public static let code = imaging_color_step_code.lens_vignette }
+extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
 
 // --- [VALUES] --------------------------------------------------------------------------
 

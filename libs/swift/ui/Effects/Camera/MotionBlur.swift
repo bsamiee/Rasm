@@ -3,7 +3,7 @@ internal import Encoding
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
@@ -13,7 +13,8 @@ public import SwiftUI
 
 @DefaultedCodable @MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
     @DefaultedCodable @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
-        @Init(label: "_") public var field: motion_field
+        @Init(label: "_") public var picture: FieldPicture
+        public var field: motion_field
         public var seconds: Float
         public var reach: EffectLength? = nil
         public var readout: SIMD2<Float> = .zero
@@ -69,20 +70,20 @@ public import SwiftUI
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: motion?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source)).held
-        try RenderingError.require(motion == nil || textures.picture != nil, .requiredInput)
+        let moved = try graph.texture(laying: motion?.picture.holding(.data), atAnySize: true, over: textures, in: frame)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: motion == nil ? nil : textures.picture, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved, into: output))]
         }
     }
 }
 
-@MemberwiseInit(.public) public struct CameraMotionBlur: ComputeEffect {
-    @MemberwiseInit(.public) public struct Moved: Sendable {
-        public var identifiers: any MTLTexture
+@DefaultedCodable @MemberwiseInit(.public) public struct CameraMotionBlur: ComputeEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Moved: Sendable {
+        public var identifiers: FieldPicture
         public var objects: [Object_motion]
     }
 
-    public var depth: any MTLTexture
+    public var depth: FieldPicture
     public var camera: Camera
     public var previous: Camera
     public var interval: Double = 1 / 24
@@ -91,7 +92,7 @@ public import SwiftUI
     public var reach: EffectLength = .share(0.06)
     public var taps: UInt32 = 24
     public var discontinuity: Float = 0.01
-    public var behind: (any MTLTexture)? = nil
+    public var behind: FieldPicture? = nil
     public var draw: UInt32 = 0
 
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
@@ -104,16 +105,17 @@ public import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        try textures.destination.requireExtent(of: [depth, moved?.identifiers, behind].compactMap(\.self))
         try RenderingError.require(interval.isFinite && interval > 0, .parameters)
+        let identifiers = try graph.texture(laying: moved?.identifiers.holding(.data), sampling: .nearest, over: textures, in: frame)
+        let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(laying: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
         let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter.held, after: Float(interval))
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
         let record = record(behind: view.current.depth, over: frame.context.size(of: source), in: frame).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
             [
-                .plan(Frame_history.live.plan(seeing: view, reading: [.depth: depth, .identifiers: moved?.identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
-                .plan(record.plan(of: input, turning: poses, reading: [.motion: motion, .depth: depth, .behind: behind], into: output))
+                .plan(Frame_history.live.plan(seeing: view, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
+                .plan(record.plan(of: input, turning: poses, reading: seen.merging([.motion: motion]) { _, motion in motion }, into: output))
             ]
         }
     }

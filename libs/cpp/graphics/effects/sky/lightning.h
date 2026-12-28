@@ -108,12 +108,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role :
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Grows a bolt along a way. Gives the rows it takes, and writes them where capacity holds that many") size_t effect_lightning_grow(
-    const effect_lightning_channel* _Nonnull channel, const field_branch_station* _Nullable way, size_t way_count, field_branch_station* _Nullable grown, size_t capacity);
-
-[[gnu::nothrow]]
-MEANING("Writes all a shader needs to draw the bolt in one block, an effect_lightning_drawing with its tree and rows behind it. Gives the bytes it takes, 0 for a bolt without a way") size_t
-effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
+[[gnu::nothrow]] MEANING("Writes all a shader needs to draw the bolt in one block, an effect_lightning_drawing with its tree and rows behind it. Gives the bytes it takes, 0 for a bolt without a way")
+size_t effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
 
 [[gnu::nothrow]] MEANING("Tubes that light a scene as the bolt does now, in as few or many as fit: the channel in even lengths, then its largest forks. Gives how many it wrote") size_t
 effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, metal_light* _Nullable lamps, size_t capacity);

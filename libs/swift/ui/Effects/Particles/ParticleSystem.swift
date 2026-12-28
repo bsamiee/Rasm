@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
@@ -12,7 +13,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect, Simulated {
     internal static let mostParticles = 1 << 21
     private static let mostPictures = 64
     private static let margin: Float = 0.25
@@ -20,7 +21,7 @@ public import SwiftUI
     public var sources: [SimulationRow<simulation_particle_origin>]
     public var forces: [SimulationRow<simulation_particle_force>] = [.init(simulation_particle_move.plain)]
     public var looks: [ParticleLook] = [.init(.dust, colors: [[]])]
-    public var pictures: [CGImage] = []
+    public var pictures: [FieldPicture] = []
     public var fluid: simulation_medium = .air
     public var across: SimulationSpace.Sides = .open
     public var down: SimulationSpace.Sides = .open
@@ -263,10 +264,16 @@ extension ParticleSystem {
 
     private func sheet(in context: EffectContext, as space: PixelColorSpace, session: ComputeEffectSession, into graph: borrowing PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
-        return try pictures.isEmpty
+        let images = try pictures.map { picture throws(RenderingError) in
+            switch try picture.opened() {
+            case let image?: return image
+            case nil: throw .refused(.init(.unfit, at: "pictures", stating: "Particles show pictures from files and CGImages"))
+            }
+        }
+        return try images.isEmpty
             ? nil
-            : session.resources(of: ParticleLook.self, for: (pictures, space), in: graph) { allocator throws(RenderingError) in
-                let sheet = try Self.sheet(of: pictures, in: space, on: session.device)
+            : session.resources(of: ParticleLook.self, for: (images, space), in: graph) { allocator throws(RenderingError) in
+                let sheet = try Self.sheet(of: images, in: space, on: session.device)
                 allocator.track(sheet)
                 return sheet
             }

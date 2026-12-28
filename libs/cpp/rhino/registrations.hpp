@@ -49,13 +49,16 @@ public:
 
     auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return ask(&Callbacks::on, &event); }
 
-    auto notify(const auto& event) const noexcept -> void {
-        dispatch(&Callbacks::on, [](rhino_status) static noexcept {}, &event);
-    }
+    auto notify(const auto& event) const noexcept -> void { notify(&Callbacks::on, &event); }
 
     template <typename Call, typename... Args>
     auto ask(Call Callbacks::* member, Args&&... args) const noexcept -> std::expected<void, Rhino_error> {
         return dispatch(member, outcome_of, std::forward<Args>(args)...);
+    }
+
+    template <typename Call, typename... Args>
+    auto notify(Call Callbacks::* member, Args&&... args) const noexcept -> void {
+        dispatch(member, [](rhino_status) static noexcept {}, std::forward<Args>(args)...);
     }
 
 private:

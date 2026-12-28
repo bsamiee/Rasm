@@ -15,12 +15,6 @@
 #include "symmetry.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_distance_field_code : uint32_t {
@@ -64,14 +58,6 @@ typedef struct metal_field_instruction_parameters {
 
 static_assert(sizeof(metal_field_program_parameters) == 8U && alignof(metal_field_program_parameters) == 4U);
 static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal_field_instruction_parameters) == 4U);
-
-typedef struct SUBJECT(form) periodic_pulse {
-    float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
-    float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period it stays at its height, whose middle lies at a whole turn");
-    float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it falls");
-} periodic_pulse;
-
-static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 
 // --- [SHAPE_FIELDS]
 
@@ -385,26 +371,11 @@ struct Closed_outline {
         return corner(at, count, [](const Dual_vector<2, 2>) { return Dual<2>(); });
     }
 };
-#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PULSES]
 
-static inline float pulse_level(const periodic_pulse pulse, const float turns) {
-    const float from = turns + pulse.rise + 0.5F * pulse.hold;
-    const float passed = from - __builtin_floorf(from);
-    const float beyond = passed - pulse.rise - pulse.hold;
-    const float rising = passed < pulse.rise ? passed / pulse.rise : 1.0F;
-    const float falling = beyond <= 0.0F ? 0.0F : beyond < pulse.fall ? beyond / pulse.fall : 1.0F;
-    return rising * rising * (3.0F - 2.0F * rising) * (1.0F - falling * falling * (3.0F - 2.0F * falling));
-}
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
-#endif
-
-#ifdef __METAL_VERSION__
 template <typename T, typename Passed, typename Level>
 static inline auto periodic_mean(const T position, const float footprint, const T whole, const Passed passed, const Level level) -> T {
 #pragma METAL fp math_mode(safe)
@@ -429,21 +400,6 @@ static inline auto periodic_area(const T start, const T length, const float posi
 static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {
     const float duty = metal::saturate(diameter);
     return periodic_area(-0.5F * duty, duty, position, footprint);
-}
-
-template <typename T>
-static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const float footprint) -> T {
-    const auto rising = [&](const T share) { return metal::saturate(share / metal::max(pulse.rise, FLT_MIN)); };
-    const auto falling = [&](const T share) { return metal::saturate((share - pulse.rise - pulse.hold) / metal::max(pulse.fall, FLT_MIN)); };
-    const auto ramp = [](const T share) { return share * share * (3.0F - 2.0F * share); };
-    const auto grown = [](const T share) { return share * share * share * (1.0F - 0.5F * share); };
-    const auto passed = [&](const T share) {
-        const T up = rising(share);
-        const T down = falling(share);
-        return pulse.rise * grown(up) + metal::clamp(share - pulse.rise, T(0.0F), T(pulse.hold)) + pulse.fall * (down - grown(down));
-    };
-    const auto level = [&](const T share) { return ramp(rising(share)) * (1.0F - ramp(falling(share))); };
-    return periodic_mean(T(turns + pulse.rise + 0.5F * pulse.hold), footprint, T(pulse.hold + 0.5F * (pulse.rise + pulse.fall)), passed, level);
 }
 
 // --- [NUMBERS]
@@ -1063,28 +1019,6 @@ template <int N, typename Width, typename Blend = float>
 static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
 
 static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
-
-// --- [DASHES]
-
-MEANING("Shape drawn once in each turn along an outline. Turns hold the place in them and its change, period the length of one") template <typename Shape>
-static inline auto shape_repeated(const Shape shape, const Shape_contour contour, const float3 turns, const float period) -> Shape_contour {
-    const float own = turns.x - metal::rint(turns.x);
-    const auto drawn = [&](const float turn) { return shape(Dual<2>(period * turn, period * turns.yz), Dual<2>(contour.distance, contour.slope)); };
-    return Shape_contour::of(shape_union(drawn(own), drawn(own - metal::copysign(1.0F, own)), 0.0F));
-}
-
-static inline auto dashed_outline(const Shape_contour contour, const float3 turns, const float width, const float share, const float roundness, const float pixel = 1.0F) -> float {
-    const float period = safe_div(1.0F, metal::length(turns.yz));
-    const float length = share * period;
-    const float corner = 0.5F * roundness * metal::min(length, width);
-    const float resolved = corner > 0.0F ? metal::saturate(metal::min(length, period - length) / pixel - 1.0F) : 0.0F;
-    const auto averaged = [&] {
-        const float filled = 1.0F - safe_div((4.0F - M_PI_F) * corner * corner, length * width);
-        return contour.outlined(width).area(float2(pixel)) * strip_coverage(turns.x, pixel * (metal::abs(turns.y) + metal::abs(turns.z)), filled * share);
-    };
-    const auto drawn = [&] { return shape_repeated(rounded_box(0.5F * float2(length, width), corner), contour, turns, period).area(float2(pixel)); };
-    return resolved > 0.0F ? metal::mix(averaged(), drawn(), resolved) : averaged();
-}
 
 // --- [DISCS]
 

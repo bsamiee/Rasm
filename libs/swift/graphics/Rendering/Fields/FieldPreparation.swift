@@ -84,7 +84,7 @@ extension Pass {
         let device = targets[0].texture.device
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
             let texture = try picture.texture(on: device, made: made)
-            try RenderingError.require(picture.region == nil, .region)
+            try RenderingError.require(picture.part == nil, .region)
             try RenderingError.require(texture.textureType == picture.form.textureType, .textureType(picture.form.textureType))
             return texture
         }

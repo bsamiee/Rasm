@@ -66,7 +66,7 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     const auto edges = recorder.run<imaging_outline_plan>(drawn,
         raster,
         {{imaging_outline_role_mask, mask},
-            {imaging_outline_role_coverage, borrowed(bounds.positions)},
+            {imaging_outline_role_positions, borrowed(bounds.positions)},
             {imaging_outline_role_charts, borrowed(bounds.charts)},
             {imaging_outline_role_continuations, continuations}},
         {{imaging_outline_role_distance, nil}});
@@ -81,11 +81,16 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(Region);
     const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
-    recorder.dispatch("material_region_units", MTLSizeMake(capacity, 1U, 1U), {}, {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 3U, .value = Range{.buffer = rows}}});
+    const bool rolled = bounds.positions != nullptr;
+    recorder.dispatch("material_region_units",
+        MTLSizeMake(capacity, 1U, 1U),
+        {},
+        {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 1U, .value = scheduling::bytes(rolled ? 1U : 0U)}, {.slot = 3U, .value = Range{.buffer = rows}}});
     return {
         .distances = edges.texture(imaging_outline_role_distance),
         .units = found.texture(imaging_region_role_numbers),
         .rows = rows,
+        .regions = rolled ? regions : nil,
         .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}),
     };
 }
@@ -93,7 +98,9 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
 auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relaxation& relaxation) -> id<MTLTexture> {
     const auto& [texel, across, down] = recorder.domain.relief;
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
-    const imaging_relief asked{.domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation};
+    const imaging_relief asked{
+        .domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation, .complete = recorder.domain.bounds.positions == nullptr ? 1U : 0U
+    };
     return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
         .texture(imaging_relief_role_heights);
 }
@@ -361,13 +368,14 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
     constexpr auto pyramid_share = 4.0 / 3.0;
     constexpr auto drawn = sizeof(simd_float4) + sizeof(simd_uint4);
     constexpr auto integrating = pyramid_share * (sizeof(simd_float2) + sizeof(float)) + sizeof(float);
-    constexpr auto labeling = 5.0 * sizeof(std::uint32_t);
+    const auto sums = std::size_t{region_spread_sums} + (domain.bounds.positions != nullptr ? std::size_t{region_middle_sums} : 0U);
+    const auto labeling = 5.0 * sizeof(std::uint32_t) + static_cast<double>(sums * sizeof(std::uint64_t)) / static_cast<double>(texels_per_region);
     const auto texels = domain.all().texels();
     const bool pictured = environment.outline && environment.outlines == nil;
     const bool raised = environment.normals() != nil;
     return {
         .kept = texels * ((pictured ? drawn + region_bytes() : 0.0) + (raised ? sizeof(float) : 0.0)) + static_cast<double>(environment.outlines.length + environment.units.length),
-        .working = texels * std::max(pictured ? labeling + domain.nearest_bytes() : 0.0, raised ? integrating : 0.0)
+        .working = texels * std::max(pictured ? labeling + domain.nearest_bytes() : 0.0, raised ? integrating + domain.nearest_bytes() : 0.0)
     };
 }
 
@@ -379,6 +387,6 @@ auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_sea
     return {.domain = domain.relief, .rule = rule, .stock = {}, .continuations = domain.continued()};
 }
 
-auto region_bytes() -> double { return static_cast<double>(sizeof(Region_piece) + sizeof(Region)) / static_cast<double>(texels_per_region); }
+auto region_bytes() -> double { return static_cast<double>(region_piece_words * sizeof(std::uint32_t) + sizeof(Region)) / static_cast<double>(texels_per_region); }
 
 }

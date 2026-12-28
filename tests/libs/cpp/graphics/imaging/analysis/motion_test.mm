@@ -12,7 +12,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/motion.h"
-#include "graphics/imaging/analysis/presets.h"
+#include "graphics/imaging/presets.h"
 #include "graphics/shading/motion.h"
 }
 
