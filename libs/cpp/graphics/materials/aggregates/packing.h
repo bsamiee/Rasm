@@ -15,6 +15,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -96,6 +97,7 @@ typedef struct material_exposure {
         1.0F,
         "Share of the particles a break runs around, each whole on the side that holds its middle and a socket on the other. 0 cuts all of them, as a saw, a grind and strong paste do")
         USUAL(0.0F, 0.9F);
+    float residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a particle that keeps a film of the binder where water or a break bared it, which wear clears") USUAL(0.0F, 0.9F);
     float proud PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How far the tops of the particles stand at heights of their own, as in a bed nothing pressed. 0 where a form, a roller or feet set them in one plane");
 #ifdef __METAL_VERSION__
@@ -228,6 +230,8 @@ typedef struct ROLE(substance, 0.1F) material_mix {
     material_exposure exposure MEANING("How deep the face was cut, and the fines brushed, washed or blasted from between the grains past the thickness of the skin");
 #ifdef __METAL_VERSION__
     auto crest() const -> float { return metal::max(matrix.crest() - exposure.recess, 0.0F); }
+
+    auto cast(const Surface_state held, const Matrix_face face = {}) const -> Surface_state;
 
     auto formed(const Surface_state held, const Matrix_face face = {}) const -> Surface_state;
 #endif
@@ -1422,7 +1426,9 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
 template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish, const Around... around) const -> Surface_state {
     const thread Surface_state& binder = bed.state;
-    const Surface_location at = binder.stock;
+    const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
+    const auto met = with<&Particle_exposure::settings, &Particle_exposure::level>(
+        exposure, with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value), exposure.level + (worn.value - worn).without_unresolved_variance());
     const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
     const Dual<2> losing = exposure.losing();
     const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
@@ -1447,7 +1453,7 @@ template <typename Finish, typename... Around>
     };
     const auto rendered = [&](const thread Aggregate_sample& found) {
         const auto sanded = [&] {
-            const Laid laid = finished(binder, mean(found.unresolved, bed.host), Aggregate_sample{.stock = at}, found.fines * (1.0F - losing), 1U);
+            const Laid laid = finished(binder, mean(found.unresolved, bed.host), Aggregate_sample{.stock = binder.stock}, found.fines * (1.0F - losing), 1U);
             const Surface_state state =
                 laid.state.constituent == 1U ? with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth>(laid.state, Dual<2>(), found.unresolved.breadth) : laid.state;
             return Laid{state, laid.grains};
@@ -1467,33 +1473,39 @@ template <typename Finish, typename... Around>
         return with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness>(face.state, pores, pore_depth, body_hardness)
             .raised(found.relief + paste * exposed + face.grains);
     };
-    return poured(at, exposure, rendered, around...);
+    return poured(binder.stock.moved(binder.stock.normal(), worn), met, rendered, around...);
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
-    return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
+    const float left = exposure.settings.residue * metal::saturate(1.0F - metal::max(bed.state.surroundings.worn.value, 0.0F) / finest_relief);
+    return (*this)(bed, exposure, [&](const thread Particle_mineral& stone, const thread Aggregate_sample& found) {
+        const auto patchy = [&] { return positive_share(undulation(found.stock, 0.5F * found.breadth, branch(found.element, 1U)) + normal_quantile(left)).value; };
+        const auto filmed = [&] { return phase_mixed(stone.surface, bed.state.surface, left < 1.0F && found.share.value > 0.0F ? patchy() : left); };
+        return Particle_finish{.surface = left > 0.0F ? filmed() : stone.surface};
+    });
 }
 
 // --- [MIX]
 
-[[gnu::always_inline]] inline auto material_mix::formed(const Surface_state held, const Matrix_face face) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_mix::cast(const Surface_state held, const Matrix_face face) const -> Surface_state {
     const material_packing sown = aggregate.packing;
     const float coarsest = sown.volume > 0.0F ? sown.grading.coarsest() : 0.0F;
     const Particle_bed bed = matrix.formed(held, with<&Matrix_face::diameter, &Matrix_face::lost>(face, coarsest > 0.0F ? sown.grading.diameter() : 0.0F, face.lost + exposure.recess));
-    const Dual<2> worn = max(held.surroundings.worn, 0.0F);
-    const Dual<2> taken = worn + face.lost + held.unit.break_depth.field();
+    const Dual<2> lost = face.lost + held.unit.break_depth.field();
     const Dual<2> bare = 1.0F - bed.covered;
     const float open = matrix.skin.thickness > 0.0F ? 1.0F - face.pressed.value : 1.0F;
     const auto grained = [&] {
         const auto grains = with<&material_aggregate::packing>(aggregate, with<&material_packing::film>(sown, sown.film > 0.0F ? sown.film : matrix.skin.thickness));
-        const Surface_state cast = bed.state.with<&Surface_state::stock>(held.stock.moved(held.stock.normal(), worn));
-        const Surface_state made = grains(with<&Particle_bed::state>(bed, cast),
-            {.settings = with<&material_exposure::cut>(exposure, exposure.cut + open * coarsest + taken.value),
+        return grains(bed,
+            {.settings = with<&material_exposure::cut>(exposure, exposure.cut + open * coarsest + lost.value),
                 .depth = bare * exposure.recess,
-                .level = (taken.value - taken).without_unresolved_variance()});
-        return made.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(held.stock, held.element, held.edge, held.constituent);
+                .level = (lost.value - lost).without_unresolved_variance()});
     };
-    return coarsest * (exposure.cut + open + taken.value + bare.value * exposure.recess) > 0.0F ? grained() : bed.surface();
+    return coarsest * (exposure.cut + open + metal::max(held.surroundings.worn.value, 0.0F) + lost.value + bare.value * exposure.recess) > 0.0F ? grained() : bed.surface();
+}
+
+[[gnu::always_inline]] inline auto material_mix::formed(const Surface_state held, const Matrix_face face) const -> Surface_state {
+    return cast(held, face).with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(held.stock, held.element, held.edge, held.constituent);
 }
 
 [[gnu::always_inline]] inline auto material_mix::operator()(const Surface_state held) const -> Surface_state { return formed(held); }

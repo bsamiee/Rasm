@@ -162,7 +162,7 @@
         "width": 2.5,
         "missing": "Cover spalled in lines along the bars, with the rusted bars in the bottom of the groove",
         "formed": [
-            { "stage": "material_concrete", "base": "plywood_formed" },
+            { "chain": "plywood_formed_concrete_wall" },
             {
                 "stage": "material_paint",
                 "coats": [
@@ -213,23 +213,28 @@
                             "age": 1.8
                         },
                         "cracks": {
-                            "network": {
-                                "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
-                                "spacing": 0.01,
-                                "length": 0.14,
-                                "attitude": { "strike": 1.5708 },
-                                "turn": 0.2,
-                                "spread": 0.8,
-                                "bend": 0.5,
-                                "share": 1.0,
-                                "aperture": 0.0004,
-                                "aperture_spread": 0.6,
-                                "scaling": 0.7,
-                                "finest": 0.0066,
-                                "division": 1.0,
-                                "seed": 84
+                            "base": "aged_paint",
+                            "pattern": {
+                                "network": {
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
+                                    "spacing": 0.01,
+                                    "length": 0.14,
+                                    "attitude": { "strike": 1.5708 },
+                                    "turn": 0.2,
+                                    "spread": 0.8,
+                                    "bend": 0.5,
+                                    "share": 1.0,
+                                    "aperture_spread": 0.6,
+                                    "scaling": 0.7,
+                                    "finest": 0.0066,
+                                    "division": 1.0,
+                                    "seed": 84
+                                }
                             },
-                            "motion": { "curl": 0.0012, "curl_reach": 0.005 }
+                            "depth": 0.0,
+                            "spacing": 0.264,
+                            "closest": 20.0,
+                            "loss": 0.04
                         }
                     }
                 ]
@@ -277,23 +282,28 @@
                             "age": 1.5
                         },
                         "cracks": {
-                            "network": {
-                                "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
-                                "spacing": 0.03,
-                                "length": 0.09,
-                                "attitude": { "strike": 1.5708 },
-                                "turn": 0.2,
-                                "spread": 0.8,
-                                "bend": 0.5,
-                                "share": 1.0,
-                                "aperture": 0.0004,
-                                "aperture_spread": 0.6,
-                                "scaling": 0.7,
-                                "finest": 0.013,
-                                "division": 1.0,
-                                "seed": 84
+                            "base": "aged_paint",
+                            "pattern": {
+                                "network": {
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
+                                    "spacing": 0.03,
+                                    "length": 0.09,
+                                    "attitude": { "strike": 1.5708 },
+                                    "turn": 0.2,
+                                    "spread": 0.8,
+                                    "bend": 0.5,
+                                    "share": 1.0,
+                                    "aperture_spread": 0.6,
+                                    "scaling": 0.7,
+                                    "finest": 0.013,
+                                    "division": 1.0,
+                                    "seed": 84
+                                }
                             },
-                            "motion": { "curl": 0.0012, "curl_reach": 0.005 }
+                            "depth": 0.0,
+                            "spacing": 0.371,
+                            "closest": 20.0,
+                            "loss": 0.013
                         }
                     }
                 ]
