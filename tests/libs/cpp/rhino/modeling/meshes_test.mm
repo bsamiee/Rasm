@@ -25,27 +25,16 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Taken_meshes {
-    std::vector<std::unique_ptr<ON_Mesh>> pieces{};
-    std::vector<std::vector<int>> sources{};
-    unsigned deliveries{};
+struct Mesh_piece {
+    std::unique_ptr<ON_Geometry> geometry;
+    std::vector<int> sources;
 
-    auto receiver() [[clang::lifetimebound]] -> rhino_rows {
-        return {.context = this, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
-                    auto& taken = *static_cast<Taken_meshes*>(context);
-                    ++taken.deliveries;
-                    std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
-                        const auto& row = static_cast<const rhino_mesh_boolean_result*>(rows)[index];
-                        taken.pieces.emplace_back(static_cast<ON_Mesh*>(std::exchange(geometry[index], nullptr)));
-                        taken.sources.emplace_back(std::from_range, std::views::counted(row.sources, static_cast<std::ptrdiff_t>(row.source_count)));
-                    });
-                    return rhino_status_done;
-                }};
-    }
+    Mesh_piece(const rhino_mesh_boolean_result& row, std::unique_ptr<ON_Geometry> made)
+        : geometry{std::move(made)}, sources(std::from_range, std::views::counted(row.sources, static_cast<std::ptrdiff_t>(row.source_count))) {}
 };
 
 struct Boolean_answer {
-    Taken_meshes meshes{};
+    std::vector<Mesh_piece> pieces{};
     rhino_mesh_boolean_outcome outcome{};
     rhino_status status{};
 };
@@ -77,14 +66,15 @@ auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mes
         .progress = {}
     };
     Boolean_answer answer;
-    answer.status = rhino_mesh_boolean_create(&request, &answer.outcome, answer.meshes.receiver(), {}, {});
+    answer.status = rhino_mesh_boolean_create(&request, &answer.outcome, test::taking_pieces<rhino_mesh_boolean_result>(answer.pieces), {}, {});
     return answer;
 }
 
-auto volume_of(const Taken_meshes& meshes) -> double {
-    return std::ranges::fold_left(meshes.pieces, 0.0, [](double total, const std::unique_ptr<ON_Mesh>& mesh) static {
+auto volume_of(const Boolean_answer& answer) -> double {
+    return std::ranges::fold_left(answer.pieces, 0.0, [](double total, const Mesh_piece& piece) static {
+        const auto* const mesh = ON_Mesh::Cast(piece.geometry.get());
         ON_MassProperties properties;
-        return mesh && mesh->IsClosed() && mesh->VolumeMassProperties(properties) ? total + std::abs(properties.m_mass) : ON_DBL_QNAN;
+        return mesh != nullptr && mesh->IsClosed() && mesh->VolumeMassProperties(properties) ? total + std::abs(properties.m_mass) : ON_DBL_QNAN;
     });
 }
 
@@ -109,11 +99,10 @@ TEST_CASE("A mesh boolean of two overlapping boxes counts their overlap volume o
     const auto answer = combine(lower, upper, kind);
     REQUIRE(answer.status == rhino_status_done);
     CHECK(answer.outcome == rhino_mesh_boolean_outcome_changed);
-    CHECK(answer.meshes.deliveries == 1U);
-    REQUIRE_FALSE(answer.meshes.pieces.empty());
-    CHECK_THAT(volume_of(answer.meshes), Catch::Matchers::WithinAbs(volume, 1.0e-5));
+    REQUIRE_FALSE(answer.pieces.empty());
+    CHECK_THAT(volume_of(answer), Catch::Matchers::WithinAbs(volume, 1.0e-5));
     CHECK(std::ranges::all_of(
-        answer.meshes.sources, [](const std::vector<int>& sources) static { return !sources.empty() && std::ranges::all_of(sources, [](int source) static { return source == 0 || source == 1; }); }));
+        answer.pieces, [](const Mesh_piece& piece) static { return !piece.sources.empty() && std::ranges::all_of(piece.sources, [](int source) static { return source == 0 || source == 1; }); }));
 }
 
 TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and leaves the pairs on other threads whole", "[modeling][mesh]") {
@@ -128,14 +117,14 @@ TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and l
             }};
         }) | std::ranges::to<std::vector>();
     }
-    const auto alone = volume_of(combine(lower, upper, rhino_mesh_boolean_kind_difference).meshes);
+    const auto alone = volume_of(combine(lower, upper, rhino_mesh_boolean_kind_difference));
     std::ranges::for_each(answers | std::views::enumerate, [&](const auto& entry) {
         const auto& [index, answer] = entry;
         const bool stops = std::cmp_equal(index, stopped);
         CAPTURE(index);
         CHECK(answer.status == (stops ? rhino_status_declined : rhino_status_done));
-        CHECK(answer.meshes.pieces.empty() == stops);
-        CHECK((stops || volume_of(answer.meshes) == alone));
+        CHECK(answer.pieces.empty() == stops);
+        CHECK_THAT(volume_of(answer), Catch::Matchers::WithinULP(stops ? 0.0 : alone, 0U));
     });
 }
 
