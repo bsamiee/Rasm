@@ -23,6 +23,7 @@ constexpr constant uint window_sprites = 512U;
 constexpr constant uint windows_a_round = 4U;
 constexpr constant uint waiting_layers = 4U;
 constexpr constant uint edge_taps = 4U;
+constexpr constant uint lens_taps = 8U;
 constexpr constant uint small_side = 4U;
 constexpr constant float pixel_reach = 0.5F;
 constexpr constant float bell_filter = 0.45F;
@@ -172,12 +173,14 @@ struct Placed_sprite {
         };
     }
 
+    auto shown() const -> bool { return sprite.shape == effect_sprite_shape_picture || sprite.shape == effect_sprite_shape_outline; }
+
     auto half_sides() const -> float2 { return 2.0F * pixel_reach + (rounded(sprite.shape) ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1])); }
 
     auto bounds(const constant effect_bokeh& bokeh) const -> metal::float2x2 {
         const float2 place(sprite.place);
         const float2 before = place - float3(sprite.travel).xy;
-        const float widest = lensed > 0.0F ? opened * bokeh.iris.circumradius / metal::min(bokeh.iris.squeeze, 1.0F) + 2.0F * pixel_reach : 0.0F;
+        const float widest = lensed > 0.0F ? opened * bokeh.iris.circumradius * (1.0F + bokeh.iris.play) / metal::min(bokeh.iris.squeeze, 1.0F) + 2.0F * pixel_reach : 0.0F;
         const float2 beside = metal::max(half_sides(), widest);
         return metal::float2x2(metal::min(place, before) - beside, metal::max(place, before) + beside);
     }
@@ -344,16 +347,10 @@ struct Sprite_painter {
     metal::texture2d_array<float> pictures;
     Surrounding_volumes volumes;
 
-    [[gnu::always_inline]] auto pictured(const Placed_sprite placed, const Crossing crossing, const float2 travel) const -> float4 {
-        constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+    MEANING("Mean of a picture over its piece, or the share of the piece an outline fills") [[gnu::always_inline]] auto averaged(const Placed_sprite placed) const -> float4 {
+        constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
         constexpr float widest_level = 16.0F;
         constexpr uint area_side = 5U;
-        const float reach = metal::length(travel);
-        const Steps<effect_sprite_tap_limit> taps(metal::clamp(uint(metal::ceil(0.5F * reach / metal::max(placed.sprite.blur, 1.0F))), 1U, metal::max(drawing.taps, 1U)));
-        const float footprint = metal::max(1.25F * placed.sprite.blur, 1.0F);
-        const metal::float2x2 steps(footprint * placed.inverse[0] / placed.inner, footprint * placed.inverse[1] / placed.inner);
-        const float2 widths = metal::abs(steps[0]) + metal::abs(steps[1]);
-        const bool outline = placed.sprite.shape == effect_sprite_shape_outline;
         const uint picture = placed.sprite.picture;
         const auto filled = [&] {
             const auto tapped = [&](const uint tap, const float held) {
@@ -363,8 +360,19 @@ struct Sprite_painter {
             };
             return float4(fold(Steps<area_side * area_side>(), 0.0F, tapped) / float(area_side * area_side));
         };
-        const auto spread = [&] { return outline ? filled() : pictures.sample(sheet, float2(0.5F), picture, metal::level(widest_level)); };
-        const float4 mean = placed.round > 0.0F ? spread() : float4(0.0F);
+        return placed.sprite.shape == effect_sprite_shape_outline ? filled() : pictures.sample(sheet, float2(0.5F), picture, metal::level(widest_level));
+    }
+
+    [[gnu::always_inline]] auto pictured(const Placed_sprite placed, const Crossing crossing, const float2 travel) const -> float4 {
+        constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+        const float reach = metal::length(travel);
+        const Steps<effect_sprite_tap_limit> taps(metal::clamp(uint(metal::ceil(0.5F * reach / metal::max(placed.sprite.blur, 1.0F))), 1U, metal::max(drawing.taps, 1U)));
+        const float footprint = metal::max(1.25F * placed.sprite.blur, 1.0F);
+        const metal::float2x2 steps(footprint * placed.inverse[0] / placed.inner, footprint * placed.inverse[1] / placed.inner);
+        const float2 widths = metal::abs(steps[0]) + metal::abs(steps[1]);
+        const bool outline = placed.sprite.shape == effect_sprite_shape_outline;
+        const uint picture = placed.sprite.picture;
+        const float4 mean = placed.round > 0.0F ? averaged(placed) : float4(0.0F);
         const float4 sum = fold(taps, float4(0.0F), [&](const uint tap, const float4 held) {
             const float2 place = crossing.at + crossing.way * ((float(tap) + 0.5F) / float(taps.count));
             const float2 at = place / placed.inner;
@@ -379,17 +387,21 @@ struct Sprite_painter {
         return sum / float(taps.count);
     }
 
-    [[gnu::always_inline]] auto opened(const Placed_sprite placed, const float2 offset, const float2 travel, const float2 screen) const -> float4 {
-        constexpr uint most = 8U;
+    MEANING("The sprite as the opening of the lens spreads it, with all its light. The edges a move crosses are as wide as one step of it, so the discs along it join") [[gnu::always_inline]] auto
+    opened(const Placed_sprite placed, const float2 offset, const float2 travel) const -> float4 {
         const effect_bokeh bokeh = drawing.bokeh;
-        const Steps<most> taps(metal::ceil(2.0F * metal::length(travel) / placed.opened) + 1.0F);
-        constexpr metal::sampler whole(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear);
-        constexpr float widest_level = 16.0F;
-        const float4 mean = placed.sprite.shape == effect_sprite_shape_picture ? pictures.sample(whole, float2(0.5F), placed.sprite.picture, metal::level(widest_level)) : float4(1.0F);
-        const float kept = effect_sprite_area(placed.sprite) * M_1_PI_F / (placed.opened * placed.opened);
-        return kept * mean * fold(taps, float4(0.0F), [&](const uint tap, const float4 sum) {
-            return sum + bokeh(offset + (float(tap) + 0.5F) / float(taps.count) * travel, placed.opened, 1.0F, 2.0F * screen - 1.0F);
-        }) / float(taps.count);
+        const metal_iris_parameters iris = bokeh.iris;
+        const float4 sides(placed.sprite.axes);
+        const float4 light = placed.shown() ? 4.0F * metal::abs(wedge(sides.xy, sides.zw)) * averaged(placed) : float4(effect_sprite_area(placed.sprite));
+        const float area = M_PI_F * placed.opened * placed.opened * (1.0F - iris.obstruction) * (1.0F + iris.obstruction) / iris.squeeze;
+        const float2 place = 2.0F * float2(placed.sprite.place) / extent_of(drawing.view.camera.lens) - 1.0F;
+        const Steps<lens_taps> taps(metal::ceil(2.0F * metal::length(travel) / placed.opened) + 1.0F);
+        const float2 stride = travel / float(taps.count);
+        const float4 sum = fold(taps, float4(0.0F), [&](const uint tap, const float4 held) {
+            const float2 at = offset + (float(tap) + 0.5F) * stride;
+            return held + bokeh(at, placed.opened, metal::max(metal::abs(metal::dot(safe_normalize(at), stride)), 1.0F), place);
+        });
+        return light * sum * safe_div(1.0F, area * float(taps.count));
     }
 
     [[gnu::always_inline]] auto painted(const effect_sprite sprite, const Pixel_sight sight) const -> Layer {
@@ -404,15 +416,15 @@ struct Sprite_painter {
         const float depth = sprite.depth - past * travel.z + metal::dot(float2(sprite.slope), offset + past * travel.xy) - height * placed.bulge();
         const float before = drawing.contact > 0.0F ? metal::saturate((sight.behind - depth) / drawing.contact) : float(depth <= sight.behind);
         const auto kept = [&] {
-            const bool shown = placed.sprite.shape == effect_sprite_shape_picture || placed.sprite.shape == effect_sprite_shape_outline;
             const auto exposed = [&](const float2 moments) {
                 const float2 way = (moments.y - moments.x) * travel.xy;
                 const Crossing part{crossing.at + moments.x * crossing.way, (moments.y - moments.x) * crossing.way};
-                const auto shaped = [&] { return opened(placed, offset + moments.x * travel.xy, way, sight.screen); };
-                const auto drawn = [&] { return shown ? pictured(placed, part, way) : float4(placed.covered(part, way)); };
-                return placed.lensed <= 0.0F ? drawn() : placed.lensed >= 1.0F ? shaped() : metal::mix(drawn(), shaped(), placed.lensed);
+                const float lensed = placed.lensed > 0.0F ? placed.lensed * metal::saturate(2.0F - metal::length(way) / (float(lens_taps) * placed.opened)) : 0.0F;
+                const auto shaped = [&] { return opened(placed, offset + moments.x * travel.xy, way); };
+                const auto drawn = [&] { return placed.share * (placed.shown() ? pictured(placed, part, way) : float4(placed.covered(part, way))); };
+                return lensed <= 0.0F ? drawn() : lensed >= 1.0F ? shaped() : metal::mix(drawn(), shaped(), lensed);
             };
-            const float4 paint = (before * placed.share) * effect_flash(drawing.flash)(exposed);
+            const float4 paint = before * effect_flash(drawing.flash)(exposed);
             const float2 side = safe_normalize(placed.axes[0]) * middle.x + safe_normalize(placed.axes[1]) * middle.y;
             const float3 normal(side.x, -side.y, height);
             const float lit = ball ? metal::mix(metal::saturate(metal::dot(normal, float3(drawing.sun))), 1.0F, drawing.fill) : 1.0F;
