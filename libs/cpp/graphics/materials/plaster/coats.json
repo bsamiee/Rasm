@@ -1,4 +1,17 @@
 {
+    "material_fracture_filling": {
+        "washed_in_dirt": {
+            "source": "studies/evidence/references/concrete-and-ground.md 14, from Poly Haven worn_cracked_plaster, CC0: tone over that of the middle of a plate 0.44 in the crack, then 0.70 at 0.5 to 2 mm, 0.83 at 2 to 4, 0.92 at 4 to 7 and 0.99 at 7 to 11. A fall to 1/e over 3.3 mm from 0.57 gives 0.71, 0.83, 0.92 and 0.97. Its hue is that of the plaster, and how far it varies along a crack is an estimate",
+            "body": { "color": [0.145, 0.136, 0.125], "roughness": 0.96, "ior": 1.5 },
+            "opacity": 1.0,
+            "alteration": [0.57, 0.57, 0.57],
+            "alteration_strength": 1.0,
+            "alteration_reach": 0.0033,
+            "alteration_spread": 0.3,
+            "batter": 0.2,
+            "rise": -0.0004
+        }
+    },
     "material_strands": {
         "floated_sand": { "length": 0.012, "length_spread": 1.2, "width": 0.0018, "width_spread": 1.0, "depth": -0.0004, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 1.2, "density": 0.28, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 4 },
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 },
@@ -210,7 +223,7 @@
         },
         "beaten_gypsum": {
             "base": "skimmed",
-            "source": "Gach-e koshteh, gypsum beaten through its set, laid thin and rubbed to a gloss. Thickness and gloss are estimates",
+            "source": "Gach-e koshteh, gypsum beaten through its set, laid thin and rubbed to a gloss. A last coat of it is 1 to 3 mm thick (studies/evidence/masonry/cement.md, Lime, gypsum and cement coats, after Basiri 2024). Gloss is an estimate",
             "mix": { "base": "gypsum", "matrix": { "relief": 8e-5, "pitch": 0.2, "mottle": 0.02, "seed": 192 }, "aggregate": { "packing": { "volume": 0.05 } } },
             "tool": { "burnish": 0.7, "darkening": -0.06, "seed": 194 },
             "waves": { "amplitude": 0.0 }
@@ -315,6 +328,12 @@
             "source": "studies/evidence/masonry/cement.md, Pebbledash, stone of 6 to 14 mm thrown on wet mortar and left bare",
             "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "mix": { "matrix": { "body": { "color": [0.4, 0.375, 0.335] } } }, "cracks": { "loss": 0.0 } } },
             "dash": "thrown_pebbles"
+        },
+        "cracked_render": {
+            "base": "cement_render",
+            "synonyms": ["worn cracked plaster", "map cracking", "old cracked wall", "dirty cracks in render"],
+            "source": "studies/evidence/references/concrete-and-ground.md 14: a net closed over the whole wall, cracks 68 to 72 mm apart along a line, dirt washed into them and into the plaster beside them. How wide they stand is an estimate",
+            "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "cracks": { "pattern": { "network": { "seed": 148 }, "filling": "washed_in_dirt" }, "depth": 0.0, "spacing": 0.0875, "loss": 0.006 } } }
         },
         "scraped_render": {
             "synonyms": ["Kratzputz", "Edelkratzputz", "scratch render", "scraped stucco"],
