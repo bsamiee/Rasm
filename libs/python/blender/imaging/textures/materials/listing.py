@@ -257,7 +257,7 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
     unformed: tuple[float, ...]
 
 
-class Shipped(msgspec.Struct, frozen=True, kw_only=True):
+class Shipped(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """What a listing states beside its records and properties.
 
     - `chains`: Stages of materials and histories the library ships by name, as a design states them
