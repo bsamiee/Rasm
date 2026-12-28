@@ -358,6 +358,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 - Size of a picture without a manifest, behind its name: `wall.jpg#0.8` spans 0.8 m, `print.tif#600dpi` is a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
 - Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `list.json#name` for one row
 - Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
+- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them
 
 [COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest

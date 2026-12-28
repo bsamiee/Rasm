@@ -346,11 +346,14 @@ def owned(name: str, faults: Faults, /) -> Faults:
 
 
 def _pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
-    """Pictures and clips in the order a person counts them, `10` behind `9`, without the raw file or HEIC a camera wrote beside another still of one name."""
+    """Pictures and clips in the order a person counts them, `10` behind `9`, without the raw file or HEIC a camera wrote beside another still of one name, and without the seconds of film a phone keeps beside its HEIC."""
     shown = tuple(file for file in files if file.suffix.lower() in PICTURES and not file.name.startswith("."))
-    stills = frozenset(file.stem for file in shown if file.suffix.lower() in STILLS)
+    stills, photographed = (frozenset(file.stem for file in shown if file.suffix.lower() in suffixes) for suffixes in (STILLS, SUFFIXES))
 
     def counted(file: Path, /) -> tuple[tuple[tuple[bool, int, str], ...], str]:
         return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(file.stem)), file.name
 
-    return tuple(sorted((file for file in shown if file.suffix.lower() not in SUFFIXES or file.stem not in stills), key=counted))
+    def alone(file: Path, /) -> bool:
+        return file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in Clip.suffixes else ())
+
+    return tuple(sorted(filter(alone, shown), key=counted))

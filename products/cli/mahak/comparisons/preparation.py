@@ -1,9 +1,9 @@
 """A comparison before anything is drawn: what stands beside a subject, what both hold and what is left to draw of them."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import partial
-from itertools import starmap
+from itertools import chain, starmap
 from pathlib import Path
 
 from expression import Error, Ok, Some
@@ -143,6 +143,12 @@ def prepared(
             case Maps() as maps:
                 return formed(item, {"": maps}, None)
 
+    def synonyms(library: Shaders | None, /) -> Iterator[str]:
+        """Words people have for the finished materials either side is made of."""
+        stages = chain.from_iterable(item.source.document.stages for item in items.values() if isinstance(item.source, Design))
+        names = frozenset(str(stage["chain"]) for stage in stages if "chain" in stage)
+        return (word for name in names if library is not None and name in library.finished for word in library.finished[name].synonyms)
+
     def held(sources: tuple[Evidence | Mapping[str, Drawing], ...], /) -> Outcome[Prepared]:
         captured = {side: own for side, own in zip(items, sources, strict=True) if isinstance(own, Evidence)}
         surfaces = {side: own for side, own in zip(items, sources, strict=True) if not isinstance(own, Evidence)}
@@ -176,7 +182,7 @@ def prepared(
             study=study,
             home=str(home),
             seed=seed,
-            families=frozenset[str]().union(*(item.families for item in items.values())),
+            families=frozenset[str]().union(*(item.families for item in items.values()), source.map(synonyms).default_value(())),
             thickness=crossed,
             anchor=candidate.anchor,
             missing=candidate.missing,
