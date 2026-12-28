@@ -178,7 +178,7 @@ struct Placed_sprite {
             return rimmed(metal::abs(at.x), across.x, edge) * rimmed(metal::abs(at.y), across.y, edge);
         };
         const float bell = metal::exp(-0.5F * bell_deviations * bell_deviations * distance * distance);
-        return shape.kind == effect_sprite_shape_gaussian ? metal::max(bell - bell_end, 0.0F) / (1.0F - bell_end) : shape.rounded() ? disc() : sheet();
+        return shape.kind == effect_sprite_shape_gaussian ? metal::max(bell - bell_end, 0.0F) / eased_share : shape.rounded() ? disc() : sheet();
     }
 
     [[gnu::always_inline]] auto swept(const Crossing crossing, const float2 beside) const -> float {
@@ -190,7 +190,7 @@ struct Placed_sprite {
             const float size = 1.0F - shape.softness * (1.0F - rims[tap]);
             return sum + (round ? crossing.disc(aside, size) : crossing.sheet(aside, size));
         };
-        return shape.kind == effect_sprite_shape_gaussian ? crossing.bell(bell_deviations) : fold(Steps<edge_taps>(), 0.0F, tapped) / float(edge_taps);
+        return shape.kind == effect_sprite_shape_gaussian ? crossing.bell(bell_deviations) / (1.0F - bell_end) : fold(Steps<edge_taps>(), 0.0F, tapped) / float(edge_taps);
     }
 
     [[gnu::always_inline]] auto covered(const Crossing crossing) const -> float {
@@ -207,6 +207,7 @@ struct Placed_sprite {
 
     static constexpr constant float bell_deviations = 3.0F;
     static constexpr constant float bell_end = 0.011108997F;
+    static constexpr constant float eased_share = 1.0F - bell_end * (1.0F + 0.5F * bell_deviations * bell_deviations);
 };
 
 // --- [LAYERS]
