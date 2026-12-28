@@ -1,5 +1,9 @@
 #pragma once
 
+#ifdef __OBJC__
+#import <objc/NSObject.h>
+#endif
+
 #include "graphics/shading/parameter.h"
 #include "status.h"
 
