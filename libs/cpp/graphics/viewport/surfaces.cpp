@@ -226,7 +226,7 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
         .and_then([&] { return within("marks.gamma", stated.gamma, least, endless); })
         .and_then([&] { return within("marks.outline_width", stated.outline_width, 0.0, endless); })
         .and_then([&] { return within("visible", marking.visible, 0.0, std::numeric_limits<double>::max()); })
-        .and_then([&] { return within("sheet_count", sheets.size(), fewest, 1.0 + viewport_section_most_planes); })
+        .and_then([&] { return within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}); })
         .and_then([&] {
             return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {
                 return within("rows.family.spacing", mark.family.spacing, least, std::numeric_limits<float>::max(), row)
