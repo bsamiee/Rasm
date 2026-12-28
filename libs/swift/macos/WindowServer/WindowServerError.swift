@@ -84,7 +84,7 @@ extension WindowServerError {
 extension WindowServerError {
     public var cause: Self {
         switch self {
-        case .accessibilityResponse(let error) where error.cause != error: Self(error.cause)
+        case .accessibilityResponse(.at(_, _, let underlying)): Self(underlying.cause)
         default: self
         }
     }

@@ -26,6 +26,7 @@ typedef struct pixel_block {
 typedef struct pixel_layout {
     pixel_block block;
     MTLDataType component;
+    MTLDataType sampled;
     size_t channels;
     bool srgb;
 } pixel_layout;
@@ -45,7 +46,7 @@ typedef struct pixel_transfer {
 } pixel_transfer;
 
 static_assert(sizeof(pixel_block) == 3U * sizeof(size_t) && alignof(pixel_block) == alignof(size_t));
-static_assert(sizeof(pixel_layout) == 6U * sizeof(size_t) && alignof(pixel_layout) == alignof(size_t));
+static_assert(sizeof(pixel_layout) == 7U * sizeof(size_t) && alignof(pixel_layout) == alignof(size_t));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

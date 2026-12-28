@@ -52,10 +52,11 @@ internal sealed record Timers {
     internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Rest { get; private init; }
     internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Repeats { get; private init; }
     internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Held { get; private init; }
+    internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Holding { get; private init; }
 
     internal FrameSchedule Next(Keyboard keys)
         => (toSeq(Expiries.Values).Choose(static countdown => countdown.Deadline) + toSeq(Hovers.Values)
-            + Seq(Rest, Repeats, Held).Somes().Map(static timer => timer.Due)
+            + Seq(Rest, Repeats, Held, Holding).Somes().Map(static timer => timer.Due)
             + keys.Pending.Map(static pending => pending.Due).ToSeq()).Min<Seq, NodaTime.Duration>()
             .Match(Some: static due => (FrameSchedule)new FrameSchedule.At(due), None: static () => new FrameSchedule.Event());
 
@@ -79,6 +80,11 @@ internal sealed record Timers {
                                where !part.Opened
                                from view in part.Owner.Inits.Rev().Choose(prefix => map.Triggers.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
                                select (view.Anchor, mount.Waits.Held)),
+            Holding = Armed(Holding, from part in pressed
+                                     where !part.Rested && mount.Laid.FadesWhileHeld
+                                     from owner in map.EnabledPartAt(part.Owner)
+                                     where owner.Edits
+                                     select (part.Owner, mount.Waits.Held)),
         };
 
         Option<(Seq<Key> Node, NodaTime.Duration Due)> Armed(Option<(Seq<Key> Node, NodaTime.Duration Due)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted)
@@ -92,5 +98,6 @@ internal sealed record Timers {
             Rest = Rest.Filter(held => held.Due > now),
             Repeats = Repeats.Filter(held => held.Due > now),
             Held = Held.Filter(held => held.Due > now),
+            Holding = Holding.Filter(held => held.Due > now),
         };
 }

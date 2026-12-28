@@ -1,19 +1,24 @@
 language: cpp
 severity: error
-files: ['**/*.metal']
+files: ['**/*.{metal,h}']
 utils:
     c-view: { kind: type_definition, has: { field: type, kind: &tag 'struct_specifier, union_specifier, enum_specifier', has: &body { field: body, kind: 'field_declaration_list, enumerator_list' } } }
+    host-header:
+        inside: { stopBy: end, kind: translation_unit, all: [{ has: { kind: preproc_call, regex: '^#\s*pragma\s+once\b' } }, { not: { has: { kind: preproc_include, has: { field: path, regex: '^<metal_' } } } }] }
+        not: { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifdef' } }
 rule:
     kind: type_identifier
     pattern: $NAME
     any:
         - inside: { kind: *tag, field: name, has: *body }
         - inside: { kind: class_specifier, field: name, has: *body }
-        - inside: { kind: alias_declaration, field: name }
-        - inside: { kind: type_definition, field: declarator }
+        - inside: { matches: c-view, field: declarator }
     not:
         any:
+            - matches: host-header
+            - follows: { regex: '^:$' }
+            - regex: '^$'
             - regex: '^[A-Z](?:_?[a-z0-9]+)*$'
             - regex: '^[a-z](?:_?[a-z0-9]+)*$'
               any: [{ inside: { matches: c-view, field: declarator } }, { inside: { field: name, inside: { matches: c-view, field: type } } }]
-message: 'Type `$NAME` in a Metal unit is off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`, or in `snake_case` where a typedef declares it as a C view'
+message: 'Type `$NAME` in Metal code is off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`, or in `snake_case` where a typedef declares it as a C view'

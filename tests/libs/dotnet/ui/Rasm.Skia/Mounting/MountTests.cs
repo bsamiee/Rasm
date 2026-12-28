@@ -34,7 +34,7 @@ public sealed class MountTests(RasterFixture raster) {
         => new() {
             Key = key,
             BoxSizing = new(Fixed(80f), Fixed(30f)),
-            Style = new Look(StyleRole.Button),
+            Style = StyleRole.Button,
             Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
@@ -412,7 +412,7 @@ public sealed class MountTests(RasterFixture raster) {
         View glass = new View.Layers {
             Key = glassKey,
             BoxSizing = new(Fixed(50f), Fixed(32f)),
-            Style = new Look(StyleRole.Panel) {
+            Style = new ElementStyle(StyleRole.Panel) {
                 Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Refraction = 12f } }))),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },

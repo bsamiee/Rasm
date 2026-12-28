@@ -7,7 +7,7 @@
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/print/spot_colors.h"
-#include "graphics/imaging/procedural/cells.h"
+#include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/hash.h"

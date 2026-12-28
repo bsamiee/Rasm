@@ -322,11 +322,11 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         PointRequest request = new() {
             On = PickMoment.Release,
             Handlers = [PointHandler.MouseDown(Begin), PointHandler.MouseMove(Update)],
-            Preview = Preview.Map<Func<PointMove, Widget>>(show => pointer => pressed.Value
-                .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
-                .Map(sample => show(sample.Move)).IfNone(Widget.Empty)),
         };
-        return request.Asked(doc, asked,
+        PointRequest shown = Preview.Map(show => request.Previewed(pointer => pressed.Value
+            .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
+            .Map(sample => show(sample.Move)).IfNone(Widget.Empty))).IfNone(request);
+        return shown.Asked(doc, asked,
             hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (viewport, _) => pressed.Value
                 .Filter(sample => sample.In(viewport)).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
             (getter, release) => getter is TransformGetter transform

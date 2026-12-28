@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Traversals;
@@ -63,17 +64,17 @@ internal closed record LayerKey {
 
     public string Title(EffectChain stack, CultureInfo culture)
         => this switch {
-            Beauty => DarkroomWords.Write(culture, "Files.Layer.Picture"),
-            Raw => DarkroomWords.Write(culture, "Files.Layer.Render"),
+            Beauty => Wording.Write(culture, "Files.Layer.Picture"),
+            Raw => Wording.Write(culture, "Files.Layer.Render"),
             Effect { Id: var id } => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D")),
-            Stage { Value: var stage } => DarkroomWords.Write(culture, stage == EffectStage.SceneLight ? "Files.Layer.Light" : "Files.Layer.Print"),
+            Stage { Value: var stage } => Wording.Write(culture, stage == EffectStage.SceneLight ? "Files.Layer.Light" : "Files.Layer.Print"),
             Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } } =>
-                DarkroomWords.Write(culture, "Files.Layer.Distance"),
+                Wording.Write(culture, "Files.Layer.Distance"),
             Channel { Source: RenderChannel.Standard { Channel: var standard } } => standard.ToString(),
             Channel { Source: RenderChannel.Custom { Name: var name } } => name,
-            Matte { Kind: var kind } => DarkroomWords.Write(culture, kind == MatteKind.Objects ? "Files.Layer.Objects" : "Files.Layer.Materials"),
-            InverseDepth => DarkroomWords.Write(culture, "Files.Layer.InverseDepth"),
-            Position => DarkroomWords.Write(culture, "Files.Layer.Position"),
+            Matte { Kind: var kind } => Wording.Write(culture, kind == MatteKind.Objects ? "Files.Layer.Objects" : "Files.Layer.Materials"),
+            InverseDepth => Wording.Write(culture, "Files.Layer.InverseDepth"),
+            Position => Wording.Write(culture, "Files.Layer.Position"),
         };
 }
 
@@ -178,7 +179,7 @@ internal partial record OutputTarget {
             (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
                 .Bind(prepared => ExrPicture(print.Window, prepared.Pixels, prepared.Graph, key)),
             (Layered layered, LayerKey.Effect effect) when difference.IsSome =>
-                from gain in IO.lift(difference.ToFin(Fault.Of(DarkroomReason.Missing, effect)))
+                from gain in IO.lift(difference.ToFin(Fault.Of(FinishingReason.Missing, effect)))
                 from prepared in Prepared(print, stack, layered.Depth)
                 from current in IO.lift(prepared.Graph.Until(effect.Id))
                 from previous in IO.lift(current.Without(effect.Id))
@@ -194,7 +195,7 @@ internal partial record OutputTarget {
                 let graph = prepared.Graph
                 let formed = layered.Depth.Levels.IsSome
                 let encoding = TiffEncoding(layered, stack.Formation, graph.Start.Display, graph.Start.Encoding)
-                from row in IO.lift(TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(DarkroomReason.Missing, key)))
+                from row in IO.lift(TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(FinishingReason.Missing, key)))
                 from pixels in TiffPicture(print, stack.Formation, prepared.Pixels, row, formed, encoding)
                 select pixels,
             (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(),
@@ -202,11 +203,11 @@ internal partial record OutputTarget {
         };
 
         IO<PixelFrame> GuideProof()
-            => from run in DarkroomEffect.Definition.Run(Some(print.Document), stack)
+            => from run in GradeEffect.Definition.Run(Some(print.Document), stack)
                let working = print.Frame switch { GradedFrame kept => kept.Working, FrameSource source => source.Working, _ => run.Working }
                from guides in GuidePictures(print, working, [key])
                from pixels in IO.lift(guides.Head.Bind(static row => row.Planes.Head.Map(static plane => plane.Layer) | row.Mattes.Head)
-                   .Map(static layer => layer.Pixels).ToFin(Fault.Of(DarkroomReason.Missing, key)))
+                   .Map(static layer => layer.Pixels).ToFin(Fault.Of(FinishingReason.Missing, key)))
                let source = new ColorEncoding(working, new Transfer.Linear())
                from shown in this is Layered layered
                    ? TiffGuidePixels(pixels, source, TiffEncoding(layered, stack.Formation, run.Display, source))
@@ -243,7 +244,7 @@ internal partial record OutputTarget {
                select (DocumentLayer)new DocumentLayer.Raster(row.Key.Title(stack, CultureInfo.InvariantCulture), pixels, BlendingMode.Normal, 1f, visible == Some(row.Key)))
            from guides in layered.AvailableGuides(print, stack, graph.Start.Working)
            from sheets in TiffGuides(guides, graph.Start.Encoding, encoding)
-           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => PassEncoder.Rendered(pass, extent))
+           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => MetalRenderer.Rendered(pass, extent))
            select (Rasm.Imaging.Files.ImageFile)file;
 
     private static Seq<(LayerKey Key, PixelPass Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
@@ -327,6 +328,6 @@ internal partial record OutputTarget {
     private static IO<PixelFrame> TiffGuidePixels(PixelFrame source, ColorEncoding input, ColorEncoding output)
         => source.Content is not PixelContent.Colors ? IO.pure(source)
             : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
-            : PassEncoder.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
+            : MetalRenderer.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
                 .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
 }

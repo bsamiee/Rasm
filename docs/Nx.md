@@ -38,11 +38,13 @@ Workspace configuration and operations for Nx plugins.
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
-- Named projects with the same target set and configuration on one remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>` with forwarded arguments
+- Named projects with one target set and configuration on a remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>`
+- That call takes the arguments of the original one
 - Each of those calls runs, and the whole one ends with the status of a call that failed
 - Other rows of such a system are listed with the command that runs them, dependencies of a named target included
 - Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
-- `@rasm/nx/workspace` drops `NAVGAN_ROUTE` so non-interactive child processes stay with Nx. See [Compute](Compute.md#021-linked_programs) for how the top-level call is placed
+- `@rasm/nx/workspace` drops `NAVGAN_ROUTE` so non-interactive child processes stay with Nx
+- Use [Compute](Compute.md#021-linked_programs) for where the top-level call runs
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root
@@ -69,6 +71,8 @@ Workspace configuration and operations for Nx plugins.
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips dependencies whose targets are absent
 - Run `nx conformance:check` for graph rules and `nx test @rasm/test-ast-grep` for the samples of ast-grep rules
+- Conformance rule `boundaries` limits the projects of each `layers` folder to dependencies in the folders its row lists
+- `boundaries` exempts compiler plug-ins a build loads, and otherwise refuses a library that depends on a product
 - Conformance rule `package-exports` reports `exports` rows naming a file nobody has or writes
 
 ## [02]-[HASHING]
@@ -80,10 +84,11 @@ Workspace configuration and operations for Nx plugins.
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx hashes the root ignore files and `nx.json` in every task. Each edit changes every key. Keep runtime settings in their own files
-- The root `.gitignore` reserves output directories. TypeScript packages share the `generated/` convention for generated sources
-- A generator owns its output tree. Keep it separate from compiler output and declare it once, beside its inputs
+- Root `.gitignore` reserves output directories. TypeScript packages share the `generated/` convention for generated sources
+- Generators own their output tree. Keep it separate from compiler output and declare it once, beside its inputs
 - Root `nx.json` holds only `extends`. Read the resolved settings with Nx. A root property replaces its entire section in `.config/nx.json`
-- The Nx patch selects all requested tasks when `.config/nx.json` changes. Tasks with unchanged inputs can reuse their cached results. Declare settings read at execution time as JSON field inputs
+- Nx patch selects all requested tasks when `.config/nx.json` changes, and tasks with unchanged inputs reuse their cached results
+- Declare settings read at execution time as JSON field inputs
 - Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
@@ -106,7 +111,7 @@ Workspace configuration and operations for Nx plugins.
 ## [03]-[SELECTION]
 
 - `nx affected -t build check test` selects tasks whose inputs match the changes and runs their scheduled dependencies
-- `nx run-many -t <targets> -p <projects>` selects every listed target each listed project declares, with a shared configuration selection and arguments
+- `nx run-many -t <targets> -p <projects>` selects each listed target a listed project declares, under one configuration and one set of arguments
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
@@ -115,20 +120,31 @@ Workspace configuration and operations for Nx plugins.
 - Dependencies one project adds or drops select tasks by the edit of its `package.json`
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Shared Metal headers can reach shaders in multiple projects. `nx run-many -t check--metal -- <path>` considers every selected project and reports each matching compilation context on its owning task
+- Shared Metal headers can reach shaders in several projects
+- `nx run-many -t check--metal -- <path>` considers each selected project and reports every matching compilation context on its owning task
+- Headers under `libs/cpp`, `tests/libs/cpp` and `tests/support/cpp` select `check--metal` of `rasm`, whichever package holds them
 - Markdown is outside the default task inputs
 - `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
-- CMake build outputs belong to the member's preset output directories. Runtime shader libraries and listings travel with the build of the member that generates them, and a consumer reaches those files through the producer's build dependency
+- CMake build outputs belong to the member's preset output directories
+- Runtime shader libraries and listings stay with the build of the member generating them, which consumers reach through a build dependency
 
 ## [04]-[EXECUTION]
 
-- On Ogden, start portable tasks and mixed-platform requests with the checkout's linked `nx` command. A named project can hand work to Darwin as described in [Compute](Compute.md)
-- Nx supplies the initiating tasks after sharding and sync. Only projects named explicitly can trigger remote work. An excluded project appearing as a dependency stays a dependency
-- For `nx affected` and wildcard selections, use `not run:` to identify outstanding Darwin targets. Group the outer targets with their original arguments and let Nx schedule their prerequisites
-- Give one agent the shared prerequisites for a source snapshot. Group compatible requests in one `nx run-many` graph, which schedules each shared task once
-- When Darwin consumers share build state but need different arguments, run them in dependency order in one `run-on darwin` shell. Concurrent calls can use separate checkouts and miss the same result. Independent graphs can run in parallel
-- The [surface baking](../tests/libs/python/blender/imaging/textures/test_surface_baking.py) and [Metal baking](../tests/libs/python/blender/imaging/textures/test_metal_baking.py) cases skip off Darwin. Surface baking also needs the library on disk. Until pytest hashes its outputs, keep the producer cached and run `run-on darwin sh -c 'nx build rasm-material-shaders -c xcode && nx test rasm-textures-tests --skip-nx-cache -- -rs'`
+- On Ogden, start portable tasks and mixed-platform requests with the checkout's linked `nx` command
+- Named projects can hand work to Darwin as [Compute](Compute.md) describes
+- Nx supplies the initiating tasks after sharding and sync, and only projects named explicitly trigger remote work
+- Excluded projects appearing as a dependency stay a dependency
+- For `nx affected` and wildcard selections, use `not run:` to identify outstanding Darwin targets
+- Group the outer targets with their original arguments and let Nx schedule their prerequisites
+- Give one agent the shared prerequisites for a source snapshot
+- Group compatible requests in one `nx run-many` graph, which schedules each shared task once
+- When Darwin consumers share build state but need different arguments, run them in dependency order in one `run-on darwin` shell
+- Concurrent calls can use separate checkouts and miss the same result. Independent graphs can run in parallel
+- Off Darwin, [surface baking](../tests/libs/python/blender/imaging/textures/test_surface_baking.py) cases skip. On it they need the library on disk
+- Off Darwin, [Metal baking](../tests/libs/python/blender/imaging/textures/test_metal_baking.py) cases skip
+- Until pytest hashes the outputs of the library, keep its build cached and run both suites uncached in one Darwin shell
+- Baking command: `run-on darwin sh -c 'nx build rasm-materials -c xcode && nx test rasm-textures-tests --skip-nx-cache -- -rs'`
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
@@ -168,7 +184,7 @@ Workspace configuration and operations for Nx plugins.
 
 ## [05]-[CODE_GENERATION]
 
-The TypeScript plugin gives Oxlint a `typegen` target with the same source files and generator dependencies as the project's lint task. Nx selects those projects by file and runs each required `codegen` once, including generators in other packages. Compilation stays with the build and check targets.
+`@rasm/nx-typescript` gives Oxlint a `typegen` target with the same source files and generator dependencies as the project's lint task. Nx selects those projects by file and runs each required `codegen` once, including generators in other packages. Compilation stays with the build and check targets.
 
 `codegen.ts` at a package root default-exports a record of output paths to producers, and `@rasm/nx` derives the whole `codegen` target from it:
 

@@ -53,7 +53,7 @@ struct Radial_form {
     const float radius = metal::length(offset);
     const Field_contour ring = form.contour(offset, menu.outer_radius, menu.inner_radius, menu.corner_radius);
     const float band = overlay_band(ring, pixel);
-    const float coverage = field_coverage(ring.distance, band);
+    const float coverage = shape_coverage(ring.distance, band);
 
     const auto selected = [&] {
         const float cosine = menu.sector_cosine;
@@ -61,14 +61,14 @@ struct Radial_form {
             const float2 along(metal::dot(offset, menu.sector_axis), metal::abs(wedge(menu.sector_axis, offset)));
             const float sine = metal::sqrt(metal::max(1.0F - cosine * cosine, 0.0F));
             const float beside = metal::dot(along, float2(-sine, cosine));
-            return field_coverage(metal::dot(along, float2(cosine, sine)) >= 0.0F ? beside : metal::copysign(radius, beside), pixel);
+            return shape_coverage(metal::dot(along, float2(cosine, sine)) >= 0.0F ? beside : metal::copysign(radius, beside), pixel);
         };
-        const float chosen = (cosine > -1.0F ? sector() : 1.0F) * field_coverage(menu.commit_radius - radius, pixel);
+        const float chosen = (cosine > -1.0F ? sector() : 1.0F) * shape_coverage(menu.commit_radius - radius, pixel);
         const auto stepped = [&] {
             const float place = (radius - menu.ring_origin) / menu.ring_step_width;
             const bool visited = menu.max_visited_ring > 0U && place >= 0.5F && place <= float(menu.max_visited_ring) + 0.5F;
             const float line = metal::abs(place - metal::rint(place)) * menu.ring_step_width;
-            const float tick = float(visited) * field_stroke(line, metal::min(pixel, menu.ring_step_width), pixel);
+            const float tick = float(visited) * outline_coverage(line, metal::min(pixel, menu.ring_step_width), pixel);
             const float current = float(menu.max_visited_ring > 0U && metal::floor(place) == float(menu.ring_index));
             const auto ripple = [&] {
                 const float crest = 1.0F - metal::smoothstep(0.0F, menu.ripple_width, metal::abs(metal::fract(place - menu.time) - 0.5F));
@@ -77,7 +77,7 @@ struct Radial_form {
             const float wave = (flags & overlay_flags_reduce_motion) == 0U && menu.ripple_width > 0.0F && menu.ripple_amplitude > 0.0F ? ripple() : 0.0F;
             return wave + tick * menu.tick_strength + current * menu.step_strength;
         };
-        const float pointer = field_coverage(metal::distance(offset, (menu.pointer - menu.center) * shrunk) - menu.pointer_radius, pixel) * float(menu.pointer_radius > 0.0F);
+        const float pointer = shape_coverage(metal::distance(offset, (menu.pointer - menu.center) * shrunk) - menu.pointer_radius, pixel) * float(menu.pointer_radius > 0.0F);
         return float2(chosen, metal::saturate((menu.ring_step_width > 0.0F ? stepped() : 0.0F) * chosen + pointer * menu.pointer_strength));
     };
     const float2 selection = (flags & overlay_flags_has_selection) != 0U ? selected() : float2(0.0F);
@@ -89,16 +89,16 @@ struct Radial_form {
     const float gain = 1.0F + menu.frame.headroom * selection.x;
     const float4 body = premultiply(float4(paint.rgb * gain, overlay_opacity(paint.a, opaque)));
     const float4 glow = premultiply(float4(menu.glow_color.rgb * gain, menu.glow_color.a), selection.y);
-    const float4 rim = premultiply(menu.border_color, field_stroke(ring.distance + 0.5F * menu.border_width, menu.border_width, band) * illumination.edge(ring.slope) * menu.rim_intensity);
-    const float dot = (flags & overlay_flags_center_selected) != 0U ? field_coverage(radius - menu.commit_radius, pixel) : 0.0F;
-    const float hub = menu.deadzone_radius > 0.0F ? field_stroke(radius - menu.deadzone_radius, menu.border_width, pixel) : 0.0F;
+    const float4 rim = premultiply(menu.border_color, outline_coverage(ring.distance + 0.5F * menu.border_width, menu.border_width, band) * illumination.edge(ring.slope) * menu.rim_intensity);
+    const float dot = (flags & overlay_flags_center_selected) != 0U ? shape_coverage(radius - menu.commit_radius, pixel) : 0.0F;
+    const float hub = menu.deadzone_radius > 0.0F ? outline_coverage(radius - menu.deadzone_radius, menu.border_width, pixel) : 0.0F;
     const float4 center = premultiply(float4(menu.primary_color.rgb, overlay_opacity(menu.primary_color.a, opaque)), dot);
     return overlay_surface(menu.frame,
-        {blend_normal_premul(blend_normal_premul(body, glow), glass.matter),
+        {source_over(source_over(body, glow), glass.matter),
             coverage,
             overlay_shadow(menu.frame, ring.distance * form.scale),
             float4(0.0F),
-            blend_normal_premul(blend_normal_premul(rim * coverage, center), premultiply(menu.border_color, hub)),
+            source_over(source_over(rim * coverage, center), premultiply(menu.border_color, hub)),
             glass.light},
         menu.progress,
         in.position.xy);

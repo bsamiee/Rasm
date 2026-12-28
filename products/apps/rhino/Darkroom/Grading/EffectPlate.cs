@@ -19,12 +19,12 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     private static readonly SKMatrix s_tilt = new(0.745f, -0.4f, 0f, 0.152f, 0.335f, 0f, 0.018f, -0.052f, 1f);
     private static readonly StyleRole s_edge = new(StyleRole.Card);
     private static readonly StyleSheet s_plate = new([(s_edge, ViewStyle.Unpainted with {
-        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.36f)))),
-        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.36f)))),
+        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
         States = [
             (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
-            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))),
-                Lengths = [(StyleLength.Stroke, new Metric.Stems(2f))] }),
+            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(HueRole.Mark))),
+                Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))] }),
         ],
     })]);
 
@@ -60,13 +60,13 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     }
 }
 
-internal sealed record Film(DarkroomState Room, Effect Effect, bool Emphasized) : View.Component {
+internal sealed record Film(Workspace Room, Effect Effect, bool Emphasized) : View.Component {
     public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
         Rules = ImageRules.Default with { Fit = ImageFit.Contain },
     }.Grown();
 
-    internal static ItemPicture.Live Pictured(DarkroomState room, Effect effect, bool emphasized, bool light)
-        => new((room.Picture.SourceId, room.Picture.Revision, room.Stack, effect.Id, emphasized, light),
-            extent => RenderPicture.Film(PictureCache.Of(room.Document), room, effect with { On = true }, DarkroomWords.FilmGain(emphasized), light, extent)
+    internal static ItemPicture.Live Pictured(Workspace workspace, Effect effect, bool emphasized, bool light)
+        => new((workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, effect.Id, emphasized, light),
+            extent => RenderPicture.Film(PictureCache.Of(workspace.Document), workspace, effect with { On = true }, Wording.FilmGain(emphasized), light, extent)
                 .Map(static produced => produced.Image));
 }

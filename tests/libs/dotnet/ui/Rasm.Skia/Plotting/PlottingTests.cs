@@ -97,8 +97,8 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void TicksFarFromZeroStepByTheFirstNiceIntervalTheFloatGridResolves() {
         Axis.Linear axis = new(AxisRange.Validated(1e10f, 1e10f + 10_000f).ThrowIfFail());
 
-        Assert.Equal<(float Value, bool Major)>([(1e10f, true), (10_000_002_048f, true), (10_000_004_096f, true), (10_000_006_144f, true), (10_000_008_192f, true),
-            (10_000_010_240f, true)], axis.Ticks(0.001f));
+        Assert.Equal(Seq(1e10f, 10_000_002_048f, 10_000_004_096f, 10_000_006_144f, 10_000_008_192f, 10_000_010_240f).Map(static at => new Tick(at, Major: true)),
+            axis.Ticks(0.001f));
     }
 
     [Fact]
@@ -267,10 +267,10 @@ public sealed class PlottingTests(RasterFixture ui) {
         Figure curve = new Figure.Curve(domain, new Samples(values));
         PlotPlane plane = PlotPlane.Cartesian.Unit with { X = new Axis.Linear(domain) };
 
-        (int Index, Vector2 Value) settled = Assert.Single(curve.Walked(plane,
-            new Bearing(PhysicalAxis.Horizontal, sign, Granularity.Page), Some((start, Vector2.Zero))).ToSeq());
+        DataPoint settled = Assert.Single(curve.Walked(plane,
+            new Bearing(PhysicalAxis.Horizontal, sign, Granularity.Page), Some(new DataPoint(start, Vector2.Zero))).ToSeq());
 
-        Assert.Equal((index, new Vector2(x, 5f)), settled);
+        Assert.Equal(new DataPoint(index, new Vector2(x, 5f)), settled);
     }
 
     [Fact]
@@ -395,11 +395,11 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
         StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
-            Lengths = [(StyleLength.Stroke, new Metric.Points(4f))],
+            Lengths = [(LengthProperty.Stroke, new Metric.Points(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
         })));
-        View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = new(StyleRole.Series) })) {
-            Style = Look.None with { Rules = strokes },
+        View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = StyleRole.Series })) {
+            Style = ElementStyle.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
         return ui.Composed(plot, bounds).Image(ui.Format, scale)

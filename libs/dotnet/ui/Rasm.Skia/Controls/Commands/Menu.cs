@@ -1,6 +1,5 @@
 using System.Globalization;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing;
@@ -66,7 +65,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             PreserveOnBlur = true,
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),
         }).ToSeq().Add(body)) {
-            Style = new(StyleRole.Menu),
+            Style = StyleRole.Menu,
             Spoken = Accessible.Derived with { Role = AccessRole.Menu },
         };
 
@@ -94,7 +93,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             View face = resolved switch {
                 CommandState<TState>.Offered { Choices: var rows } => Submenu(command, rows, badge),
                 CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessRole.MenuItem,
-                    Strip<TState>.Emphasized(command), resolved.Refusal, resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), badge, [Label(command)], context),
+                    CommandAppearance.Emphasized(command), resolved.Refusal, resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), badge, [Label(command)], context),
             };
             return (face, resolved.Action, resolved.PreviewAction);
         }
@@ -115,7 +114,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             return new Flex(PhysicalAxis.Horizontal, labeled) {
                 Align = UnitPoint.Leading,
                 Gap = Gap.Cell,
-                Style = new(StyleRole.ListRow),
+                Style = StyleRole.ListRow,
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(field.Help) },
             };
         }
@@ -125,7 +124,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 () => new Menu<TState>(children, State) { Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages }) {
                 Trigger = new Trigger.Press { Delay = SubmenuDelay },
                 Side = UnitPoint.TopTrailing,
-                Style = new(StyleRole.ListRow) { States = Strip<TState>.Emphasized(row) },
+                Style = new(StyleRole.ListRow) { States = CommandAppearance.Emphasized(row) },
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(row.Help) },
                 Spoken = CommandAppearance.Spoken(row, AccessRole.MenuItem, badge, None),
             };
@@ -176,7 +175,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     private Flex Face(Row<TState> row, Seq<View> content, Option<string> badge, Option<View> disclosure, Context context) {
         Seq<View> trailing = badge.Map(CommandAppearance.Badge).ToSeq()
-            + row.Keys.Map<View>(keys => new Text(keys.Spell(context.Theme.Host.Modifiers, context.Format.Culture, Messages)) { Style = new(StyleRole.Keycap) }).ToSeq()
+            + row.Keys.Map<View>(keys => new Text(keys.Spell(context.Theme.Host.Modifiers, context.Format.Culture, Messages)) { Style = StyleRole.Keycap }).ToSeq()
             + disclosure.ToSeq();
         return new(PhysicalAxis.Horizontal, trailing.IsEmpty ? content : content.Add(Empty.Stretched(PhysicalAxis.Horizontal)) + trailing) {
             Align = UnitPoint.Leading,

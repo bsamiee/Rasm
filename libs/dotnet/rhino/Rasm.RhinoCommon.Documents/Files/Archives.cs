@@ -20,33 +20,7 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ArchiveSource {
-    public sealed record Located(FilePath Path) : ArchiveSource {
-        public Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> Filter { get; init; }
-    }
-
-    public sealed record Buffered(ReadOnlyMemory<byte> Bytes) : ArchiveSource;
-
-    public sealed record Blank : ArchiveSource;
-
-    public static implicit operator ArchiveSource(FilePath path) => new Located(path);
-
-    internal IO<ArchiveRead> Opened
-        => this switch {
-            Located { Path: var path, Filter: var filter } => Archives.OffThread(path.Existing
-                .Bind(_ => IO.lift(() => filter.Match<(File3dm? Model, string Log)>(
-                    Some: held => (File3dm.ReadWithLog(path, held.Tables, held.Objects, out string log), log),
-                    None: () => (File3dm.ReadWithLog(path, out string log), log))))
-                .Bind(read => IO.lift(Optional(read.Model)
-                    .Map(model => new ArchiveRead(model, Conversions.Present(read.Log)))
-                    .ToFin(Fault.Of(RhinoReason.Unreadable, path, inner: Error.New(read.Log)))))),
-            Buffered { Bytes: var bytes } => Archives.OffThread(IO.lift(() => Optional(File3dm.FromByteArray(
-                    MemoryMarshal.TryGetArray(bytes, out ArraySegment<byte> segment) && segment.Array is { } array && array.Length == bytes.Length ? array : bytes.ToArray()))
-                .Map(static model => new ArchiveRead(model, None))
-                .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length)))),
-            Blank => IO.lift(static () => new ArchiveRead(new File3dm(), None)),
-        };
-}
+public readonly union ArchiveSource(FilePath, ReadOnlyMemory<byte>);
 
 public sealed record ArchiveRead(File3dm Model, Option<string> Log);
 
@@ -98,21 +72,14 @@ public sealed record ArchiveHeader(FilePath Path) {
     private IO<T> Read<T>(Func<string, Fin<T>> read) => Archives.OffThread(Path.Existing.Bind(path => IO.lift(() => read(path))));
 }
 
-public sealed record ObjectFinding(Guid Id, Option<string> Log);
-
-public sealed record ArchiveAddress(FilePath Path) : StoreAddress {
+public sealed record ArchiveAddress(FilePath Path, bool ReadOnly = false) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => (Archives.OffThread(IO.lift(() => File.GetAttributes(Path))).Map<ArchiveSource>(_ => new ArchiveSource.Located(Path))
-                | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
-                    static _ => IO.pure<ArchiveSource>(new ArchiveSource.Blank())))
-            .Bind(static source => source.Opened)
-            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, readOnly: false));
-}
-
-public sealed record ArchiveStringsAddress(FilePath Path) : StoreAddress {
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => new ArchiveSource.Located(Path) { Filter = Some((Tables: File3dm.TableTypeFilter.UserTable, Objects: File3dm.ObjectTypeFilter.None)) }.Opened
-            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, readOnly: true));
+        => (ReadOnly
+                ? Archives.Opened(Path, Some((Tables: File3dm.TableTypeFilter.UserTable, Objects: File3dm.ObjectTypeFilter.None)))
+                : (Archives.OffThread(IO.lift(() => File.GetAttributes(Path))).Map(static _ => true)
+                        | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(value: false)))
+                    .Bind(present => present ? Archives.Opened(Path) : IO.lift(static () => new ArchiveRead(new File3dm(), None))))
+            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, ReadOnly));
 }
 
 internal sealed class ArchiveInterpreter : UserTextInterpreter {
@@ -223,7 +190,24 @@ public static class Archives {
 
     internal static IO<T> OffThread<T>(IO<T> work) => IO.liftAsync(env => Task.Run(() => work.RunAsync(env).AsTask(), env.Token));
 
-    public static IO<T> Use<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body) => use(source.Opened, static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
+    internal static IO<ArchiveRead> Opened(ArchiveSource source, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
+        => OffThread(source switch {
+            FilePath path => path.Existing
+                .Bind(_ => IO.lift(() => filter.Match<(File3dm? Model, string Log)>(
+                    Some: held => (File3dm.ReadWithLog(path, held.Tables, held.Objects, out string log), log),
+                    None: () => (File3dm.ReadWithLog(path, out string log), log))))
+                .Bind(read => IO.lift(Optional(read.Model)
+                    .Map(model => new ArchiveRead(model, Conversions.Present(read.Log)))
+                    .ToFin(Fault.Of(RhinoReason.Unreadable, path, inner: Error.New(read.Log))))),
+            ReadOnlyMemory<byte> bytes => IO.lift(() => Fault.Unless(filter.IsNone, RhinoReason.Unsupported, filter).Bind(_ => Optional(File3dm.FromByteArray(
+                    MemoryMarshal.TryGetArray(bytes, out ArraySegment<byte> segment) && segment.Array is { } array && array.Length == bytes.Length ? array : bytes.ToArray()))
+                .Map(static model => new ArchiveRead(model, None))
+                .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length)))),
+        });
+
+    public static IO<T> Use<T>(
+        ArchiveSource source, Func<ArchiveRead, IO<T>> body, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
+        => use(Opened(source, filter), static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
 
     public static IO<T> Edit<T>(FilePath path, Func<File3dm, IO<T>> edit, Option<File3dmWriteOptions> options = default)
         => Use(path, read => edit(read.Model).Bind(value => Write(read.Model, path, options).Map(_ => value)));
@@ -241,7 +225,9 @@ public static class Archives {
             .Map(static bytes => (ReadOnlyMemory<byte>)bytes)
             .ToFin(Fault.Of(RhinoReason.Unwritable, typeof(File3dm))));
 
-    public static IO<Unit> Embed(File3dm model, FilePath path) => OffThread(path.Existing.Bind(_ => Calls.Accepted(() => model.EmbeddedFiles.Add(path))));
+    public static IO<Unit> Embed(File3dm model, params Seq<FilePath> files)
+        => OffThread(files.MapM(static file => file.Existing)
+            .Bind(present => IO.lift(() => Calls.Each(present, (file, index) => Fault.Unless(model.EmbeddedFiles.Add(file), RhinoReason.Declined, file, index)).Map(static _ => unit))));
 
     public static IO<Seq<FilePath>> Extract(File3dm model, FolderPath folder)
         => OffThread(
@@ -255,18 +241,12 @@ public static class Archives {
             from saved in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
             select rows.Map(static row => row.Path));
 
-    public static IO<Unit> ModifySourceArchive(
-        File3dm model, int index, FileReference sourceArchive, InstanceDefinitionUpdateType updateType, InstanceDefinitionLayerStyle layerStyle)
-        => IO.lift(() => (Conversions.Within(index, model.AllInstanceDefinitions.Count), Conversions.Known(updateType), Conversions.Known(layerStyle))
-                .Apply(static (_, _, _) => unit).As())
-            .Bind(_ => Calls.Accepted(() => model.AllInstanceDefinitions.ModifySourceArchive(index, sourceArchive, updateType, layerStyle)));
-
     // --- [READS]
 
-    public static IO<Seq<ObjectFinding>> Verify(File3dm model)
+    public static IO<Seq<(Guid Id, Option<string> Log)>> Invalid(File3dm model)
         => IO.lift(() => Conversions.Rows(model.Objects).Choose(static item => item.Geometry switch {
-            null => Some(new ObjectFinding(item.Id, None)),
-            var geometry => geometry.IsValidWithLog(out string log) ? None : Some(new ObjectFinding(item.Id, Some(log))),
+            null => Some((item.Id, Log: Option<string>.None)),
+            var geometry => geometry.IsValidWithLog(out string log) ? None : Some((item.Id, Log: Some(log))),
         }).Strict());
 
     public static IO<Transform> Scaling(File3dm model, RhinoDoc doc)

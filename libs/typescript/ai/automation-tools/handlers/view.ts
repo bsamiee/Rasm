@@ -152,7 +152,8 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
                 const recorded = UndefinedOr.map(movie, (url) => ({ movie: ShownImages.movieUrl(url, index) }));
                 const mode: Capture['mode'] = duration === undefined ? { _tag: 'still', annotations: labels, text } : { _tag: 'recording', keyFrameLimit: keyFrameLimit ?? keyFrames, duration, ...recorded };
                 const { frames, ...outcome } = yield* client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
-                const state = Option.match((yield* client.instances.get).get(instance), { onNone: () => before, onSome: Struct.get('state') });
+                const current = Option.flatMap(yield* Effect.option(client.instances.get), (instances) => instances.get(instance));
+                const state = Option.match(current, { onNone: () => before, onSome: Struct.get('state') });
                 return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome, ...(frames.some(Result.isSuccess) && recorded) };
             }),
             { concurrency: 'unbounded' },

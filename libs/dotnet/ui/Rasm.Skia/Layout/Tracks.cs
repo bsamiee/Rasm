@@ -430,7 +430,7 @@ internal static partial class Layouts {
     private static Lattice Listed(LayoutNode layout, View.List list, Seq<(Key Key, float Extent)> measured = default) {
         Tracks across = list.Across.IfNone(s_singleTrack);
         int perLine = Lattice.PerLine(layout, across, list.Axis.Cross, list.Keys.Count);
-        float defaultExtent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent]);
+        float defaultExtent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[LengthProperty.Extent]);
         float cross = list.Axis.Cross.Of(layout.ContentBox.Size);
         Option<(float CrossExtent, VirtualExtentIndex Index)> current = list.UsesVariableExtent
             ? Some((cross, VirtualExtentIndex.Build(list.Keys, perLine, defaultExtent, Gap(layout), list.Estimate,

@@ -1,13 +1,13 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "diffuse.h"
-#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
 #include "lobes.h"
 #include "microflake.h"
-#include "graphics/shading/light/optics.h"
 #include "properties.h"
 
 namespace shading {
@@ -537,15 +537,12 @@ struct Covered_surroundings {
 
     template <typename Sparkle>
     auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        const auto within = [&](const float3 direction, const float radius) { return sparkle(refracted(direction, top.frame[2], index), radius / index); };
-        const float slope = metal::dot(lobe.axis, top.frame[2]);
         const auto leaving = [&] {
-            const float cosine = refraction_cosine(lobe.cosine, 1.0F / index);
-            const float freed = 1.0F - top.lobe.trapped(lobe.facets, cosine);
-            const float3 toward = refracted(lobe.axis, top.frame[2], 1.0F / index);
-            return metal::any(toward != 0.0F) ? freed * top.passed(index, cosine) * around.reflected(lobe.refracted(toward, index), within) : float3(0.0F);
+            const float cosine = refraction_cosine(lobe.cosine, 1.0F / (lobe.index * index));
+            const float freed = 1.0F - top.lobe.trapped(metal::min(lobe.index * lobe.facets, 1.0F), cosine);
+            return freed * top.passed(index, cosine) * around.reflected(lobe.immersed(top.frame[2], index), sparkle);
         };
-        return slope > 0.0F ? leaving() : around.reflected(lobe, sparkle);
+        return metal::dot(lobe.axis, top.frame[2]) > 0.0F ? leaving() : around.reflected(lobe, sparkle);
     }
 
     auto irradiance(const float3 normal) const -> float3 { return metal::select(float3(1.0F), outward, bool3(metal::dot(normal, top.frame[2]) > 0.0F)) * around.irradiance(normal); }

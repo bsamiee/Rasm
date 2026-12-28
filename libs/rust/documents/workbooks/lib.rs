@@ -36,4 +36,4 @@ pub mod xlsx;
 #[cfg(feature = "interchange")]
 pub use errors::{RowError, WorkbooksError};
 pub use schema::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
-pub use workspace::{Changes, Content, Edit, Record, Snapshot, Workspace};
+pub use workspace::{Changes, Content, Edit, Output, Record, Snapshot, Workspace};

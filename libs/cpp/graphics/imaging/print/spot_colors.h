@@ -1,17 +1,22 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/color/spectra.h"
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/steps.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/imaging/color/program.h"
 #include "graphics/shading/color/perceptual.h"
-#include "graphics/shading/textures.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -634,7 +639,7 @@ static inline auto washed(const Ink_wash wash, const float2 point, const float t
         const uint own = branch(field, layer);
         const float inside = (roughened(point, wash.size, texel, branch(own, 0U), 1.6F) - least) * wash.size;
         const float film = 1.0F + wash.pooling * roughened(point, 2.0F * wash.size, texel, branch(own, 1U)) + wash.tide * tide_mark(inside, wash.tide_width);
-        return held + metal::max(film, 0.0F) * field_coverage(-inside, texel);
+        return held + metal::max(film, 0.0F) * shape_coverage(-inside, texel);
     };
     return wash.share > 0.0F ? fold(Steps<most_layers>(wash.layers), 0.0F, pooled) : 1.0F;
 }
@@ -652,7 +657,7 @@ static inline auto specks(const Strewing law, const float2 point, const float te
     return strewn_marks(law, point, texel, field, [&](const float2 offset, const float radius, const float4 drawn) {
         const float angle = metal::precise::atan2(offset.y, offset.x) + math_tau * drawn.y;
         const float outline = 1.0F + 0.3F * metal::cos(2.0F * angle) + 0.15F * metal::cos(5.0F * angle + math_tau * drawn.z);
-        return field_coverage(metal::length(offset) - 0.69F * radius * outline, texel);
+        return shape_coverage(metal::length(offset) - 0.69F * radius * outline, texel);
     });
 }
 
@@ -661,7 +666,7 @@ static inline auto hairs(const Strewing law, const float2 point, const float tex
         const float2 along = rotation(math_tau * drawn.y) * offset;
         const float bend = (2.0F * drawn.z - 1.0F) / radius;
         const float distance = metal::abs(along.y - bend * along.x * along.x * (1.0F + along.x / radius)) * metal::rsqrt(1.0F + 4.0F * bend * bend * along.x * along.x);
-        return drawn.w * field_stroke(distance, thickness, texel) * field_coverage(metal::abs(along.x) - radius, texel);
+        return drawn.w * outline_coverage(distance, thickness, texel) * shape_coverage(metal::abs(along.x) - radius, texel);
     });
 }
 

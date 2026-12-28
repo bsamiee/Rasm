@@ -71,7 +71,7 @@ internal static class Routing {
                     .IfNone(() => mount.VirtualTarget(pane, focus.Element)
                         .Map(target => mount.Refocused(Some(target.Path), Some(target.Item)).Handled).IfNone(mount)),
                 InputEvent.SelectText selection => (from node in mount.Semantic(pane, selection.Element)
-                                                    where node.TextPattern(mount.Keys.Entering).IsSome
+                                                    where node.Text(mount.Keys.Entering).Pattern.IsSome
                                                         && (selection.Revision.IsNone || mount.Keys.Entering.Exists(session =>
                                                             session.Pane == pane && session.Matches(Some(node.FullPath), selection.Revision)))
                                                     let focused = mount.Refocused(Some(node.Path))
@@ -134,7 +134,7 @@ internal static class Routing {
                         Mount focused = mount.Refocused(Some(node.Path));
                         return focused.Performed(focused.Laid.Map, owner, node.Path, new Gesture.EditText(new TextEditCommand.Assign(text)));
                     }),
-                double value when node.RangePattern.Exists(range => range.Accepts(value))
+                double value when node.Range().Exists(range => range.Accepts(value))
                     => node.Role == AccessRole.ScrollArea
                         ? mount.Offset(map, node.Path, _ => Some((float)value)).Map(static moved => moved.Handled)
                         : Answered(mount, aim => aim.Owner.Part is Part.Drag drag ? drag.Assigned(value, aim) : None),

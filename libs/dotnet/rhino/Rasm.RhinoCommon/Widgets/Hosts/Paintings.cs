@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;

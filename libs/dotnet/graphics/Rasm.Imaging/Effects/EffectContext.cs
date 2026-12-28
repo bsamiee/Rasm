@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
@@ -10,7 +11,6 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -24,6 +24,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
+
+    [Description("Width of the whole picture on paper")]
+    public Option<UnitsNet.Length> PrintWidth { get; init; }
+
     public Option<Camera> Camera { get; init; }
     public Option<Camera> PreviousCamera { get; init; }
     public Option<SceneLights> Lights { get; init; }

@@ -68,7 +68,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release, pool);
     internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } = new(Release, pool);
     internal ResourceCache<(Typeset Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool);
-    internal ResourceCache<(OutlineKey Outline, float Density), Option<Material.Image>> Slopes { get; } = new(
+    internal ResourceCache<(OutlineKey Outline, float Density), Option<Paint.Image>> Slopes { get; } = new(
         static value => value.Iter(static map => map.Source.Dispose()), pool);
     private ResourceCache<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, pool);
     private ResourceCache<(uint ImageId, bool Mipmapped), Option<SKImage>> Uploads { get; } = new(Release, pool);

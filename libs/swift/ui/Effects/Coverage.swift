@@ -124,9 +124,7 @@ public indirect enum Coverage: DrawnEffect {
         }
     }
 
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(CoverageFunction.coverage, record(at: context.time), images: [picture(in: size)?.image])
-    }
+    public func draw(in frame: EffectFrame) -> EffectDraw { EffectDraw(CoverageFunction.coverage, record(at: frame.context.time), images: [picture(in: frame.bounds.size)?.image]) }
 
     internal func record(at time: Double) -> shader_coverage {
         func shaped(_ kind: shader_coverage_kind, _ shape: SIMD4<Float> = .zero, radius: CGFloat = 0, feather: CGFloat = 0, seed: UInt32 = 0) -> shader_coverage {
@@ -341,7 +339,7 @@ extension shader_varying {
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: stream)
+        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: stream)
         elements.travel = travel
         elements.fall = motion.fall
         elements.evenness = evenness
@@ -484,52 +482,48 @@ extension Limited: SurfaceEffect where Base: DrawnEffect {
                 .surface(placement, configuration: configuration, cadence: cadence, pipelines: pipelines, within: limit, encode: encode)
             }
         }
-        let inline: [EffectPass] = passes.count > surfaces.count ? [.inline { size in inlinePass(in: size, context: context, budget: budget) }] : []
+        let inline: [EffectPass] = passes.count > surfaces.count ? [.inline { bounds in inlinePass(in: EffectFrame(bounds: bounds, context: context, budget: budget)) }] : []
         return inline + surfaces
     }
 }
 
 extension Limited: InlineSurfaceEffect where Base: DrawnEffect {
-    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        base.draw(in: size, context: context, budget: budget).limited(by: limit, at: context.time, in: size).inline
-    }
+    public func inlinePass(in frame: EffectFrame) -> InlinePass { base.draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size).inline }
 }
 
 extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {
-    internal func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? {
-        limit.coverage.drivers.contains(.clock) ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget)
-    }
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { limit.coverage.drivers.contains(.clock) ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
 }
 
 // --- [LIMITED_TEXTURES]
 
 extension Limited: ComputeEffect where Base: ComputeEffect {
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, image: nil, coverage: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(textures, image: nil, coverage: nil, in: frame, into: &graph)
+    }
 
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, coverage: Coverage.Raster?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
-        into graph: inout PassGraph
-    ) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
+    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        try textures.destination.requireExtent(of: [source])
         let reads = [source, image, coverage?.texture].compactMap(\.self)
-        try RenderingError.require(([destination] + reads).allSatisfy { $0.device === session.device } && session.device === graph.commandQueue.device, .sameDevice)
+        try RenderingError.require(([textures.destination] + reads).allSatisfy { $0.device === textures.session.device } && textures.session.device === graph.commandQueue.device, .sameDevice)
         func rendered() throws(RenderingError) -> any MTLTexture {
-            let overlaps = reads.contains { StorageIdentity.overlaps($0, destination) }
-            let target = try overlaps ? graph.effectTexture(like: destination, label: "Effects.Limited.Destination") : destination
+            let overlaps = reads.contains { StorageIdentity.overlaps($0, textures.destination) }
+            let target = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
             switch base as? any DrawnEffect {
-            case let drawn?: try drawn.encode(source: source, image: image, destination: target, limitedBy: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph)
+            case let drawn?:
+                try drawn.encode(EffectTextures(source: source, destination: target, session: textures.session), image: image, limitedBy: limit, coverage: coverage, in: frame, into: &graph)
             case nil:
                 try RenderingError.require(image == nil, .parameters)
-                try limit.composite(source: source, coverage: coverage, into: target, context: context, session: session, graph: &graph) { picture, working, graph throws(RenderingError) in
-                    try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
+                try limit.composite(source: source, coverage: coverage, into: target, context: frame.context, session: textures.session, graph: &graph) {
+                    picture, working, graph throws(RenderingError) in
+                    try base.encode(EffectTextures(source: source, destination: picture, session: textures.session), in: frame.with(context: working), into: &graph)
                 }
             }
             return target
         }
-        let result = try isEnabled(context: context, budget: budget) && limit.mix > 0 ? rendered() : source
-        try graph.transferEffect(result, into: destination, context: context)
+        let result = try isEnabled(context: frame.context, budget: frame.budget) && limit.mix > 0 ? rendered() : source
+        try graph.transferEffect(result, into: textures.destination, context: frame.context)
     }
 }
 

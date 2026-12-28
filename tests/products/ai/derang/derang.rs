@@ -54,7 +54,7 @@ impl Language {
                 Ok(PathBuf::from(str::from_utf8(&target)?.trim()))
             }
             Self::Rust => Ok(PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture"))),
-            Self::Cpp => compile("clang++", &["-std=c++2d", "-g", "-O0"]).await,
+            Self::Cpp => compile("clang++", &[&format!("@{}", source.with_file_name("compile_flags.txt").display()), "-g", "-O0"]).await,
             Self::Swift => compile("xcrun", &["swiftc", "-g", "-Onone"]).await,
         }
     }

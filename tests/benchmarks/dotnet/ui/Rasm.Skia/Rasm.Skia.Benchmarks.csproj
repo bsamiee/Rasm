@@ -9,7 +9,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />

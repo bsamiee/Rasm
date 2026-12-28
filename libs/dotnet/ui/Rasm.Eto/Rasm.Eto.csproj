@@ -4,21 +4,15 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Pane hosts of Rasm.Skia interfaces over AppKit with Metal and over Eto</Description>
+        <Description>Show a drawn interface in an AppKit, WPF or Eto window with its input, accessibility and system appearance</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <SupportedPlatforms>Linux;macOS;Windows</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Assemblies">
-        <AssemblyMetadata Include="ObjectiveCClasses" Value="true" />
-        <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" />
-    </ItemGroup>
-
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
@@ -31,6 +25,11 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Assemblies">
+        <AssemblyMetadata Include="ObjectiveCClasses" Value="true" />
+        <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" />
     </ItemGroup>
 </Project>

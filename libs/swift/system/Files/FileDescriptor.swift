@@ -67,7 +67,7 @@ package final class ChunkReader: Sendable {
 
     private func next() async throws(Errno) -> Data? {
         try await withCheckedContinuation { (reply: CheckedContinuation<Result<Data?, Errno>, Never>) in
-            let ended = state.withLock { state -> Result<Data?, Errno>? in
+            let ended = state.withLock { state -> (@Sendable () -> Void)? in
                 switch state {
                 case .inactive:
                     state = .reading(reply)
@@ -79,11 +79,11 @@ package final class ChunkReader: Sendable {
                     return nil
                 case .ended(let last):
                     state = .ended(nil)
-                    return last ?? .success(nil)
+                    return { reply.resume(returning: last ?? .success(nil)) }
                 case .reading: preconditionFailure("A descriptor stream has one reader")
                 }
             }
-            _ = ended.map { reply.resume(returning: $0) }
+            ended?()
         }.get()
     }
 
@@ -100,7 +100,7 @@ package final class ChunkReader: Sendable {
 
     package func close() async {
         stop()
-        await withTaskCancellationShield { _ = await closed?.outcome() }
+        _ = await closed?.outcome()
     }
 
     private func read(_ length: Int) throws(Errno) -> Data? {
@@ -117,9 +117,12 @@ package final class ChunkReader: Sendable {
 
     private func readAvailable() {
         switch state.withLock(\.self) {
-        case .reading: break
+        case .reading: readNextChunk()
         case .inactive, .suspended, .ended: return
         }
+    }
+
+    private func readNextChunk() {
         let result = Result { () throws(Errno) in try read(max(1, min(Int(clamping: source.data), chunkSize))) }
         let reply = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
             switch (state, result) {
@@ -140,7 +143,7 @@ package final class ChunkReader: Sendable {
     private func stop() { end { nil } }
 
     private func end(_ last: () throws(Errno) -> Data?) {
-        let pending = state.withLock { state -> (CheckedContinuation<Result<Data?, Errno>, Never>, Result<Data?, Errno>)? in
+        let pending = state.withLock { state -> (@Sendable () -> Void)? in
             switch state {
             case .inactive:
                 state = .ended(Result(catching: last))
@@ -156,11 +159,11 @@ package final class ChunkReader: Sendable {
                 state = .ended(nil)
                 let result = Result(catching: last)
                 source.cancel()
-                return (reply, result)
+                return { reply.resume(returning: result) }
             case .ended: return nil
             }
         }
-        _ = pending.map { reply, result in reply.resume(returning: result) }
+        pending?()
     }
 }
 

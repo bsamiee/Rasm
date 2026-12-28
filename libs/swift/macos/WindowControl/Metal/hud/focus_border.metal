@@ -68,7 +68,7 @@ static inline auto border_level(
     const float3 level = metal::mix(look.trough, 1.0F, border_wave(look, wave.x + count * look.drift * phase - look.offset + split, pixel * (metal::abs(wave.y) + metal::abs(wave.z))));
     const float2 reach = metal::min(box.half_size, metal::max(box.half_size * look.corner, corner_radius(radii, local) + look.arm * thickness));
     const float2 beyond = box.half_size - metal::abs(local) - reach;
-    return look.corner > 0.0F ? level * field_coverage(metal::max(beyond.x, beyond.y), pixel) : level;
+    return look.corner > 0.0F ? level * shape_coverage(metal::max(beyond.x, beyond.y), pixel) : level;
 }
 
 static inline auto tube_light(const float distance, const float width, const float pixel) -> float {
@@ -116,7 +116,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     const Field_contour middle{edge.distance + 0.5F * thickness * (1.0F - float(border.alignment)), edge.slope};
     const Field_contour outline{metal::abs(middle.distance) - 0.5F * thickness, metal::copysign(1.0F, middle.distance) * middle.slope};
     const float band = overlay_band(middle, pixel);
-    const float stroke = field_stroke(middle.distance, border.thickness, band);
+    const float stroke = outline_coverage(middle.distance, border.thickness, band);
 
     const float phase = metal::fract(uniforms.phase + metal::select(uniforms.time * border.animation_speed, 0.0F, (flags & overlay_flags_reduce_motion) != 0U));
     const float3 level = border_level(look, box, local, middle, border.corner_radii, thickness, phase, pixel);
@@ -136,7 +136,7 @@ static inline auto tube_light(const float distance, const float width, const flo
         const bool2 rails = (uint2(flags) & uint2(overlay_flags_tabbed_rail, overlay_flags_stacked_rail)) != 0U;
         const float2 ends = metal::max(border.rail_offset * border.bounds.zw - along, along - (border.rail_offset + border.rail_span) * border.bounds.zw);
         const float2 kept = metal::select(float2(pixel), ends, rails && near);
-        return field_coverage(metal::min(kept.x, kept.y), pixel) * field_stroke(middle.distance + 0.5F * uniforms.rail_width, uniforms.rail_width, band);
+        return shape_coverage(metal::min(kept.x, kept.y), pixel) * outline_coverage(middle.distance + 0.5F * uniforms.rail_width, uniforms.rail_width, band);
     };
     const float rail = border.rail_span > 0.0F ? railed() : 0.0F;
     const float gain = 1.0F + uniforms.frame.headroom;
@@ -144,7 +144,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     const float4 ink(metal::mix(paint.rgb * emitted, border.secondary_color.rgb, rail) * gain, overlay_opacity(border.primary_color.a, opaque));
     const float glow = overlay_glow(uniforms.frame, outline.distance, border.glow_radius) * opacity;
     return overlay_surface(uniforms.frame,
-        {blend_normal_premul(premultiply(ink), glass.matter),
+        {source_over(premultiply(ink), glass.matter),
             metal::saturate(stroke * opacity + rail),
             overlay_shadow(uniforms.frame, outline.distance) * opacity,
             premultiply(float4(border.glow_color.rgb * gain, border.glow_color.a), glow),

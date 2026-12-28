@@ -66,7 +66,7 @@ public sealed class NoticeTests {
     public void TheFinishClockCrossesMidnightInTheRecipientsZoneEvenAtQuarterHourOffsets()
         => Assert.All(Enumerable.Range(0, 24 * 60), static minute => {
             DateTimeOffset local = new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.FromMinutes(345)).AddMinutes(minute);
-            string clock = DarkroomWords.FormatClock(Instant.FromDateTimeOffset(local),
+            string clock = Wording.FormatClock(Instant.FromDateTimeOffset(local),
                 DateTimeZone.ForOffset(Offset.FromTimeSpan(local.Offset)), CultureInfo.GetCultureInfo("en-US"));
 
             Assert.Equal(TimeOnly.FromDateTime(local.DateTime), TimeOnly.ParseExact(clock, "HH:mm", CultureInfo.InvariantCulture));

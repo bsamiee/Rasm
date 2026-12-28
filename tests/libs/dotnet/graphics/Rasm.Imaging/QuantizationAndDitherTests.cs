@@ -7,14 +7,6 @@ namespace Rasm.Imaging.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class QuantizationAndDitherTests {
-    [Theory]
-    [InlineData(0f)]
-    [InlineData(-1f)]
-    [InlineData(float.NaN)]
-    [InlineData(float.PositiveInfinity)]
-    public void APosterizationCellMustHaveFinitePositiveArea(float pitch)
-        => Expect.FailedReason(QuantizationScheme.Posterized.Validated(Quantizer.Validated(8).ThrowIfFail(), 1f, 0.5f, pitch), ImagingReason.Range);
-
     public static TheoryData<Dither, (int Right, int Down, float Share)[]> PublishedKernels { get; } = new() {
         { Dither.FloydSteinberg, [(1, 0, 7f / 16f), (-1, 1, 3f / 16f), (0, 1, 5f / 16f), (1, 1, 1f / 16f)] },
         { Dither.Atkinson, [(1, 0, 1f / 8f), (2, 0, 1f / 8f), (-1, 1, 1f / 8f), (0, 1, 1f / 8f), (1, 1, 1f / 8f), (0, 2, 1f / 8f)] },

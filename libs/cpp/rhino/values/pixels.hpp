@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Metal/MTLPixelFormat.h>
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +10,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #include "arguments.hpp"
 #include "errors.hpp"
@@ -18,10 +19,17 @@ namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA32F) == rhino_pixel_format_rgba32f);
-static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA16F) == rhino_pixel_format_rgba16f);
-static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA8) == rhino_pixel_format_rgba8);
-static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8) == rhino_pixel_format_bgra8);
+struct Pixel_layout {
+    CRhinoDisplayEngine::PixelFormat engine;
+    MTLPixelFormat metal;
+    std::uint32_t bytes;
+};
+
+struct Strided_bounds {
+    std::size_t rows;
+    std::size_t row_bytes;
+    std::size_t stride;
+};
 
 struct Pixel_buffer {
     std::span<std::byte> bytes;
@@ -46,6 +54,21 @@ inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::bytesw
 
 // --- [PIXELS]
 
+constexpr auto layout_of(rhino_pixel_format format) noexcept -> std::expected<Pixel_layout, Rhino_error> {
+    using enum CRhinoDisplayEngine::PixelFormat;
+    switch (format) {
+    case rhino_pixel_format_rgba32f:
+        return Pixel_layout{.engine = RGBA32F, .metal = MTLPixelFormatRGBA32Float, .bytes = 16U};
+    case rhino_pixel_format_rgba16f:
+        return Pixel_layout{.engine = RGBA16F, .metal = MTLPixelFormatRGBA16Float, .bytes = 8U};
+    case rhino_pixel_format_rgba8:
+        return Pixel_layout{.engine = RGBA8, .metal = MTLPixelFormatRGBA8Unorm, .bytes = 4U};
+    case rhino_pixel_format_bgra8:
+        return Pixel_layout{.engine = BGRA8, .metal = MTLPixelFormatBGRA8Unorm, .bytes = 4U};
+    }
+    return std::unexpected{Rhino_error::invalid};
+}
+
 auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error>;
 
 auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error>;
@@ -54,13 +77,15 @@ auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> lay
     -> std::expected<void, Rhino_error>;
 
 inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<Pixel_buffer, Rhino_error> {
-    return require(pixels.region.width >= 0 && pixels.region.height >= 0, Rhino_error::invalid)
-        .and_then([&pixels] { return strided_bounds(static_cast<std::size_t>(pixels.region.height), static_cast<std::size_t>(pixels.region.width), pixels.pixel_size, pixels.stride, pixels.length); })
-        .and_then([&pixels](const Strided_bounds& bounds) {
-            return writable_bytes_of(pixels.data, bounds.total_bytes).transform([&](std::span<std::byte> bytes) {
-                return Pixel_buffer{.bytes = bytes, .bounds = bounds, .bottom_up = pixels.bottom_up};
-            });
-        });
+    return require(pixels.region.width >= 0 && pixels.region.height >= 0 && pixels.pixel_size != 0U, Rhino_error::invalid).and_then([&pixels] {
+        const auto rows = static_cast<std::size_t>(pixels.region.height);
+        const auto row_bytes = static_cast<std::size_t>(pixels.region.width) * pixels.pixel_size;
+        const auto stride = pixels.stride == 0UZ ? row_bytes : pixels.stride;
+        const bool empty = rows == 0UZ || row_bytes == 0UZ;
+        return all(require(row_bytes <= stride, Rhino_error::invalid), require(empty || (row_bytes <= pixels.length && rows - 1UZ <= (pixels.length - row_bytes) / stride), Rhino_error::out_of_range))
+            .and_then([&] { return elements_of(static_cast<std::byte*>(pixels.data), empty ? 0UZ : (rows - 1UZ) * stride + row_bytes); })
+            .transform([&](std::span<std::byte> bytes) { return Pixel_buffer{.bytes = bytes, .bounds = {.rows = rows, .row_bytes = row_bytes, .stride = stride}, .bottom_up = pixels.bottom_up}; });
+    });
 }
 
 inline auto rows_of(const rhino_pixels& pixels) { return pixel_buffer(pixels).transform(&Pixel_buffer::rows); }

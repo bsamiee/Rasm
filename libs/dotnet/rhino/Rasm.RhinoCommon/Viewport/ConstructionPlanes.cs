@@ -152,7 +152,7 @@ public sealed class ConstructionPlanes : NamedTable {
             >> ViewportLook.Axes.Write(viewport, plane.ShowAxes)).OnMainThread;
 
     public static IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, ConstructionPlane plane, Redraw redraw)
-        => Viewports.Edit(doc, viewports, viewport => Write(viewport, plane), redraw);
+        => Viewports.Edit(doc, viewports, row => Write(row.Viewport, plane), redraw);
 
     internal static unsafe IO<Unit> ShowZAxis(RhinoViewport viewport, bool visible)
         => (Native.Available

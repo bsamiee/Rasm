@@ -21,34 +21,38 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
     }
 }
 
-#define TEXEL(Component, Scalar, Channels, ...) \
-    return (pixel_layout) { .block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__) }
-#define BLOCK(Bytes, Width, Height, ...) \
-    return (pixel_layout) { .block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone __VA_OPT__(, .srgb = __VA_ARGS__) }
+#define TEXEL(Component, Scalar, Channels, Sampled, ...) \
+    return (pixel_layout) { \
+        .block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .sampled = MTLDataType##Sampled, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__) \
+    }
+#define BLOCK(Bytes, Width, Height, Sampled, ...) \
+    return (pixel_layout) { .block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .sampled = MTLDataType##Sampled __VA_OPT__(, .srgb = __VA_ARGS__) }
 #define NORMAL(Format, Bits, Unsigned, Signed, Channels) \
     case MTLPixelFormat##Format##Bits##Unorm: \
+        TEXEL(Unsigned, uint##Bits##_t, Channels, Float); \
     case MTLPixelFormat##Format##Bits##Uint: \
-        TEXEL(Unsigned, uint##Bits##_t, Channels); \
+        TEXEL(Unsigned, uint##Bits##_t, Channels, UInt); \
     case MTLPixelFormat##Format##Bits##Snorm: \
+        TEXEL(Signed, int##Bits##_t, Channels, Float); \
     case MTLPixelFormat##Format##Bits##Sint: \
-        TEXEL(Signed, int##Bits##_t, Channels)
+        TEXEL(Signed, int##Bits##_t, Channels, Int)
 #define CHANNELS(Format, Count) \
     NORMAL(Format, 8, UChar, Char, Count); \
     NORMAL(Format, 16, UShort, Short, Count); \
     case MTLPixelFormat##Format##16##Float: \
-        TEXEL(Half, _Float16, Count); \
+        TEXEL(Half, _Float16, Count, Float); \
     case MTLPixelFormat##Format##32##Uint: \
-        TEXEL(UInt, uint32_t, Count); \
+        TEXEL(UInt, uint32_t, Count, UInt); \
     case MTLPixelFormat##Format##32##Sint: \
-        TEXEL(Int, int32_t, Count); \
+        TEXEL(Int, int32_t, Count, Int); \
     case MTLPixelFormat##Format##32##Float: \
-        TEXEL(Float, float, Count)
+        TEXEL(Float, float, Count, Float)
 #define ASTC(Width, Height) \
     case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
-        BLOCK(16, Width, Height, true); \
+        BLOCK(16, Width, Height, Float, true); \
     case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
-        BLOCK(16, Width, Height)
+        BLOCK(16, Width, Height, Float)
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const NSUInteger plane = transfer_format(format, options);
@@ -58,42 +62,44 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
         CHANNELS(RGB, 3);
         CHANNELS(RGBA, 4);
     case MTLPixelFormatA8Unorm:
+        TEXEL(UChar, uint8_t, 1, Float);
     case MTLPixelFormatStencil8:
-        TEXEL(UChar, uint8_t, 1);
+        TEXEL(UChar, uint8_t, 1, None);
     case MTLPixelFormatR8Unorm_sRGB:
-        TEXEL(UChar, uint8_t, 1, true);
+        TEXEL(UChar, uint8_t, 1, Float, true);
     case MTLPixelFormatRG8Unorm_sRGB:
-        TEXEL(UChar, uint8_t, 2, true);
+        TEXEL(UChar, uint8_t, 2, Float, true);
     case MTLPixelFormatRGBA8Unorm_sRGB:
     case MTLPixelFormatBGRA8Unorm_sRGB:
-        TEXEL(UChar, uint8_t, 4, true);
+        TEXEL(UChar, uint8_t, 4, Float, true);
     case MTLPixelFormatBGRA8Unorm:
-        TEXEL(UChar, uint8_t, 4);
+        TEXEL(UChar, uint8_t, 4, Float);
     case MTLPixelFormatDepth16Unorm:
-        TEXEL(UShort, uint16_t, 1);
+        TEXEL(UShort, uint16_t, 1, None);
     case MTLPixelFormatDepth32Float:
-        TEXEL(Float, float, 1);
+        TEXEL(Float, float, 1, None);
     case MTLPixelFormatB5G6R5Unorm:
     case MTLPixelFormatA1BGR5Unorm:
     case MTLPixelFormatABGR4Unorm:
     case MTLPixelFormatBGR5A1Unorm:
-        BLOCK(2, 1, 1);
-    case MTLPixelFormatRGB10A2Unorm:
+        BLOCK(2, 1, 1, Float);
     case MTLPixelFormatRGB10A2Uint:
+        BLOCK(4, 1, 1, UInt);
+    case MTLPixelFormatRGB10A2Unorm:
     case MTLPixelFormatRG11B10Float:
     case MTLPixelFormatRGB9E5Float:
     case MTLPixelFormatBGR10A2Unorm:
     case MTLPixelFormatBGR10_XR:
-        BLOCK(4, 1, 1);
+        BLOCK(4, 1, 1, Float);
     case MTLPixelFormatBGR10_XR_sRGB:
-        BLOCK(4, 1, 1, true);
+        BLOCK(4, 1, 1, Float, true);
     case MTLPixelFormatBGRA10_XR:
-        BLOCK(8, 1, 1);
+        BLOCK(8, 1, 1, Float);
     case MTLPixelFormatBGRA10_XR_sRGB:
-        BLOCK(8, 1, 1, true);
+        BLOCK(8, 1, 1, Float, true);
     case MTLPixelFormatGBGR422:
     case MTLPixelFormatBGRG422:
-        BLOCK(4, 2, 1);
+        BLOCK(4, 2, 1, Float);
     case MTLPixelFormatBC1_RGBA:
     case MTLPixelFormatBC4_RUnorm:
     case MTLPixelFormatBC4_RSnorm:
@@ -101,11 +107,11 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatEAC_R11Snorm:
     case MTLPixelFormatETC2_RGB8:
     case MTLPixelFormatETC2_RGB8A1:
-        BLOCK(8, 4, 4);
+        BLOCK(8, 4, 4, Float);
     case MTLPixelFormatBC1_RGBA_sRGB:
     case MTLPixelFormatETC2_RGB8_sRGB:
     case MTLPixelFormatETC2_RGB8A1_sRGB:
-        BLOCK(8, 4, 4, true);
+        BLOCK(8, 4, 4, Float, true);
     case MTLPixelFormatBC2_RGBA:
     case MTLPixelFormatBC3_RGBA:
     case MTLPixelFormatBC5_RGUnorm:
@@ -118,13 +124,13 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatEAC_RGBA8:
     case MTLPixelFormatASTC_4x4_LDR:
     case MTLPixelFormatASTC_4x4_HDR:
-        BLOCK(16, 4, 4);
+        BLOCK(16, 4, 4, Float);
     case MTLPixelFormatBC2_RGBA_sRGB:
     case MTLPixelFormatBC3_RGBA_sRGB:
     case MTLPixelFormatBC7_RGBAUnorm_sRGB:
     case MTLPixelFormatEAC_RGBA8_sRGB:
     case MTLPixelFormatASTC_4x4_sRGB:
-        BLOCK(16, 4, 4, true);
+        BLOCK(16, 4, 4, Float, true);
         ASTC(5, 4);
         ASTC(5, 5);
         ASTC(6, 5);
@@ -181,7 +187,11 @@ pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_
 
 size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
     const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
-    return type == MTLTextureType3D ? 2048U : type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U) : [device supportsFamily:MTLGPUFamilyApple10] ? pixel_maximum_texture_side : apple2 ? 8192U : 16384U;
+    return type == MTLTextureType3D                      ? 2048U
+           : type == MTLTextureTypeTextureBuffer         ? (size_t)1U << (apple2 ? 26U : 28U)
+           : [device supportsFamily:MTLGPUFamilyApple10] ? pixel_maximum_texture_side
+           : apple2                                      ? 8192U
+                                                         : 16384U;
 }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {

@@ -47,7 +47,7 @@ public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Si
 }
 
 public sealed record AppearanceInputs(
-    Skia.Styling.Palette Palette,
+    Skia.Styling.ColorScheme ColorScheme,
     TextFace Face,
     float TextSize,
     float Scale,
@@ -57,16 +57,16 @@ public sealed record AppearanceInputs(
     public HostAppearance ToHostAppearance(Shaping shaping, Option<HostAppearance> platform = default)
         => platform.Match(
             Some: host => host with {
-                Palette = host.Palette with {
-                    Ground = Palette.Ground,
-                    Ink = Palette.Ink,
+                ColorScheme = host.ColorScheme with {
+                    Ground = ColorScheme.Ground,
+                    Ink = ColorScheme.Ink,
                 },
                 Face = OperatingSystem.IsMacOS() ? host.Face : host.Face.Combine(Face),
                 TextSize = OperatingSystem.IsMacOS() ? host.TextSize : TextSize,
                 Format = Format,
             },
             None: () => new HostAppearance(
-                Palette,
+                ColorScheme,
                 Face,
                 TextSize,
                 float.Max(20f, MathF.Ceiling(TextSize * 1.9f)),

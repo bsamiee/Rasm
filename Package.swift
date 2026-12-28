@@ -183,14 +183,14 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Materials", "libs/swift/graphics/Materials", ["Concurrency", "ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "MemberwiseInit", "OrderedCollections"],
-            plugins: ["InterfaceDigestPlugin"]), nil
+            plugins: ["InterfaceDigestPlugin"]), Suite(["MaterialsLayout", "Rendering"], metal: [])
     ),
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             [
-                "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
-                "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ReconstructionLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "DequeModule", "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(
             ["Concurrency", "Host", "ImagingLayout", "VectorLayout", "PropertyBased", "Tagged"],
@@ -347,10 +347,12 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore",
-                "ConcurrencyExtras", "MemberwiseInit"
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "ViewportLayout", "Algorithms", "CasePaths",
+                "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
-        Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Tagged"], metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout"])
+        Suite(
+            ["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
+            metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
     ),
     (
         library(
@@ -363,22 +365,29 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
             "OrderedCollections", "PropertyBased", "Tagged"
         ]
+    ),
+    (
+        library(
+            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"],
+            swift: resourceSwiftSettings), []
     )
 ]
 
 let layouts: [Target] = [
-    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/reconstruction/denoising"),
+    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
-        exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"], publicHeadersPath: ".",
+        exclude: ["analysis", "camera", "color", "depth", "film", "filters", "painting", "presentation.metal", "print", "procedural", "relief", "video", "warping"], publicHeadersPath: ".",
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
-    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/pacing"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+    .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "pictures", "tiling.metal"], sources: ["paths.cpp"], publicHeadersPath: ".",
-        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
+        exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["windows.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
+    .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
 ]
 
 let plugins: [Target] = [

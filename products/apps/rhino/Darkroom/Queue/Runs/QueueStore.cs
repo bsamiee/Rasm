@@ -37,7 +37,7 @@ internal static class QueueStore {
                 .Bind(static held => held.Traverse(static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit())).As().Map(unit)))
             >> WatchCatalog >> Scopes.Forked(s_catalog.ValueIO.Bind(static cached =>
             cached.Exists(static held => held.Items.Exists(static item => item.Status is WorkStatus.Leased or WorkStatus.Ready))
-                ? DarkroomSettings.Stored.Read.Bind(static settings => IO.yieldFor(settings.Queue.Heartbeat.Interval.ToTimeSpan())) >> Signal
+                ? PlugInSettings.Stored.Read.Bind(static settings => IO.yieldFor(settings.Queue.Heartbeat.Interval.ToTimeSpan())) >> Signal
                 : IO.liftVAsync(static env => s_catalogChanged.Reader.ReadAsync(env.Token))).Repeat()).Map(unit);
 
     internal static Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Name, QueueJob.Codec, QueueProgress.Codec, Optional(filter));

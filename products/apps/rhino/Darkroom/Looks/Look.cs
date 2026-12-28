@@ -46,11 +46,11 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
             && JsonElement.DeepEquals(Encoded(left).Value, Encoded(right).Value));
 
     public string DisplayName(CultureInfo culture)
-        => this is Stack && Place == LookPlace.Included ? DarkroomWords.Write(culture, $"Look.Stock.{Name}") : Name;
+        => this is Stack && Place == LookPlace.Included ? Wording.Write(culture, $"Look.Stock.{Name}") : Name;
 
     public Option<string> Description(CultureInfo culture)
         => Conversions.Present(this is Stack && Place == LookPlace.Included, Name)
-            .Map(name => DarkroomWords.Write(culture, $"Look.Stock.{name}.Description"));
+            .Map(name => Wording.Write(culture, $"Look.Stock.{name}.Description"));
 
     public EffectNeeds Needs
         => this switch {
@@ -76,7 +76,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
                 : saved.Effects),
             Single { Effect: var effect } =>
                 target.Match(
-                    Some: id => from found in stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
+                    Some: id => from found in stack.Find(id).ToFin(Fault.Of(FinishingReason.Missing, id))
                                 from matches in Fault.Unless(found.Kind == effect.Kind, ImagingReason.Mismatch, found.Kind.Name)
                                 select Some(found),
                     None: () => stack.Effects.Find(candidate => candidate.Kind == effect.Kind))
@@ -96,6 +96,8 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
             _ => effect,
         };
 }
+
+internal sealed record LookBasis(Guid Look, EffectChain Effects);
 
 internal closed record LookEdit(Guid Id) {
     internal sealed record Saved(Look Look) : LookEdit(Look.Id);

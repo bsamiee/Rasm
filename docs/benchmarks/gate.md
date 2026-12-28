@@ -13,25 +13,27 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
 - Options of a filtered run follow `--` as well (`nx bench <project> -- --base=<ref> <filter>`), as Nx drops those before it without a message
-- Branches rebase onto `main` before a run, as the gate refuses a merge base from before a change of metrics or workloads
+- `--suite=<name>` runs one suite where a plugin measures more than one (a C++ executable, a Cargo target)
+- `--minPairs=<n>` raises the pair count of times and sampled counts, and undecided rows state the count that would decide them
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
+- Rebase a branch onto `main` before a run, as the gate refuses a merge base from before a change of metrics or workloads
+- Runs refuse to measure while a variable of `distorting` is set, by default those of Metal's validation, capture and HUD
+- Runs on one host take turns, as each holds the lock of the merge-base worktree to its end
+- `Comparison.measure` of `@rasm/benchmark/comparison` compares builds of anything outside Nx
+
+### [01.1]-[EXECUTORS]
+
+`@rasm/benchmark/executor` runs these steps for each plugin, whose `prepare` readies one checkout and returns how a round is measured there:
 - `@rasm/nx/check-out-merge-base` keeps one detached Git worktree per repository under `merge-base/` in the user's cache folder
 - Nx supplies the shared repository identity or selects a private cache for an isolated workspace
 - Shared worktrees sit outside the checkout and `~/.nx`, as Cargo and Node read the folders above a package
 - Runs move that worktree to their merge base, keep what earlier runs installed and built there, and let Git repair missing links
-- Runs hold its lock to their end, so comparisons of every checkout on a host take turns
 - Its locked install and the tasks its own graph names before `bench` run outside the private `HOME` of timed rounds
 - Files Git ignores at the workspace root (the `assets` link) are linked into it, so both sides read the same bytes
 - Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) and search paths point into it on the base side
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
-- `--minPairs=<n>` raises the pair count of times and sampled counts to `<n>`
 - Pairs holding an errored case end the run, as no later pair repairs its verdict
-- Undecided rows state how many rounds would decide them, which is the number to give `--minPairs`
-- `@rasm/benchmark/executor` holds these steps for each plugin, whose `prepare` readies one checkout and returns how a round is measured there
-- `--suite=<name>` runs one suite where a plugin measures more than one (a C++ executable, a Cargo target)
-- Runs refuse to measure while a variable of `distorting` is set, by default those of Metal's validation, capture and HUD
-- `Comparison.measure` of `@rasm/benchmark/comparison` compares builds of anything outside Nx
 
 ## [02]-[REPORT]
 

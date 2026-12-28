@@ -96,7 +96,7 @@ fn double_positive<L: Terms>(terms: &L, input: L::Expr<i64>) -> L::Expr<i64> {
 }
 ```
 
-With `type Expr<T> = T`, an evaluator calls only the selected thunk. With `type Expr<T> = NodeId<T>`, a compiler gives both uses of `x` one definition, builds both blocks and emits a conditional transfer. The target executes one block. A host effect inside a thunk can therefore run when building either block. An effect expressed as an operation in the signature gets the interpreter's execution semantics. This representation of the object-language binder by a host function is higher-order abstract syntax (HOAS). `FnOnce` limits host invocations of the body, and the carrier decides whether the type index remains distinct and whether a reference to a bound value can be reused. [Associated type families](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types) · [Typed final interpreters](https://okmij.org/ftp/tagless-final/)
+With `type Expr<T> = T`, an evaluator short-circuits and calls only the selected thunk. With `type Expr<T> = NodeId<T>`, a compiler gives both uses of `x` one definition, builds both blocks and emits a conditional transfer. The target executes one block. A host effect inside a thunk can therefore run when building either block. An effect expressed as an operation in the signature gets the interpreter's execution semantics. This representation of the object-language binder by a host function is higher-order abstract syntax (HOAS). `FnOnce` limits host invocations of the body, and the carrier decides whether the type index remains distinct and whether a reference to a bound value can be reused. [Associated type families](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types) · [Typed final interpreters](https://okmij.org/ftp/tagless-final/)
 
 ### [01.3]-[FOLDS_AND_FUSION]
 
@@ -173,13 +173,13 @@ A labeled block receives a local result through `break 'frame value`. A `let els
 
 Carry the value that establishes each decision. A file header can return format-specific parameters together with its type. A membership lookup can return the entry the next stage uses. Repeating the original test recovers evidence the first operation could have retained.
 
-| [INDEX] | [INPUT VARIES] | [SHAPE]                         | [COST]                              |
-| :-----: | :------------- | :------------------------------ | :---------------------------------- |
-|  [01]   | Build target   | `#[cfg]` or `cfg_select!`       | One compiled implementation         |
-|  [02]   | Caller type    | Generic operation or trait impl | Reachable concrete instantiations   |
-|  [03]   | Whole run      | Construct a prepared operation  | Setup once, reuse across calls      |
-|  [04]   | Whole batch    | Match, then run a typed batch   | One tag decision per batch          |
-|  [05]   | Each element   | Match the element's enum        | One semantic choice per element     |
+| [INDEX] | [INPUT_VARIES] | [SHAPE]                         | [COST]                            |
+| :-----: | :------------- | :------------------------------ | :-------------------------------- |
+|  [01]   | Build target   | `#[cfg]` or `cfg_select!`       | One compiled implementation       |
+|  [02]   | Caller type    | Generic operation or trait impl | Reachable concrete instantiations |
+|  [03]   | Whole run      | Construct a prepared operation  | Setup once, reuse across calls    |
+|  [04]   | Whole batch    | Match, then run a typed batch   | One tag decision per batch        |
+|  [05]   | Each element   | Match the element's enum        | One semantic choice per element   |
 
 Hoist a match outside a batch when all elements share the choice and the work can stay in the chosen arm. Selecting a `fn` pointer once removes the repeated mode test but leaves an indirect call for each use. Partitioning mixed input into homogeneous batches trades branches for extra passes or storage and can change effects, failure order and output order. Retain the per-element match when that order matters and input arrives mixed. For borrowed parsing, retain the discriminating token or parsed header so the selected decoder can use it without backtracking. Speculative parsing that already traversed a prefix should commit that cursor on success when the parser's contract permits it. [Function pointers](https://doc.rust-lang.org/std/primitive.fn.html) · [Syn cursor forks](https://docs.rs/syn/latest/syn/parse/struct.ParseBuffer.html#method.fork)
 
@@ -187,7 +187,7 @@ Hoist a match outside a batch when all elements share the choice and the work ca
 
 ### [03.1]-[PROJECTED_OUTPUTS]
 
-Rust's binary operator model is an open relation `(Self, Rhs) ↦ Output`. A local `Affine` can implement `Mul<Point, Output = Point>`, `Mul<Vector, Output = Vector>` and `Mul<Affine, Output = Affine>` for point action, vector action and composition. The operand types select the implementation. The result type follows from that selection, so two implementations differing only in `Output` overlap. The default `Rhs = Self` fills an omitted type argument.
+Rust's ad hoc polymorphism over binary operators is an open relation `(Self, Rhs) ↦ Output`. A local `Affine` can implement `Mul<Point, Output = Point>`, `Mul<Vector, Output = Vector>` and `Mul<Affine, Output = Affine>` for point action, vector action and composition. The operand types select the implementation. The result type follows from that selection, so two implementations differing only in `Output` overlap. The default `Rhs = Self` fills an omitted type argument.
 
 Bind the intermediate type when callers compose operations. `dyn Trait<Input, Output = Value>` keeps both endpoints usable across the dispatch boundary. When intermediate values must also be erased, the next operation needs a contract over that erased representation.
 
@@ -332,7 +332,7 @@ Borrow from the allocation that actually supplies the returned bytes. A decoder 
 
 ## [06]-[SCOPED_CAPABILITIES]
 
-A partition position needs evidence of its index range and partition identity. Private construction ties the index to the immutable table. An invariant lifetime beneath a fresh higher-ranked binder prevents callers from mixing positions from separate invocations, even over the same allocation.
+A partition position needs evidence of its index range and partition identity. Private construction ties the index to the immutable table. Generativity comes from an invariant lifetime beneath a fresh higher-ranked binder. It prevents callers from mixing positions from separate invocations, even over the same allocation.
 
 ```rust
 mod partition {
@@ -603,15 +603,15 @@ Stable free type aliases expand to their right-hand sides. Writing `type Owned<T
 
 ### [11.1]-[LOWERING_STAGES]
 
-| [INDEX] | [STAGE]                                                | [WHAT_TO_INSPECT]                                                                                                                                                                                                        |
-| :-----: | :----------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | Macro expansion and resolution · `-Zunpretty=expanded` | Generated declarations, impl heads and expansion order. Pretty-printed text loses syntax contexts used by hygiene                                                                                                        |
-|  [02]   | HIR and type checking · THIR construction              | Resolution, inferred types and adjustments feed typed bodies. Exhaustiveness, unsafety and explicit tail-call checking use THIR                                                                                          |
-|  [03]   | MIR borrow checking · `-Zdump-mir=<filter>`            | Control-flow points, projected places, loans, moves and liveness. `-Zpolonius=next` selects experimental loan reasoning                                                                                                  |
+| [INDEX] | [STAGE]                                                | [WHAT_TO_INSPECT]                                                                                                                                                                                        |
+| :-----: | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Macro expansion and resolution · `-Zunpretty=expanded` | Generated declarations, impl heads and expansion order. Pretty-printed text loses syntax contexts used by hygiene                                                                                        |
+|  [02]   | HIR and type checking · THIR construction              | Resolution, inferred types and adjustments feed typed bodies. Exhaustiveness, unsafety and explicit tail-call checking use THIR                                                                          |
+|  [03]   | MIR borrow checking · `-Zdump-mir=<filter>`            | Control-flow points, projected places, loans, moves and liveness. `-Zpolonius=next` selects experimental loan reasoning                                                                                  |
 |  [04]   | Trait solving · `-Znext-solver=globally`               | Select the next solver for bodies as well as coherence. `-Zassumptions-on-binders` exercises higher-ranked assumptions, includes `min_coroutines` and `constraints` modes, and implies the global solver |
-|  [05]   | MIR transform and interpretation                       | Drop elaboration follows initialization state. Coroutine transformation creates state-dependent storage and drop paths. CTFE interprets MIR for required constants                                                       |
-|  [06]   | Monomorphization · `-Zprint-mono-items`                | Observe concrete reachable definitions collected for codegen. One generic source item can generate several concrete instances                                                                                            |
-|  [07]   | Backend · `--emit=llvm-ir`                             | Observe optimized code for a concrete instantiation and target. Debug format choices, target features and LTO can change what reaches this stage                                                                         |
+|  [05]   | MIR transform and interpretation                       | Drop elaboration follows initialization state. Coroutine transformation creates state-dependent storage and drop paths. CTFE interprets MIR for required constants                                       |
+|  [06]   | Monomorphization · `-Zprint-mono-items`                | Observe concrete reachable definitions collected for codegen. One generic source item can generate several concrete instances                                                                            |
+|  [07]   | Backend · `--emit=llvm-ir`                             | Observe optimized code for a concrete instantiation and target. Debug format choices, target features and LTO can change what reaches this stage                                                         |
 
 rustc organizes these operations as queries. A red–green incremental dependency graph can reuse a result when its inputs stay green, or when recomputation produces the same fingerprint. Downstream work therefore follows query dependencies and results. A change in a public generic implementation can still require code generation in another crate that instantiates it. [Compiler overview](https://rustc-dev-guide.rust-lang.org/overview.html) · [THIR](https://rustc-dev-guide.rust-lang.org/thir.html) · [Monomorphization collection](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html) · [Red–green queries](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html)
 
@@ -917,8 +917,8 @@ A reflected `get_impl_fn_ty` query can also resolve a supported non-generic inhe
 |  [02]   | `slice.get_disjoint_mut([i, j, k])`                        | Establish bounds and non-overlap together and carry the result as an array of exclusive references. Its pairwise overlap cost matters for large batches                                 |
 |  [03]   | `slice.select_nth_unstable_by` · `partition_point`         | Selection partitions an unsorted slice without sorting either side. Binary partition search needs an already partitioned predicate. Equal keys require a tie policy if identity matters |
 |  [04]   | `Vec::extract_if(range, pred)`                             | Returns removed elements lazily. Dropping the iterator early retains unvisited elements. Its predicate can mutate items even when it keeps them                                         |
-|  [05]   | `NonNull::try_cast_aligned::<U>` · `cast_slice(n)`         | The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence |
-|  [06]   | `Alignment::new(n)` · `Alignment::of_val(x)`               | Carry a nonzero power of two. The latter handles dynamically sized values                                                            |
+|  [05]   | `NonNull::try_cast_aligned::<U>` · `cast_slice(n)`         | The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence                                            |
+|  [06]   | `Alignment::new(n)` · `Alignment::of_val(x)`               | Carry a nonzero power of two. The latter handles dynamically sized values                                                                                                               |
 |  [07]   | `checked_cast::<D>` · `strict_cast::<D>`                   | `integer_casts` selects failure by `Option` or a guaranteed panic when the value cannot be represented. `wrapping_cast` and `saturating_cast` deliberately change out-of-range values   |
 |  [08]   | `widen::<D>` · `checked_truncate::<D>`                     | `integer_widen_truncate` encodes the permitted width relation in the trait bound. Selection of a wider destination is a different obligation from checking a particular input           |
 |  [09]   | `DropGuard::new(value, cleanup)` · `DropGuard::dismiss(g)` | Stable in Rust 1.100. Dismissal returns the inner value and drops closure captures without invoking cleanup. Expose an explicit completion result when cleanup can fail                 |
@@ -939,16 +939,16 @@ Choose `std::simd` under `portable_simd` for target-independent lane and mask op
 
 Choose a library operation by what ownership and shape the caller still needs after it returns. A short read can leave an owned prefix, and a parse error can leave the cursor at its successor. Borrowed slice windows are stable. The other rows name their nightly gates.
 
-| [INDEX] | [CALLER NEED]                    | [OPERATION]             | [OUTCOME]                                 |
-| :-----: | :------------------------------- | :---------------------- | :---------------------------------------- |
-|  [01]   | Every converted array item       | `[T; N]::try_map` · `array_try_map`       | Fixed array or error after prefix cleanup |
-|  [02]   | Consumed items on a short read   | `Iterator::next_chunk` · `iter_next_chunk`  | Fixed array or owned partial group        |
-|  [03]   | Overlap from contiguous storage  | `slice::array_windows`  | Borrowed fixed-width windows              |
-|  [04]   | Overlap from a one-pass producer | `Iterator::map_windows` · `iter_map_windows` | Fixed-width loans inside the callback     |
-|  [05]   | Cursor after a short circuit     | `Iterator::try_collect` · `iterator_try_collect` | Failed item consumed, unread items intact |
-|  [06]   | Unseeded short-circuit reduction | `Iterator::try_reduce` · `iterator_try_reduce` | Empty input, reduction or residual        |
-|  [07]   | Decide acceptance from one payload | [`Result::is_ok_or`](https://doc.rust-lang.org/nightly/std/result/enum.Result.html#method.is_ok_or) · `is_ok_err_or` | Accept every success and apply a predicate to errors. `is_err_or` reverses the roles |
-|  [08]   | Repeated values in a chosen allocator | [`Vec::repeat_in`](https://doc.rust-lang.org/nightly/std/vec/struct.Vec.html#method.repeat_in) · `vec_repeat` | Repeat one element with `Clone`. Repeating an `Arc` shares the allocation |
+| [INDEX] | [CALLER_NEED]                         | [OPERATION]                                                                                                          | [OUTCOME]                                                                            |
+| :-----: | :------------------------------------ | :------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+|  [01]   | Every converted array item            | `[T; N]::try_map` · `array_try_map`                                                                                  | Fixed array or error after prefix cleanup                                            |
+|  [02]   | Consumed items on a short read        | `Iterator::next_chunk` · `iter_next_chunk`                                                                           | Fixed array or owned partial group                                                   |
+|  [03]   | Overlap from contiguous storage       | `slice::array_windows`                                                                                               | Borrowed fixed-width windows                                                         |
+|  [04]   | Overlap from a one-pass producer      | `Iterator::map_windows` · `iter_map_windows`                                                                         | Fixed-width loans inside the callback                                                |
+|  [05]   | Cursor after a short circuit          | `Iterator::try_collect` · `iterator_try_collect`                                                                     | Failed item consumed, unread items intact                                            |
+|  [06]   | Unseeded short-circuit reduction      | `Iterator::try_reduce` · `iterator_try_reduce`                                                                       | Empty input, reduction or residual                                                   |
+|  [07]   | Decide acceptance from one payload    | [`Result::is_ok_or`](https://doc.rust-lang.org/nightly/std/result/enum.Result.html#method.is_ok_or) · `is_ok_err_or` | Accept every success and apply a predicate to errors. `is_err_or` reverses the roles |
+|  [08]   | Repeated values in a chosen allocator | [`Vec::repeat_in`](https://doc.rust-lang.org/nightly/std/vec/struct.Vec.html#method.repeat_in) · `vec_repeat`        | Repeat one element with `Clone`. Repeating an `Arc` shares the allocation            |
 
 For a numeric field arriving as bytes, [`u32::from_ascii_bytes_radix`](https://doc.rust-lang.org/nightly/std/primitive.u32.html#method.from_ascii_bytes_radix) parses the borrowed field directly. Choose a radix in `2..=36` before parsing. An unsupported radix panics, while malformed digits produce a parse error.
 

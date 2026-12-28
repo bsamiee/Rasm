@@ -77,7 +77,7 @@ fn relinking_uses_old_and_new_endpoints_and_updates_only_affected_rows() -> Resu
     assert_eq!(changes.cells.get(&TOTAL).ok_or(Location::caller())?.len(), 2);
     assert_eq!(data.value(NORTH, TOTAL)?.as_serial_number(), Some(60.0));
     assert_eq!(data.value(SOUTH, TOTAL)?.as_serial_number(), Some(120.0));
-    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &LiteralValue::Array(vec![vec![LiteralValue::Text("Southern".to_owned())]]));
+    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &LiteralValue::Text("Southern".to_owned()));
     assert_eq!(data.related(NORTH, &Link::Reverse(SITE).into())?, [REVIEW]);
     assert_eq!(first.value(NORTH, TOTAL)?.as_serial_number(), Some(150.0));
     assert_eq!(first.related(SOUTH, &Link::Reverse(SITE).into())?, []);
@@ -85,7 +85,8 @@ fn relinking_uses_old_and_new_endpoints_and_updates_only_affected_rows() -> Resu
     let deleted = data.edit(|draft| draft.remove(SOUTH))?;
     assert!(deleted.removed.contains(&SOUTH));
     assert_eq!(data.related(DESIGN, &Link::Forward(SITE).into())?, []);
-    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &LiteralValue::Array(Vec::new()));
+    assert_eq!(data.value_if_present(DESIGN, SITE_NAMES)?, None);
+    assert_eq!(data.value(DESIGN, SITE_NAMES)?, &LiteralValue::Empty);
     Ok(())
 }
 

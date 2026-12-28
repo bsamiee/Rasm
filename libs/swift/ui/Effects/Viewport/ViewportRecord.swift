@@ -65,6 +65,8 @@ func viewportDirection(_ vector: SIMD3<Float>) throws(RenderingError) -> SIMD3<F
     }
 }
 
+func viewportDirection(_ vector: packed_float3) throws(RenderingError) -> packed_float3 { packed_float3(try viewportDirection(SIMD3(vector.x, vector.y, vector.z))) }
+
 func held(_ value: Float, in range: ClosedRange<Float>) -> Float { Swift.min(Swift.max(value, range.lowerBound), range.upperBound) }
 
 func viewportDepthState(on device: any MTLDevice, comparing: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {

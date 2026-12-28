@@ -7,9 +7,10 @@ use std::collections::HashSet;
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, Itertools};
-use num_order::NumOrd as _;
+use num_order::NumOrd;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
+use uuid::Uuid;
 
 use crate::{Content, Field, FieldId, FieldKind, ModelError, Record, RecordId, Relation, SheetId, Workspace};
 
@@ -70,6 +71,7 @@ pub enum GroupBy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct View {
+    pub source: Option<Uuid>,
     pub filter: Filter,
     pub sort: Vec<Sort>,
     pub group: Vec<GroupBy>,
@@ -93,7 +95,7 @@ impl Serialize for Selection<'_> {
         selection.serialize_field("fields", &self.fields)?;
         selection.serialize_field("rows", &self.rows)?;
         selection.serialize_field("dimensions", &self.dimensions)?;
-        selection.serialize_field("groups", &self.groups.iter().collect::<Vec<_>>())?;
+        selection.serialize_field("groups", self.groups.as_slice())?;
         selection.end()
     }
 }
@@ -138,8 +140,8 @@ impl Filter {
         self.leaves().try_for_each(|leaf| {
             let linked = |field: &Field| matches!(field.kind, FieldKind::Link { .. });
             match leaf {
-                Self::Compare { field, .. } => (!linked(binding(Input::Candidate(*field))?)).then_some(()).ok_or(ModelError::Link(*field)),
-                Self::Linked { field, .. } => linked(binding(Input::Candidate(*field))?).then_some(()).ok_or(ModelError::ExpectedLink(*field)),
+                Self::Compare { field, .. } => (!linked(binding(Input::Candidate(*field))?)).ok_or(ModelError::Link(*field)),
+                Self::Linked { field, .. } => linked(binding(Input::Candidate(*field))?).ok_or(ModelError::ExpectedLink(*field)),
                 Self::CompareOrigin { field, comparison, origin } => {
                     let first = linked(binding(Input::Candidate(*field))?);
                     let second = linked(binding(Input::Origin(*origin))?);
@@ -253,8 +255,8 @@ fn scalar_order(left: &LiteralValue, right: &LiteralValue) -> Option<Ordering> {
     match (left, right) {
         (LiteralValue::Int(left), LiteralValue::Int(right)) => Some(left.cmp(right)),
         (LiteralValue::Number(left), LiteralValue::Number(right)) => left.partial_cmp(right),
-        (LiteralValue::Int(left), LiteralValue::Number(right)) => left.num_partial_cmp(right),
-        (LiteralValue::Number(left), LiteralValue::Int(right)) => left.num_partial_cmp(right),
+        (LiteralValue::Int(left), LiteralValue::Number(right)) => NumOrd::num_partial_cmp(left, right),
+        (LiteralValue::Number(left), LiteralValue::Int(right)) => NumOrd::num_partial_cmp(left, right),
         (LiteralValue::Text(left), LiteralValue::Text(right)) => Some(left.cmp(right)),
         (LiteralValue::Boolean(left), LiteralValue::Boolean(right)) => Some(left.cmp(right)),
         (LiteralValue::Date(left), LiteralValue::Date(right)) => Some(left.cmp(right)),
@@ -288,6 +290,10 @@ impl View {
         self.project(data, sheet, data.rows(sheet)?.filter(|id| !linked.contains(id)), Some(origin))
     }
 
+    fn in_scope(&self, data: &Workspace, id: RecordId) -> bool {
+        self.source.as_ref().is_none_or(|source| data.state.members.get(&id) == Some(source))
+    }
+
     fn project<'workspace>(
         &self, data: &'workspace Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>, origin: Option<RecordId>,
     ) -> Result<Selection<'workspace>, ModelError> {
@@ -314,12 +320,12 @@ impl View {
         let sort = self.sort.iter().copied().map(|sort| data.scalar(sheet, sort.field).map(|definition| sort.bind(definition))).collect::<Result<Vec<_>, _>>()?;
         let rows = candidates.map(|id| {
             let row = data.record(id)?;
-            (row.sheet == sheet).then_some(()).ok_or(ModelError::WrongSheet { record: id, sheet })?;
+            (row.sheet == sheet).ok_or(ModelError::WrongSheet { record: id, sheet })?;
             let row = (id, row);
-            Ok(self.filter.matches(|input| match input {
+            Ok((self.in_scope(data, id) && self.filter.matches(|input| match input {
                 Input::Candidate(field) => data.state.content_from(row, (field, &schema.fields[&field])),
                 Input::Origin(field) => origins[&field].1,
-            }).then_some(row))
+            })).then_some(row))
         }).filter_map(Result::transpose);
         let (rows, groups) = match sort.as_slice() {
             [] => grouped(data, rows, &dimensions)?,

@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Grasshopper Manifest" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+    <PropertyGroup Label="Grasshopper Manifest">
         <_GrasshopperKeywordsFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).gh-keywords'))</_GrasshopperKeywordsFile>
     </PropertyGroup>
 
@@ -49,7 +49,7 @@
     <Target Name="DeclareGrasshopperShell" AfterTargets="ResolveAssemblyReferences" BeforeTargets="GenerateMSBuildEditorConfigFileCore;WriteYakManifest" Condition="'@(ReferencePath->WithMetadataValue('Filename', '$(MSBuildThisFileName)'))' != ''">
         <PropertyGroup>
             <PlugInShellTypes>$(PlugInShellTypes)|T:$(MSBuildThisFileName).PluginShell+Grasshopper</PlugInShellTypes>
-            <PlugInShellTypes Condition="'$(GrasshopperStandalone)' == 'true'">$(PlugInShellTypes)|T:$(MSBuildThisFileName).Framework.StandaloneShell+Grasshopper</PlugInShellTypes>
+            <PlugInShellTypes Condition="'$(GrasshopperStandalone)' == 'true'">$(PlugInShellTypes)|T:$(MSBuildThisFileName).StandaloneShell+Grasshopper</PlugInShellTypes>
             <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:$(MSBuildThisFileName).Hosting</PlugInRegistrationTypes>
             <PlugInProjectedFieldTypes>$(PlugInProjectedFieldTypes)|T:Grasshopper2.Settings.Setting|T:Grasshopper2.Settings.Action|T:Grasshopper2.UI.SectionPreview</PlugInProjectedFieldTypes>
         </PropertyGroup>

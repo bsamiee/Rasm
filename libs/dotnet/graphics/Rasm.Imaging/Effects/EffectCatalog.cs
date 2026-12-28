@@ -4,6 +4,7 @@ using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects.Video;
 using Rasm.Imaging.Effects.Warping;
+using Rasm.Imaging.Print;
 
 namespace Rasm.Imaging.Effects;
 
@@ -136,8 +137,8 @@ public sealed class EffectCatalog {
         Registered("fc33be5b-eb04-4bb7-b890-89e5778451c9", EffectStage.Display, EffectFamily.Print,
             ["gameboy", "cga", "recolor", "palette"], static (PaletteMapping state) => state.DitherStrength),
         Registered("d0635c79-6508-4cc8-85fc-4fbc0af55405", EffectStage.Display, EffectFamily.Print, ["newspaper", "cmyk", "dots", "risograph"], static (Halftone state) => state.Size),
-        Registered("068d01cd-667a-48a7-8b79-ce40828da589", EffectStage.Display, EffectFamily.Print,
-            ["newsprint", "offset", "risograph", "letterpress", "linocut", "engraving", "photocopy", "scan", "torn", "crumpled", "poster"], static (InkPrint state) => state.Width),
+        Registered<InkPrint>("068d01cd-667a-48a7-8b79-ce40828da589", EffectStage.Display, EffectFamily.Print,
+            ["newsprint", "offset", "risograph", "letterpress", "linocut", "engraving", "photocopy", "scan", "torn", "crumpled", "poster"]),
         Registered("1aa387a7-1493-4d9f-aeb2-0c9a1b5773b8", EffectStage.Display, EffectFamily.Print, ["ascii", "text art", "typewriter", "matrix"], static (GlyphCells state) => state.Size),
         Registered("d9419256-acc5-4728-b874-d9b529d5cab4", EffectStage.Display, EffectFamily.Video, ["smear", "streak", "glitch sort", "melt"], static (PixelSort state) => state.High),
         Registered("dbf0553d-7010-4f70-b0c8-1df82c2b722b", EffectStage.Display, EffectFamily.Detail,

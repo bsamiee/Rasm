@@ -13,7 +13,8 @@ use arrow_schema::extension::{Json, Uuid};
 use arrow_schema::{DataType, Schema, TimeUnit};
 use chrono::{NaiveDate, NaiveTime, TimeDelta};
 use formualizer_common::LiteralValue;
-use rasm_workbooks::arrow::{Bindings, ExchangeError, batches, records};
+use rasm_workbooks::arrow::{Bindings, ExchangeError, FIELD_ID, REVISION, batches, records};
+use rasm_workbooks::formulas::Formula;
 use rasm_workbooks::views::{Sort, View};
 use rasm_workbooks::{Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 
@@ -95,6 +96,7 @@ fn ordered_batches_round_trip_record_identity_links_choices_and_temporal_values(
     let bytes = writer.into_inner()?;
     let mut reader = StreamReader::try_new(bytes.as_slice(), None)?;
     assert_eq!(reader.schema(), schema);
+    assert_eq!(reader.schema().metadata().get(REVISION), Some(&source.revision().to_string()));
     let field = |index| schema.field(index);
     assert!(field(0).try_extension_type::<Uuid>().is_ok());
     assert_matches!(field(1).data_type(), DataType::LargeList(items) if items.try_extension_type::<Uuid>().is_ok());
@@ -120,11 +122,10 @@ fn ordered_batches_round_trip_record_identity_links_choices_and_temporal_values(
         Ok::<_, ExchangeError>(())
     }))?;
     assert_eq!(restored.rows(SHEET)?.collect::<Vec<_>>(), [LATER, EARLIER]);
-    FIELDS.into_iter().try_for_each(|field| {
-        assert_eq!(restored.content(EARLIER, field)?, source.content(EARLIER, field)?);
-        assert_eq!(restored.content(LATER, field)?, source.content(LATER, field)?);
-        Ok::<_, Failure>(())
-    })
+    assert_eq!(restored.record(EARLIER)?, source.record(EARLIER)?);
+    assert_eq!(restored.record(LATER)?, source.record(LATER)?);
+    assert_eq!((restored.value(EARLIER, count)?, restored.value(LATER, count)?), (&LiteralValue::Int(2), &LiteralValue::Int(0)));
+    Ok(())
 }
 
 #[test]
@@ -138,19 +139,32 @@ fn an_empty_selection_keeps_its_schema_and_field_order() -> Result<(), Failure> 
 }
 
 #[test]
-fn dynamic_calculation_preserves_the_shape_and_values_in_canonical_json() -> Result<(), Failure> {
+fn ordered_lookups_keep_nested_lists_native_and_untyped_formulas_keep_json() -> Result<(), Failure> {
     let mut source = fixture()?;
-    let lookup = FieldId(uuid::Uuid::from_u128(15));
-    let linked = Link::Forward(FIELDS[7]).into();
+    let [labels, nested, dynamic] = [15, 16, 17].map(|id| FieldId(uuid::Uuid::from_u128(id)));
+    let linked = |field| FieldKind::Lookup { relation: Link::Forward(FIELDS[7]).into(), field };
     source.revise(|snapshot| {
-        snapshot.books[&WORKBOOK].sheets[&SHEET].fields.insert(lookup, Field::new("Labels", FieldKind::Lookup { relation: linked, field: FIELDS[0] }));
+        let copy = Formula { expression: "=Labels".into(), bindings: [("Labels".to_owned(), labels)].into() };
+        snapshot.books[&WORKBOOK].sheets[&SHEET].fields.extend([
+            (labels, Field::new("Labels", linked(FIELDS[0]))),
+            (nested, Field::new("Related labels", linked(labels))),
+            (dynamic, Field::new("Copy", FieldKind::Formula(copy))),
+        ]);
     })?;
-    let selection = View { fields: Some(vec![lookup]), ..View::default() }.select_from(&source, SHEET, [EARLIER])?;
-    let batch = batches(&selection, NonZero::<usize>::MIN)?.next().transpose()?.ok_or(Location::caller())?;
-    assert!(batch.schema().field(1).try_extension_type::<Json>().is_ok());
-    let value = serde_json::from_str::<LiteralValue>(batch.column(1).as_string::<i64>().value(0))?;
-    assert_eq!(value, *source.value(EARLIER, lookup)?);
-    assert_matches!(value, LiteralValue::Array(rows) if rows == [vec![LiteralValue::Empty], vec![LiteralValue::Text(String::new())]]);
+    let selection = View { fields: Some(vec![labels, nested, dynamic]), ..View::default() }.select(&source, SHEET)?;
+    let batch = batches(&selection, NonZero::<usize>::MAX)?.next().transpose()?.ok_or(Location::caller())?;
+    let direct = batch.column(1).as_list::<i64>();
+    assert_eq!(direct.value_offsets(), [0, 2, 2]);
+    assert_eq!(direct.values().as_string::<i64>().iter().collect::<Vec<_>>(), [None, Some("")]);
+    let outer = batch.column(2).as_list::<i64>();
+    assert_eq!(outer.value_offsets(), [0, 2, 2]);
+    let inner = outer.values().as_list::<i64>();
+    assert_eq!(inner.value_offsets(), [0, 0, 2]);
+    assert_eq!(inner.values().as_string::<i64>().iter().collect::<Vec<_>>(), [None, Some("")]);
+    assert_eq!(batch.schema_ref().field(2).metadata().get(FIELD_ID), Some(&nested.to_string()));
+    batch.schema_ref().field(3).try_extension_type::<Json>()?;
+    let value = serde_json::from_str::<LiteralValue>(batch.column(3).as_string::<i64>().value(0))?;
+    assert_eq!(value, LiteralValue::Array(vec![vec![LiteralValue::Empty], vec![LiteralValue::Text(String::new())]]));
     Ok(())
 }
 

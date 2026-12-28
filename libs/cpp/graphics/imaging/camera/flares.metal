@@ -17,7 +17,7 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void lens_ghosts(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Lens_ghosts& record [[buffer(0)]]) {
+[[kernel]] void lens_ghosts(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Lens_prescription& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto stored = [&](const Reflection traced) { each(Steps<uint(flare_reflection_columns)>(), [&](const uint column) { output.write(traced[column], uint2(column, position.y)); }); };
     position.x == 0U ? stored(traced_reflection(record, position.y)) : void();

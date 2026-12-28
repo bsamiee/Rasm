@@ -26,17 +26,17 @@ public enum ImageLightPath: Sendable {
     }
 
     public static func reflections(of faces: [Lens_face], on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(2...Lens_ghosts.maximumFaces ~= faces.count, .capacity(faces.count, limit: Lens_ghosts.maximumFaces))
-        var ghosts = Lens_ghosts()
-        ghosts.count = UInt32(faces.count)
-        withUnsafeMutableBytes(of: &ghosts.faces) { bytes in faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
-        return try reflections(of: ghosts, on: device)
+        try RenderingError.require(2...Lens_prescription.maximumFaces ~= faces.count, .capacity(faces.count, limit: Lens_prescription.maximumFaces))
+        var lens = Lens_prescription()
+        lens.count = UInt32(faces.count)
+        withUnsafeMutableBytes(of: &lens.faces) { bytes in faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
+        return try reflections(of: lens, on: device)
     }
 
-    public static func reflections(of lens: Lens_ghosts, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+    public static func reflections(of lens: Lens_prescription, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
         let faces = Int(lens.count)
-        try RenderingError.require(2...Lens_ghosts.maximumFaces ~= faces, .capacity(faces, limit: Lens_ghosts.maximumFaces))
-        let table = try ImageGPU.texture(on: device, width: Lens_ghosts.columns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
+        try RenderingError.require(2...Lens_prescription.maximumFaces ~= faces, .capacity(faces, limit: Lens_prescription.maximumFaces))
+        let table = try ImageGPU.texture(on: device, width: Lens_prescription.reflectionColumns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
         return (table, [ImageGPU.kernel("lens_ghosts", into: table, buffers: [.value(lens)])])
     }
 }
@@ -88,7 +88,7 @@ extension metal_iris_parameters {
     fileprivate var isUsable: Bool { circumradius.isFinite && circumradius > 0 && squeeze.isFinite && squeeze > 0 && blades <= iris_most_blades }
 }
 
-extension Lens_pupil { fileprivate var isUsable: Bool { iris.isUsable && axial_color.isFinite && spherical.isFinite && (0...1).contains(barrel) && swirl.isFinite } }
+extension Lens_pupil { fileprivate var isUsable: Bool { iris.isUsable && axial_color.isFinite && spherical.isFinite && coma.isFinite && astigmatism.isFinite && (0...1).contains(barrel) && swirl.isFinite } }
 
 extension Defocus_gather { fileprivate var reach: Float { limit * pupil.iris.maximumRadius * channel_scale.max() } }
 

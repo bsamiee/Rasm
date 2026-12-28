@@ -1,17 +1,23 @@
 #pragma once
 
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/rows.h" // IWYU pragma: export
+#include "graphics/shading/fields/sample.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_curve_knots = 8, material_rows_limit = 1U << 16U };
+enum { material_curve_knots = 8, material_rows_limit = field_rows_limit };
+
+#define MATERIAL_ROWS(record) ROWS(record)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +44,7 @@ typedef enum material_picture_content : uint32_t {
     material_picture_content_color MEANING("Color, taken into linear Rec.709")
 } material_picture_content;
 
-typedef struct material_picture_slot {
+typedef struct SLOT(picture) material_picture_slot {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> texture;
     uint64_t path;
@@ -54,7 +60,7 @@ typedef struct material_field_map {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> texture;
 #else
-    void* _Nullable texture MEANING("Share the field gives and the variance a texel hides, with every mip level");
+    void* _Nullable texture MEANING("Value of the field and the variance a texel hides, with every mip level");
 #endif
     Relief_domain domain;
     packed_float2 origin MEANING("Point of the material plane in meters under the first corner of the map");
@@ -64,36 +70,20 @@ typedef struct material_field_map {
 #endif
 } material_field_map;
 
-typedef struct material_guide {
-    material_field_map map MEANING("Prepared by the bake from the field, empty in an authored record");
-    material_curve curve MEANING("Way the guide follows the field between its ends");
-    uint32_t field MEANING("Field followed, counted from 1, 0 where the guide holds least everywhere");
-    uint32_t lane MEANING("Lane of the field, 0 to 3");
-    float least MEANING("Value where the field gives 0, in the unit of the slot");
-    float most MEANING("Value where the field gives 1");
+typedef struct SLOT(guide) material_guide {
+    material_field_map map SUPPLIED("Prepared by the bake from the field");
+    field_response response;
+    uint32_t field MEANING("Field followed, counted from 1, 0 where the response alone gives one value everywhere");
+    field_lane lane;
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the area prepared around the origin, for a figure read in the frame of a piece, 0 for the whole domain");
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto operator()(Surface_location at) const -> Dual<2>;
     auto mean(float2 middle, metal::float2x2 sides) const -> float;
 #endif
 } material_guide;
 
-#ifdef __METAL_VERSION__
-#define ROWS_OF(row) const device row*
-#else
-#define ROWS_OF(row) const row* _Nullable
-#endif
-
-#define MATERIAL_ROWS(row) \
-    typedef struct row##_rows { \
-        ROWS_OF(row) first; \
-        uint32_t count; \
-        uint32_t reserved; \
-    } row##_rows
-
 static_assert(sizeof(material_curve) == 68U && sizeof(material_picture_slot) == 24U && sizeof(material_field_map) == 32U);
-static_assert(sizeof(material_guide) == 128U && alignof(material_guide) == 8U && __builtin_offsetof(material_guide, field) == 100U);
+static_assert(sizeof(material_guide) == 72U && alignof(material_guide) == 8U && __builtin_offsetof(material_guide, field) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -169,19 +159,8 @@ inline auto material_field_map::mean(const float2 middle, const metal::float2x2 
     return total / float(taps.count);
 }
 
-inline auto material_guide::operator()(const Surface_location at) const -> Dual<2> { return field != 0U ? curve(map(at)) * (most - least) + least : Dual<2>(least); }
+inline auto material_guide::operator()(const Surface_location at) const -> Dual<2> { return response(field != 0U ? map(at) : Dual<2>()); }
 
-inline auto material_guide::mean(const float2 middle, const metal::float2x2 sides) const -> float {
-    return field != 0U ? metal::mix(least, most, curve(metal::saturate(map.mean(middle, sides))).x) : least;
-}
-
-// --- [ROWS]
-
-template <auto Share, typename Rows>
-static inline auto row_drawn(const Rows rows, const float rank) -> uint {
-    const Steps<material_rows_limit> choices(rows.count);
-    const auto weight = [&](const uint index) { return rows.first[index].*Share; };
-    return weighted_index(choices, rank, fold(choices, 0.0F, [&](const uint index, const float held) { return held + weight(index); }), weight);
-}
+inline auto material_guide::mean(const float2 middle, const metal::float2x2 sides) const -> float { return response(field != 0U ? map.mean(middle, sides) : 0.0F).x; }
 
 #endif

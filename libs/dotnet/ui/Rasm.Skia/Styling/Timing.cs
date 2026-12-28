@@ -26,25 +26,11 @@ public sealed record Timing {
         => level.Switch(
             this,
             full: static timing => timing,
-            less: static timing => {
-                TimingCurve fade = timing.Fade.Reduced();
-                return timing with {
-                    Tone = timing.Tone.Reduced(),
-                    Fade = fade,
-                    Move = fade,
-                    Hue = timing.Hue.Reduced(),
-                    Throw = fade,
-                    Roles = timing.Roles.Map(curve => curve.Animates ? fade : s_cut),
-                };
-            },
-            none: static timing => timing with {
-                Tone = s_cut,
-                Fade = s_cut,
-                Move = s_cut,
-                Hue = s_cut,
-                Throw = s_cut,
-                Roles = timing.Roles.Map(static _ => s_cut),
-            });
+            less: static timing => timing.Reduced(timing.Tone.Reduced(), timing.Fade.Reduced(), timing.Hue.Reduced()),
+            none: static timing => timing.Reduced(s_cut, s_cut, s_cut));
+
+    private Timing Reduced(TimingCurve tone, TimingCurve fade, TimingCurve hue)
+        => this with { Tone = tone, Fade = fade, Move = fade, Hue = hue, Throw = fade, Roles = Roles.Map(curve => curve.Animates ? fade : s_cut) };
 }
 
 public sealed record MotionSample<T>(Key Target, T Value, NodaTime.Duration Elapsed, double Velocity) where T : notnull;

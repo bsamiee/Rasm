@@ -43,7 +43,7 @@ public sealed record LinkedBrush(AxisRange Range, PlotChannel Channel) {
                                select (Option<LinkedBrush>)(brush with { Range = axis.Domain })).ToFin(Fault.Of(SkiaReason.Missing, Channel.Id)))).Drawn(plane)
             : new View.Mark(Channel.Along.Map(horizontal: new Figure.Region { First = Range }, vertical: new Figure.Region { Second = Range })) {
                 Inspect = false,
-                Style = new(StyleRole.Selection),
+                Style = StyleRole.Selection,
             };
 }
 
@@ -94,7 +94,7 @@ public closed record Legend : View.Component {
                 Baseline = Baseline.Cap,
                 Spoken = Accessible.Derived with { Label = held.Label },
             })) {
-                Style = new(StyleRole.Panel),
+                Style = StyleRole.Panel,
                 Behavior = Behavior.None with {
                     Part = Toggled.Map(edited => (Part)new Part.Choose(keys,
                         new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited) {
@@ -111,7 +111,7 @@ public closed record Legend : View.Component {
 
         private static readonly Mark s_strip =
             new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - 0.5d / Marks.Steps, static at => (float)at)))) {
-                Style = new(StyleRole.Well),
+                Style = StyleRole.Well,
             };
 
         public override View Drawn(Context context) {
@@ -121,7 +121,7 @@ public closed record Legend : View.Component {
                 None: static () => s_strip))) {
                 Guides = [new Guide(plane.Along)],
                 Style = new(StyleRole.Legend) {
-                    Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),
+                    Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),
                 },
             }.Stretched(plane.Along);
         }
@@ -135,15 +135,15 @@ public sealed record Brush(Bound<PlotPlane> Value) {
         PlotPlane brush = Value.Value.IfNone(plane);
         Grips<PlotPlane> ends = Grips.Fixed(brush.Dimensions.Bind(held => AxisRange.Ends.Map(end => End(plane, held.Along, end))));
         return new Part.Drag<PlotPlane>(Value, ends with {
-            Placed = (current, at, nearest, modifiers) => (
+            Placed = ends.Placed.Map<Func<PlotPlane, Vector2, Option<Key>, KeyModifiers, Option<(PlotPlane Value, Key Key)>>>(place => (current, at, nearest, modifiers) => (
                 from bands in Some(current.Dimensions.Choose(held => plane.Ruler(held.Along).Bands.Map(axis => (held.Along, Axis: axis))).Strict())
                 where !bands.IsEmpty && !modifiers.HasFlag(KeyModifiers.Shift)
                 from banded in bands.FoldM(current, (held, band) => band.Axis.BandAt(band.Along.Of(at)).Bind(range => held.WithDomain(band.Along, range))).As()
-                select (Value: banded, Key: (Key)new Key.Ordinal(1u))) || ends.Placed(current, at, nearest, modifiers),
+                select (Value: banded, Key: (Key)new Key.Ordinal(1u))) || place(current, at, nearest, modifiers)),
         }) { Ground = CursorShape.Crosshair }.Drawn(plane, new View.Mark(new Figure.Region {
             First = brush.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain),
             Second = brush.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain),
-        }) { Style = new(StyleRole.Selection) }).Grown();
+        }) { Style = StyleRole.Selection }).Grown();
     }
 
     private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, Lens<AxisRange, float> end)
@@ -165,7 +165,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public Option<string> Title { get; init; }
     public Option<PlotPlane> Plane { get; init; }
-    public Look PlotStyle { get; init; } = new(StyleRole.Well);
+    public ElementStyle PlotStyle { get; init; } = new(StyleRole.Well);
     public Func<Reach, Fin<Axis>> X { get; init; } = s_fitted;
     public Func<Reach, Fin<Axis>> Y { get; init; } = s_fitted;
     public Option<Seq<Guide>> Guides { get; init; }
@@ -248,7 +248,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         return Laid(swatches.Visible).Map(laid => Charted(laid.Plane, laid.Arranged, swatches, context)).IfFail(Refused);
     }
 
-    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } };
+    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 
     private View Charted(PlotPlane fitted, Seq<Series> arranged, Legend.Swatches swatches, Context context) {
         Option<Part.Navigate> navigation = Navigator;
@@ -315,7 +315,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Crosshair = Probe.Map<Func<Nearest, View>>(probe => nearest => probe(plane, nearest))
                 || Readout.Map<Func<Nearest, View>>(render => nearest => ProbeOf(plane, arranged, nearest).Map(probe => render(plane, probe)).IfNone(static () => new Layers()))
                 || Some<Func<Nearest, View>>(nearest => {
-                    Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = Readings(arranged, nearest);
+                    Seq<(Series Series, DataPoint Datum)> read = Readings(arranged, nearest);
                     return read.Head.Map(first => CrosshairView(
                         plane,
                         Positioned(plane, first.Series, first.Datum.Value, nearest.Position),
@@ -343,7 +343,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             || Scrub.Bind(static scrub => scrub.Value).Filter(Figure.Placeable).Map(at => new PlotProbe(plane.Constrained(at), Channel));
 
     private Option<PlotProbe> ProbeOf(PlotPlane plane, Seq<Series> arranged, Nearest nearest) {
-        Option<(Series Series, (int Index, Vector2 Value) Datum)> reading = Readings(arranged, nearest).Head;
+        Option<(Series Series, DataPoint Datum)> reading = Readings(arranged, nearest).Head;
         return (reading.Map(held => Positioned(plane, held.Series, held.Datum.Value, nearest.Position)) || nearest.Position)
             .Map(at => new PlotProbe(at, Channel || reading.Bind(static held => held.Series.Channel) || nearest.Channel,
                 reading.Map(static held => new SampleIdentity(held.Series.Key, held.Datum.Index, held.Datum.Value) { Key = held.Series.Keys.At(held.Datum.Index) })));
@@ -363,7 +363,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             },
         };
 
-    private static Seq<(Series Series, (int Index, Vector2 Value) Datum)> Readings(Seq<Series> arranged, Nearest nearest)
+    private static Seq<(Series Series, DataPoint Datum)> Readings(Seq<Series> arranged, Nearest nearest)
         => arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
 
     private static Vector2 Positioned(PlotPlane plane, Series series, Vector2 at, Option<Vector2> pointer)
@@ -374,12 +374,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         Vector2 at = plane.Constrained(raw);
         Seq<Pinned> lines = from dimension in plane.Dimensions
                             where plane is PlotPlane.Track or PlotPlane.Polar || dimension.Along == PhysicalAxis.Horizontal
-                            let grid = new Figure.Grid(dimension.Along) { Ticks = Seq((Value: dimension.Along.Of(at), Major: true)) }
-                            select new Pinned(plane.Center, new Mark(grid) { Inspect = false, Style = new(StyleRole.Crosshair) });
+                            select new Pinned(plane.Center, new Mark(Figure.Grid.At(dimension.Along, dimension.Along.Of(at))) { Inspect = false, Style = StyleRole.Crosshair });
         View readout = new Flex(PhysicalAxis.Vertical, rows.Map(static row => (View)new Flex(PhysicalAxis.Horizontal,
             new Text(row.Label) { Role = TypeRole.Label },
             new Text(row.Value) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) {
-            Style = new(StyleRole.Readout),
+            Style = StyleRole.Readout,
         };
         return new Layers(
             new Plotted(plane, lines).Grown(),

@@ -9,12 +9,15 @@ const SEVERITY = {
     accessibilityResponse: 'Warn',
     alreadyRunning: 'Info',
     cancelled: 'Info',
-    dropRefused: 'Info',
     circuitOpen: 'Warn',
+    deadlineExpired: 'Warn',
+    dropRefused: 'Info',
     ended: 'Error',
     foregroundRequired: 'Info',
     foreign: 'Error',
     hardwareButtonHeld: 'Info',
+    invalidReply: 'Warn',
+    launchTimedOut: 'Warn',
     noBackingStore: 'Warn',
     noChangeSeen: 'Info',
     notOpen: 'Info',
@@ -25,6 +28,7 @@ const SEVERITY = {
     unansweredMayHaveRun: 'Warn',
     undelivered: 'Warn',
     unresponsive: 'Warn',
+    unsupportedOpenParameters: 'Info',
 } as const satisfies Record<string, LogLevel.Severity>;
 
 // --- [TYPES] ---------------------------------------------------------------------------

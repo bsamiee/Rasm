@@ -10,12 +10,15 @@
 #include <mutex>
 #include <optional>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/denoised_scaling.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::available;
 using graphics::materials::Baked_maps;
@@ -31,7 +34,6 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Command;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -41,7 +43,6 @@ using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
@@ -60,9 +61,15 @@ struct material_studio {
 };
 
 struct material_scene {
+    struct Shown_frame {
+        material_camera camera;
+        std::uint32_t frame;
+    };
+
     struct Temporal_scaler {
         id<MTL4FXTemporalDenoisedScaler> scaler;
         Transients guides;
+        std::optional<Shown_frame> last{};
 
         auto fits(MTLSize size, id<MTLTexture> output) const -> bool {
             return scaler.inputWidth == size.width && scaler.inputHeight == size.height && scaler.outputWidth == output.width && scaler.outputHeight == output.height
@@ -72,11 +79,8 @@ struct material_scene {
 
     struct View_history {
         __weak id<MTLTexture> _Nullable destination;
-        __weak id<MTLBuffer> _Nullable lighting{};
         std::mutex turn;
         std::optional<Temporal_scaler> screen{};
-        material_camera camera{};
-        std::uint32_t frame{};
 
         explicit View_history(id<MTLTexture> output)
             : destination{output} {}
@@ -137,7 +141,14 @@ constexpr auto depth_span = 100.0F;
 constexpr auto steepest_sine = 0.999F;
 constexpr auto macro_margin = 1.5F;
 constexpr std::array<MTLPixelFormat, std::to_underlying(graphics::reconstruction::Guide::reactive) + 1UZ> guide_formats{
-    MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatR32Float, MTLPixelFormatRG16Float, MTLPixelFormatR16Float
+    MTLPixelFormatRGBA32Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatRGBA16Float,
+    MTLPixelFormatR32Float,
+    MTLPixelFormatRG16Float,
+    MTLPixelFormatR16Float,
+    MTLPixelFormatR16Float
 };
 
 constexpr std::array views{
@@ -509,7 +520,7 @@ auto make_scene(const Library& library, const material_body& body) -> std::expec
     };
     return count == 0U || count > UINT32_MAX / material_ray_kinds || shapes.size() != body.shape_count || strands.size() != body.strand_count
                ? failure(Cause::invalid, "a body needs addressable surfaces or strands")
-               : each(maps, [&](const material_maps& source) { return compatible(library, target_of(source.program)); }).and_then(assemble).and_then(built);
+               : each(maps, [&](const material_maps& source) { return compatible(library, data::outcomes::borrowed(source.program)); }).and_then(assemble).and_then(built);
 }
 
 auto trace_scene(const material_scene& scene,
@@ -583,7 +594,7 @@ auto trace_scene(const material_scene& scene,
     return !scene.library->accepts(picture, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) || picture.pixelFormat != MTLPixelFormatRGBA32Float
                ? failure(Cause::invalid, "radiance gathers in a readable and writable 32-bit float texture on this device")
            : !bare && !std::ranges::all_of(std::views::zip(guides, guide_formats | std::views::drop(1U)), paired)
-               ? failure(Cause::invalid, "the six floating point guides must be writable together at the size of the radiance")
+               ? failure(Cause::invalid, "the floating point guides must be writable together at the size of the radiance")
            : !independent(targets, reached) ? failure(Cause::invalid, "the picture and guides overlap one another or a scene input")
            : !usable(shot.camera) || shot.samples == 0U || shot.samples > 65536U || shot.frame > UINT32_MAX - (shot.samples - 1U) || shot.bounces > material_most_bounces
                    || shot.scatterings > material_most_scatterings
@@ -654,36 +665,38 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
 }
 
 auto make_temporal_scaler(const Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
-    const auto scaler = [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
-                                                                                                                                    compiler:library.machine->pipelines().compiler()];
+    const auto device = library.device();
+    const auto scaler = graphics::reconstruction::scales(device, size, output)
+                            ? [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:device
+                                                                                                                                          compiler:library.machine->pipelines().compiler()]
+                            : nil;
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
         const auto guide = [&](std::size_t index) {
             const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::reconstruction::guide_bindings[index].usage(made);
             return Transient{.content = Shape{.format = guide_formats[index], .extent = size, .usage = usage}};
         };
         const auto guides = std::views::indices(sizeof(material_picture) / sizeof(void*)) | std::views::transform(guide) | std::ranges::to<std::vector>();
-        return Transients::open(library.device(), guides).transform([&](const Transients& held) { return material_scene::Temporal_scaler{.scaler = made, .guides = held}; });
+        return Transients::open(device, guides).transform([&](const Transients& held) { return material_scene::Temporal_scaler{.scaler = made, .guides = held}; });
     });
 }
 
-auto render_scene(material_scene& scene, const material_studio& studio, material_shot shot, id<MTLTexture> output, float scale, scheduling_pace pace) -> std::expected<void, Failure> {
+auto render_scene(material_scene& scene, const material_studio& studio, const material_shot& shot, id<MTLTexture> output, float scale, scheduling_pace pace) -> std::expected<void, Failure> {
     const auto stream = scene.temporal->stream(output);
     auto& history = *stream;
     const std::unique_lock turn{history.turn};
     const auto size = MTLSizeMake(whole(scale * static_cast<float>(output.width)), whole(scale * static_cast<float>(output.height)), 1U);
-    const auto sequence = shot.frame;
-    const auto& previous = shot.previous.farthest > shot.previous.nearest ? shot.previous : shot.camera;
-    const bool fits = history.screen && history.screen->fits(size, output);
-    const bool proceeds = fits && history.lighting == studio.lights && sequence > 0U && sequence - 1U == history.frame
-                          && std::ranges::equal(std::as_bytes(std::span{&previous, 1UZ}).first(offsetof(material_camera, reserved)),
-                              std::as_bytes(std::span{&history.camera, 1UZ}).first(offsetof(material_camera, reserved)));
-    const auto offset = simd_float(simd_fract((sequence + 1.0) * simd_double2{1.0 / plastic_number, 1.0 / (plastic_number * plastic_number)}) - 0.5);
     const auto draw = [&](const material_scene::Temporal_scaler& screen) -> std::expected<void, Failure> {
-        const auto& [scaler, guides] = screen;
+        const auto& [scaler, guides, last] = screen;
+        const bool follows = last && shot.frame > 0U && shot.frame - 1U == last->frame;
+        const auto offset = simd_float(simd_fract((shot.frame + 1.0) * simd_double2{1.0 / plastic_number, 1.0 / (plastic_number * plastic_number)}) - 0.5);
+        auto traced = shot;
+        traced.jitter = offset;
+        traced.previous = follows ? last->camera : shot.camera;
+        traced.seed += std::exchange(traced.frame, 0U);
         std::array<id<MTLTexture> _Nullable, sizeof(material_picture) / sizeof(void*)> targets{};
         std::ranges::transform(std::views::indices(targets.size()), targets.begin(), [&](std::size_t at) { return guides.texture(at); });
         graphics::reconstruction::Temporal_frame frame{
-            .world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds
+            .world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !follows
         };
         std::ranges::copy(targets, frame.textures.begin());
         graphics::reconstruction::bind_scaler_frame(scaler, frame, output);
@@ -691,26 +704,23 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
                                                           [denoiser encodeToCommandBuffer:commands];
                                                       }};
         Schedule schedule{*scene.library->machine, scene.library->queue, pace.command > 0.0F ? pace : scheduling_pace_frame};
-        const bool takes = scene.library->accepts(output, scaler.outputTextureUsage);
-        const auto traced = takes ? schedule.finish([&] { return trace_scene(scene, studio, schedule, shot, size, {}, targets).and_then([&] { return schedule.run(denoise); }); })
-                                  : failure(Cause::invalid, "MetalFX writes a private texture whose usage allows it");
-        return traced.transform([&] {
-            scaler.outputTexture = nil;
-            history.lighting = studio.lights;
-            history.camera = shot.camera;
-            history.frame = sequence;
-        });
+        const auto shown = scene.library->accepts(output, scaler.outputTextureUsage)
+                               ? schedule.finish([&] { return trace_scene(scene, studio, schedule, traced, size, {}, targets).and_then([&] { return schedule.run(denoise); }); })
+                               : failure(Cause::invalid, "MetalFX writes a private texture whose usage allows it");
+        return shown.transform([&] { scaler.outputTexture = nil; });
     };
-    shot.jitter = offset;
-    shot.previous = proceeds ? history.camera : shot.camera;
-    shot.seed += std::exchange(shot.frame, 0U);
     auto prior = std::exchange(history.screen, std::nullopt);
     const auto opened = [&] {
         prior.reset();
         return make_temporal_scaler(*scene.library, size, output);
     };
-    auto screen = fits ? std::expected<material_scene::Temporal_scaler, Failure>{std::move(*prior)} : opened();
-    return screen.and_then([&](material_scene::Temporal_scaler& made) { return draw(made).transform([&] { history.screen.emplace(std::move(made)); }); });
+    auto screen = prior && prior->fits(size, output) ? std::expected<material_scene::Temporal_scaler, Failure>{std::move(*prior)} : opened();
+    return screen.and_then([&](material_scene::Temporal_scaler& made) {
+        return draw(made).transform([&] {
+            made.last = material_scene::Shown_frame{.camera = shot.camera, .frame = shot.frame};
+            history.screen.emplace(std::move(made));
+        });
+    });
 }
 
 // --- [SHEET]
@@ -775,12 +785,12 @@ auto render_sheet(std::span<const material_sheet_layer> layers, const material_s
 
 auto material_studio_create(
     material_library* library, const material_lighting* _Nullable lighting, material_studio* _Nullable* _Nonnull studio, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return handed(target_of(error), target_of(studio), [&] { return make_studio(*library->state, lighting != nullptr ? *lighting : material_lighting_photographic); });
+    return handed(data::outcomes::borrowed(error), data::outcomes::borrowed(studio), [&] { return make_studio(*library->state, lighting != nullptr ? *lighting : material_lighting_photographic); });
 }
 
 auto material_studio_environment_read(const material_studio* studio, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered) noexcept -> metal_environment {
-    std::ranges::for_each(target_of(radiance), [&](void* _Nullable& into) { into = (__bridge void*)studio->radiance; });
-    std::ranges::for_each(target_of(filtered), [&](void* _Nullable& into) { into = (__bridge void*)studio->filtered; });
+    std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)studio->radiance; });
+    std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)studio->filtered; });
     return studio->environment;
 }
 
@@ -790,7 +800,7 @@ auto material_studio_destroy(material_studio* _Nullable studio) noexcept -> void
 
 auto material_scene_create(material_library* library, const material_body* body, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return handed(target_of(error), target_of(scene), [&] { return make_scene(*library->state, *body); });
+    return handed(data::outcomes::borrowed(error), data::outcomes::borrowed(scene), [&] { return make_scene(*library->state, *body); });
 }
 
 auto material_camera_aim(packed_float3 eye, packed_float3 target, float perspective, float reach, float aspect) noexcept -> material_camera {
@@ -812,7 +822,7 @@ auto material_camera_aim(packed_float3 eye, packed_float3 target, float perspect
 auto material_scene_light(
     material_scene* scene, const material_studio* studio, const material_shot* shot, const material_picture* picture, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
         return compatible(*scene->library, *studio).and_then([&] {
             const auto targets = targets_of(*picture);
             const auto size = MTLSizeMake(targets[0].width, targets[0].height, 1U);
@@ -830,7 +840,7 @@ auto material_scene_show_supports(void* device) noexcept -> bool {
 auto material_scene_show(
     material_scene* scene, const material_studio* studio, const material_shot* shot, void* output, float scale, scheduling_pace pace, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(target_of(error), contain([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
         const auto& library = *scene->library;
         return compatible(library, *studio).and_then([&] -> std::expected<void, Failure> {
             const auto destination = (__bridge id<MTLTexture>)output;
@@ -852,8 +862,8 @@ auto material_maps_show(material_library* library,
     void* output,
     scheduling_pace pace,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] {
-        return compatible(*library->state, *studio).and_then([&] { return compatible(*library->state, target_of(maps->program)); }).and_then([&] {
+    return answered(data::outcomes::borrowed(error), contain([&] {
+        return compatible(*library->state, *studio).and_then([&] { return compatible(*library->state, data::outcomes::borrowed(maps->program)); }).and_then([&] {
             return render_maps(*studio, *maps, *shot, (__bridge id<MTLTexture>)output, pace);
         });
     }));
@@ -871,7 +881,7 @@ auto material_sheet_preview(const material_sheet_layer* layers,
     const material_studio* _Nullable studio,
     void* picture,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(target_of(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto stacked = viewed(layers, layer_count);
         const auto& wanted = sheet != nullptr ? *sheet : material_sheet_quick;
         const auto draw = [&](const material_studio& lights) { return render_sheet(stacked, wanted, lights, (__bridge id<MTLTexture>)picture); };
@@ -882,7 +892,7 @@ auto material_sheet_preview(const material_sheet_layer* layers,
                 lighting.size = wanted.size;
                 return make_studio(library, lighting).and_then(draw);
             };
-            return each(stacked.subspan(1U), [&](const material_sheet_layer& layer) { return compatible(library, target_of(layer.program)); }).and_then([&] {
+            return each(stacked.subspan(1U), [&](const material_sheet_layer& layer) { return compatible(library, data::outcomes::borrowed(layer.program)); }).and_then([&] {
                 return studio != nullptr ? compatible(library, *studio).and_then([&] { return draw(*studio); }) : lit();
             });
         };

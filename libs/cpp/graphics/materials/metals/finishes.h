@@ -97,8 +97,8 @@ typedef struct ROLE(finish, 0.1F) material_finish {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
 
 struct Abrasive_contact {
     Tooled_relief relief{};

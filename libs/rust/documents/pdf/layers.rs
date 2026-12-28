@@ -11,13 +11,14 @@ use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as
 use rasm_drawing::Visibility;
 use validated::Validated;
 
-use crate::objects::{entry, nested, place, resolved};
+use crate::objects::{entry, graph, nested, place, resolved};
 use crate::{Document, PdfError, Subject};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod catalog;
 mod membership;
+pub(crate) mod selection;
 mod session;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -106,7 +107,7 @@ fn projected(document: &Document, index: usize, visibility: impl Fn(ObjectId) ->
                 let anchor = groups.iter().copied().find(|&id| visibility(id).is_some());
                 let mut membership = membership::Membership::new(prior, visibility, anchor.or_else(|| groups.first().copied()));
                 prior.objects.iter().filter(|(id, _)| **id != root).try_for_each(|(&id, object)| {
-                    membership.changed(object)?.into_iter().for_each(|object| delta.set_object(id, object));
+                    graph::changed(object, &mut |fields| membership.resolve(fields))?.into_iter().for_each(|object| delta.set_object(id, object));
                     Ok::<_, PdfError>(())
                 })?;
                 (anchor.is_none() && !delta.objects.is_empty()).then(|| active.set(INTENT, Object::Name(ALL_INTENTS.to_vec())));
@@ -213,6 +214,6 @@ fn applications<'structure>(structure: &'structure lopdf::Document, configuratio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub(crate) use catalog::{apply, bind, extend};
+pub(crate) use catalog::bind;
 pub use catalog::{add, set};
 pub use session::Session;

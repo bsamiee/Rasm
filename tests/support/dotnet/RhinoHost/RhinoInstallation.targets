@@ -1,0 +1,48 @@
+<Project>
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Version">
+        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
+        <RhinoSdkMajor>$([System.Version]::Parse('$(RhinoSdkBuild)').Major)</RhinoSdkMajor>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <_RhinoUserHome>$([MSBuild]::ValueOrDefault('$(HOST_USER_HOME)', '$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))'))</_RhinoUserHome>
+        <_RhinoBundleName>Rhino $(RhinoSdkMajor).app</_RhinoBundleName>
+        <_RhinoUserApplication Condition="'$(_RhinoUserHome)' != ''">$([MSBuild]::NormalizePath('$(_RhinoUserHome)', 'Applications', '$(_RhinoBundleName)'))</_RhinoUserApplication>
+        <RhinoApplication Condition="'$(_RhinoUserApplication)' != '' and Exists('$(_RhinoUserApplication)/Contents/Info.plist')">$(_RhinoUserApplication)</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/$(_RhinoBundleName)</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Windows`))">
+        <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Files" Condition="'$(RhinoApplication)' != ''">
+        <_RhinoApplicationPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))</_RhinoApplicationPath>
+        <_RhinoFrameworks Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
+        <_RhinoPropertyList Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$([MSBuild]::NormalizePath('$(_RhinoApplicationPath)', 'Contents', 'Info.plist'))</_RhinoPropertyList>
+        <_RhinoResources Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
+        <_RhinoResources Condition="$([MSBuild]::IsOSPlatform(`Linux`))">$([MSBuild]::EnsureTrailingSlash('$(_RhinoApplicationPath)'))</_RhinoResources>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Task Inputs">
+        <NxExternalPath Include="$(_RhinoPropertyList)" />
+        <NxExternalPath Include="$(_RhinoUserApplication)/Contents/Info.plist" Condition="'$(_RhinoUserApplication)' != '' and '$(_RhinoUserApplication)' != '$(RhinoApplication)'" />
+    </ItemGroup>
+
+    <ItemGroup Label="Runtime Configuration" Condition="'$(_SuiteHost)' == 'rhino'">
+        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(_RhinoApplicationPath)" Condition="'$(_RhinoApplicationPath)' != ''" />
+        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="RequireRhinoApplication">
+        <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
+        <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
+    </Target>
+</Project>

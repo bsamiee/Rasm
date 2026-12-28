@@ -6,12 +6,12 @@
 #include <array>
 #include <utility>
 
-#include "rhino/headless_document.hpp"
-#include "rhino/library_session.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
+#include "rhino_host/headless_document.hpp"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

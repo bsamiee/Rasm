@@ -169,8 +169,6 @@ typedef struct rhino_frame_scope {
 
 // --- [READS]
 
-[[gnu::nothrow]] rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame);
-
 [[gnu::nothrow]] rhino_status rhino_frame_inspect(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
 
 [[gnu::nothrow]] rhino_status rhino_frame_image_read(void* pipeline, const rhino_frame_image* image, rhino_rows pixels);
@@ -178,8 +176,6 @@ typedef struct rhino_frame_scope {
 // --- [DRAWING]
 
 [[gnu::nothrow]] rhino_status rhino_frame_draw(void* pipeline, double tolerance, rhino_frame_drawer draw);
-
-[[gnu::nothrow]] rhino_status rhino_frame_draw_nested(void* pipeline, const rhino_frame_nested* nested);
 
 [[gnu::nothrow]] rhino_status rhino_frame_draw_captured(void* pipeline, const void* destination, bool refresh);
 

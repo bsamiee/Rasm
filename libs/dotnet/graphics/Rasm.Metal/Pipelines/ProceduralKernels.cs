@@ -7,9 +7,11 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 using static Rasm.Metal.Pipelines.PixelKernels;
 
@@ -22,7 +24,6 @@ internal static class ProceduralKernels {
     private const float GhostClipping = 0.35f;
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
-    private static readonly SortOrder s_byInk = SortOrder.Keyed.Validated(0, @descending: false).ThrowIfFail();
 
     // --- [FIELDS]
 
@@ -40,6 +41,7 @@ internal static class ProceduralKernels {
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
+            Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             ProceduralField.Fog fog =>
                 from noise in fog.Variation is 0f ? default(metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
                 select (Work)Dispatch(bind => new Fog_layer {
@@ -110,46 +112,6 @@ internal static class ProceduralKernels {
                 }, [geometry.Guide, geometry.Depth.IfNone(geometry.Guide)])),
             ProceduralField.Peaks peaks => Dispatch(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within },
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
-            ProceduralField.CellMeans means => Work.Draw((Means: means, generated.Extent), new TensorImage(generated.Extent),
-                static (scope, state, destination) => (
-                    from source in scope.Image(state.Means.Input)
-                    from size in IO.lift(source.Dimensions)
-                    from strip in IO.lift(PixelExtent.Validated(state.Extent.Width, size.Height))
-                    from rows in scope.Scratch(strip)
-                    from across in scope.Dispatch(Named(state.Means), rows, [source], Resampling.FootprintReads(size, strip))
-                    from averaged in scope.Dispatch(Named(state.Means), destination, [rows], Resampling.FootprintReads(strip, state.Extent))
-                    select averaged).Bracket()),
-            ProceduralField.MosaicCells mosaic =>
-                from means in ProceduralField.CellMeans.Fit(mosaic.Input, generated.Extent, mosaic.Cell, mosaic.Cell)
-                select (Work)new Work.Kernel(
-                    Parameters.Of(mosaic.Finish()).Called(mosaic),
-                    [mosaic.Input, means, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]),
-            ProceduralField.MosaicSites mosaic => Sites(mosaic, generated.Extent),
-            ProceduralField.GlyphTiles tiles =>
-                from aspect in tiles.Aspect.Match(
-                    Some: static ratio => ratio,
-                    None: () => GlyphFonts.Open(tiles.Atlas.Font, 1).Map(static font => {
-                        using AppKit.NSFont face = font;
-                        return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
-                    }))
-                from means in ProceduralField.CellMeans.Fit(tiles.Input, generated.Extent, tiles.Atlas.Cell * aspect, tiles.Atlas.Cell)
-                let atlas = new PixelPass.Generated(tiles.Atlas.Extent, tiles.Atlas)
-                from atlasMeans in ProceduralField.CellMeans.Fit(atlas, atlas.Extent, tiles.Atlas.Side, tiles.Atlas.Side)
-                from ranks in PixelExtent.Validated(tiles.Atlas.Elements.Count, 1)
-                let alignment = new PixelPass.Kernel(new PixelKernel<Glyph_alignment>(new Glyph_alignment {
-                    luminance = tiles.Encoding.Gamut.Luminance, follow = tiles.FollowEdges,
-                }), [means], means.Extent)
-                select (Work)Dispatch(
-                    bind => new Glyph_tiles {
-                        luminance = tiles.Encoding.Gamut.Luminance,
-                        coloring = tiles.Coloring.Map(input: Glyph_coloring_code.input, text: Glyph_coloring_code.text, perCell: Glyph_coloring_code.per_cell),
-                        saturation = tiles.Saturation, jitter = tiles.Jitter, side = (uint)tiles.Atlas.Side,
-                        seed = tiles.Seed.Parameters(), alignment = tiles.FollowEdges > 0f ? bind(alignment) : default,
-                    },
-                    [
-                        tiles.Input, atlas, means, new PixelPass.Sorted(new PixelPass.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
-                        ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
-                    ]),
             ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
             ProceduralField.ReferenceScene scene =>
@@ -223,8 +185,6 @@ internal static class ProceduralKernels {
                 (GlassSurface.Canvas, var glass) => Dispatch(glass with { cell = 0.5f * glass.cell, corners = 1f, woven = 1f, mean = 0.5f }, []),
                 (GlassSurface.TinyLens, var glass) => Dispatch(glass with { dome = 0.5f, mean = float.Pi / 6f }, []),
             },
-            ProceduralField.Glyphs glyphs => Fault.Unless(generated.Extent == glyphs.Extent, MetalReason.Mismatch, (generated.Extent, glyphs.Extent))
-                .Map(_ => Work.Draw(glyphs, new TensorImage(glyphs.Extent), CoreImageRendering.Glyphs)),
             ProceduralField.Noise noise => noise.Source.Parameters(noise.Time, noise.FourthCoordinate).Map<Work>(source => new Work.Kernel(
                 Parameters.Of(new metal_noise_parameters {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
@@ -350,36 +310,6 @@ internal static class ProceduralKernels {
             anchor = anchor, seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
             gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples, density = 1f,
         }, [light, ColorKernels.Table(rays.Encoding, rays.Tint)], taps: rays.Samples);
-    }
-
-    private static Fin<Work> Sites(ProceduralField.MosaicSites mosaic, PixelExtent extent) {
-        Mosaic_sites parameters = new() {
-            pitch = mosaic.Pitch, cells = mosaic.Sites.Parameters(), seed = mosaic.Seed.Parameters(),
-            finish = mosaic.Finish(),
-        };
-        return (mosaic.Sites switch {
-            NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
-                when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
-            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
-                ProceduralField.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (PixelPass)mean, Search: 1L)),
-        }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages.Mean, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)], averages.Search));
-
-        Fin<(PixelPass Mean, long Search)> SiteMeans(VoronoiNoise sites) {
-            double reach = sites.NearestSiteReach;
-            int margin = (int)double.Ceiling(reach + sites.Randomness) + 1;
-            long searchSide = (long)double.Ceiling(2d * reach + sites.Randomness) + 1L;
-            long search = sites.Randomness is 0f ? 1L : 9L + searchSide * searchSide;
-            double finePitch = mosaic.Pitch / 4d;
-            return from grid in PixelExtent.Validated(Count(extent.Width), Count(extent.Height))
-                   from fine in ProceduralField.CellMeans.Fit(mosaic.Input, extent, finePitch, finePitch)
-                   let samples = Samples(fine.Extent.Width, extent.Width) * Samples(fine.Extent.Height, extent.Height)
-                   select ((PixelPass)new PixelPass.Kernel(new PixelKernel<Mosaic_sites>(parameters) with { Entry = "mosaic_site_means", Taps = samples * (4L + search) },
-                       [mosaic.Input, fine.Extent == extent ? mosaic.Input : fine], grid), 3L + search);
-
-            int Count(int pixels) => (int)float.Ceiling(1f / (mosaic.Pitch / pixels)) + 2 * margin;
-
-            long Samples(int fine, int pixels) => long.Clamp((long)double.Ceiling(2d * reach * mosaic.Pitch / pixels * fine), 1L, 10L);
-        }
     }
 
     private static Work.Kernel Striped(ProceduralField.Stripes stripes) {

@@ -128,7 +128,7 @@ class RasterOptions(TypedDict, total=False):
     - `padding`: Texels every plane but coverage carries the edge of a chart past the atlas
     - `given`: Planes measured or drawn elsewhere
     - `passes`: What is found from the relief
-    - `pace`: Seconds per command, share of the GPU and patience
+    - `pace`: Seconds per command, share of the GPU and timeout
     """
 
     origin: tuple[float, float, float]

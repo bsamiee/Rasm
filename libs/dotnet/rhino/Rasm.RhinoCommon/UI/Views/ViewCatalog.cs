@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Views;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;

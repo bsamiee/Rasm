@@ -147,6 +147,7 @@ static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U)
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Lit_matter {
     float4 matter;
@@ -205,23 +206,23 @@ struct Glass {
         const float3 absorbed = metal::powr(metal::max(tint, FLT_MIN), float3(safe_div(path, held.thickness)));
         const float open = 1.0F - illumination.mirrored(normal.z, index);
         const bool backed = held.lift > 0.0F;
-        const float cloud = optical_coverage(held.scattering * path);
+        const float cloud = -expm1(-held.scattering * path);
         const auto place = [&](const float at) { return position + Glass_ray::through(normal, at).offset(form.surface.height, held.lift); };
         const float4 behind = lens_light(content, place, held.lens, metal::max(pixel, held.frost));
         const float4 passed = behind * float4(absorbed * (open * (backed ? 1.0F - illumination.mirrored(facing.z, index) : 1.0F)), 1.0F);
-        const float4 body = blend_normal_premul(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
+        const float4 body = source_over(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
         const auto returned = [&] {
             const float bend = 0.5F * (index - 1.0F);
             const float grain = safe_div(held.frost, 2.0F * held.lift * bend);
             const float3 light = illumination.reflected(back, index, form.slope_variance * bend * bend + grain * grain, facing);
             return (1.0F - cloud) * open * open * absorbed * absorbed * light;
         };
-        const float line = field_stroke(form.distance + 0.5F * held.rim, held.rim, pixel);
+        const float line = outline_coverage(form.distance + 0.5F * held.rim, held.rim, pixel);
         const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
-        const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
-        const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
+        const float4 tinted = source_over(body, inks[shader_glass_ink_tint]);
+        const float4 recessed = source_over(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
         return {
-            blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))),
+            source_over(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))),
             illumination.reflected(normal, index, form.slope_variance) + (backed ? returned() : float3(0.0F))
         };
     }
@@ -248,7 +249,7 @@ static inline auto beveled(const Field_contour contour, const float bezel, const
     const Lens_surface outer = across(0.5F);
     const float share = metal::saturate(bezel / pixel);
     const Lens_surface mean{safe_normalize(float3(0.5F * share * (lean(inner) + lean(outer)), 1.0F)), metal::mix(thickness, 0.5F * (inner.height + outer.height), share)};
-    return {contour.distance, contour.slope, mean, share * metal::length_squared(lean(outer) - lean(inner)) / 12.0F, field_coverage(contour.distance, metal::max(feather, pixel))};
+    return {contour.distance, contour.slope, mean, share * metal::length_squared(lean(outer) - lean(inner)) / 12.0F, shape_coverage(contour.distance, metal::max(feather, pixel))};
 }
 
 // --- [RIBS]

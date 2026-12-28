@@ -1,11 +1,13 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "populations.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,8 +92,8 @@ template <typename Store>
     output.write(relaxation.round == 0U ? drawn() : relaxed(), position);
 }
 
-INSTANTIATE_STAGE("population_cull", object, element_cull, population_sprite);
-INSTANTIATE_STAGE("population_quads", mesh, element_quads, population_sprite);
+INSTANTIATE("population_cull", object, element_cull, population_sprite);
+INSTANTIATE("population_quads", mesh, element_quads, population_sprite);
 
 [[fragment]] auto population_fragment(const Drawn_element drawn [[stage_in]],
     metal::texture2d<float, metal::access::read> colors [[texture(0)]],

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/motion_blur.h"
+#include "graphics/shading/camera.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,12 +39,6 @@ typedef struct Camera_blur {
     metal_motion_blur motion;
 } Camera_blur;
 
-typedef struct Camera_velocity {
-    metal_depth_view current;
-    metal_camera_parameters previous;
-} Camera_velocity;
-
 static_assert(sizeof(Relight_lamp) == 40U && alignof(Relight_lamp) == 4U);
 static_assert(sizeof(Depth_relight) == 204U && alignof(Depth_relight) == 4U);
 static_assert(sizeof(Camera_blur) == 64U && alignof(Camera_blur) == 4U);
-static_assert(sizeof(Camera_velocity) == 328U && alignof(Camera_velocity) == 4U);

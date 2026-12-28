@@ -85,7 +85,7 @@ internal static class ArchGeometry {
                 from outside in IO.lift(() => Parameters(conditions.Tolerances, extrados, stations.Map(static at => at.Outer), at => arch.At(rim(at)),
                     Conversions.Present(arcs.IsSome, trim)))
                 let cuts = stations.Map(at => (Inner: inside[at.Inner], Outer: outside[at.Outer])).Strict()
-                from outlines in RailOutlines.AtParameters(conditions, (intrados, extrados), cuts, Some(spans))
+                from outlines in new RailOutlines(cuts) { Spans = Some(spans) }.Run(conditions, (intrados, extrados))
                     .MapFail(static error => Fault.Of(ArchReason.JointMissed, subject: null, inner: error))
                 select outlines.Values).Bracket();
     }
@@ -136,7 +136,7 @@ internal static class ArchGeometry {
             ? Calls.Of<Curve>(() => new LineCurve(arch.At(at(start)), arch.At(at(stop))))
             : arcs.Match(
                 Some: chain => IO.lift(start is 0d && stop == end ? chain : chain.SubChain(start / end, stop / end))
-                    .Bind(trimmed => new CurveForm.Arcs(trimmed) { Scale = arch.Length }.Single(conditions, arch.Facing)),
+                    .Bind(trimmed => new CurveForm.Placed(trimmed) { Scale = arch.Length }.Single(conditions, arch.Facing)),
                 None: () => new CurveForm.Function(along => arch.At(at(along)), span) {
                     Breaks = breaks.Filter(station => station > start && station < stop).Strict(),
                 }.Single(conditions, Rhino.Geometry.Plane.WorldXY));

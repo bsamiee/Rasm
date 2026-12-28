@@ -102,7 +102,7 @@ struct EffectsOracleTests {
         let space = PixelColorSpace.extendedLinearSRGB
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try ImageTransition.PanelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
-                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
+                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)))
         }
         _ = try await ticket.completion()
         let raster = try output.raster(.rgba32)
@@ -157,7 +157,7 @@ struct EffectsOracleTests {
     {
         let size = CGSize(width: 40, height: 24)
         let drawn = try [TransitionStage.Share.leaving, .arriving].map { share in
-            let pass = transition.layer(at: 0.5, in: size, share: share, context: .idle, budget: .full)
+            let pass = transition.layer(at: 0.5, in: EffectFrame(size: size), share: share)
             return try Offscreen().raster(of: Color.white.visualEffect { view, _ in view.applying(pass, isEnabled: true) }, size: size).values
         }
         #expect(zip(drawn[0], drawn[1]).allSatisfy { leaving, arriving in abs(Int(leaving.w) + Int(arriving.w) - 255) <= 2 })
@@ -178,7 +178,8 @@ struct EffectsOracleTests {
         }
         let context = EffectContext(reduceTransparency: reduceTransparency)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try chain.encode(source: input, destination: output, context: context, budget: budget, session: ComputeEffectSession(device: device), into: &graph)
+            try chain.encode(
+                EffectTextures(source: input, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
         }
         _ = try await ticket.completion()
         let center = try output.raster(.rgba8)[output.width / 2, output.height / 2]
@@ -195,7 +196,7 @@ struct EffectsOracleTests {
         let turn = ColorGradeEffect.Grade.channelMixer(red: SIMD3(0, 1, 0), green: SIMD3(0, 0, 1), blue: SIMD3(1, 0, 0), offset: SIMD3(0, 0, 0.25))
         let context = EffectContext(destination: .extendedLinearSRGB)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try turn.encode(source: source, destination: output, context: context, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try turn.encode(EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context), into: &graph)
         }
         _ = try await ticket.completion()
         expectNoDifference(try output.raster(.rgba32)[0, 0].snapped(to: SIMD4(0.25, 0.5, 0.375, 1), within: 1e-4), SIMD4(0.25, 0.5, 0.375, 1))
@@ -212,7 +213,8 @@ struct EffectsOracleTests {
         let effect = ColorGradeEffect.Blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try effect.encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), image: nil, coverage: coverage, in: EffectFrame(covering: output), into: &graph)
         }
         _ = try await ticket.completion()
         let light = try output.raster(.rgba32).values.map(\.x)
@@ -272,7 +274,8 @@ struct EffectsOracleTests {
             : device.texture(.rgba32, width, height) { x, y in foreground[y * width + x] ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 0, 0, 0.5) }
         let output = try device.output(.rgba32, width, height)
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
-            try FieldImageEffect.signedDistance().encode(source: source, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try FieldImageEffect.signedDistance().encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output), into: &graph)
         }
         let feedback = try await ring.awaitCompletion(ticket)
         expectNoDifference(feedback.error, nil)

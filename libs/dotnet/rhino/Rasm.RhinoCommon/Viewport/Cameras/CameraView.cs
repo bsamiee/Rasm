@@ -5,9 +5,9 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Traversals;
+using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Editing.Values;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -433,7 +433,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         => CameraPose.Edit(viewport, Projected).Map(_ => Blur.Iter(blur => Focus(viewport, blur)));
 
     public IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, Redraw redraw)
-        => Viewports.EditResolved(doc, viewports, row => IO.lift(() => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id)
+        => Viewports.Edit(doc, viewports, row => IO.lift(() => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id)
             .Bind(_ => In(Viewports.Units(doc, Some(row.Viewport))).Write(row.Viewport))), redraw);
 
     public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)

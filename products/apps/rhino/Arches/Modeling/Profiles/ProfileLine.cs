@@ -48,12 +48,12 @@ internal closed record ProfileLine {
 
         public override IO<Curve> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
             => Form.Match(make => make(conditions, frame, span), () => Whole.Match(
-                Some: whole => IO.lift(whole).Bind(chain => new CurveForm.Arcs(chain) { Scale = span }.Single(conditions, frame)),
+                Some: whole => IO.lift(whole).Bind(chain => new CurveForm.Placed(chain) { Scale = span }.Single(conditions, frame)),
                 None: () => Joined(conditions, frame, span)));
 
         private IO<Curve> Joined(Conditions conditions, Rhino.Geometry.Plane frame, double span)
-            => (from near in Scopes.Acquired(new CurveForm.Arcs(Half) { Scale = span }.Single(conditions, frame))
-                from far in IO.lift(Opposite(Half)).Bind(chain => Scopes.Acquired(new CurveForm.Arcs(chain) { Scale = span }.Single(conditions, frame)))
+            => (from near in Scopes.Acquired(new CurveForm.Placed(Half) { Scale = span }.Single(conditions, frame))
+                from far in IO.lift(Opposite(Half)).Bind(chain => Scopes.Acquired(new CurveForm.Placed(chain) { Scale = span }.Single(conditions, frame)))
                 from crown in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(near.PointAtEnd, far.PointAtStart)))
                 from joined in new CurveCombination.Joined { PreserveDirection = true }.Single(conditions, [near, crown, far])
                 select joined).Bracket();

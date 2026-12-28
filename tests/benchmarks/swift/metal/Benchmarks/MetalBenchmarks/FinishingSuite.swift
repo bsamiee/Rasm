@@ -109,8 +109,8 @@ internal enum FinishingSuite {
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
                     try map.encode(
-                        source: surfaces.natural[frame], image: surfaces.natural[1 - frame], destination: surfaces.output, context: EffectContext(headroom: 2), budget: .full, session: session,
-                        into: &graph)
+                        EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: surfaces.natural[1 - frame],
+                        in: EffectFrame(covering: surfaces.output, context: EffectContext(headroom: 2)), into: &graph)
                 }
             }
 
@@ -128,7 +128,8 @@ internal enum FinishingSuite {
             let antialiasing = FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24)
             let session = ComputeEffectSession(device: surfaces.device)
             return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, inputs: surfaces.natural + [protection]) { frame, graph throws(RenderingError) in
-                try antialiasing.encode(source: surfaces.natural[frame], image: protection, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                try antialiasing.encode(
+                    EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: protection, in: EffectFrame(covering: surfaces.output), into: &graph)
             }
         }
 
@@ -139,7 +140,8 @@ internal enum FinishingSuite {
                 let engraving = engraving.with { $0.relief = relief }
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, inputs: surfaces.natural + [map]) { frame, graph throws(RenderingError) in
-                    try engraving.encode(source: surfaces.natural[frame], image: map, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                    try engraving.encode(
+                        EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: map, in: EffectFrame(covering: surfaces.output), into: &graph)
                 }
             }
         }

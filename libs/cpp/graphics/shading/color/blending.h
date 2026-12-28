@@ -72,19 +72,19 @@ static_assert(sizeof(Blending_parameters) == 32U && alignof(Blending_parameters)
 
 static inline auto channel_range(const float3 color) -> float2 { return float2(metal::min3(color.r, color.g, color.b), metal::max3(color.r, color.g, color.b)); }
 
-static inline auto sat(const float3 color) -> float {
+static inline auto chroma(const float3 color) -> float {
     const float2 range = channel_range(color);
     return range.y - range.x;
 }
 
 template <typename T>
-static inline auto transmitted(const T light, const T share) -> T {
+static inline auto attenuated(const T light, const T share) -> T {
     return metal::select(light * share, T(0.0F), share == 0.0F);
 }
 
 template <typename T>
 static inline auto crossfaded(const T from, const T to, const float share) -> T {
-    return metal::select(transmitted(from, T(1.0F - share)) + transmitted(to, T(share)), from, from == to);
+    return metal::select(attenuated(from, T(1.0F - share)) + attenuated(to, T(share)), from, from == to);
 }
 
 struct Signal_laws {
@@ -120,10 +120,10 @@ struct Signal_laws {
         return metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F);
     }
 
-    auto toned(const float3 chroma, const float3 purity, const float3 light) const -> float3 {
+    auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
         constexpr float3 weights(0.3F, 0.59F, 0.11F);
-        const float2 range = channel_range(chroma);
-        const float3 saturated = sat(purity) * channel_fraction(chroma, float3(range.x), float3(range.y));
+        const float2 range = channel_range(hue);
+        const float3 saturated = chroma(purity) * channel_fraction(hue, float3(range.x), float3(range.y));
         const float luminosity = metal::dot(light, weights);
         const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
         const float2 reach = channel_range(shifted);
@@ -147,7 +147,7 @@ struct Light_laws {
 
     auto screen(const float3 backdrop, const float3 source) const -> float3 { return rooted(squared(backdrop) + squared(source)); }
 
-    auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(transmitted(gain * gain, squared(2.0F * backdrop))); }
+    auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(attenuated(gain * gain, squared(2.0F * backdrop))); }
 
     auto hard_light(const float3 backdrop, const float3 source) const -> float3 {
         const float3 dim = grey / metal::max(source, grey);
@@ -175,11 +175,11 @@ struct Light_laws {
         return metal::select(metal::max(backdrop, source - grey), metal::min(backdrop, grey * source / metal::select(float3(1.0F), grey - source, dark)), dark);
     }
 
-    auto toned(const float3 chroma, const float3 purity, const float3 light) const -> float3 {
+    auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
         const auto share = [&](const float3 color) { return safe_div(color, float3(level(color)), float3(1.0F)); };
-        const float3 tint = share(chroma);
+        const float3 tint = share(hue);
         const float limit = metal::max(safe_div(1.0F, 1.0F - channel_range(tint).x, 1.0F), 1.0F);
-        return level(light) * (1.0F + metal::min(safe_div(sat(share(purity)), sat(tint)), limit) * (tint - 1.0F));
+        return level(light) * (1.0F + metal::min(safe_div(chroma(share(purity)), chroma(tint)), limit) * (tint - 1.0F));
     }
 };
 
@@ -188,7 +188,7 @@ struct Light_layer {
     float4 transmission;
     float coverage;
 
-    auto weighted(const float share) const -> Light_layer { return {transmitted(emission, float3(share)), metal::mix(float4(1.0F), transmission, share), coverage * share}; }
+    auto weighted(const float share) const -> Light_layer { return {attenuated(emission, float3(share)), metal::mix(float4(1.0F), transmission, share), coverage * share}; }
 
     auto matter() const -> Light_layer { return coverage > 0.0F ? Light_layer{emission / coverage, metal::max(1.0F - (1.0F - transmission) / coverage, 0.0F), 1.0F} : *this; }
 
@@ -198,7 +198,7 @@ struct Light_layer {
     }
 
     auto over(const Light_layer behind) const -> Light_layer {
-        return {emission + transmitted(behind.emission, transmission.rgb), transmission * behind.transmission, metal::fma(1.0F - coverage, behind.coverage, coverage)};
+        return {emission + attenuated(behind.emission, transmission.rgb), transmission * behind.transmission, metal::fma(1.0F - coverage, behind.coverage, coverage)};
     }
 
     auto packed() const -> float4 { return float4(emission, 1.0F - transmission.a); }
@@ -306,7 +306,7 @@ static inline auto replaces(const Blending_mode_code mode) -> bool { return mode
 // --- [COMPOSITING]
 
 template <typename T>
-static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source) -> metal::vec<T, 4> {
+static inline auto source_over(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source) -> metal::vec<T, 4> {
     return source.a == T(1) ? source : metal::fma(backdrop, metal::vec<T, 4>(T(1) - source.a), source);
 }
 
@@ -320,7 +320,7 @@ static inline auto blended_emission(const Blending_parameters blending, const fl
 
 static inline auto composite(const Blending_parameters blending, const Pixel_alpha_composition_mode_code mode, const float4 backdrop, const Light_layer layer, const float share) -> float4 {
     const auto lit = [&] {
-        return replaces(blending.mode) ? backdrop.rgb + transmitted(layer.emission, float3(share)) : crossfaded(backdrop.rgb, blend(blending, backdrop.rgb, layer.emission), share);
+        return replaces(blending.mode) ? backdrop.rgb + attenuated(layer.emission, float3(share)) : crossfaded(backdrop.rgb, blend(blending, backdrop.rgb, layer.emission), share);
     };
     const auto matted = [&] {
         constexpr ulong codes = (0b11'01UL << (4U * pixel_alpha_composition_mode_code_src_over))
@@ -342,7 +342,7 @@ static inline auto composite(const Blending_parameters blending, const Pixel_alp
             return metal::select(float4(float(code & 1U)), metal::select(float4(covered), bare, bool4(code & 1U)), bool4(code > 1U));
         };
         const float4 source(blended_emission(blending, backdrop, layer), 1.0F - layer.transmission.a);
-        const float4 total = transmitted(source, share * factor(0U, backdrop.a, float4(1.0F - backdrop.a))) + transmitted(backdrop, factor(2U, over.coverage, over.transmission));
+        const float4 total = attenuated(source, share * factor(0U, backdrop.a, float4(1.0F - backdrop.a))) + attenuated(backdrop, factor(2U, over.coverage, over.transmission));
         return float4(total.rgb, metal::min(total.a, 1.0F));
     };
     return mode == pixel_alpha_composition_mode_code_light ? float4(lit(), backdrop.a) : matted();
@@ -353,10 +353,6 @@ static inline auto composite(
     const Blending_parameters blending, const Pixel_alpha_composition_mode_code mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold) -> float4 {
     const bool dissolves = blending.mode == blending_mode_code_dissolve;
     return composite(blending, mode, backdrop, dissolves ? layer.weighted(share).dissolved(threshold()) : layer, dissolves ? 1.0F : share);
-}
-
-static inline auto blend_premultiplied(const Blending_parameters blending, const float4 backdrop, const float4 source) -> float4 {
-    return composite(blending, pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F);
 }
 
 // --- [DISSOLVE]

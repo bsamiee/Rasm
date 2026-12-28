@@ -34,7 +34,7 @@ typedef struct material_corrodibility {
 } material_corrodibility;
 
 typedef struct material_corrosion_product {
-    material_matter matter;
+    material_deposit matter;
     float density PARAMETER(parameter_unit_one, 0.0F, 8000.0F, "Density of the solid, kg/m³");
     float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mass of metal in a mass of product");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lost metal that stays in this layer, the rest washing away");
@@ -43,7 +43,7 @@ typedef struct material_corrosion_product {
 } material_corrosion_product;
 
 typedef struct material_pitting {
-    material_sites sites MEANING("Places where the film breaks and attack goes inward");
+    nucleation_sites sites MEANING("Places where the film breaks and attack goes inward");
     float depth PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Depth of a pit over its radius, 0 for none") USUAL(0.05F, 0.6F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Height of the raised rim over the depth of the pit");
     float width PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Width of the rim over the radius of the pit");
@@ -53,7 +53,7 @@ typedef struct material_pitting {
 } material_pitting;
 
 typedef struct material_scaling {
-    material_sites sites MEANING("Places where the layer lifts and lets go");
+    nucleation_sites sites MEANING("Places where the layer lifts and lets go");
     float onset PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Age at which the layer starts to lift");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of a blister at its crown");
     float lamella PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of one sheet of the layered product, 0 for one that never sheds") USUAL(0.00005F, 0.001F);
@@ -97,8 +97,8 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 #endif
 } material_corrosion;
 
-static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 124U && sizeof(material_streaking) == 136U);
-static_assert(sizeof(material_corrosion_system) == 704U && sizeof(material_corrosion) == 728U);
+static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 124U && sizeof(material_streaking) == 144U);
+static_assert(sizeof(material_corrosion_system) == 720U && sizeof(material_corrosion) == 744U);
 
 #ifdef __METAL_VERSION__
 
@@ -284,10 +284,10 @@ inline auto material_corrosion::over(const Surface_state held, const Front opene
         const Deposit outer = made.outer.worn(rubbed);
         const Deposit inner = made.inner.worn(max(rubbed - made.outer.depth, 0.0F));
         const float burial = made.inner.mound + outer.mound;
-        const auto shade = [&](const metal_surface_properties host, const material_matter matter, const Deposit deposit) {
+        const auto shade = [&](const metal_surface_properties host, const material_deposit matter, const Deposit deposit) {
             const float spread = matter.separation;
             const float separation = spread * metal::sqrt(crust.seen / (1.0F + spread * spread * (1.0F - crust.seen)));
-            return shade_deposit(host, with<&material_matter::separation>(matter, separation), with<&Deposit::mound>(deposit, burial));
+            return shade_deposit(host, with<&material_deposit::separation>(matter, separation), with<&Deposit::mound>(deposit, burial));
         };
         const metal_surface_properties ground = shade(held.surface, system.inner.matter, inner);
         const float reach = system.crust.crystal * system.crust.crumble;

@@ -5,7 +5,8 @@
 #include "graphics/shading/stars.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/particles/populations.h"
-#include "graphics/shading/numerics/bessel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,8 +39,6 @@ static_assert(sizeof(Star_drawing) == 776U && alignof(Star_drawing) == 8U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto sinc(const float3 turn) -> float3 { return metal::select(metal::sin(turn) / turn, float3(1.0F), metal::abs(turn) < metal::sqrt(FLT_EPSILON)); }
 
 static inline auto disc_transform(const float3 turn) -> float3 {
     return metal::select(2.0F * float3(bessel<1U>(turn.x), bessel<1U>(turn.y), bessel<1U>(turn.z)) / turn, float3(1.0F), metal::abs(turn) < metal::sqrt(FLT_EPSILON));
@@ -75,7 +74,7 @@ struct Pupil {
         const metal::float2x3 sum = fold(Steps<star_instrument_edges>(shape.edges), Turned{metal::float2x3(0.0F), bearing(shape.edge_angle + 0.5F * turn)}, [&](const uint, const Turned held) {
             const float3 across = metal::dot(direction, held.axis) * scale;
             const float3 along = metal::dot(direction, float2(-held.axis.y, held.axis.x)) * half_side * scale;
-            const float3 weight = across * 2.0F * half_side * sinc(along);
+            const float3 weight = across * 2.0F * half_side * sinc(M_1_PI_F * along);
             return Turned{held.sum + metal::float2x3(weight * metal::sin(across * rim), weight * metal::cos(across * rim)), onward * held.axis};
         }).sum;
         const float3 squared = metal::length_squared(direction) * scale * scale;
@@ -90,7 +89,7 @@ struct Pupil {
         return fold(Steps<star_instrument_vanes>(shape.vanes), Turned{metal::float2x3(0.0F), bearing(shape.vane_angle)}, [&](const uint, const Turned held) {
             const float3 phase = metal::dot(direction, held.axis) * scale;
             const float3 beside = metal::dot(direction, float2(-held.axis.y, held.axis.x)) * 0.5F * shape.vane_width * scale;
-            const float3 blocked = 2.0F * half_length * shape.vane_width * sinc(phase * half_length) * sinc(beside);
+            const float3 blocked = 2.0F * half_length * shape.vane_width * sinc(M_1_PI_F * half_length * phase) * sinc(M_1_PI_F * beside);
             const float3 middle = phase * (inner + half_length);
             return Turned{held.sum + metal::float2x3(blocked * metal::cos(middle), -blocked * metal::sin(middle)), onward * held.axis};
         }).sum;

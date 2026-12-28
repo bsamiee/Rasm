@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
-using Grasshopper2.Display;
+using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parallel;
@@ -9,9 +9,8 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Linguistic;
 using Grasshopper2.Types.Numeric;
-using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -32,8 +31,6 @@ public readonly union PortData<T>(Pear<T>, Twig<T>, Tree<T>) where T : notnull;
 
 public sealed record Once<T>(T Value) where T : notnull;
 
-public sealed record Previewed<T>(T Value, Action<DisplayBag, CancellationToken> Draw) where T : notnull;
-
 public sealed record Pinned<TPin, T>(Option<T> Value) : IPinned where TPin : Pin<T>, new() where T : notnull {
     private static readonly Guid s_id = new TPin().PinTypeId;
 
@@ -49,8 +46,6 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
             .Traverse(row => Conversions.Within(row.Mapped, limit).Map(_ => row.Mapped).MapFail(_ => Fault.Of(RhinoReason.OutOfRange, (row.Value, Modifier, limit))))
             .As());
 }
-
-internal sealed record IterationPreview(int Index, Action<DisplayBag, CancellationToken> Draw);
 
 internal sealed class IterationWrites {
     private readonly Atom<(Option<Seq<Action>> Writes, Seq<Action> Notices)> _pending = Atom((Some(Seq<Action>()), Seq<Action>()));
@@ -92,7 +87,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal void Stage(Widgets.WidgetInstances source, object row)
         => _widgets = _widgets.AddOrUpdate(source, _widgets.Find(source).IfNone([]).Add(row));
 
-    internal void Preview(IterationPreview preview) => _previews = _previews.Add(preview);
+    internal void Stage(IterationPreview preview) => _previews = _previews.Add(preview);
 
     internal SolutionData Publish(SolutionData computed, Action<string> label) {
         solution.Token.ThrowIfCancellationRequested();
@@ -206,7 +201,8 @@ public sealed class Solving : IProgress<double> {
         return Layout.Located(bound, Side.Output).Bind(index => bound.Wire.Write(this, index, bound, value));
     }
 
-    public IO<Unit> Draw(Action<DisplayBag, CancellationToken> draw) => IO.lift(() => Preview(draw));
+    public IO<Unit> Show(Preview preview)
+        => IO.lift(() => Fault.Unless(Ports.HasPreview, RhinoReason.Unsupported, nameof(PortSet.HasPreview)).Map(_ => Shown(preview, None, None)));
 
     internal Option<T> Pinned<T>(Guid id) where T : notnull => Conversions.Present(Access.GetItem(id, out T value), value) || Pinned<T>(Owner, id);
 
@@ -278,7 +274,9 @@ public sealed class Solving : IProgress<double> {
 
     internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
 
-    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Write(() => _run.Preview(new IterationPreview(Index, draw)));
+    internal Unit Shown(Preview preview, Option<Port> output, Option<MetaData> meta)
+        => Write(() => _run.Stage(new IterationPreview(Index, preview, meta.IfNone(MetaData.Empty),
+            output.Bind(port => Layout.Located(Ports.Bound(Side.Output, port), Side.Output).ToOption()).Map(index => Layout.Outputs[index].InstanceId), Playback)));
 
     internal Unit Finished(Func<Fin<Unit>> solve)
         => Try.lift(solve).Run().Match(

@@ -4,9 +4,12 @@
 #include "primitives.h"
 
 #ifdef __METAL_VERSION__
+
 #include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
 
 #include <metal_tensor>
+
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

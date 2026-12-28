@@ -1,0 +1,194 @@
+#include "passes.hpp"
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <dispatch/dispatch.h>
+#include <magic_enum/magic_enum.hpp>
+#include <os/log.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "frames.h"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+
+namespace rhino::viewport {
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto inline_bytes = 4096UZ;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Made>
+auto made(Made object, NSError* error, NSString* subject) -> std::expected<Made, values::Rhino_error> {
+    const auto refused = [&] {
+        os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", subject, error);
+        return std::expected<Made, values::Rhino_error>{std::unexpected{values::Rhino_error::failed}};
+    };
+    return object != nil ? std::expected<Made, values::Rhino_error>{object} : refused();
+}
+
+auto depth_state(id<MTLDevice> device, Depth_test test) -> id<MTLDepthStencilState> {
+    const auto comparison = [test] {
+        switch (test.shown) {
+        case Depth_test::Shown::behind:
+            return MTLCompareFunctionGreater;
+        case Depth_test::Shown::before:
+            return MTLCompareFunctionLessEqual;
+        case Depth_test::Shown::always:
+            return MTLCompareFunctionAlways;
+        }
+        __builtin_verbose_trap("viewport", "depth test outside Depth_test::Shown");
+    };
+    MTLDepthStencilDescriptor* const description = [MTLDepthStencilDescriptor new];
+    description.depthCompareFunction = comparison();
+    description.depthWriteEnabled = test.written;
+    return [device newDepthStencilStateWithDescriptor:description];
+}
+
+}
+
+auto Pass::projection() const -> std::optional<ON_Xform> {
+    const auto world_to_clip = std::bit_cast<ON_Xform>(metadata.get().world_to_clip);
+    return world_to_clip.IsValid() ? std::optional{world_to_clip} : std::nullopt;
+}
+
+// --- [PIPELINES]
+
+Pass_pipelines::Pass_pipelines(id<MTLDevice> device)
+    : device_{device},
+      depths_{std::apply([device](auto... shown) { return std::array{std::array{depth_state(device, {.shown = shown, .written = false}), depth_state(device, {.shown = shown, .written = true})}...}; },
+          magic_enum::enum_values<Depth_test::Shown>())} {}
+
+auto Pass_pipelines::Compiled::draws(const Pass::Format& into, const Stage& stage) const -> bool {
+    return format == into && vertex == stage.vertex && fragment == stage.fragment && destination == stage.destination && topology == stage.topology;
+}
+
+auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) const -> Compiled {
+    MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
+    description.vertexFunction = stage.vertex;
+    description.fragmentFunction = stage.fragment;
+    description.rasterSampleCount = format.samples;
+    description.inputPrimitiveTopology = stage.topology;
+    description.depthAttachmentPixelFormat = format.depth;
+    description.stencilAttachmentPixelFormat = format.stencil;
+    description.colorAttachments[1].pixelFormat = format.colors[1];
+    description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
+    MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
+    color.pixelFormat = format.colors[0];
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = MTLBlendFactorOne;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = stage.destination;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    NSError* error = nil;
+    const id<MTLRenderPipelineState> state = [device_ newRenderPipelineStateWithDescriptor:description error:&error];
+    return {
+        .vertex = stage.vertex,
+        .fragment = stage.fragment,
+        .state = made(state, error, stage.fragment.name).value_or(nil),
+        .destination = stage.destination,
+        .topology = stage.topology,
+        .format = format
+    };
+}
+
+auto Pass_pipelines::find(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>> {
+    return gate_.run([&] {
+        const auto found = std::ranges::find_if(compiled_, [&](const Compiled& held) { return held.draws(format, stage); });
+        return found != compiled_.end() ? std::optional{found->state} : std::nullopt;
+    });
+}
+
+auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> stages) -> void {
+    const auto wanted = stages | std::views::filter([&](const Stage& stage) { return stage.vertex != nil && stage.fragment != nil && !find(format, stage); }) | std::ranges::to<std::vector>();
+    std::vector<Compiled> compiled_now(wanted.size());
+    const std::span<Compiled> rows{compiled_now};
+    const std::span<const Stage> sources{wanted};
+    const Pass_pipelines& held = *this;
+    const Pass::Format target = format;
+    dispatch_apply(rows.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
+        rows[index] = held.compiled(target, sources[index]);
+    });
+    gate_.run([&] {
+        std::erase_if(compiled_, [](const Compiled& row) static { return row.vertex == nil || row.fragment == nil; });
+        compiled_.append_range(compiled_now);
+    });
+}
+
+auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth) -> std::expected<void, values::Rhino_error> {
+    const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
+    return values::require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
+        .and_then([&] {
+            prepare(pass.format, std::span{&stage, 1UZ});
+            const auto state = find(pass.format, stage).value_or(nil);
+            return values::require(state != nil, values::Rhino_error::failed).transform([&] { [pass.encoder setRenderPipelineState:state]; });
+        })
+        .transform([&] {
+            [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][depth.written ? 1UZ : 0UZ]];
+            [pass.encoder setCullMode:MTLCullModeNone];
+        });
+}
+
+// --- [PASSES]
+
+auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
+    std::reference_wrapper work{draw};
+    const auto encode = [](void* context, const rhino_frame* frame, const rhino_frame_pass* pass) static -> rhino_status {
+        const auto& drawn = static_cast<const decltype(work)*>(context)->get();
+        return values::contain(rhino_status_failed, [&] {
+            const Pass borrowed{
+                .encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder,
+                .format =
+                    {.samples = frame->raster_sample_count,
+                        .colors = {static_cast<MTLPixelFormat>(frame->color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame->color_pixel_formats[1])},
+                        .depth = static_cast<MTLPixelFormat>(frame->depth_pixel_format),
+                        .stencil = static_cast<MTLPixelFormat>(frame->stencil_pixel_format)},
+                .frame = *frame,
+                .metadata = *pass
+            };
+            return pass->attachments != rhino_frame_attachment_source_unavailable ? values::status_of(drawn(borrowed)) : rhino_status_unsupported;
+        });
+    };
+    return values::outcome_of(rhino_frame_draw(&pipeline, ON_ZERO_TOLERANCE, {.on = encode, .context = &work}));
+}
+
+// --- [RESOURCES]
+
+auto load_library(id<MTLDevice> device, std::span<const std::uint8_t> archive) -> std::expected<id<MTLLibrary>, values::Rhino_error> {
+    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
+    NSError* error = nil;
+    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
+    return made(library, error, @"viewport Metal library");
+}
+
+auto bind_bytes(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) -> std::expected<void, values::Rhino_error> {
+    const bool inlined = bytes.size() <= inline_bytes;
+    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
+    const auto given = [stages](MTLRenderStages stage) { return (stages & stage) != 0U ? std::optional{stage} : std::nullopt; };
+    const auto vertex = [&](MTLRenderStages) { inlined ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setVertexBuffer:buffer offset:0U atIndex:index]; };
+    const auto fragment = [&](MTLRenderStages) { inlined ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index]; };
+    return values::require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
+        std::ranges::for_each(given(MTLRenderStageVertex), vertex);
+        std::ranges::for_each(given(MTLRenderStageFragment), fragment);
+    });
+}
+
+}

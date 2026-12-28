@@ -14,7 +14,7 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
     internal PaintTarget Target
         => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
             Icon.Art art => Pass.ArtFrame(Layout, art),
-            Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(Pass.Resources, OutlineKey.Glyph(shape, Layout, shape.Set.Box), color)),
+            Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(Pass.Resources, OutlineKey.Glyph(shape, Layout, shape.Grid.Box), color)),
         }) {
             Corners = Layout.Corners,
             Clock = (float)Pass.Time(Layout).TotalSeconds,
@@ -46,25 +46,25 @@ internal static class Fills {
                 ? parent.Children.Rev() : parent.Children;
     }
 
-    internal static Option<SKPaint> Painted(FillContext held, Material material)
-        => material switch {
-            Material.Solid solid => held.Color(solid.Color).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color, None)),
-            Material.Hatch hatch => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(hatch.Inputs), () => held.Color(hatch.Color).Map(color => hatch.Lined(color))),
-            Material.Skin => held.Pass.Cache.Solid(held.Pass.Resources, SKColors.Black, None),
-            Material.Gradient or Material.Drawn or Material.Noise or Material.Image or Material.Art
-                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(material.Inputs), () => material.Shader(held.Target).Map(shader => shader.Using(owned => new SKPaint {
-                    IsAntialias = true, Shader = owned, IsDither = material is Material.Gradient or Material.Drawn,
+    internal static Option<SKPaint> Painted(FillContext held, Paint fill)
+        => fill switch {
+            Paint.Solid solid => held.Color(solid.Color).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color, None)),
+            Paint.Hatch hatch => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(hatch.Inputs), () => held.Color(hatch.Color).Map(color => hatch.Lined(color))),
+            Paint.NinePatch => held.Pass.Cache.Solid(held.Pass.Resources, SKColors.Black, None),
+            Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art
+                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(fill.Inputs), () => fill.Shader(held.Target).Map(shader => shader.Using(owned => new SKPaint {
+                    IsAntialias = true, Shader = owned, IsDither = fill is Paint.Gradient or Paint.Effect,
                 }))),
         };
 
-    internal static void Draw(SKCanvas canvas, Outline shape, SKRect frame, Material material, SKPaint paint) {
-        bool clipped = material is Material.Hatch or Material.Skin;
+    internal static void Draw(SKCanvas canvas, Outline shape, SKRect frame, Paint fill, SKPaint paint) {
+        bool clipped = fill is Paint.Hatch or Paint.NinePatch;
         using CanvasScope restore = new(canvas, save: clipped);
         if (clipped)
             shape.Clip(canvas, SKClipOperation.Intersect);
 
-        if (material is Material.Skin skin) {
-            skin.Draw(canvas, frame, paint);
+        if (fill is Paint.NinePatch patch) {
+            patch.Draw(canvas, frame, paint);
             return;
         }
 

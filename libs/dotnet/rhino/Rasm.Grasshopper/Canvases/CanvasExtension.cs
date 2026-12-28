@@ -11,7 +11,6 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Framework;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;

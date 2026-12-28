@@ -79,6 +79,7 @@ fn live_filter_and_sort_follow_computed_changes_in_another_workbook() -> Result<
         sort: vec![Sort { field: COUNT, descending: true, blanks_first: false }],
         group: vec![GroupBy::Value(COUNT)],
         fields: Some(vec![NAME, COUNT]),
+        ..View::default()
     };
     let mut live = view.live(&data, PROJECTS)?;
     let mut displayed = live.rows().collect::<Vec<_>>();

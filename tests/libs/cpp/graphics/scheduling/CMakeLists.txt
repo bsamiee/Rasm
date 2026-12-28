@@ -1,15 +1,12 @@
 project(rasm-scheduling-tests LANGUAGES CXX OBJCXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(rasm-scheduling-tests schedule_test.mm)
-target_link_libraries(rasm-scheduling-tests PRIVATE rasm-scheduling rasm-test-metal)
-target_include_directories(rasm-scheduling-tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-catch2_suite(rasm-scheduling-tests TIMEOUT 30)
+# --- [CASES]
+
+add_metal_executable(${PROJECT_NAME} SOURCES "*_test.mm" LIBRARIES rasm-scheduling rasm-test-metal)
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+discover_cases(${PROJECT_NAME})
 
 # --- [LAYOUTS]
 

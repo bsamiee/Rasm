@@ -7,7 +7,7 @@
 
 #include "bench/runner.hpp"
 #include "deformation.hpp"
-#include "rhino/runtime.hpp"
+#include "rhino_host/runtime.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

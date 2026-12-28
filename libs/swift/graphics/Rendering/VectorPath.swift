@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import MemberwiseInit
 public import ShadingLayout
 public import VectorLayout
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,6 +29,50 @@ extension VectorSegment {
             }
         return [curve.start, curve.start_control, curve.end_control, curve.end]
     }
+
+    // --- [CURVES]
+
+    package func quadratics(within tolerance: Float, depth: Int = 12) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        switch self {
+        case _ where !controls.allSatisfy(\.isFinite): []
+        case .line(let start, let end): [(start, 0.5 * start + 0.5 * end, end)]
+        case .quadratic(let start, let control, let end): [(start, control, end)]
+        case .cubic(let start, let first, let second, let end): Self.quadratics(start, first, second, end, within: tolerance, depth: depth)
+        }
+    }
+
+    private static func quadratics(
+        _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, within tolerance: Float, depth: Int
+    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        let thirdDifference = (d - a) - 3 * (c - b)
+        switch simd_length_squared(thirdDifference) / 432 {
+        case (tolerance * tolerance).nextUp... where depth > 0:
+            let ab = 0.5 * a + 0.5 * b
+            let bc = 0.5 * b + 0.5 * c
+            let cd = 0.5 * c + 0.5 * d
+            let first = 0.5 * ab + 0.5 * bc
+            let second = 0.5 * bc + 0.5 * cd
+            let middle = 0.5 * first + 0.5 * second
+            return quadratics(a, ab, first, middle, within: tolerance, depth: depth - 1) + quadratics(middle, second, cd, d, within: tolerance, depth: depth - 1)
+        default: return [(a, 0.5 * (b + c) + 0.25 * ((b - a) + (c - d)), d)]
+        }
+    }
+
+    public static func monotonicQuadratics(
+        from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>
+    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        let incoming = control - start
+        let bend = incoming - (end - control)
+        let turns = [(incoming.x, bend.x), (incoming.y, bend.y)].compactMap { speed, change -> Float? in
+            let turn = speed / change
+            return abs(change) > 1e-6 && turn > 1e-4 && turn < 1 - 1e-4 ? turn : nil
+        }
+        let stops: [Float] = [0] + turns.sorted().uniqued() + [1]
+        func blossom(_ u: Float, _ v: Float) -> SIMD2<Float> { (1 - v) * ((1 - u) * start + u * control) + v * ((1 - u) * control + u * end) }
+        return [start, control, end].allSatisfy(\.isFinite) ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
+    }
+
+    // --- [PATHS]
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
         subpaths(of: path, transform: transform, closingOpenSubpaths: closingOpenSubpaths).map(\.closedSegments)
@@ -101,10 +146,12 @@ extension VectorSegment {
         default: segments
         }
     }
+}
 
-    static func inferred(_ segments: [VectorSegment]) -> [Self] {
+extension [VectorSubpath] {
+    public static func connecting(_ segments: [VectorSegment]) -> Self {
         segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }.map { chunk in
-            Self(segments: Array(chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
+            VectorSubpath(segments: Array(chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
         }
     }
 }
@@ -115,8 +162,6 @@ public struct VectorClip: Equatable, Sendable {
     public let opacity: Float
 
     public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
-
-    public init(segments: [VectorSegment], fillRule: vector_fill_rule = .non_zero, opacity: Float = 1) { self.init(subpaths: VectorSubpath.inferred(segments), fillRule: fillRule, opacity: opacity) }
 
     public init(subpaths: [VectorSubpath], fillRule: vector_fill_rule = .non_zero, opacity: Float = 1) {
         self.subpaths = subpaths
@@ -155,42 +200,18 @@ extension VectorClip {
     public var space: vector_width_space = .path
 }
 
-public struct VectorPath: Equatable, Sendable {
-    public let subpaths: [VectorSubpath]
-    public let fillColor: SIMD4<Float>
-    public let strokeColor: SIMD4<Float>
-    public let strokeWidth: Float
-    public let strokeWidthUnit: vector_length_unit
-    public let strokeStyle: VectorStrokeStyle
-    public let fillRule: vector_fill_rule
-    public let blendMode: Blending_mode_code
-    public let clips: [VectorClip]
+@MemberwiseInit(.public) public struct VectorPath: Equatable, Sendable {
+    public var subpaths: [VectorSubpath]
+    public var fillColor: SIMD4<Float>
+    public var strokeColor: SIMD4<Float> = .zero
+    public var strokeWidth: Float = 0
+    public var strokeWidthUnit: vector_length_unit = .pixels
+    public var strokeStyle: VectorStrokeStyle = .standard
+    public var fillRule: vector_fill_rule = .non_zero
+    public var blendMode: Blending_mode_code = .blending_mode_code_normal
+    public var clips: [VectorClip] = []
 
     public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
-
-    public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: vector_length_unit = .pixels,
-        strokeStyle: VectorStrokeStyle = .standard, fillRule: vector_fill_rule = .non_zero, blendMode: Blending_mode_code = .blending_mode_code_normal, clips: [VectorClip] = []
-    ) {
-        self.init(
-            subpaths: VectorSubpath.inferred(segments), fillColor: fillColor, strokeColor: strokeColor, strokeWidth: strokeWidth, strokeWidthUnit: strokeWidthUnit, strokeStyle: strokeStyle,
-            fillRule: fillRule, blendMode: blendMode, clips: clips)
-    }
-
-    public init(
-        subpaths: [VectorSubpath], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: vector_length_unit = .pixels,
-        strokeStyle: VectorStrokeStyle = .standard, fillRule: vector_fill_rule = .non_zero, blendMode: Blending_mode_code = .blending_mode_code_normal, clips: [VectorClip] = []
-    ) {
-        self.subpaths = subpaths
-        self.fillColor = fillColor
-        self.strokeColor = strokeColor
-        self.strokeWidth = strokeWidth
-        self.strokeWidthUnit = strokeWidthUnit
-        self.strokeStyle = strokeStyle
-        self.fillRule = fillRule
-        self.blendMode = blendMode
-        self.clips = clips
-    }
 }
 
 extension VectorPath {
@@ -211,3 +232,7 @@ extension VectorPath {
         self.init(subpaths: subpaths, fillColor: color, blendMode: blendMode, clips: clips)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SIMD2<Float> { package var isFinite: Bool { x.isFinite && y.isFinite } }

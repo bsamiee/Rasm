@@ -9,12 +9,12 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -54,7 +54,7 @@ internal static class CoreImageRendering {
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination)
+    internal static IO<Unit> Palettized(CommandScope scope, Palettized palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination)
         => (from extent in input.Colored
             from entries in palette.Source switch {
                 PaletteSource.Reduced reduced => Reduce(scope, input, extent, reduced.Count),
@@ -126,7 +126,7 @@ internal static class CoreImageRendering {
 
     // --- [GLYPHS]
 
-    internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) {
+    internal static IO<Unit> Glyphs(CommandScope scope, Tiling.Glyphs field, MPSImage destination) {
         int side = field.Side;
         int rows = field.Extent.Height / side;
         Seq<(int Index, string Item)> ink = toSeq(field.Elements.Index()).Filter(static held => !string.IsNullOrWhiteSpace(held.Item)).Strict();
@@ -197,7 +197,7 @@ internal static class CoreImageRendering {
 
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, string operation, long units, bool flipped)
         => from extent in destination.Colored
-           from context in IO.lift(scope.Encoder.Context.Value)
+           from context in IO.lift(scope.Renderer.Context.Value)
            from counted in IO.lift(() => scope.Stream.Settled().Spent(operation, units))
            let root = scope.Stream.RootCommandBuffer
            from target in use(() => new CIRenderDestination(destination.Texture, root) {

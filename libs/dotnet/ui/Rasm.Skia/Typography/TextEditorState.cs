@@ -1,7 +1,11 @@
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using ICU4N.Text;
+using Meziantou.Framework;
 using Rasm.Skia.Editing.Properties;
 using SkiaSharp;
+using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
@@ -12,6 +16,8 @@ public enum TextMove {
     Right,
     WordLeft,
     WordRight,
+    LineLeft,
+    LineRight,
     LineStart,
     LineEnd,
     Up,
@@ -128,7 +134,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
             (false, _, _) => end,
             (true, true, _) => LineEdge(start, forward, typeset),
             (true, false, true) => WordStep(Selection.Text, start, forward, typeset),
-            (true, false, false) => GraphemeStep(Selection.Text, start, forward, typeset),
+            (true, false, false) => forward ? GraphemeStep(Selection.Text, start, forward: true, typeset) : ErasedFrom(Selection.Text, start, typeset),
         };
         Change kind = (start == end && !byWord && !toLineEnd, forward) switch {
             (true, true) => Change.ForwardDelete,
@@ -144,15 +150,17 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         (int start, int end) = Selection.Range;
         int focus = TextSelection.ClampUtf16(Selection.Text, Selection.Focus);
         Option<Typeset> matched = TextSource.Matching(Selection.Text, typeset);
-        Option<CaretGeometry> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
+        Option<TextCaret> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
         bool forward = (move is TextMove.Right or TextMove.WordRight) != caret.Exists(static held => held.IsRtl);
+        bool ending = move is TextMove.LineEnd || (move is TextMove.LineLeft or TextMove.LineRight
+            && (move is TextMove.LineRight) != matched.Exists(set => set.DirectionAt(focus) is TextDirection.RTL));
         ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) step = move switch {
             TextMove.Left or TextMove.Right when !extend && start < end => ((forward ? end : start, CaretAffinity.Leading), None),
             TextMove.Left or TextMove.Right => (matched.Map(set => set.StepVisual(focus, Selection.Affinity, move is TextMove.Right))
                 .IfNone(() => (GraphemeStep(Selection.Text, focus, move is TextMove.Right, None), CaretAffinity.Leading)), None),
             TextMove.WordLeft or TextMove.WordRight => ((WordStep(Selection.Text, focus, forward, matched), CaretAffinity.Leading), None),
-            TextMove.LineStart => ((LineEdge(focus, forward: false, matched), CaretAffinity.Leading), None),
-            TextMove.LineEnd => ((LineEdge(focus, forward: true, matched), CaretAffinity.Trailing), None),
+            TextMove.LineLeft or TextMove.LineRight or TextMove.LineStart or TextMove.LineEnd
+                => ((LineEdge(focus, ending, matched), ending ? CaretAffinity.Trailing : CaretAffinity.Leading), None),
             TextMove.Up or TextMove.Down or TextMove.PageUp or TextMove.PageDown => VerticalStep(Selection.Text, move is TextMove.Up or TextMove.PageUp,
                 move is TextMove.PageUp or TextMove.PageDown ? pageHeight : 0f, PreferredX, matched, caret),
             TextMove.DocumentStart => ((0, CaretAffinity.Leading), None),
@@ -223,7 +231,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
     // --- [BOUNDARIES]
 
     private static ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) VerticalStep(
-        string text, bool up, float distance, Option<float> preferredX, Option<Typeset> typeset, Option<CaretGeometry> caret) {
+        string text, bool up, float distance, Option<float> preferredX, Option<Typeset> typeset, Option<TextCaret> caret) {
         Option<float> x = preferredX || caret.Map(static held => held.Primary.Left);
         return (from set in typeset
                 from current in caret
@@ -242,6 +250,17 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
     private static int GraphemeStep(string text, int offset, bool forward, Option<Typeset> typeset) {
         ReadOnlySpan<int> edges = TextSource.Graphemes(text, typeset).AsSpan();
         return edges[int.Clamp(forward ? Paragraph.Past(edges, offset) : Paragraph.Past(edges, offset - 1) - 1, 0, edges.Length - 1)];
+    }
+
+    private static int ErasedFrom(string text, int offset, Option<Typeset> typeset) {
+        const int ZeroWidthNonJoiner = 0x200C;
+        int first = GraphemeStep(text, offset, forward: false, typeset);
+        return Rune.DecodeFromUtf16(text.AsSpan(first..offset), out Rune letter, out _) is OperationStatus.Done
+            && Rune.DecodeLastFromUtf16(text.AsSpan(first..offset), out Rune last, out int length) is OperationStatus.Done
+            && (last.Value is ZeroWidthNonJoiner || (Rune.GetUnicodeCategory(letter) is UnicodeCategory.OtherLetter
+                && !UnicodeProperties.HasBinaryProperty(last.Value, UnicodeBinaryProperty.VariationSelector)
+                && UnicodeProperties.GetGraphemeClusterBreak(last.Value) is not (UnicodeGraphemeClusterBreak.L or UnicodeGraphemeClusterBreak.V or UnicodeGraphemeClusterBreak.T)))
+            ? offset - length : first;
     }
 
     private static int WordStep(string text, int offset, bool forward, Option<Typeset> typeset) {

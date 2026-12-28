@@ -20,7 +20,7 @@ namespace Rasm.Skia.Tests.Typography;
 public sealed class TypesettingTests(RasterFixture raster) {
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
-        Look mask = RasterFixture.Styled(ViewStyle.Unpainted with {
+        ElementStyle mask = RasterFixture.Styled(ViewStyle.Unpainted with {
             Face = new TextFace {
                 Replacement = '|',
                 LetterSpacing = 4f,

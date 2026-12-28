@@ -325,30 +325,6 @@ auto consume(int count) { return [count](this auto&&) { return count; }; }
 `,
     },
     {
-        rule: 'loop-accumulator',
-        unit: 'loop-fold.cpp',
-        source: `#include <array>
-#include <vector>
-auto total(const std::array<int, 3>& values) {
-    auto result = 0;
-    for (int value : values) { result += value; } // diagnostic
-    return result;
-}
-auto collect(const std::array<int, 3>& values) {
-    std::vector<int> doubled;
-    for (int value : values) { doubled.push_back(2 * value); } // diagnostic
-    return doubled;
-}
-auto reduce_to_limit(int count) {
-    while (count > 4) { --count; }
-    return count;
-}
-void fill(std::vector<int>& output, const std::array<int, 3>& values) {
-    for (int value : values) { output.push_back(2 * value); }
-}
-`,
-    },
-    {
         rule: 'ambient-input',
         unit: 'clock.cpp',
         source: `#include <chrono>
@@ -629,21 +605,6 @@ auto read(Panel& panel) -> std::optional<int> { return find(&panel).transform([]
 `,
     },
     {
-        rule: 'special-members',
-        unit: 'special.cpp',
-        source: `struct Owner { int* held; ~Owner(); }; // diagnostic
-struct Copied { int value; Copied(const Copied& source); }; // diagnostic
-struct Pinned { ~Pinned(); Pinned(Pinned&&) = delete; };
-struct Released { ~Released(); Released(const Released&) = delete; auto operator=(const Released&) -> Released& = delete; };
-struct Paired { ~Paired(); Paired(const Paired& source); auto operator=(const Paired& source) -> Paired&; };
-struct Plain { int value; };
-auto copied(const Owner& owner) -> Owner { return owner; }
-auto assigned(Copied& target, const Copied& source) -> void { target = source; }
-auto paired(Paired& target, const Paired& source) -> void { target = source; }
-auto plain(Plain& target, const Plain& source) -> void { target = source; }
-`,
-    },
-    {
         rule: 'self-assignment',
         unit: 'assignment.cpp',
         source: `#include <optional>
@@ -747,13 +708,15 @@ auto inserted(std::vector<int>& rows) -> void { const auto _ = rows.emplace_back
         unit: 'move.cpp',
         source: `#include <string>
 #include <utility>
+#include <vector>
 struct Legacy {
     Legacy();
     Legacy(const Legacy& other);
     auto operator=(const Legacy& other) -> Legacy&;
 };
 auto take(Legacy value) -> void;
-auto copied(Legacy value) -> void { take(std::move(value)); } // diagnostic
+auto bound(Legacy value) -> void { take(std::move(value)); }
+auto copied(std::vector<Legacy>& rows, Legacy value) -> void { rows.push_back(std::move(value)); } // diagnostic
 auto store(std::string value) -> void;
 auto moved(std::string value) -> void { store(std::move(value)); }
 `,

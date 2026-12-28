@@ -4,11 +4,11 @@
 
 #include "bake.h"
 #include "graphics/imaging/relief/conversion.h"
-#include "graphics/imaging/relief/exposure.h"
+#include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/imaging/relief/transport.h"
-#include "graphics/imaging/relief/weathering.h"
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -219,8 +219,8 @@ typedef struct material_given {
 
 typedef struct material_passes {
     const Relief_relaxation* _Nullable relaxation MEANING("Passes over the heights found from normals, null for 8 of 0.8");
-    const Relief_exposure* _Nullable exposure MEANING("Search for the sky, null for an open one. A radius of 0 is a sixteenth of the shorter side, counts of 0 are 8");
-    const Relief_weathering* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
+    const Relief_sky_view* _Nullable exposure MEANING("Search for the sky, null for an open one. A radius of 0 is a sixteenth of the shorter side, counts of 0 are 8");
+    const Relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");

@@ -10,13 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
     public sealed record AtStations(Spacing Spacing) : CurveDivision;
 
-    public sealed record ByPlane(Plane Plane) : CurveDivision;
-
-    public sealed record BySurface(Surface Surface) : CurveDivision;
-
-    public sealed record ByBrep(Brep Brep) : CurveDivision;
-
-    public sealed record ByCurves(Seq<Curve> Curves) : CurveDivision;
+    public sealed record By(params Seq<CurveCutter> Cutters) : CurveDivision;
 
     public sealed record Segments : CurveDivision;
 
@@ -25,18 +19,13 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
     }
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Curve curve)
-        => Calls.OnGeometry(this switch {
-            BySurface surface => [curve, surface.Surface],
-            ByBrep brep => [curve, brep.Brep],
-            ByCurves cutters => curve.Cons(cutters.Curves).Map(static GeometryBase (held) => held),
-            AtStations or ByPlane or Segments or Beziers => [curve],
-        }, (this switch {
+        => Calls.OnGeometry([curve, .. this is By division ? division.Cutters.Bind(static cutter => cutter.Geometry) : []], (this switch {
             AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
-            ByPlane { Plane: var plane } => Calls.Many(() => curve.Split(plane, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            BySurface { Surface: var surface } => Calls.Many(() => curve.Split(surface, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            ByBrep { Brep: var brep } => Calls.Many(() => curve.Split(brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            ByCurves { Curves: var cutters } =>
-                from crossed in Calls.Each(cutters.Map(cutter => new CurveCrossing.WithCurve(cutter).Run(conditions, curve)))
+            By { Cutters: [Plane plane] } => Calls.Many(() => curve.Split(plane, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            By { Cutters: [Surface surface] } => Calls.Many(() => curve.Split(surface, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            By { Cutters: [Brep brep] } => Calls.Many(() => curve.Split(brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            By { Cutters: var cutters } =>
+                from crossed in Calls.Each(cutters.Map(cutter => new CurveCrossing.With(cutter).Run(conditions, curve)))
                 let stations = crossed.Bind(static events => events.Events).Bind(static found => found switch {
                     CurveEvent.Touch touch => Seq(touch.Parameter),
                     CurveEvent.Overlap overlap => Seq(overlap.Domain.T0, overlap.Domain.T1),

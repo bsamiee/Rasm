@@ -14,6 +14,8 @@ Tags:
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
+    - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
+    - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Composited_limit, EnumKind: CFClosedEnum }
     - { Name: Mask_operation_code, EnumKind: CFClosedEnum }
@@ -30,6 +32,7 @@ Tags:
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
     - { Name: Code_curve_code, EnumKind: CFClosedEnum }
     - { Name: Threshold_code, EnumKind: CFClosedEnum }
+    - { Name: Tone_curve_white, EnumKind: CFClosedEnum }
     - { Name: film_stock_code, EnumKind: CFClosedEnum }
     - { Name: film_stage_code, EnumKind: CFClosedEnum }
     - { Name: film_spread_code, EnumKind: CFClosedEnum }
@@ -39,12 +42,18 @@ Tags:
     - { Name: Glitch_limit, EnumKind: CFClosedEnum }
     - { Name: Engraved_lines, SwiftConformsTo: Swift.Equatable }
     - { Name: Codec_limit, EnumKind: CFClosedEnum }
+    - { Name: Codec_unknown_motion, EnumKind: CFClosedEnum }
     - { Name: Jpeg_limit, EnumKind: CFClosedEnum }
     - { Name: Jpeg_color_code, EnumKind: CFClosedEnum }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Coordinate_map_code, EnumKind: CFClosedEnum }
+    - { Name: Warp_map_code, EnumKind: CFClosedEnum }
+    - { Name: Warp_reading, EnumKind: CFClosedEnum }
+    - { Name: Warp_unrolling, EnumKind: CFClosedEnum }
+    - { Name: Warp_content, EnumKind: CFClosedEnum }
+    - { Name: Warp_sides, EnumKind: CFClosedEnum }
     - { Name: Displacement_code, EnumKind: CFClosedEnum }
     - { Name: Glyph_coloring_code, EnumKind: CFClosedEnum }
     - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
@@ -74,8 +83,8 @@ Enumerators:
     - { Name: jpeg_color_code_ratio420, SwiftName: yCbCr420 }
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
-    - { Name: flare_face_limit, SwiftName: Lens_ghosts.maximumFaces }
-    - { Name: flare_reflection_columns, SwiftName: Lens_ghosts.columns }
+    - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
+    - { Name: flare_reflection_columns, SwiftName: Lens_prescription.reflectionColumns }
     - { Name: fourier_tile_side, SwiftName: Fourier_tiles.side }
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
@@ -91,13 +100,27 @@ Enumerators:
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
 Globals:
+    - { Name: codec_motion_blocks, SwiftName: Codec_motion.blocks }
+    - { Name: codec_motion_macroblocks, SwiftName: Codec_motion.macroblocks }
     - { Name: codec_prediction_stream, SwiftName: Codec_prediction.stream }
     - { Name: codec_prediction_packet_loss, SwiftName: Codec_prediction.packetLoss }
     - { Name: codec_prediction_stale_color, SwiftName: Codec_prediction.staleColor }
     - { Name: codec_prediction_datamosh, SwiftName: Codec_prediction.datamosh }
+    - { Name: codec_prediction_datamosh_arriving, SwiftName: Codec_prediction.datamoshArriving }
     - { Name: codec_prediction_datamosh_bloom, SwiftName: Codec_prediction.datamoshBloom }
     - { Name: engraved_lines_first, SwiftName: Engraved_lines.first }
     - { Name: engraved_lines_crossing, SwiftName: Engraved_lines.crossing }
+    - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }
+    - { Name: film_gauge_academy35, SwiftName: Film_gauge.academy35 }
+    - { Name: film_gauge_vistavision, SwiftName: Film_gauge.vistaVision }
+    - { Name: film_gauge_large65, SwiftName: Film_gauge.large65 }
+    - { Name: film_gauge_imax, SwiftName: Film_gauge.imax }
+    - { Name: film_gauge_super16, SwiftName: Film_gauge.super16 }
+    - { Name: film_gauge_standard16, SwiftName: Film_gauge.standard16 }
+    - { Name: film_gauge_super8, SwiftName: Film_gauge.super8 }
+    - { Name: film_gauge_standard8, SwiftName: Film_gauge.standard8 }
+    - { Name: film_gauge_still35, SwiftName: Film_gauge.still35 }
+    - { Name: film_gauge_medium645, SwiftName: Film_gauge.medium645 }
     - { Name: ink_newsprint_black, SwiftName: Print_ink.newsprintBlack }
     - { Name: ink_newsprint_cyan, SwiftName: Print_ink.newsprintCyan }
     - { Name: ink_newsprint_magenta, SwiftName: Print_ink.newsprintMagenta }
@@ -259,6 +282,8 @@ Globals:
     - { Name: video_path_super_vhs, SwiftName: Video_path.superVhs }
     - { Name: video_path_betacam_sp, SwiftName: Video_path.betacamSp }
 Functions:
+    - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
+    - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }
     - { Name: pixel_format_layout, SwiftName: 'pixel_layout.init(format:options:)' }
     - { Name: pixel_transfer_footprint, SwiftName: 'pixel_transfer.init(block:extent:rowStride:imageStride:)' }
     - { Name: pixel_texture_maximum_width, SwiftName: 'pixel_block.maximumTextureWidth(on:type:)' }

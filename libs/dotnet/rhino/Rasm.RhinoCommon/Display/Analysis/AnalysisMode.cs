@@ -14,17 +14,7 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct AnalysisObjectId(uint DocumentSerial, Guid ObjectId, uint RuntimeSerialNumber) {
-    public static AnalysisObjectId Of(RhinoDoc doc, RhinoObject obj) => new(doc.RuntimeSerialNumber, obj.Id, obj.RuntimeSerialNumber);
-}
-
-public sealed record AnalysisApplyResult(
-    uint DocumentSerial,
-    Guid ModeId,
-    Seq<AnalysisObjectId> Changed,
-    Seq<AnalysisObjectId> Unchanged,
-    Seq<AnalysisObjectId> Unsupported,
-    Seq<Guid> Missing);
+public sealed record AnalysisChange(Seq<Guid> Changed, Seq<Guid> Unchanged, Seq<Guid> Unsupported, Seq<Guid> Missing);
 
 public record AnalysisMode(Guid Id) {
     public static AnalysisMode<EdgeAnalysisSettingsState> Edge { get; } = new(
@@ -107,44 +97,30 @@ public record AnalysisMode(Guid Id) {
     public static IO<AnalysisMode> Register<TMode>() where TMode : VisualAnalysisMode, new()
         => Calls.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 
-    public IO<Seq<Guid>> Apply(RhinoDoc doc, Seq<RhinoObject> objects, Func<RhinoObject, bool> enabled, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(objects, (obj, index) =>
-            Fault.Unless(obj.EnableVisualAnalysisMode(mode, enabled(obj)), RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
+    // --- [OBJECTS]
 
-    public IO<AnalysisApplyResult> Set(RhinoDoc doc, ObjectTarget target, bool enabled, Redraw redraw, Option<ObjectType> supportedKinds = default)
-        => (target switch {
-            ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct().Fold(
-                (Found: Seq<RhinoObject>(), Missing: Seq<Guid>()),
-                (state, id) => doc.Objects.FindId(id) is { IsDeleted: false } found
-                    ? (state.Found.Add(found), state.Missing)
-                    : (state.Found, state.Missing.Add(id)))),
-            _ => target.In(doc).Map(static found => (Found: found, Missing: Seq<Guid>())),
-        }).Bind(resolved => SetResolved(doc, resolved.Found, resolved.Missing, _ => enabled, redraw, supportedKinds)).OnMainThread;
+    public IO<AnalysisChange> Set(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw)
+        => Switched(doc, target, enabled, redraw).Map(static row => row.Change);
 
-    public IO<AnalysisApplyResult> Set(RhinoDoc doc, Seq<RhinoObject> objects, Func<RhinoObject, bool> enabled, Redraw redraw, Option<ObjectType> supportedKinds = default)
-        => SetResolved(doc, objects, [], enabled, redraw, supportedKinds).OnMainThread;
-
-    public IO<AnalysisApplyResult> Enable(RhinoDoc doc, ObjectTarget target, Redraw redraw, Option<ObjectType> supportedKinds = default)
+    public IO<AnalysisChange> Enable(RhinoDoc doc, ObjectTarget target, Redraw redraw)
         => (from closed in IO.lift(static () => Ref(value: false))
             from watched in DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(doc).Within(_ => closed.Exchange(static _ => true).Map(unit))
-            from activation in Scopes.Acquired(Set(doc, target, enabled: true, new Redraw.Silent(), supportedKinds),
-                held => IO.lift(() => closed.Value || held.Changed.IsEmpty)
-                    .Bind(done => done ? unitIO : Optional(RhinoDoc.FromRuntimeSerialNumber(held.DocumentSerial)).Match(
-                        Some: open => Disable(open, held.Changed, redraw), None: static () => unitIO)).OnMainThread.Uninterrupted)
-            from drawn in when(!activation.Changed.IsEmpty, Commits.Drawn(doc, redraw, unitIO)).As()
-            select activation).OnMainThread.BracketFail();
+            let document = doc.RuntimeSerialNumber
+            from switched in Scopes.Acquired(Switched(doc, target, static _ => true, new Redraw.Silent()),
+                held => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(document)).Filter(_ => !closed.Value && !held.Serials.IsEmpty))
+                    .Bind(open => open.Traverse(live => Disabled(live, held.Serials, redraw)).As().Map(unit)).OnMainThread.Uninterrupted)
+            from drawn in when(!switched.Serials.IsEmpty, Commits.Drawn(doc, redraw, unitIO)).As()
+            select switched.Change).OnMainThread.BracketFail();
 
-    private IO<Unit> Disable(RhinoDoc doc, Seq<AnalysisObjectId> enabled, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(enabled, (item, index) =>
-            doc.Objects.FindId(item.ObjectId) is { IsDeleted: false } current
-                && current.RuntimeSerialNumber == item.RuntimeSerialNumber && current.InVisualAnalysisMode(mode)
-                ? Fault.Unless(current.EnableVisualAnalysisMode(mode, enable: false), RhinoReason.Declined, item, index)
+    private IO<Unit> Disabled(RhinoDoc doc, Seq<uint> serials, Redraw redraw)
+        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(serials, (serial, index) =>
+            RhinoObject.FromRuntimeSerialNumber(serial) is { IsDeleted: false } current
+                && current.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber && current.InVisualAnalysisMode(mode)
+                ? Fault.Unless(current.EnableVisualAnalysisMode(mode, enable: false), RhinoReason.Declined, current.Id, index)
                 : unit)).Map(unit));
 
-    public IO<Seq<AnalysisObjectId>> Active(RhinoDoc doc)
-        => Calls.Of(() => VisualAnalysisMode.Find(Id))
-            .Bind(mode => IO.lift(() => ActiveObjects(doc, mode).Map(obj => AnalysisObjectId.Of(doc, obj)).Strict()))
-            .OnMainThread;
+    public IO<Seq<Guid>> Active(RhinoDoc doc)
+        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => IO.lift(() => ActiveObjects(doc, mode).Map(static obj => obj.Id).Strict())).OnMainThread;
 
     public IO<Seq<Guid>> Refresh(RhinoDoc doc, Redraw redraw)
         => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(
@@ -159,44 +135,38 @@ public record AnalysisMode(Guid Id) {
             .Filter(obj => obj.InVisualAnalysisMode(mode))
             .Strict();
 
-    private IO<AnalysisApplyResult> SetResolved(
-        RhinoDoc doc, Seq<RhinoObject> objects, Seq<Guid> missingIds, Func<RhinoObject, bool> enabled, Redraw redraw, Option<ObjectType> supportedKinds)
-        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => {
-            IO<AnalysisApplyResult> apply = IO.lift(() => toSeq(objects.DistinctBy(static obj => obj.Id)).Fold(
-                new AnalysisApplyResult(doc.RuntimeSerialNumber, Id, [], [], [], missingIds),
-                (state, obj) => {
-                    if (obj.IsDeleted || obj.Document?.RuntimeSerialNumber != state.DocumentSerial)
-                        return state with { Missing = state.Missing.Add(obj.Id) };
-                    AnalysisObjectId item = AnalysisObjectId.Of(doc, obj);
-                    bool supported = supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj);
-                    return supported ? enabled(obj) switch {
-                        var wanted when obj.InVisualAnalysisMode(mode) == wanted => state with { Unchanged = state.Unchanged.Add(item) },
-                        var wanted when obj.EnableVisualAnalysisMode(mode, wanted) => state with { Changed = state.Changed.Add(item) },
-                        _ => state with { Unsupported = state.Unsupported.Add(item) },
-                    } : state with { Unsupported = state.Unsupported.Add(item) };
-                }));
-            return redraw is Redraw.Suppressed ? Commits.Drawn(doc, redraw, apply)
-                : apply.Bind(result => result.Changed.IsEmpty ? IO.pure(result) : Commits.Drawn(doc, redraw, IO.pure(result)));
-        }).OnMainThread;
+    private IO<(AnalysisChange Change, Seq<uint> Serials)> Switched(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw) {
+        return (from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
+                from found in target switch {
+                    ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct()
+                        .Map(id => (Id: id, Object: Optional(doc.Objects.FindId(id)).Filter(static held => !held.IsDeleted))).Strict()),
+                    _ => target.In(doc).Map(static objects => toSeq(objects.DistinctBy(static obj => obj.Id)).Map(static obj => (obj.Id, Object: Some(obj))).Strict()),
+                }
+                let switched = IO.lift(() => found.Fold(
+                    (Change: new AnalysisChange([], [], [], []), Serials: Seq<uint>()),
+                    (state, row) => row.Object.Match(
+                        Some: obj => !mode.ObjectSupportsAnalysisMode(obj) ? Refused(state, row.Id) : enabled(obj) switch {
+                            var wanted when obj.InVisualAnalysisMode(mode) == wanted
+                                => (state.Change with { Unchanged = state.Change.Unchanged.Add(row.Id) }, state.Serials),
+                            var wanted when obj.EnableVisualAnalysisMode(mode, wanted)
+                                => (state.Change with { Changed = state.Change.Changed.Add(row.Id) }, state.Serials.Add(obj.RuntimeSerialNumber)),
+                            _ => Refused(state, row.Id),
+                        },
+                        None: () => (state.Change with { Missing = state.Change.Missing.Add(row.Id) }, state.Serials))))
+                from drawn in redraw is Redraw.Suppressed ? Commits.Drawn(doc, redraw, switched)
+                    : switched.Bind(result => result.Serials.IsEmpty ? IO.pure(result) : Commits.Drawn(doc, redraw, IO.pure(result)))
+                select drawn).OnMainThread;
+
+        static (AnalysisChange Change, Seq<uint> Serials) Refused((AnalysisChange Change, Seq<uint> Serials) state, Guid id)
+            => (state.Change with { Unsupported = state.Change.Unsupported.Add(id) }, state.Serials);
+    }
 
     private IO<T> Applied<T>(RhinoDoc doc, Redraw redraw, Func<VisualAnalysisMode, IO<T>> apply)
         => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
 }
 
-public sealed class AnalysisSettingsLease<TSettings> where TSettings : class {
-    private readonly AnalysisMode<TSettings> _mode;
-
-    internal Ref<bool> Alive { get; } = Ref(value: true);
-
-    internal AnalysisSettingsLease(AnalysisMode<TSettings> mode) => _mode = mode;
-
-    public IO<bool> IsOwner => _mode.Access(this, None);
-    public IO<bool> Update(TSettings value) => _mode.Access(this, Some(value));
-    public IO<Unit> Claim(TSettings value) => _mode.Access(this, Some(value), claim: true).Map(unit);
-}
-
 public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
-    private sealed record Layer(AnalysisSettingsLease<TSettings> Owner, TSettings Applied, TSettings Prior);
+    private sealed record Layer(Atom<TSettings> Shown, TSettings Applied, TSettings Prior);
 
     private readonly Func<TSettings, TSettings, bool> _same;
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
@@ -210,37 +180,29 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
 
     public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : this(id, read, write, Conversions.Same) { }
 
-    public IO<Unit> Hold(TSettings value) => Lease(value).Map(unit);
+    public IO<Unit> Hold(Atom<TSettings> shown)
+        => Scopes.Acquired(Written(shown, shown.Value, claim: true).Map(_ => shown), Released)
+            .Bind(held => HostEvent.Of(held).Within(value => Written(held, value, claim: false)));
 
-    public IO<AnalysisSettingsLease<TSettings>> Lease(TSettings value)
-        => Scopes.Acquired(IO.lift(() => new AnalysisSettingsLease<TSettings>(this)).Bind(owner => owner.Claim(value).Map(_ => owner)), Release);
+    private IO<Unit> Written(Atom<TSettings> shown, TSettings value, bool claim)
+        => Settings.Read.Bind(live => {
+            Seq<Layer> held = _layers.Value;
+            Seq<Layer> active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : [];
+            bool top = active.Last.Exists(layer => ReferenceEquals(layer.Shown, shown));
+            return when(top || claim, (_same(live, value) ? IO.pure(live) : Settings.Write(value) >> Settings.Read)
+                .Bind(applied => _layers.Exchange(_ => top
+                    ? active.Init.Add(active[^1] with { Applied = applied })
+                    : Without(active, shown).Add(new Layer(shown, applied, live))).Map(unit))).As();
+        }).OnMainThread;
 
-    internal IO<bool> Access(AnalysisSettingsLease<TSettings> owner, Option<TSettings> replacement, bool claim = false)
-        => IO.lift(() => owner.Alive.Value).Bind(alive => alive
-            ? Settings.Read.Bind(live => {
-                Seq<Layer> held = _layers.Value;
-                Seq<Layer> active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : [];
-                bool owned = active.Last.Exists(layer => layer.Owner == owner);
-                return replacement.Filter(_ => owned || claim).Match(
-                    Some: next => (_same(live, next) ? IO.pure(live) : Settings.Store(next) >> Settings.Read)
-                        .Bind(applied => _layers.Exchange(_ => owned
-                            ? active.Init.Add(active[^1] with { Applied = applied })
-                            : Removed(active, owner).Add(new Layer(owner, applied, live))).Map(static _ => true)),
-                    None: () => IO.pure(owned));
-            })
-            : claim ? IO.fail<bool>(Fault.Of(RhinoReason.Unavailable, Id)) : IO.pure(value: false)).OnMainThread;
+    private IO<Unit> Released(Atom<TSettings> shown)
+        => _layers.Exchange(held => Without(held, shown)).Bind(prior => prior.Last.Filter(top => ReferenceEquals(top.Shown, shown)).Traverse(top =>
+            Settings.Read.Bind(live => _same(live, top.Applied)
+                ? _same(live, top.Prior) ? unitIO : Settings.Write(top.Prior)
+                : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
 
-    private IO<Unit> Release(AnalysisSettingsLease<TSettings> owner)
-        => (from ended in owner.Alive.Exchange(static _ => false)
-            from prior in _layers.Exchange(held => Removed(held, owner))
-            from restored in prior.Last.Filter(top => top.Owner == owner).Traverse(top =>
-                Settings.Read.Bind(live => _same(live, top.Applied)
-                    ? _same(live, top.Prior) ? unitIO : Settings.Store(top.Prior)
-                    : _layers.Exchange(static _ => []).Map(unit))).As()
-            select unit).OnMainThread.Uninterrupted;
-
-    private static Seq<Layer> Removed(Seq<Layer> layers, AnalysisSettingsLease<TSettings> owner)
-        => layers.Map(static (layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Owner == owner).Head.Match(
+    private static Seq<Layer> Without(Seq<Layer> layers, Atom<TSettings> shown)
+        => layers.Map(static (layer, index) => (Layer: layer, Index: index)).Filter(row => ReferenceEquals(row.Layer.Shown, shown)).Head.Match(
             Some: row => layers.Take(row.Index).Concat(layers.Skip(row.Index + 1)
                 .Map((layer, position) => position is 0 ? layer with { Prior = row.Layer.Prior } : layer)).Strict(),
             None: () => layers);

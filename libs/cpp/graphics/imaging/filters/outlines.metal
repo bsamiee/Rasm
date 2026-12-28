@@ -2,12 +2,13 @@
 
 #include "distance_transform.h"
 #include "edges.h"
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/instantiation.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #include "outlines.h"
 
@@ -143,5 +144,5 @@ INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_par
     constexpr auto clamp = metal_wrap_mode_code_clamp;
     const float coverage =
         parameters.wobble > 0.0F ? bilinear(labels, at + 0.5F, clamp, clamp, float2(0.0F), [&](const float4 label) { return float4(inked(label)); }).r : inked(labels.read(position));
-    output.write(coverage > 0.0F ? blend_normal_premul(coverage * light.read(uint2(0U)), held) : held, position);
+    output.write(coverage > 0.0F ? source_over(coverage * light.read(uint2(0U)), held) : held, position);
 }

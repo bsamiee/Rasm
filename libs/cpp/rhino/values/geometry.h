@@ -65,12 +65,6 @@ typedef struct rhino_arc {
     rhino_interval angle;
 } rhino_arc;
 
-typedef struct rhino_ellipse {
-    rhino_plane plane;
-    double radius1;
-    double radius2;
-} rhino_ellipse;
-
 typedef struct rhino_sphere {
     rhino_plane plane;
     double radius;
@@ -89,9 +83,9 @@ typedef struct rhino_mesh_parameters {
     double minimum_edge_length;
     double maximum_edge_length;
     double grid_aspect_ratio;
-    double grid_angle;
+    double grid_angle_radians;
     double grid_amplification;
-    double refine_angle;
+    double refine_angle_radians;
     int32_t grid_min_count;
     int32_t grid_max_count;
     uint32_t texture_range;

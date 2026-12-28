@@ -111,15 +111,16 @@ public enum SurfaceFinishEffect: Sendable {
         }
         public var authoredColors: Set<Color> { .stated(tint, light.color) }
 
-        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let scatter = stars?.record(at: context.time) ?? shader_scatter()
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let scatter = stars?.record(at: frame.context.time) ?? shader_scatter()
             let record = EffectsLayout.shader_foil(
-                stars: scatter, light: light.bearing(), center: orientation.resolve(context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
+                stars: scatter, light: light.bearing(), center: orientation.resolve(frame.context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
                 relief: relief.scaled(Float(max(0.25, scale)) / 1.5, depth: patternDepth.isFinite ? patternDepth : 0),
                 grating: grating ?? metal_grating(period: Float(min(max(scale, 0.3), 1000)), depth: 0.14, duty: 0.5), intensity: Float(min(max(intensity, 0), 1)),
-                phase: turn(Double(phaseShift) + phaseCyclesPerSecond * context.time), roughness: min(max(roughness, 0.02), 1), softness: min(max(starSoftness, 0), 1),
+                phase: turn(Double(phaseShift) + phaseCyclesPerSecond * frame.context.time), roughness: min(max(roughness, 0.02), 1), softness: min(max(starSoftness, 0), 1),
                 rocking: rocking.isFinite ? rocking : 0, crossing: min(max(crossing, 0), 1), seed: seed)
-            return EffectDraw(FinishFunction.foil, record, colors: [light.beam(tint, in: context)], images: stars?.pictures(in: size) ?? [], reach: scatter.reach(in: size))
+            return EffectDraw(
+                FinishFunction.foil, record, colors: [light.beam(tint, in: frame.context)], images: stars?.pictures(in: frame.bounds.size) ?? [], reach: scatter.reach(in: frame.bounds.size))
         }
     }
 
@@ -139,12 +140,14 @@ public enum SurfaceFinishEffect: Sendable {
         public var drivers: EffectDriver { orientation.drivers.union(flakes.drivers) }
         public var authoredColors: Set<Color> { .stated(tint, light.color) }
 
-        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let scatter = flakes.record(at: context.time)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let scatter = flakes.record(at: frame.context.time)
             let record = EffectsLayout.shader_glitter(
-                flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
-                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spike_gain: max(spikeGain, 0), spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
-            return EffectDraw(FinishFunction.glitter, record, colors: [light.beam(tint, in: context)], images: flakes.pictures(in: size), reach: scatter.reach(in: size))
+                flakes: scatter, light: light.bearing(offset: (orientation.resolve(frame.context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2),
+                roughness: min(max(roughness, 0.02), 1), opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spike_gain: max(spikeGain, 0),
+                spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
+            return EffectDraw(
+                FinishFunction.glitter, record, colors: [light.beam(tint, in: frame.context)], images: flakes.pictures(in: frame.bounds.size), reach: scatter.reach(in: frame.bounds.size))
         }
     }
 
@@ -173,14 +176,15 @@ public enum SurfaceFinishEffect: Sendable {
         public var drivers: EffectDriver { highlight.drivers }
         public var authoredColors: Set<Color> { [tint, specularColor, light.color] }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let lamp = MaterialLighting.Light(
-                direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: light.beam(specularColor, in: context)), angularRadius: light.angularRadius)
-            let room = MaterialLighting(roughness: Float(roughness), environment: 1, lights: [lamp]).illumination(in: context)
+                direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: light.beam(specularColor, in: frame.context)), angularRadius: light.angularRadius)
+            let room = MaterialLighting(roughness: Float(roughness), environment: 1, lights: [lamp]).illumination(in: frame.context)
             let record = shader_coat(
-                room: room.record, center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians), roughness: Float(min(max(roughness, 0.02), 1)),
-                metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength), dome: max(0, dome), relief: max(0, relief), seed: seed)
-            return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [context.resolveRGBA(tint)])
+                room: room.record, center: highlight.resolve(frame.context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians),
+                roughness: Float(min(max(roughness, 0.02), 1)), metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength),
+                dome: max(0, dome), relief: max(0, relief), seed: seed)
+            return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [frame.context.resolveRGBA(tint)])
         }
     }
 
@@ -196,13 +200,13 @@ public enum SurfaceFinishEffect: Sendable {
         public var drivers: EffectDriver { progress == nil && sweepsPerSecond.isFinite && sweepsPerSecond != 0 ? .clock : [] }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
-            let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
+            let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, Double(turn(frame.context.time * abs(sweepsPerSecond) * duty)) / duty) : 0
             let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
             let record = EffectsLayout.shader_sweep(
                 axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
-            return EffectDraw(FinishFunction.sweep, record, colors: [context.resolveRGBA(tint ?? .white)])
+            return EffectDraw(FinishFunction.sweep, record, colors: [frame.context.resolveRGBA(tint ?? .white)])
         }
     }
 
@@ -219,11 +223,11 @@ public enum SurfaceFinishEffect: Sendable {
         public var drivers: EffectDriver { position.drivers }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let record = shader_glare(
-                center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: Float(max(arms, 0)),
+                center: position.resolve(frame.context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: Float(max(arms, 0)),
                 sharpness: max(sharpness, 0), core: max(core, 0.001), star: max(star, 0))
-            return EffectDraw(FinishFunction.glare, record, colors: [context.resolveRGBA(tint ?? .white)])
+            return EffectDraw(FinishFunction.glare, record, colors: [frame.context.resolveRGBA(tint ?? .white)])
         }
     }
 }

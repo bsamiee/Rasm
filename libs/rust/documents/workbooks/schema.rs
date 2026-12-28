@@ -1,6 +1,6 @@
 
 
-use formualizer_common::LiteralValue;
+use formualizer_common::{DateSystem, ExcelError, ExcelErrorKind, LiteralValue, days_fraction_to_duration, fraction_to_time, try_serial_to_date_for, try_serial_to_datetime_subsec_for};
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -57,10 +57,12 @@ pub struct Field {
     pub required: bool,
     pub unique: bool,
     pub default: Option<LiteralValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Box<FieldKind>>,
 }
 
 impl Field {
-    pub fn new(name: impl Into<String>, kind: FieldKind) -> Self { Self { name: name.into(), kind, required: false, unique: false, default: None } }
+    pub fn new(name: impl Into<String>, kind: FieldKind) -> Self { Self { name: name.into(), kind, required: false, unique: false, default: None, result: None } }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +113,22 @@ impl FieldKind {
             _ => None,
         }
     }
+
+    pub(super) fn result(&self, value: LiteralValue, system: DateSystem) -> LiteralValue {
+        let number = match value {
+            LiteralValue::Error(_) | LiteralValue::Empty => return value,
+            LiteralValue::Number(number) => Some(number),
+            LiteralValue::Int(number) => exact_number(number),
+            _ => None,
+        };
+        match (self, number) {
+            (Self::Date, Some(days)) if days.fract() == 0.0 => try_serial_to_date_for(system, days).map_or_else(LiteralValue::Error, LiteralValue::Date),
+            (Self::DateTime, Some(days)) => try_serial_to_datetime_subsec_for(system, days).map_or_else(LiteralValue::Error, LiteralValue::DateTime),
+            (Self::Time, Some(days)) => fraction_to_time(days).map_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Num)), LiteralValue::Time),
+            (Self::Duration, Some(days)) => days_fraction_to_duration(days).map_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Num)), LiteralValue::Duration),
+            _ => self.normalized(value).unwrap_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Value))),
+        }
+    }
 }
 
 pub(super) fn exact_number(value: i64) -> Option<f64> {
@@ -158,6 +176,8 @@ pub enum ModelError {
     MissingField(FieldId),
     #[error("record {0} does not exist")]
     MissingRecord(RecordId),
+    #[error("source {0} does not exist")]
+    MissingSource(Uuid),
     #[error("field {field} does not belong to sheet {sheet}")]
     WrongField { sheet: SheetId, field: FieldId },
     #[error("filter needs an origin record for field {0}")]

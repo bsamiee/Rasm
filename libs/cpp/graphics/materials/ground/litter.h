@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -9,8 +9,13 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/organic/leaf.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -112,7 +117,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     const bool sprung = blades > 1U;
     const bool clumped = clumping * clump > 0.0F;
     const Dual<2> ground = substrate.height * (1.0F - draping);
-    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
+    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, metal::exp2(-brownian), branch(seed, 4U)) : Dual<2>();
     const metal::float2x2 screen(at.dx.xy, at.dy.xy);
 
     const auto piece = [&](const Litter_piece heap, const float2 offset, const float angle, const float extent, const uint name) __attribute__((always_inline)) -> Litter_piece {
@@ -214,10 +219,10 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
                 const auto body = kinds[index].body;
-                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, 0.0F)) * top.parts[index];
+                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, body.hardness)) * top.parts[index];
             });
-            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z};
-            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(surfaced(matter));
+            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z, channels[1].w};
+            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(matter.surface());
             const Surface_state face = covered(substrate, leaf, top.cover);
             const float ground_area = (1.0F - top.cover.value) * substrate.surface.opacity;
             const float piece_area = top.cover.value * top.support * leaf.surface.opacity;

@@ -118,27 +118,28 @@ public final class BackdropView: NSVisualEffectView {
         let (isMirrored, isRefitted) = (userInterfaceLayoutDirection == .rightToLeft, fittedSize != bounds.size)
         fittedSize = bounds.size
         switch isRefitted {
-        case true:
-            blendingMode = backdrop.blending
-            maskImage =
-                backdrop.fades && !OverlaySurface.capabilities.contains(.backdrop)
-                ? backdrop.mask(in: bounds.size, isMirrored: isMirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) } : nil
+        case true: blendingMode = backdrop.blending
         case false: ()
         }
-        layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted)
+        let usesBackdrop = layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted) == true
+        switch (backdrop.fades && !usesBackdrop, isRefitted || maskImage == nil) {
+        case (true, true): maskImage = backdrop.mask(in: bounds.size, isMirrored: isMirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) }
+        case (true, false): ()
+        case (false, _): maskImage = nil
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    func show(_ backdrop: Backdrop, isMirrored: Bool = false, isRefitted: Bool = false) {
-        CATransaction.withoutActions { backdrops.first?.sample(backdrop, in: bounds.size, isMirrored: isMirrored, isRefitted: isRefitted) }
+    func show(_ backdrop: Backdrop, isMirrored: Bool = false, isRefitted: Bool = false) -> Bool {
+        CATransaction.withoutActions { backdrops.first?.sample(backdrop, in: bounds.size, isMirrored: isMirrored, isRefitted: isRefitted) == true }
     }
 }
 
 extension CABackdropLayer {
-    fileprivate func sample(_ backdrop: Backdrop, in size: CGSize, isMirrored: Bool, isRefitted: Bool) {
+    fileprivate func sample(_ backdrop: Backdrop, in size: CGSize, isMirrored: Bool, isRefitted: Bool) -> Bool {
         let current = (filters ?? []).compactMap { filter in filter as? CAFilter }
         let (shown, normalizing) = current.partitioned { [type = ca_filter_sdr_normalize()] in $0.type == type }
         let stages = backdrop.stages
@@ -147,10 +148,12 @@ extension CABackdropLayer {
         case true: ()
         case false:
             let next = stages.compactMap(\.filter)
+            guard next.count == stages.count else { return false }
             next.first { [type = ca_filter_variable_blur()] filter in filter.type == type }?.setValue(backdrop.mask(in: size, isMirrored: isMirrored), forKey: ca_filter_input_mask_image())
             filters = normalizing + next
         }
         scale = backdrop.captureScale
         superlayer?.sublayers?.filter { layer in layer !== self }.forEach { layer in layer.isHidden = true }
+        return true
     }
 }

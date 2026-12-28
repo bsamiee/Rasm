@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/effects/particles/flight.h"
 #include "orders.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,15 +49,15 @@ struct Sand_emission {
         const float2 home = (float2(cell) + 0.5F) * settings.grain;
         const float4 draw = unit_draws(int4(int2(cell), 0, 0), branch(settings.frame.seed, 1U));
         const float seconds = metal::max(loose(home), 0.0F) * settings.frame.shutter.interval;
-        const float response = settings.settling / standard_gravity * metal::mix(1.0F, 2.0F * draw.x, settings.variety);
-        const float carried = seconds - response * (1.0F - metal::exp(-seconds / response));
+        const float drag = standard_gravity / (settings.settling * metal::mix(1.0F, 2.0F * draw.x, settings.variety));
+        const float2 flown = Particle_motion<float2>{float2(0.0F), float2(0.0F)}.after(seconds, float2(0.0F, settings.gravity), drag, settings.wind).position;
         const Transition_location at{home / extent, extent};
         const auto stirred = [&] {
-            const float3 place((at.point() * settings.side + carried * settings.wind) / settings.eddy, seconds);
+            const float3 place((at.point() * settings.side + flown) / settings.eddy, seconds);
             const float2 slope = gradient_noise_slope(place, branch(settings.frame.seed, 2U)).xy;
             return settings.turbulence * seconds * float2(slope.y, -slope.x);
         };
-        const float2 moved = carried * (settings.wind + float2(0.0F, settings.gravity * response)) + (settings.turbulence > 0.0F && seconds > 0.0F ? stirred() : float2(0.0F));
+        const float2 moved = flown + (settings.turbulence > 0.0F && seconds > 0.0F ? stirred() : float2(0.0F));
         return {home, home + moved * at.side() / settings.side, draw, seconds > 0.0F && settings.frame.progress < 1.0F - settings.clearing * draw.y};
     }
 };

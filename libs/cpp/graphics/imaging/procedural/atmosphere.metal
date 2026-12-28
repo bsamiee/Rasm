@@ -1,15 +1,19 @@
 #include <metal_stdlib>
 
 #include "atmosphere.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/camera.h"
-#include "graphics/shading/textures.h"
-#include "graphics/shading/stars.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/stars.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -31,7 +35,7 @@
             const float4 point(frame * float3(pixel, 1.0F), 0.0F, even);
             return even * shading::swung(noise_sample(fog.noise, point, seeded(fog.seed), noise_footprint(frame)).value, fog.variation);
         };
-        const float coverage = optical_coverage(fog.variation != 0.0F && even > 0.0F && metal::isfinite(even) ? textured() : even);
+        const float coverage = -expm1(-(fog.variation != 0.0F && even > 0.0F && metal::isfinite(even) ? textured() : even));
         const auto glowing = [&] {
             const float cosine = metal::clamp(metal::dot(sight.direction, float3(fog.sun)), -1.0F, 1.0F);
             return metal::fma(fog.glow, shading::draine(cosine, {fog.forward, 0.0F}) / shading::isotropic_phase, 1.0F);

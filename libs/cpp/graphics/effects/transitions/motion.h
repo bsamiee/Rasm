@@ -3,10 +3,10 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/surfaces/lobes.h"
-#include "graphics/shading/camera.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,13 +62,13 @@ template <typename Pictures>
     const float2 local = (at.uv - rectangle.xy) * at.extent;
     const float2 offset = local - 0.5F * extent;
     const float distance = rounded_rectangle(offset.x, offset.y, 0.5F * extent, metal::mix(from_radius, to_radius, at.progress), true);
-    const float filled = field_coverage(distance, at.pixel.x);
+    const float filled = shape_coverage(distance, at.pixel.x);
     const float4 shade = premultiply(shadow, shadow_feather > 0.0F ? sdf_analytic_shadow(distance, shadow_feather) : 0.0F);
     const float2 widths = extent / at.extent;
     const float2 uv = 0.5F + (metal::saturate(local / extent) - 0.5F) * widths / metal::max(widths.x, widths.y);
     const auto shown = [&] {
         const float4 picture = dissolved(pictures, uv, uv, crossing(at.progress, dissolve));
-        return blend_normal_premul(shade * picture.a, picture * filled);
+        return source_over(shade * picture.a, picture * filled);
     };
     return filled > 0.0F || shade.a > 0.0F ? shown() : float4(0.0F);
 }

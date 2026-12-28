@@ -7,7 +7,7 @@ use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
 use super::{Attachment, BINARY_MEDIA_TYPE, Location, Step, array, reachable, read, remove_orphans, set_array};
-use crate::objects::{dictionary, dictionary_mut, nested, place};
+use crate::objects::{dictionary, dictionary_mut, nested, place, resolved};
 use crate::{Document, PdfError, Scope};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,20 +36,17 @@ pub(super) fn gather<'document>(structure: &'document lopdf::Document, bind: &mu
     }))
 }
 
-pub(super) fn detach<'document>(
+pub(super) fn edit<'document, 'location, T>(
     previous: &'document lopdf::Document,
     structure: &mut lopdf::Document,
-    owners: impl IntoIterator<Item = (ObjectId, Vec<Step<'document>>, &'document [u8])>,
-    keep: impl Fn(&'document Object) -> Result<bool, lopdf::Error>,
+    owners: impl IntoIterator<Item = ((ObjectId, Vec<Step<'location>>, &'location [u8]), T)>,
+    change: impl Fn(&T, &'document Object, &Object) -> Option<Object>,
 ) -> Result<(), lopdf::Error> {
-    owners.into_iter().sorted_by_key(|(_, path, _)| Reverse(path.len())).try_for_each(|(id, owner, key)| {
+    owners.into_iter().sorted_by_key(|((_, path, _), _)| Reverse(path.len())).try_for_each(|((id, owner, key), edits)| {
         let original = array(previous, at(previous, id, &owner)?, key)?;
         let edited = array(structure, at(structure, id, &owner)?, key)?;
-        let kept = original.iter().map(&keep).zip(edited).map(|(kept, after)| match kept? {
-            true => Ok(Some(after.clone())),
-            false => Ok(None),
-        })
-            .filter_map(Result::transpose).collect::<Result<Vec<_>, lopdf::Error>>()?;
+        let kept = original.iter().zip(edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after)))
+            .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
         let revised = owner.iter().try_fold(structure.get_object_mut(id)?, |object, step| match step {
             Step::Key(key) => dictionary_mut(object)?.get_mut(key),
             Step::Index(index) => object.as_array_mut()?.get_mut(*index).ok_or(lopdf::Error::InvalidOffset(*index)),

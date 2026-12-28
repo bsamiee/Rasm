@@ -13,10 +13,9 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
-using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -47,7 +46,8 @@ internal sealed class ComponentHost {
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
         _widgets = new(() => toHashMap(ports.Inputs
             .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
-            .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, display, _pose)))));
+            .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, display, _pose)))
+            + (ports.HasPreview ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = created && owner.Parameters is not null ? Initialized() : unit;
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
         _ = owner.Parameters is null ? unit : definition.Attach(owner, () =>
@@ -157,7 +157,7 @@ internal sealed class ComponentHost {
 
     private ComponentRun Opened(Solution solution, EnvIO environment) {
         Option<PoseFrame> pose = _pose.Value.Filter(sample => sample.Holds(solution.Document));
-        (Option<AnimationFrame> frame, Option<RhinoDoc> model) = Solutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
+        (Option<AnimationFrame> frame, Option<RhinoDoc> model) = DocumentSolutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
             ? (Optional(context.Frame), Optional(context.Model))
             : Animations.NativeFrame(solution.Document).Match(
                 Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),
@@ -227,7 +227,7 @@ internal sealed class ComponentHost {
 
     // --- [DISPLAY]
 
-    internal bool Displays(bool native) => native || _definition.Display.IsSome || Ports.HasPreview || !Widgets.IsEmpty;
+    internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
 
     internal BoundingBox Bounds(BoundingBox shown)
         => toSeq(Widgets.Values).Fold(BoundingBox.Union(shown, Owner.DisplayCache?.Clipping ?? BoundingBox.Empty),
@@ -239,7 +239,8 @@ internal sealed class ComponentHost {
               from preview in Prepared(document, state)
               from shown in Widgets.Values.ForAllM(widget => widget.IsPresented(state, model, viewport, preview))
               select shown && pose == _pose.Value && ReferenceEquals(Owner.Document, document) && ReferenceEquals(Owner.State, state)
-                  && preview == Preview(document, state);
+                  && preview == Preview(document, state) && (!Owner.DisplayCapable || !state.CurrentId.IsValid
+                      || preview.Cache.Exists(cache => ReferenceEquals(Owner, cache.Object) && cache.Solution == state.CurrentId));
 
     internal Unit Cache(SolutionData result, DisplayRules rules, Action<SolutionData, DisplayRules, CancellationToken> update, CancellationToken token)
         => Optional(result).Filter(_ => !token.IsCancellationRequested).Iter(held => Updated(held, rules, update, token));
@@ -327,13 +328,11 @@ internal sealed class ComponentHost {
 
     private Unit Drawn(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token) {
         populate(result, bag, token);
-        _ = Conversions.Present(!token.IsCancellationRequested && (!result.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) || accepted), result)
+        return Conversions.Present(!token.IsCancellationRequested && (!result.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) || accepted), result)
             .Iter(held => {
                 _ = _definition.Display.Iter(display => display(held, bag, token));
                 _ = toSeq(Widgets.Values).Iter(widget => widget.Drawn(held, bag, token));
             });
-        return result.CustomData.Get(nameof(IterationPreview), out Seq<IterationPreview> previews)
-            ? previews.TakeWhile(_ => !token.IsCancellationRequested).Iter(preview => preview.Draw(bag, token)) : unit;
     }
 
     // --- [ANIMATION]

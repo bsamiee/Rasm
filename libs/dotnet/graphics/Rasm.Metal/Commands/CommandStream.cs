@@ -13,6 +13,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Commands;
@@ -77,7 +78,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Fin<IO<Unit>> Transfer(IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
         Option<(ColorMetadata Source, ColorMetadata Destination)> color)
-        => from conversion in ViewportPresenter.Converted(
+        => from conversion in FramePresenter.Converted(
                color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source.Content != pair.Destination.Content || pair.Source.EdrHeadroom > pair.Destination.EdrHeadroom),
                source.PixelFormat, target.PixelFormat)
            let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat && !target.FramebufferOnly

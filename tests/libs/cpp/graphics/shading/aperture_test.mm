@@ -13,11 +13,11 @@
 #include <span>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 }
 
 namespace {

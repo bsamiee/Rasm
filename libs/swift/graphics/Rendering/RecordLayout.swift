@@ -40,7 +40,7 @@ public struct RecordLayout: Equatable, Sendable {
         }
     }
 
-    private static let known = Mutex<[ObjectIdentifier: Self]>([:])
+    private static let known = Mutex(BoundedCache<ObjectIdentifier, Self>())
 
     let stride: Int
     let isRecord: Bool
@@ -65,15 +65,9 @@ public struct RecordLayout: Equatable, Sendable {
     }
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {
-        let key = ObjectIdentifier(type)
-        switch Self.known.withLock({ $0[key] }) {
-        case let layout?: self = layout
-        case nil:
-            let content = RecordLayout.Content(
-                Prototype(zero: Self.filled(Element.self) { _ in 0 }, marks: (0..<2).map { place in Self.filled(Element.self) { UInt8(truncatingIfNeeded: $0 >> (8 * place)) } }))
-            let layout = Self(content, stride: MemoryLayout<Element>.stride)
-            Self.known.withLock { $0[key] = layout }
-            self = layout
+        self = Self.known.value(forKey: ObjectIdentifier(type)) {
+            let marks = (0..<2).map { place in Self.filled(Element.self) { offset in UInt8(truncatingIfNeeded: offset >> (8 * place)) } }
+            return Self(Content(Prototype(zero: Self.filled(Element.self) { _ in 0 }, marks: marks)), stride: MemoryLayout<Element>.stride)
         }
     }
 
@@ -239,7 +233,8 @@ final class ReflectedRecords: Sendable {
     init(capacity: Int) { entries = Mutex(BoundedCache(capacity: capacity)) }
 
     func layout(of binding: any MTLBufferBinding, holding host: RecordLayout?, bytes: Int?) throws(RenderingError) -> RecordLayout {
-        let entry = entry(of: binding)
+        let key = ObjectIdentifier(binding)
+        let entry = entries.value(forKey: key) { Entry(binding: binding, layout: RecordLayout(binding)) }
         let count = bytes.map { $0 / max(entry.layout.stride, 1) } ?? .max
         switch (host, entry.accepted) {
         case (nil, _): ()
@@ -247,20 +242,9 @@ final class ReflectedRecords: Sendable {
         case (let host?, _):
             switch entry.layout.refusal(of: host, count: count, named: binding.name) {
             case let refusal?: throw .unmet(refusal)
-            case nil: entries.withLock { _ = $0.insert(Entry(binding: binding, layout: entry.layout, accepted: (host, count)), forKey: ObjectIdentifier(binding)) }
+            case nil: entries.withLock { _ = $0.insert(Entry(binding: binding, layout: entry.layout, accepted: (host, count)), forKey: key) }
             }
         }
         return entry.layout
-    }
-
-    private func entry(of binding: any MTLBufferBinding) -> Entry {
-        let key = ObjectIdentifier(binding)
-        switch entries.withLock({ $0[key] }) {
-        case let entry?: return entry
-        case nil:
-            let entry = Entry(binding: binding, layout: RecordLayout(binding))
-            entries.withLock { _ = $0.insert(entry, forKey: key) }
-            return entry
-        }
     }
 }

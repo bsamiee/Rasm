@@ -156,6 +156,7 @@ static_assert(sizeof(material_section) == 152U && alignof(material_section) == 4
 
 #include "finishes.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/repeats.h"
 
 struct Section_sample {
     Dual<2> height;
@@ -170,11 +171,10 @@ enum class Sheet_formation : int { profile, stamp, fastener, wire, weld };
 
 struct Periodic_sheet_coordinates {
     Strand_guide guide;
-    float2 count;
+    Lattice_repeat repeat;
 
     auto key(const float2 cell, const Sheet_formation formation, const uint field, const int stream = 0) const -> uint4 {
-        const float2 wrapped = metal::select(cell, cell - count * metal::floor(cell / metal::max(count, 1.0F)), count > 0.0F);
-        return hashed(int4(lattice_at(wrapped).cell, stream, int(formation)), field);
+        return hashed(int4(lattice_at(repeat.wrapped(cell)).cell, stream, int(formation)), field);
     }
 };
 
@@ -182,13 +182,16 @@ struct Periodic_sheet_coordinates {
 
 // --- [PERIODIC_COORDINATES]
 
-static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const float2 period, const float2 multiple = float2(1.0F)) -> Periodic_sheet_coordinates {
+static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const Pattern_period period, const float2 multiple = float2(1.0F))
+    -> Periodic_sheet_coordinates {
     const Strand_guide guide = straight_guide(at, angle);
     const float2 heading = metal::abs(bearing(angle));
-    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.x, period.y) < at.footprint() ? float2(metal::dot(heading, period), metal::dot(heading.yx, period)) : float2(0.0F);
-    const float2 count = metal::select(float2(0.0F), metal::max(metal::rint(safe_div(span, module * multiple)), 1.0F) * multiple, span > 0.0F && module > 0.0F);
-    const float2 scale = metal::select(float2(1.0F), count * module / metal::max(span, FLT_MIN), count > 0.0F);
-    return {{guide.along * scale.x, guide.across * scale.y, false}, count};
+    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.length.x, period.length.y) < at.footprint()
+                            ? float2(metal::dot(heading, period.length), metal::dot(heading.yx, period.length))
+                            : float2(0.0F);
+    const Lattice_repeat repeat = Lattice_repeat::fitted({span, period.stretch}, module, multiple);
+    const float2 scale = safe_div(module, repeat.pitch, float2(1.0F));
+    return {{guide.along * scale.x, guide.across * scale.y, false}, repeat};
 }
 
 // --- [SECTIONS]

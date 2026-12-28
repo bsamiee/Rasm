@@ -47,24 +47,15 @@ typedef enum __attribute__((flag_enum)) rhino_headless_flags : uint32_t {
     rhino_headless_flags_application = 1U << 1U
 } rhino_headless_flags;
 
-typedef enum rhino_watch_delivery : uint8_t { rhino_watch_delivery_default, rhino_watch_delivery_posted, rhino_watch_delivery_sdk_phase } rhino_watch_delivery;
+typedef enum rhino_event_delivery : uint32_t { rhino_event_delivery_posted, rhino_event_delivery_main_thread, rhino_event_delivery_any_thread } rhino_event_delivery;
 
 typedef struct rhino_watch {
-#ifdef __cplusplus
-    uint64_t kinds{};
-    rhino_uuid subject{};
-    rhino_headless_flags headless{};
-    bool answers{};
-    rhino_watch_delivery delivery = rhino_watch_delivery_default;
-    uint8_t reserved[2]{};
-#else
     uint64_t kinds;
     rhino_uuid subject;
+    uint32_t document;
     rhino_headless_flags headless;
-    bool answers;
-    rhino_watch_delivery delivery;
-    uint8_t reserved[2];
-#endif
+    rhino_event_delivery delivery;
+    uint32_t reserved;
 } rhino_watch;
 
 typedef struct rhino_watch_callbacks {
@@ -78,8 +69,6 @@ typedef struct rhino_watch_callbacks {
 [[gnu::nothrow]] rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle);
-
-[[gnu::nothrow]] rhino_status rhino_watch_document_register(rhino_session* session, const rhino_watch* watch, uint32_t document, rhino_watch_callbacks callbacks, rhino_handle* handle);
 
 #pragma clang assume_nonnull end
 

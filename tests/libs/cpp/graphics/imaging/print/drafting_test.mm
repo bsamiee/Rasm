@@ -8,9 +8,9 @@
 #include <optional>
 #include <ranges>
 
-#include "catch2/tolerance.hpp"
-#include "depth/surface.hpp"
+#include "graphics/imaging/depth/surface.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/print/drafting.h"

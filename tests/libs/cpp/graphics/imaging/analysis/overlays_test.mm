@@ -10,8 +10,8 @@
 #include <cstddef>
 #include <limits>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/overlays.h"

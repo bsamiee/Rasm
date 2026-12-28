@@ -3,10 +3,10 @@
 #include "effect.h"
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 
@@ -90,8 +90,8 @@ struct Girih {
             const float2 candidate = ((parity + edge) & 1U) == 0U ? float2(d, INFINITY) : float2(INFINITY, d);
             return float4(metal::min(state.xy, candidate), state.zw * step_turn);
         }).xy;
-        const float gap = field_stroke(lines.x, record.width + record.gap, band) * record.weave;
-        return float2(field_stroke(lines.x, record.width, band), field_stroke(lines.y, record.width, band) * (1.0F - gap));
+        const float gap = outline_coverage(lines.x, record.width + record.gap, band) * record.weave;
+        return float2(outline_coverage(lines.x, record.width, band), outline_coverage(lines.y, record.width, band) * (1.0F - gap));
     }
 
     auto operator()(const Site at) const -> float4 {
@@ -198,7 +198,7 @@ struct Threads {
             const float2 path = metal::mix(first, last, order) + record.sway * float2(metal::sin(turn), record.ripple * metal::cos(turn));
             const float rise = uv.y - (record.center + (order - 0.5F) * record.spread + record.amplitude * path.x);
             const float distance = metal::abs(rise) / metal::length(float2(1.0F, record.amplitude * path.y / aspect_of(at)));
-            const float light = record.core * field_stroke(distance, record.width, pixel) + record.halo * metal::exp(-distance / (record.halo_width * record.width));
+            const float light = record.core * outline_coverage(distance, record.width, pixel) + record.halo * metal::exp(-distance / (record.halo_width * record.width));
             return glow + light * metal::mix(lower, upper, order);
         });
         const float4 light = at.linear(at.colors[0]) + strands * record.intensity;
@@ -225,7 +225,7 @@ struct Hex_pulse {
         });
         const float2 p = metal::abs(cell.local);
         const float edge = metal::max(p.x * (0.5F * root_three) + p.y * 0.5F, p.y) - 0.5F * root_three;
-        const float fill = field_coverage(edge + record.gap / record.size, at.pixel / record.size);
+        const float fill = shape_coverage(edge + record.gap / record.size, at.pixel / record.size);
         return unpremultiply(metal::mix(at.linear(at.colors[0]), at.linear(at.colors[1]), fill * metal::saturate(record.resting + pulses)));
     }
 };
@@ -246,8 +246,8 @@ struct Truchet {
         const float pixel = at.pixel / record.cell;
         const auto strap = [&](const float distance, const float section) {
             const float profile = 1.0F - record.contrast + record.contrast * metal::fast::cospi(2.0F * record.bands * (section + record.phase));
-            const float edge = field_stroke(distance, record.width, pixel);
-            const float lip = field_stroke(distance - 0.5F * record.width * (1.0F - record.lip), record.width * record.lip, pixel);
+            const float edge = outline_coverage(distance, record.width, pixel);
+            const float lip = outline_coverage(distance - 0.5F * record.width * (1.0F - record.lip), record.width * record.lip, pixel);
             return metal::saturate(edge * profile + record.bevel * lip);
         };
         const auto arc = [&]() {
@@ -262,7 +262,7 @@ struct Truchet {
             const float horizontal = strap(distance.y, east ? pos.x : 1.0F - pos.x);
             const float vertical = strap(distance.x, south ? pos.y : 1.0F - pos.y);
             const bool horizontal_over = draw.y > 0.5F;
-            const float gap = field_stroke(horizontal_over ? distance.y : distance.x, record.width + record.gap, pixel);
+            const float gap = outline_coverage(horizontal_over ? distance.y : distance.x, record.width + record.gap, pixel);
             return horizontal_over ? horizontal + vertical * (1.0F - gap) : vertical + horizontal * (1.0F - gap);
         };
         return unpremultiply(metal::mix(at.linear(at.colors[0]), at.linear(at.colors[1]), draw.x < record.crossings ? crossing() : arc()));
@@ -291,7 +291,7 @@ struct Ridges {
                         .octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
                         .value;
                 const float ridge = record.horizon - depth * record.rise - record.relief * height;
-                const float coverage = field_coverage(ridge - uv.y, band);
+                const float coverage = shape_coverage(ridge - uv.y, band);
                 const auto rock = [&]() -> float4 {
                     const float below = metal::max(uv.y - ridge, 0.0F);
                     const float shadow = metal::saturate(below * record.sun);
@@ -301,10 +301,10 @@ struct Ridges {
                     return perceptual_mix(lit_rock, sky, haze);
                 };
                 const float4 ridge_color = coverage > 0.0F ? rock() : float4(0.0F);
-                return blend_normal_premul(premultiply(ridge_color, coverage), gathered);
+                return source_over(premultiply(ridge_color, coverage), gathered);
             },
             [](const float4 accumulated) { return accumulated.a < 1.0F; });
-        return unpremultiply(blend_normal_premul(premultiply(sky), terrain));
+        return unpremultiply(source_over(premultiply(sky), terrain));
     }
 };
 

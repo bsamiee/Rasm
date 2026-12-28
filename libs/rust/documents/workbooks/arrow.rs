@@ -4,16 +4,16 @@ use core::ops::Range;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use arrow_array::builder::{FixedSizeBinaryBuilder, LargeListBuilder, LargeStringBuilder};
+use arrow_array::builder::{FixedSizeBinaryBuilder, LargeListBuilder, NullBufferBuilder, OffsetBufferBuilder};
 use arrow_array::cast::AsArray;
 use arrow_array::temporal_conversions::time_to_time64ns;
 use arrow_array::types::{ArrowTemporalType, DurationMicrosecondType, DurationMillisecondType, DurationNanosecondType, DurationSecondType, Float16Type, Float32Type, Float64Type};
 use arrow_array::{
-    Array, ArrayRef, ArrowPrimitiveType, BooleanArray, Date32Array, DurationNanosecondArray, FixedSizeBinaryArray, Float64Array, GenericListArray, Int64Array, LargeStringArray, OffsetSizeTrait, RecordBatch,
+    Array, ArrayRef, ArrowPrimitiveType, BooleanArray, Date32Array, DurationNanosecondArray, FixedSizeBinaryArray, Float64Array, GenericListArray, Int64Array, LargeListArray, LargeStringArray, OffsetSizeTrait, RecordBatch,
     RecordBatchIterator, RecordBatchReader, Time64NanosecondArray, TimestampNanosecondArray, downcast_integer, downcast_temporal,
 };
 use arrow_schema::extension::Json;
-use arrow_schema::{ArrowError, DataType, Schema, SchemaRef, TimeUnit};
+use arrow_schema::{ArrowError, DataType, Field, FieldRef, Schema, SchemaRef, TimeUnit};
 use chrono::{NaiveTime, Timelike};
 use formualizer_common::LiteralValue;
 use indexmap::IndexMap;
@@ -21,12 +21,13 @@ use itertools::{Either, Itertools};
 use uuid::Uuid;
 
 use crate::views::Selection;
-use crate::{Content, Field, FieldId, FieldKind, ModelError, Record, RecordId, SheetId, Workspace};
+use crate::{Content, FieldId, FieldKind, ModelError, Output, Record, RecordId, SheetId, Workspace};
 
 // --- [SCHEMA] ---------------------------------------------------------------------------
 
-const FIELD_ID: &str = "workbooks.field_id";
-const SHEET_ID: &str = "workbooks.sheet_id";
+pub const REVISION: &str = "workbooks.revision";
+pub const FIELD_ID: &str = "workbooks.field_id";
+pub const SHEET_ID: &str = "workbooks.sheet_id";
 const UUID_WIDTH: i32 = 16;
 
 #[derive(Debug, thiserror::Error)]
@@ -65,20 +66,21 @@ fn physical(kind: &FieldKind) -> DataType {
         FieldKind::Time => DataType::Time64(TimeUnit::Nanosecond),
         FieldKind::Duration => DataType::Duration(TimeUnit::Nanosecond),
         FieldKind::Link { many: false, .. } => DataType::FixedSizeBinary(UUID_WIDTH),
-        FieldKind::Link { many: true, .. } =>
-            DataType::LargeList(Arc::new(arrow_schema::Field::new(arrow_schema::Field::LIST_FIELD_DEFAULT_NAME, DataType::FixedSizeBinary(UUID_WIDTH), false)
-                .with_extension_type(arrow_schema::extension::Uuid))),
-        FieldKind::MultiSelect(_) => DataType::LargeList(Arc::new(arrow_schema::Field::new(arrow_schema::Field::LIST_FIELD_DEFAULT_NAME, DataType::LargeUtf8, false))),
+        FieldKind::Link { many: true, .. } => DataType::LargeList(Arc::new(Field::new_list_field(DataType::FixedSizeBinary(UUID_WIDTH), false).with_extension_type(arrow_schema::extension::Uuid))),
+        FieldKind::MultiSelect(_) => DataType::new_large_list(DataType::LargeUtf8, false),
     }
 }
 
-fn column(id: FieldId, definition: &Field) -> arrow_schema::Field {
-    let field = arrow_schema::Field::new(&definition.name, physical(&definition.kind), !definition.required).with_metadata([(FIELD_ID, id.to_string())]);
-    match &definition.kind {
-        FieldKind::Link { many: false, .. } => field.with_extension_type(arrow_schema::extension::Uuid),
-        FieldKind::Lookup { .. } | FieldKind::Rollup { .. } | FieldKind::Formula(_) => field.with_extension_type(Json::default()),
-        _ => field,
-    }
+fn column(id: FieldId, output: Output<'_>) -> Field {
+    let item = Field::new_list_field(physical(output.kind), true);
+    let leaf = match output.kind {
+        FieldKind::Link { many: false, .. } => item.with_extension_type(arrow_schema::extension::Uuid),
+        FieldKind::Rollup { .. } | FieldKind::Formula(_) => item.with_extension_type(Json::default()),
+        _ => item,
+    };
+    let mut field = (0..output.depth).fold(leaf, |item, _| Field::new_list_field(DataType::LargeList(Arc::new(item)), true));
+    field.metadata_mut().insert(FIELD_ID, id.to_string());
+    field.with_name(&output.field.name).with_nullable(!output.field.required)
 }
 
 // --- [EXPORT] ---------------------------------------------------------------------------
@@ -87,24 +89,26 @@ pub fn batches<'selection>(
     selection: &'selection Selection<'_>, size: NonZero<usize>,
 ) -> Result<impl RecordBatchReader + 'selection, ExchangeError> {
     let workbook = selection.workspace;
-    let sheet = workbook.sheet(selection.sheet)?;
-    let definitions = selection.fields.iter().copied().map(|id| sheet.fields.get(&id).map(|field| (id, field)).ok_or(ModelError::MissingField(id)))
-        .collect::<Result<Vec<_>, _>>()?;
-    definitions.iter().map(|&(id, _)| id).duplicates().next().map_or(Ok(()), |field| Err(ModelError::DuplicateField(field)))?;
-    let identity = arrow_schema::Field::new("record_id", DataType::FixedSizeBinary(UUID_WIDTH), false)
+    let mut seen = HashSet::with_capacity(selection.fields.len());
+    let definitions = selection.fields.iter().copied().map(|id| {
+        seen.insert(id).ok_or(ModelError::DuplicateField(id))?;
+        workbook.output(selection.sheet, id).map(|output| (id, output))
+    }).collect::<Result<Vec<_>, _>>()?;
+    let identity = Field::new("record_id", DataType::FixedSizeBinary(UUID_WIDTH), false)
         .with_metadata([(SHEET_ID, selection.sheet.to_string())]).with_extension_type(arrow_schema::extension::Uuid);
-    let schema = Arc::new(Schema::new(iter::once(identity).chain(definitions.iter().map(|&(id, field)| column(id, field))).collect::<Vec<_>>()));
+    let columns = iter::once(identity).chain(definitions.iter().map(|&(id, output)| column(id, output))).collect::<Vec<_>>();
+    let schema = Arc::new(Schema::new_with_metadata(columns, [(REVISION, workbook.revision().to_string())]));
     let output = Arc::clone(&schema);
     let records = selection.rows.chunks(size.get()).map(move |rows| encode(workbook, &output, &definitions, rows).map_err(arrow_error));
     Ok(RecordBatchIterator::new(records, schema))
 }
 
-fn encode(workbook: &Workspace, schema: &SchemaRef, columns: &[(FieldId, &Field)], rows: &[RecordId]) -> Result<RecordBatch, ExchangeError> {
+fn encode(workbook: &Workspace, schema: &SchemaRef, columns: &[(FieldId, Output<'_>)], rows: &[RecordId]) -> Result<RecordBatch, ExchangeError> {
     let records = rows.iter().map(|&id| workbook.record(id).map(|row| (id, row))).collect::<Result<Vec<_>, _>>()?;
     let identity: ArrayRef = Arc::new(FixedSizeBinaryArray::try_from_iter(rows.iter().map(|id| id.0.as_bytes()))?);
-    let arrays = iter::once(Ok(identity)).chain(columns.iter().copied().zip(schema.fields().iter().skip(1)).map(|((id, field), target)| {
-        let values = records.iter().map(|&row| (row.0, workbook.state.content_from(row, (id, field))));
-        encode_column(id, values, target.data_type(), &field.kind)
+    let arrays = iter::once(Ok(identity)).chain(columns.iter().copied().zip(schema.fields().iter().skip(1)).map(|((id, output), target)| {
+        let values = records.iter().map(|&row| (row.0, workbook.state.content_from(row, (id, output.field))));
+        encode_column(id, values, target.data_type(), output.kind)
     })).collect::<Result<Vec<_>, _>>()?;
     Ok(RecordBatch::try_new(Arc::clone(schema), arrays)?)
 }
@@ -143,21 +147,10 @@ fn encode_column<'value>(
             })?;
             Ok(Arc::new(ids.finish()))
         }
-        (FieldKind::MultiSelect(_), DataType::LargeList(items)) => {
-            let mut list = LargeListBuilder::new(LargeStringBuilder::new()).with_field(Arc::clone(items));
-            values.try_for_each(|(record, content)| match content {
-                Content::Value(LiteralValue::Empty) => {
-                    list.append_null();
-                    Ok(())
-                }
-                Content::Value(LiteralValue::Array(rows)) => append_choices(&mut list, rows, (record, field)),
-                _ => Err(invalid(record)),
-            })?;
-            Ok(Arc::new(list.finish()))
-        }
+        (_, DataType::LargeList(items)) => encode_list(field, &mut values, items, kind),
         (FieldKind::Lookup { .. } | FieldKind::Rollup { .. } | FieldKind::Formula(_), _) =>
             values.map(|(record, content)| json_value(content, invalid(record))).process_results(|output| -> ArrayRef { Arc::new(output.collect::<LargeStringArray>()) }),
-        (FieldKind::Text | FieldKind::Select(_), _) => scalar!(LargeStringArray, LiteralValue::Text(value) => Some(value.as_str())),
+        (FieldKind::Text | FieldKind::Select(_) | FieldKind::MultiSelect(_), _) => scalar!(LargeStringArray, LiteralValue::Text(value) => Some(value.as_str())),
         (FieldKind::Number, _) => scalar!(Float64Array, LiteralValue::Number(value) => Some(*value)),
         (FieldKind::Integer | FieldKind::Count(_), _) => scalar!(Int64Array, LiteralValue::Int(value) => Some(*value)),
         (FieldKind::Boolean, _) => scalar!(BooleanArray, LiteralValue::Boolean(value) => Some(*value)),
@@ -166,7 +159,7 @@ fn encode_column<'value>(
             scalar!(TimestampNanosecondArray, LiteralValue::DateTime(value) => (value.nanosecond() < 1_000_000_000).then(|| value.and_utc().timestamp_nanos_opt()).flatten()),
         (FieldKind::Time, _) => scalar!(Time64NanosecondArray, LiteralValue::Time(value) => (value.nanosecond() < 1_000_000_000).then(|| time_to_time64ns(*value))),
         (FieldKind::Duration, _) => scalar!(DurationNanosecondArray, LiteralValue::Duration(value) => value.num_nanoseconds()),
-        (FieldKind::MultiSelect(_) | FieldKind::Link { many: true, .. }, _) => Err(ArrowError::SchemaError(format!("field {field} has no list storage")).into()),
+        (FieldKind::Link { many: true, .. }, _) => Err(ArrowError::SchemaError(format!("field {field} has no list storage")).into()),
     }
 }
 
@@ -184,11 +177,24 @@ fn links(content: Content<'_>) -> Option<&[RecordId]> {
     }
 }
 
-fn append_choices(list: &mut LargeListBuilder<LargeStringBuilder>, rows: &[Vec<LiteralValue>], (record, field): (RecordId, FieldId)) -> Result<(), ExchangeError> {
-    rows.iter().map(|row| match row.as_slice() {
-        [LiteralValue::Text(value)] => Ok(value.as_str()),
-        _ => Err(ExchangeError::Value { record, field }),
-    }).process_results(|items| list.append_value(items.map(Some)))
+fn encode_list(
+    field: FieldId, values: &mut dyn Iterator<Item = (RecordId, Content<'_>)>, items: &FieldRef, kind: &FieldKind,
+) -> Result<ArrayRef, ExchangeError> {
+    let capacity = values.size_hint().0;
+    let mut offsets = OffsetBufferBuilder::new(capacity);
+    let mut validity = NullBufferBuilder::new(capacity);
+    let elements = values.map(|(record, content)| {
+        let rows = match content {
+            Content::Value(LiteralValue::Empty) => Ok(None),
+            Content::Value(LiteralValue::Array(rows)) => Ok(Some(rows)),
+            _ => Err(ExchangeError::Value { record, field }),
+        }?;
+        validity.append(rows.is_some());
+        let rows = rows.map_or(&[][..], Vec::as_slice);
+        offsets.push_length(rows.len());
+        Ok::<_, ExchangeError>(rows.iter().flatten().map(move |value| (record, Content::Value(value))))
+    }).flatten_ok().process_results(|members| encode_column(field, members, items.data_type(), kind))??;
+    Ok(Arc::new(LargeListArray::try_new(Arc::clone(items), offsets.finish(), elements, validity.finish())?))
 }
 
 fn json_value(content: Content<'_>, error: ExchangeError) -> Result<Option<String>, ExchangeError> {

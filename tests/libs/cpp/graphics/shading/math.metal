@@ -2,18 +2,18 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/distortion.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/light/optics.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/distortion.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/light/transport.h"
-#include "graphics/vector/bezier.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -98,47 +98,61 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 
 // --- [FIELDS]
 
-[[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const device packed_float2* const sample = curves + 4U * index;
-    const Quadratic_arc arc{float2(sample[0]), float2(sample[1]), float2(sample[2])};
-    const float2 point = float2(sample[3]);
-    output[index] = packed_float2(float(arc.winding(point)), metal::length_squared(arc.closest(point).offset));
-}
-
-[[kernel]] void primitive_probe(device Field_sample* output [[buffer(0)]],
+[[kernel]] void primitive_probe(device Shape_sample<float>* output [[buffer(0)]],
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = field_composed(instructions[index], float2(points[index]), field_empty(), field_empty());
+    output[index] = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
 }
 
 [[kernel]] void csg_probe(
-    device Field_sample* output [[buffer(0)]], const device Field_sample* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Field_sample a = fields[2U * index];
-    const Field_sample b = fields[2U * index + 1U];
+    device Shape_sample<float>* output [[buffer(0)]], const device Shape_sample<float>* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Shape_sample<float> a = fields[2U * index];
+    const Shape_sample<float> b = fields[2U * index + 1U];
     const float k = amount[index];
-    output[index] = [&]() -> Field_sample {
+    output[index] = [&]() -> Shape_sample<float> {
         switch (shading_csg_case(probe_case)) {
         case shading_csg_case_inverted:
-            return field_inverted(a);
+            return shape_inverted(a);
         case shading_csg_case_union:
-            return field_union(a, b, k);
+            return shape_union(a, b, k);
         case shading_csg_case_difference:
-            return field_difference(a, b, k);
+            return shape_difference(a, b, k);
         case shading_csg_case_intersection:
-            return field_intersection(a, b, k);
+            return shape_intersection(a, b, k);
         case shading_csg_case_morph:
-            return field_morph(a, b, k);
+            return shape_morph(a, b, k);
         }
     }();
 }
 
-[[kernel]] void field_vm_probe(device Field_sample* output [[buffer(0)]],
+[[kernel]] void field_vm_probe(device Shape_sample<float>* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = field_sample(records, program, float2(points[index]));
+    output[index] = shape_sample(Shape_program{records, program}, float2(points[index]));
+}
+
+[[kernel]] void outline_probe(
+    device packed_float4* output [[buffer(0)]], constant packed_float4& rectangle [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float4 held(rectangle);
+    const float2 point(points[index]);
+    const Rounded_rectangle shape{held.xy, float4(held.z), held.w};
+    const Outline_place place = shape.place(point, Shape_contour::of(shape, point));
+    output[index] = packed_float4(float4(place.along, place.slope, place.length));
+}
+
+[[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Shape_join<float> joined = fold(Steps<3U>(), Shape_join<float>{reach, 0.0F}, [&](const uint step, const Shape_join<float> held) {
+        const float4 disc(discs[3U * index + step]);
+        return held.joined(Shape_contour::around(disc.xy, disc.z), disc.w);
+    });
+    output[index] = packed_float2(joined.contour().distance, joined.mixed());
+}
+
+[[kernel]] void pulse_probe(device float* output [[buffer(0)]], constant periodic_pulse& pulse [[buffer(1)]], const device packed_float2* rows [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    output[index] = pulse_mean(pulse, rows[index].x, rows[index].y);
 }
 
 [[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -151,7 +165,9 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float2(spot_threshold(code, pixel * step), spot_coverage(code, pixel, 0.55F, screen, 0.1F));
 }
 
-[[kernel]] void optical_probe(device float* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = optical_coverage(depths[index]); }
+[[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
+}
 
 // --- [PROJECTIONS]
 
@@ -319,10 +335,16 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     uint index [[thread_position_in_grid]]) {
     const metal_medium_parameters medium = media[index / samples];
     const auto phase = shading::phase_of(medium);
-    const shading::Diffusion diffusion = shading::Diffusion::through(shading::medium_of(medium), phase.asymmetry());
+    const auto diffusion = shading::diffusion_of(shading::medium_of(medium), phase.asymmetry());
     const float cosine = metal::cospi((float(index % samples) + 0.5F) / float(samples));
     const float3 spread = shading::scattered_toward(phase, diffusion, {float3(depth), float3(0.0F), 1.0F, 1.0F}, cosine, 4U, [] { return float3(0.0F); });
-    output[index] = packed_float4(phase(cosine).x, phase.asymmetry().x, spread.x, diffusion.transport.x);
+    output[index] = packed_float4(phase(cosine), phase.asymmetry(), spread.x, diffusion.transport.x);
+}
+
+[[kernel]] void drawn_phase_probe(
+    device float* output [[buffer(0)]], const device metal_medium_parameters* media [[buffer(1)]], constant uint& samples [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const auto phase = shading::phase_of(media[index / samples]);
+    output[index] = phase.cosine(sample_sequence(uint2(0U), 0U, 0U, samples)(index % samples).square);
 }
 
 [[kernel]] void tabulated_phase_probe(
@@ -334,10 +356,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 
 [[kernel]] void slab_probe(device packed_float2* output [[buffer(0)]], const device shading_slab_input* slabs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_slab_input slab = slabs[index];
-    const shading::Diffusion diffusion = shading::Diffusion::through({float3(0.0F), float3(1.0F), float3(0.0F)}, float3(slab.asymmetry));
-    const auto beam = [&](const float toward, const float beyond) {
-        return shading::Slab::holding(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x;
-    };
+    const auto diffusion = shading::diffusion_of(shading::Medium{float3(0.0F), float3(1.0F), float3(0.0F)}, slab.asymmetry);
+    const auto beam = [&](const float toward, const float beyond) { return shading::slab_of(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x; };
     output[index] = packed_float2(beam(0.0F, slab.thickness), beam(slab.thickness, 0.0F));
 }
 
@@ -345,7 +365,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const shading_segment_input input = segments[index];
     const shading::Medium medium{float3(input.extinction), float3(0.0F), float3(3.0F * input.extinction)};
     const auto media = [&](const float distance, const float) { return medium * metal::fma(input.slope, distance, 1.0F); };
-    const auto source = [](const shading::Medium, const shading::Segment) { return float3(0.0F); };
+    const auto source = [](const auto, const auto) { return float3(0.0F); };
     const auto passed = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, float2(0.5F), media, source);
     output[index] = packed_float4(passed.transmission.x, passed.radiance.x, passed.distance().x, shading::exponential_depth(input.extinction, 0.0F, input.slope, {0.0F, input.length}));
 }
@@ -357,7 +377,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     uint index [[thread_position_in_grid]]) {
     const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
-    const auto source = shading::local_scattering(light, shading::Lobed_phase{{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}}, 0U, float3(0.0F), float3(0.0F, 0.0F, 1.0F), open);
+    const auto source = shading::local_scattering(light, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, float3(0.0F), float3(0.0F, 0.0F, 1.0F), open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
     output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
@@ -371,7 +391,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const float2 point(item.point);
     const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
     const auto height = [&](const float2 at) {
-        const float distance = rounded_rectangle(at.x, at.y, lens.half_size, item.corner_radius, lens.continuous);
+        const float distance = Rounded_rectangle{lens.half_size, float4(item.corner_radius), float(lens.continuous)}(at.x, at.y).distance;
         const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
         return lens.thickness * metal::sqrt(1.0F - radial * radial);
     };

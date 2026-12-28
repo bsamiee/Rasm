@@ -5,11 +5,13 @@
 #include <bit>
 #include <cstdint>
 
-#include "rhino/library_session.hpp"
+#include "rhino/render/overlays.h"
+#include "rhino/render/sessions.h"
 #include "rhino/render/windows.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -47,6 +49,8 @@ TEST_CASE("Window creation and overlays require the main thread before document 
         .document = CRhinoDoc::NullRuntimeSerialNumber,
         .features = rhino_overlay_features_flags_none,
         .format = rhino_overlay_format_rgba,
+        .width = 1,
+        .height = 1,
         .reserved = 0U
     };
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);

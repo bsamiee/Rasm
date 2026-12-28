@@ -22,10 +22,10 @@ public sealed record ImageRegistration {
     internal static Entrance Cut { get; } = new Entrance.Cut();
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
         Clip = Clipping.Content,
-        Lengths = [(StyleLength.Radius, new Metric.Points(0f))],
+        Lengths = [(LengthProperty.Radius, new Metric.Points(0f))],
     };
 
-    internal static Look Clipped { get; } = Look.Styled(new StyleRole(), Viewport);
+    internal static ElementStyle Clipped { get; } = ElementStyle.Styled(new StyleRole(), Viewport);
 
     public static ImageRegistration Whole { get; } = new();
 
@@ -175,9 +175,9 @@ public sealed record ImageRegistration {
             : Turned(Window == Unit ? content : ImageView.Projected(content, Window).IfNone(View.Empty).Grown(),
                 sourceSize.Map(size => new SKSize(size.Width * Window.Width, size.Height * Window.Height)).Filter(ImageRules.FinitePositive));
 
-    public View Place(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, ImageRules rules, Option<Look> backing = default) {
+    public View Place(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, ImageRules rules, Option<ElementStyle> backing = default) {
         return picture switch {
-            ItemPicture.Still still => backing.IfNone(Look.None).Behind(Place(still.Source, rules)),
+            ItemPicture.Still still => backing.IfNone(ElementStyle.None).Behind(Place(still.Source, rules)),
             ItemPicture.Drawn drawn => Drawn(drawn),
             ItemPicture.Live live => new LivePicture(live) { Shown = pictures(live), Rules = rules, Registration = this, Backing = backing.IfNone(ImageBacking.Well) },
         };
@@ -187,7 +187,7 @@ public sealed record ImageRegistration {
                 Footprint = drawn.Footprint.Filter(ImageRules.FinitePositive) || rules.Footprint.Filter(ImageRules.FinitePositive),
                 FootprintPolicy = drawn.FootprintPolicy.Inherit(rules.FootprintPolicy),
             };
-            return backing.IfNone(Look.None).Behind(Place(LivePicture.Propagate(drawn.View, inherited, pictures), inherited.Footprint));
+            return backing.IfNone(ElementStyle.None).Behind(Place(LivePicture.Propagate(drawn.View, inherited, pictures), inherited.Footprint));
         }
     }
 
@@ -199,7 +199,7 @@ public sealed record ImageRegistration {
             select entrance.Map(entered => placed with { Entrance = entered }).IfNone(placed)).IfNone(View.Empty);
 
     private View Turned(View content, Option<SKSize> rawSize) {
-        View turned = Matrix.Map(turn => content.Styled(Look.None with { Transform = turn })).IfNone(content);
+        View turned = Matrix.Map(turn => content.Styled(ElementStyle.None with { Transform = turn })).IfNone(content);
         return (from raw in rawSize.Filter(_ => Transposed)
                 let shown = Oriented(raw)
                 let span = new Vector2(raw.Width, raw.Height)
@@ -215,7 +215,7 @@ public sealed record ImageRegistration {
 public static class ImageBacking {
     private static readonly StyleRole s_surface = new();
     private static readonly ColorValue s_light = new ColorValue.Ground();
-    private static readonly Seq<Material> s_checker = [Material.Drawn.Validated(
+    private static readonly Seq<Paint> s_checker = [Paint.Effect.Validated(
         """
         uniform float cell;
         layout(color) uniform half4 light;
@@ -226,27 +226,27 @@ public static class ImageBacking {
             return half4(c.rgb * c.a, c.a);
         }
         """,
-        colors: [("light", new ColorValue.Current(Channel.Text)), ("dark", new ColorValue.Data())],
-        lengths: [("cell", StyleLength.Spacing)]).ThrowIfFail()];
+        colors: [("light", new ColorValue.Current(ContextColor.Text)), ("dark", new ColorValue.Data())],
+        lengths: [("cell", LengthProperty.Spacing)]).ThrowIfFail()];
 
-    public static Look Well { get; } = new(StyleRole.Well);
+    public static ElementStyle Well { get; } = new(StyleRole.Well);
 
-    public static Look Filled(params Seq<Material> fills) => Look.Styled(s_surface, ImageRegistration.Viewport with { Clip = None, Fills = fills });
+    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clip = None, Fills = fills });
 
-    public static Look Checkerboard(Option<Metric> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
-        => Look.Styled(s_surface, ImageRegistration.Viewport with {
+    public static ElementStyle Checkerboard(Option<Metric> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
+        => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with {
             Clip = None,
             Fills = s_checker,
             Text = light.IfNone(s_light),
-            Lengths = ImageRegistration.Viewport.Lengths.Add(StyleLength.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
+            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
         }) with {
             Series = new DataSeries(0u) {
                 Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), new Fraction(0.14f))),
             },
         };
 
-    extension(Look backing) {
-        internal View Behind(View content) => backing == Look.None ? content : new View.Layers(backing.Drawn(), content.Grown());
+    extension(ElementStyle backing) {
+        internal View Behind(View content) => backing == ElementStyle.None ? content : new View.Layers(backing.Drawn(), content.Grown());
 
         internal View Drawn(HashSet<StyleState> states = default, params Seq<View> content)
             => new View.Layers(content) { Style = backing with { States = backing.States + states } }.Grown();

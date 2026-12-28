@@ -161,10 +161,10 @@ extension ApplicationSession {
         _ mode: QuitMode, within limit: Duration? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
         let limit = limit ?? policy.foregroundHoldLimit
-        let expiry = clock.now.advanced(by: limit)
+        let expiryForSettlement = clock.now.advanced(by: limit)
         let remaining = { @Sendable () throws(AutomationError) -> Duration in
             try AutomationError.checkCancellation()
-            let left = clock.now.duration(to: expiry)
+            let left = clock.now.duration(to: expiryForSettlement)
             return switch left {
             case ...Duration.zero: throw .pastReplyDeadline(limit)
             default: left
@@ -172,23 +172,26 @@ extension ApplicationSession {
         }
         try requireOpen()
         _ = try remaining()
+        switch mode != .forcing && open.values.contains(where: \.prompting) {
+        case true: return (state, nil)
+        case false: ()
+        }
         let options = mode.saveOptions
-        let scripted: Installation? = try AutomationError.catching {
-            try options.flatMap { _ in instance.bundleURL }.map { url throws(ApplicationError) in try Installation(at: url) }.flatMap { installation throws(ApplicationError) in
-                switch try installation.isScriptable {
-                case true: installation
-                case false: nil
-                }
+        let scripted = try AutomationError.catching {
+            switch (options, instance.bundleURL) {
+            case (.some, let url?): try Installation(at: url).isScriptable
+            default: false
             }
         }
         let commands: [ScriptingDictionary.Command] =
             switch scripted {
-            case .some:
+            case true:
                 try await AutomationError.catching {
                     let deadline = ContinuousClock.now.advanced(by: try remaining())
-                    return try await dictionaries.dictionary(of: instance, by: deadline).commands
+                    do throws(ApplicationError) { return try await dictionaries.dictionary(of: instance, by: deadline).commands }
+                    catch where mode == .asking && (error.is(\.notPermitted) || error.is(\.undeclared)) { return [] }
                 }
-            case nil: []
+            case false: []
             }
         let accepts = { (eventClass: AEEventClass, eventID: AEEventID) in
             commands.contains { command in command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
@@ -197,7 +200,8 @@ extension ApplicationSession {
         let (quitting, closing): (OSType?, OSType?) =
             switch options {
             case let options? where accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)): (options.quitting, nil)
-            case let options? where accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose)): (nil, options.closing)
+            case let options? where options.closing != nil && accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose)): (nil, options.closing)
+            case .some where mode != .asking: throw .event(.undeclared)
             default: (nil, nil)
             }
         let pid = instance.process.pid
@@ -207,6 +211,7 @@ extension ApplicationSession {
             let left = try remaining()
             let expiry = ContinuousClock.now.advanced(by: left)
             let stream = messages()
+            let delivery = Deferred<Void, AutomationError>()
             quitSent = true
             demanded.yield(())
             defer { quitSent = false }
@@ -215,9 +220,12 @@ extension ApplicationSession {
             case (.forcing, _), (_, nil):
                 try await Task.race(
                     { () async throws(AutomationError) -> InstanceState in
-                        switch try await mode.settled(in: stream, within: left, clock: clock) {
-                        case let state?: state
-                        case nil: await self.state
+                        let wait = clock.now.duration(to: expiryForSettlement)
+                        switch try await mode.settled(in: stream, within: wait, clock: clock) {
+                        case let state?: return state
+                        case nil:
+                            try await delivery.value()
+                            return await self.state
                         }
                     },
                     against: { [instance] () async -> Result<InstanceState, AutomationError>? in
@@ -242,7 +250,8 @@ extension ApplicationSession {
                             case (let saving?, let every?):
                                 await deliver(
                                     AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))])
-                            case (nil, _), (_, nil): .success(())
+                            case (.some, nil): .failure(.encodingFailed)
+                            case (nil, _): .success(())
                             }
                         let asked: Result<Void, ApplicationError>? =
                             switch (mode, closed) {
@@ -258,8 +267,8 @@ extension ApplicationSession {
                             case nil: kill(SIGKILL)
                             case .success: nil
                             case .failure where instance.process.hasExited: nil
-                            case .failure(let error) where mode == .asking && error[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound)): kill(SIGTERM)
-                            case .failure(let error) where mode == .asking && error.is(\.notPermitted):
+                            case .failure(let error)
+                            where mode == .asking && (error.is(\.notPermitted) || error[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound))):
                                 switch Result(catching: remaining) {
                                 case .success where instance.isAlive && instance.application.terminate(): nil
                                 case .success where instance.process.hasExited: nil
@@ -268,6 +277,7 @@ extension ApplicationSession {
                                 }
                             case .failure(let error): AutomationError.event(error)
                             }
+                        delivery.resolve(with: refusal.map(Result.failure) ?? .success(()))
                         return refusal.map(Result.failure)
                     })
             }
@@ -551,12 +561,6 @@ extension ApplicationSession {
             switch now.hidden == prior.hidden {
             case false: emit(.hidden(hidden: now.hidden))
             case true: ()
-            }
-            let reveal = revealing?.next(hidden: now.hidden, active: now.active, at: .now)
-            revealing = reveal?.watching
-            switch reveal?.unhides {
-            case true?: _ = instance.application.unhide()
-            case false?, nil: ()
             }
             let thread = Result { () throws(Errno) in try MainThread(of: instance.process).state }
             let pending = try pendingInputAge()

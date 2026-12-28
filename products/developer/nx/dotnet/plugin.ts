@@ -11,6 +11,7 @@ import { Array, Effect, Option, Record, Result, Schema, String, Struct, Undefine
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PROJECT_EXTENSIONS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
+const PROJECTS = `**/*{${PROJECT_EXTENSIONS.join(',')}}`;
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
 const SDK_VERSION = { runtime: 'dotnet --version' } as const;
 const COMPILER_CACHE = 'ROSLYN_CACHE_PATH';
@@ -77,6 +78,12 @@ const plugin = Plugin({
             nodes,
             edges.filter(([, target]) => !target.released),
         );
+        const released = nodes.filter(Struct.get('released'));
+        const bindersByLibrary = Array.groupBy(
+            released.flatMap(({ file, boundLibraries }) => boundLibraries.map((library) => ({ library, file }))),
+            Struct.get('library'),
+        );
+        const bindingFiles = Array.dedupe(released.flatMap(({ file, imports }) => [file, ...imports])).map(escapeGlob);
         const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
         const workloadOwner = UndefinedOr.map(options.workloads, (file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)).find((folder) => solutionRoots.has(folder)));
         const buildName = context.targetName('build');
@@ -129,6 +136,7 @@ const plugin = Plugin({
                 () => {
                     const closure = references.reachable([node]);
                     const releases = Array.flatMapNullishOr(unreleased.reachable([node]), Struct.get('releases'));
+                    const sharedLibraries = node.released ? node.boundLibraries.filter((library) => (bindersByLibrary[library]?.length ?? 0) > 1) : [];
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
@@ -205,6 +213,7 @@ const plugin = Plugin({
                     });
                     const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                     const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
+                    const stamped = stamp(node, node.file, { files: [...closure.map(Struct.get('file')), ...ownImports], listings: releases.flatMap((notes) => Record.values(notes)), installed });
                     const analyzerReleaseFiles = Array.fromNullishOr(node.releases).flatMap((notes) => Record.values(notes).map(escapeGlob));
                     const hostIndependent = node.portable && node.implicit.length === 0 && node.nativeRuntimes.length === 0 && node.externalPaths.length === 0 && runtimeHost === null && !node.publishable && !node.test && node.checks.length === 0;
                     const hostInputs = hostIndependent ? [] : [context.platformInput];
@@ -216,6 +225,7 @@ const plugin = Plugin({
                             [node.root]: {
                                 name: node.name,
                                 projectType: node.projectType,
+                                ...(sharedLibraries.length > 0 && { tags: sharedLibraries }),
                                 metadata: {
                                     technologies: ['dotnet', node.language],
                                     ...(node.platforms.length > 0 && { platforms: node.platforms }),
@@ -355,7 +365,8 @@ const plugin = Plugin({
                             ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
                             ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: rootsByName.get(name) ?? name, type: DependencyType.implicit })),
                         ],
-                        ...stamp(node, node.file, { files: [...closure.map(Struct.get('file')), ...ownImports], listings: releases.flatMap((notes) => Record.values(notes)), installed }),
+                        ...stamped,
+                        ...(node.boundLibraries.length > 0 && { sources: [...stamped.sources, ...bindingFiles], listings: [...stamped.listings, PROJECTS] }),
                     };
                 },
             ]),

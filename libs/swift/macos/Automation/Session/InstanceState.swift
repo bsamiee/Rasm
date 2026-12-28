@@ -32,7 +32,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(String(id), forKey: .id)
+        try fields.encode(AttributeInteger(id), forKey: .id)
         try fields.encode(type, forKey: .type)
         try fields.encode(shown, forKey: .shown)
         try fields.encodeIfPresent(display, forKey: .display)

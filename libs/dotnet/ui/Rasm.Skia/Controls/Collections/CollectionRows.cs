@@ -59,7 +59,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     private View Resized(View list, float full)
-        => (from layout in Layout.Filter(_ => !Disabled)
+        => (from layout in Layout
             let key = Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
             from range in AxisRange.Validated(full, 0f).ToOption()
             let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
@@ -68,7 +68,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 length.Bind(static held => Metric.Points.Validated(held).ToOption())
                     .Map(held => list with { BoxSizing = list.BoxSizing with { Height = new Sizing.Fixed(held) } }).IfNone(list),
                 (Form.Resizer(Form.Sized(key, layout, Relaid), key, Items.Name, length.IfNone(full), Some(full), plane) with {
-                    Face = static (_, _) => new Layers { Style = new(StyleRole.Grip) }.Stretched(PhysicalAxis.Horizontal),
+                    Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
                 }).Drawn(plane) with {
                     BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Icons(1f))),
                 }) {
@@ -84,10 +84,10 @@ public sealed partial record CollectionView<T> where T : notnull {
         Option<IO<Unit>> Toggle(Key key)
             => hierarchical && !Find.Terms.IsEmpty && row.Disclosure == DisclosureState.Open ? None
                 : list.ExpandSelection
-                ? Selectable.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
+                ? Chosen.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
                     selection => selection.Pressed(projection.Keys, key, KeyModifiers.Primary, clicked: true))))
-                : Open.Map(open => !Disabled && open.Settable ? Some(open.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])))) : None)
-                    .IfNone(() => Layout.Filter(_ => !Disabled).Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
+                : Open.Map(open => Keyed.Toggled(open, key))
+                    .IfNone(() => Layout.Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
         bool bodyDisclosure = !face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
         DisclosureState disclosure = bodyDisclosure ? DisclosureState.Of(open) : row.Disclosure;
         Seq<View> leading = hierarchical || bodyDisclosure ? (row with { Disclosure = disclosure }).Indented(Toggle, face.Name) : [];
@@ -102,7 +102,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         return new(PhysicalAxis.Vertical, line.Cons(
             (open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) : []) + (separated ? Seq(Divider(PhysicalAxis.Vertical)) : []))) {
             BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
-            Style = Look.None with { States = Marks(face) },
+            Style = ElementStyle.None with { States = Marks(face) },
             Behavior = Behavior.None with { Menu = Acting(projection, face.Actions, row) },
             Spoken = Accessible.Derived with {
                 Role = hierarchical ? AccessRole.TreeItem : AccessRole.ListItem,
@@ -144,7 +144,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             new Layers(picture.Grown().Cons(face.Progress.Bind(Edge).ToSeq())) {
                 Align = UnitPoint.BottomLeading,
                 BoxSizing = size,
-                Style = new(StyleRole.Well),
+                Style = StyleRole.Well,
             },
             new Flex(PhysicalAxis.Horizontal, toggle.ToSeq().Add(new Flex(PhysicalAxis.Vertical,
                 Seq(
@@ -165,7 +165,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         };
 
     private static Seq<View> Caption(Option<string> text, TypeRole role)
-        => text.Map<View>(value => new Text(value) { Role = role, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
+        => text.Map<View>(value => new Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption }).ToSeq();
 
     private static HashSet<StyleState> Marks(Item<T> face)
         => (face.Omitted, face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
@@ -182,5 +182,5 @@ public sealed partial record CollectionView<T> where T : notnull {
     private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
         => actions.IsEmpty
             ? []
-            : [new View.Layers(Strip<T>.Horizontal(actions, held)) { Style = new(StyleRole.Actions) }];
+            : [new View.Layers(Strip<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
 }

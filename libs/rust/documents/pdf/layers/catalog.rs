@@ -173,17 +173,10 @@ fn occurrences(groups: &[(Group, usize)]) -> impl Iterator<Item = ((&Group, usiz
     })
 }
 
-pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)], application: Option<&str>) -> Result<(), PdfError> {
+fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)], application: Option<&str>) -> Result<(), PdfError> {
     let updates = edits(structure, ocgs, application)?;
     structure.objects.extend(updates);
     Ok(())
-}
-
-pub(crate) fn extend(structure: &lopdf::Document, catalog: &mut Dictionary, groups: &[(ObjectId, Group)]) -> Result<(), PdfError> {
-    match groups {
-        [] => Ok(()),
-        groups => configure(structure, catalog, groups, None),
-    }
 }
 
 pub(super) fn configuration_policy(structure: &lopdf::Document, split: Option<&Group>) -> Result<(bool, bool), PdfError> {

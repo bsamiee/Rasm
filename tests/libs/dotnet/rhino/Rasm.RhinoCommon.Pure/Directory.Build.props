@@ -1,9 +1,0 @@
-<Project>
-
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Rhino Runtime Assets">
-        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
-    </PropertyGroup>
-    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
-</Project>

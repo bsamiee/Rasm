@@ -2,8 +2,11 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "repeats.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -101,14 +104,20 @@ struct Place {
 
     [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
         if constexpr (Tiled) {
-            constexpr float exact = 0x1p24F;
             const auto periodic = period > 0 && frequency != 0.0F;
-            const metal::vec<float, lanes> cells = metal::clamp(metal::rint(metal::vec<float, lanes>(period) * metal::abs(frequency)), 1.0F, exact);
+            const metal::vec<float, lanes> times = metal::vec<float, lanes>(period) * metal::abs(frequency);
+            const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
             const metal::vec<float, lanes> whole = metal::copysign(cells / metal::vec<float, lanes>(metal::max(period, 1)), frequency);
             return {at * metal::select(frequency, whole, periodic), pixel, metal::select(period, metal::vec<int, lanes>(cells), periodic), stream, phase};
         } else {
             return moved(at * frequency);
         }
+    }
+
+    [[gnu::always_inline]] auto repeating(const float2 span, const float reach) const -> Place<Rank, N, Filtered, true> {
+        const Lattice_repeat repeat = Lattice_repeat::fitted(span, float2(reach));
+        const auto frequency = lanes_of<lanes, float>([&](const int axis) { return 1.0F / (axis < 2 ? repeat.pitch[axis] : reach); });
+        return moved(at * frequency).tiled(lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
     }
 
     // --- [COMPOSITION]
@@ -488,6 +497,10 @@ struct Field {
     template <typename Period>
     auto tiled(const Period period) const {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.tiled(period); });
+    }
+
+    auto repeating(const float2 period, const float reach) const {
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.repeating(period, reach); });
     }
 
     auto animated(const float turns) const {

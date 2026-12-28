@@ -31,6 +31,11 @@ typedef struct metal_phase_parameters {
     metal_phase_lobe first;
     metal_phase_lobe second;
     float share PARAMETER("1", 0.0F, 1.0F, "Light the second lobe scatters");
+#ifdef __METAL_VERSION__
+    auto operator()(const float cosine) const -> float;
+    auto asymmetry() const -> float;
+    auto cosine(const float2 draw) const -> float;
+#endif
 } metal_phase_parameters;
 
 // --- [MEDIUM_PARAMETERS]
@@ -104,13 +109,23 @@ static inline auto mean_cosine(const metal_phase_lobe lobe) -> float {
     return lobe.asymmetry * (1.0F + lobe.alpha * (3.0F + 2.0F * squared) / 5.0F) / (1.0F + lobe.alpha * (1.0F + 2.0F * squared) / 3.0F);
 }
 
-struct Lobed_phase {
-    metal_phase_parameters lobes;
-
-    auto operator()(const float cosine) const -> float3 { return metal::mix(draine(cosine, lobes.first), draine(cosine, lobes.second), lobes.share); }
-
-    auto asymmetry() const -> float3 { return metal::mix(mean_cosine(lobes.first), mean_cosine(lobes.second), lobes.share); }
-};
+static inline auto drawn_cosine(const metal_phase_lobe lobe, const float draw) -> float {
+    constexpr uint rounds = 8U;
+    constexpr float evenest = 1e-3F;
+    const float lean = metal::max(metal::abs(lobe.asymmetry), evenest);
+    const float nearest = 1.0F - lean;
+    const float farthest = 1.0F + lean;
+    const float whole = metal::fma(lean, lean, 1.0F);
+    const float weight = lobe.alpha / (4.0F * lean * lean);
+    const auto passed = [&](const float reach) { return (1.0F + weight * whole * whole) / reach + weight * reach * (2.0F * whole - reach * reach / 3.0F); };
+    const auto turned = [&](const float reach) { return (whole - reach * reach) / (2.0F * lean); };
+    const float wanted = metal::mix(passed(farthest), passed(nearest), draw);
+    const float reach = fold(Steps<rounds>(lobe.alpha > 0.0F ? rounds : 0U), nearest * farthest / metal::fma(2.0F * lean, draw, nearest), [&](const uint, const float held) {
+        const float at = turned(held);
+        return metal::clamp(held + (passed(held) - wanted) * held * held / metal::fma(lobe.alpha, at * at, 1.0F), nearest, farthest);
+    });
+    return metal::clamp(metal::copysign(1.0F, lobe.asymmetry) * turned(reach), -1.0F, 1.0F);
+}
 
 struct Tabulated_phase {
     metal_table_texture table;
@@ -159,23 +174,32 @@ static inline auto droplet_phase(const float diameter) -> metal_phase_parameters
 
 // --- [OPTICAL_COEFFICIENTS]
 
-static inline auto channel_mean(const float3 spectrum) -> float { return metal::dot(spectrum, 1.0F / 3.0F); }
+template <int N>
+static inline auto channel_mean(const metal::vec<float, N> spectrum) -> float {
+    return metal::dot(spectrum, metal::vec<float, N>(1.0F / float(N)));
+}
 
 static inline auto swung(const float level, const float variation) -> float { return metal::max(metal::fma(variation, 2.0F * level - 1.0F, 1.0F), 0.0F); }
 
+template <int N = 3>
 struct Medium {
-    float3 absorption;
-    float3 scattering;
-    float3 emission;
+    metal::vec<float, N> absorption;
+    metal::vec<float, N> scattering;
+    metal::vec<float, N> emission;
 
-    auto extinction() const -> float3 { return absorption + scattering; }
+    static constexpr constant int lanes = N;
 
-    auto transmission(const float distance) const -> float3 { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
+    auto extinction() const -> metal::vec<float, N> { return absorption + scattering; }
+
+    auto transmission(const float distance) const -> metal::vec<float, N> { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
 
     friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
 };
 
-static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium { return {extinction * (1.0F - albedo), extinction * albedo, float3(0.0F)}; }
+template <int N>
+Medium(metal::vec<float, N>, metal::vec<float, N>, metal::vec<float, N>) -> Medium<N>;
+
+static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo, float3(0.0F)}; }
 
 static inline auto extinction_efficiency(const float diameter, const float ior, const float3 wavelengths) -> float3 {
     const float3 shift = (math_tau * diameter * (ior - 1.0F)) / wavelengths;
@@ -184,7 +208,7 @@ static inline auto extinction_efficiency(const float diameter, const float ior, 
     return metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
 }
 
-static inline auto medium_of(const metal_medium_parameters medium) -> Medium {
+static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
     const auto tinted = [tint = medium.tint] { return extinguishing(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo)); };
     const auto flown = [path = medium.free_path] { return extinguishing(1.0F / metal::max(float3(path.length), FLT_EPSILON), float3(path.albedo)); };
     const auto misted = [drops = medium.droplets] {
@@ -192,7 +216,7 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium {
         const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
         return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
     };
-    const auto read = [&]() -> Medium {
+    const auto read = [&]() -> Medium<> {
         switch (medium.code) {
         case metal_medium_code_tint:
             return tinted();
@@ -208,9 +232,15 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium {
     return {held.absorption, held.scattering, float3(medium.emission)};
 }
 
-static inline auto phase_of(const metal_medium_parameters parameters) -> Lobed_phase {
-    return {parameters.code == metal_medium_code_droplets ? droplet_phase(parameters.droplets.diameter) : parameters.phase};
+static inline auto phase_of(const metal_medium_parameters parameters) -> metal_phase_parameters {
+    return parameters.code == metal_medium_code_droplets ? droplet_phase(parameters.droplets.diameter) : parameters.phase;
 }
 
 }
+
+inline auto metal_phase_parameters::operator()(const float cosine) const -> float { return metal::mix(shading::draine(cosine, first), shading::draine(cosine, second), share); }
+
+inline auto metal_phase_parameters::asymmetry() const -> float { return metal::mix(shading::mean_cosine(first), shading::mean_cosine(second), share); }
+
+inline auto metal_phase_parameters::cosine(const float2 draw) const -> float { return shading::drawn_cosine(draw.x < share ? second : first, draw.y); }
 #endif

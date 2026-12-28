@@ -178,6 +178,11 @@ extension AXUIElement {
 
         package var values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] { observations.compactMapValues(\.projected) }
 
+        func retaining(_ fields: [(name: NSAccessibility.Attribute, observation: AttributeObservation<AXElementHandle>)]) -> Self {
+            let names = Set(fields.map(\.name))
+            return Self(answer: answer, ordered: fields, process: process, failure: failure, recovered: recovered, slotErrors: slotErrors.filter { names.contains($0.key) })
+        }
+
         package func answered() throws(AccessibilityError) -> Self {
             switch failure {
             case let failure?: throw failure
@@ -189,6 +194,8 @@ extension AXUIElement {
         package func value(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? {
             try observation(for: attribute).value(process: process)
         }
+
+        package func error(for attribute: NSAccessibility.Attribute) -> AccessibilityError? { slotErrors[attribute] ?? Result(catching: answered)[case: \.failure] }
 
         func requiredValue(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle> {
             try observation(for: attribute).requiredValue(process: process)
@@ -204,6 +211,10 @@ extension AXUIElement {
 
         package func isProtected() throws(AccessibilityError) -> Bool {
             _ = try answered()
+            switch (observations[.subrole]?.projected?.text, observations[.containsProtectedContent]?.projected?.flag) {
+            case (NSAccessibility.Subrole.secureTextField.rawValue?, _), (_, true?): return true
+            default: break
+            }
             func protection(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? {
                 switch try observation(for: attribute) {
                 case .refused(.noValue), .refused(.attributeUnsupported): nil
@@ -211,7 +222,6 @@ extension AXUIElement {
                 }
             }
             switch try protection(.subrole) {
-            case .text(let subrole)? where subrole == NSAccessibility.Subrole.secureTextField.rawValue: return true
             case .text("")?: throw .malformed
             case .text?, nil:
                 return switch try protection(.containsProtectedContent) {
@@ -253,7 +263,7 @@ extension AXUIElement {
         }
         do throws(AccessibilityError) {
             let initial = try copyAttributes(names, process: pid, until: deadline, decoding: decoding)
-            let batchRefusals: Set<AXError> = [.failure, .attributeUnsupported, .illegalArgument]
+            let batchRefusals: Set<AXError> = [.failure, .attributeUnsupported, .illegalArgument, .notImplemented]
             let discovery: Result<Set<NSAccessibility.Attribute>, AccessibilityError>? =
                 switch initial.answer {
                 case let answer where batchRefusals.contains(answer):
@@ -261,12 +271,13 @@ extension AXUIElement {
                 default: nil
                 }
             let narrowed = discovery?[case: \.success].map { offered in names.filter(offered.contains) } ?? []
-            let received =
+            let narrowing: Result<Attributes, AccessibilityError>? =
                 switch narrowed.count {
                 case 1..<names.count:
-                    try supplement { () throws(AccessibilityError) in try copyAttributes(narrowed, process: pid, until: deadline, decoding: decoding).answered() }[case: \.success] ?? initial
-                default: initial
+                    try supplement { () throws(AccessibilityError) in try copyAttributes(narrowed, process: pid, until: deadline, decoding: decoding).answered() }
+                default: nil
                 }
+            let received = narrowing?[case: \.success] ?? initial
             let candidates: [NSAccessibility.Attribute] =
                 switch (received.failure, received.answer) {
                 case (nil, .success): names.filter { received.observations[$0]?.isOmitted ?? true }
@@ -300,13 +311,17 @@ extension AXUIElement {
             }
             let replies = Dictionary(uniqueKeysWithValues: demanded + supplemental.compactMap(\.self))
             let indexed = replies.compactMapValues { $0[case: \.success] }
-            switch (replies.isEmpty, received.ordered.map(\.name)) {
-            case (true, requested): return received
+            let narrowingErrors = narrowing?[case: \.failure].map { error in
+                Dictionary(uniqueKeysWithValues: narrowed.filter { replies[$0] == nil }.map { ($0, error) })
+            } ?? [:]
+            let failures = narrowingErrors.merging(replies.compactMapValues { $0[case: \.failure] }) { _, latest in latest }
+            switch (indexed.isEmpty, failures.isEmpty, received.ordered.map(\.name)) {
+            case (true, true, requested): return received
             default:
                 let ordered = requested.map { name in (name, indexed[name] ?? received.observations[name] ?? initial.observations[name] ?? .missing) }
                 return Attributes(
                     answer: received.answer, ordered: ordered, process: pid, failure: received.failure, recovered: !indexed.isEmpty,
-                    slotErrors: replies.compactMapValues { $0[case: \.failure] })
+                    slotErrors: failures)
             }
         } catch { return Attributes(answer: .failure, ordered: requested.map { ($0, .refused(.failure)) }, process: pid, failure: error) }
     }

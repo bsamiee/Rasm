@@ -29,7 +29,7 @@ public sealed class RasterFixture : IDisposable {
 
     public RasterFixture() {
         Host = new HostAppearance(
-            new Palette(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
+            new ColorScheme(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
             new TextFace { Family = SKTypeface.Default.FamilyName },
             13f,
             22f,
@@ -50,7 +50,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal static Key Pane { get; } = new Key.Named(nameof(Pane));
 
-    internal static Look Styled(ViewStyle style) {
+    internal static ElementStyle Styled(ViewStyle style) {
         StyleRole role = new();
         return new(role) { Rules = new StyleSheet(HashMap((role, style))) };
     }

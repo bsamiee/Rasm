@@ -1,0 +1,33 @@
+{
+    "material_marbling_comb": {
+        "rake": { "spacing": 0.03, "pull": 0.06, "sharpness": 2.0, "alternating": 1 },
+        "fine_comb": { "spacing": 0.003, "pull": 0.012, "sharpness": 1.5, "direction": 1.5708 },
+        "bouquet": { "spacing": 0.02, "pull": 0.012, "sharpness": 3.0, "direction": 1.5708, "wave": 0.01, "wavelength": 0.04 }
+    },
+    "material_marbling": {
+        "stone": {
+            "colors": [
+                { "color": [0.02, 0.035, 0.11], "share": 0.4 },
+                { "color": [0.42, 0.03, 0.025], "share": 0.3 },
+                { "color": [0.66, 0.42, 0.08], "share": 0.15 },
+                { "color": [0.82, 0.78, 0.68], "share": 0.25 }
+            ],
+            "drop": 0.022,
+            "crowding": 3.5,
+            "strength": 1.0
+        },
+        "nonpareil": { "base": "stone", "combs": [{ "base": "rake" }, { "base": "fine_comb" }], "seed": 1 },
+        "peacock": { "base": "stone", "combs": [{ "base": "rake" }, { "base": "fine_comb" }, { "base": "bouquet" }], "seed": 2 },
+        "suminagashi": {
+            "colors": [
+                { "color": [0.12, 0.13, 0.15], "share": 0.4 },
+                { "color": [0.92, 0.92, 0.9], "share": 0.6 }
+            ],
+            "combs": [{ "spacing": 0.17, "pull": 0.05, "sharpness": 1.0, "wave": 0.03, "wavelength": 0.23, "alternating": 1 }],
+            "drop": 0.12,
+            "crowding": 6.0,
+            "strength": 0.6,
+            "seed": 3
+        }
+    }
+}

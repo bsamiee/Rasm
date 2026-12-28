@@ -203,9 +203,7 @@ typedef struct rhino_subd_patch_region {
 
 // --- [PATCHES]
 
-[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, void* regions, void* surfaces);
-
-[[gnu::nothrow]] rhino_status rhino_subd_patches_read_owned(const void* subd, uint8_t size, rhino_owned_rows patches);
+[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_owned_rows patches);
 
 #pragma clang assume_nonnull end
 

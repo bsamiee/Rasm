@@ -1,0 +1,94 @@
+{
+    "material_tooling": {
+        "planed": { "feed": { "length": 0.4, "width": 0.0016, "depth": 2.5e-6, "spread": 0.3, "angle": 1.5708 } },
+        "sanded": { "scratches": { "length": 0.012, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -1.2e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 } },
+        "bandsawn": { "feed": { "length": 3.0, "width": 0.0022, "depth": 0.00016, "spread": 0.9, "angle": 1.53 }, "erosion": 4e-5, "fuzz": 0.35 },
+        "circular_sawn": { "feed": { "length": 6.0, "width": 0.0045, "depth": 0.00035, "spread": 0.9, "arc": 0.45, "angle": 1.5708 }, "erosion": 5e-5, "fuzz": 0.35 },
+        "brushed": { "scratches": { "length": 0.05, "length_spread": 1.0, "width": 0.0003, "width_spread": 1.0, "depth": -2e-5, "depth_spread": 1.0, "orientation_spread": 0.02, "density": 0.4, "taper": 0.8, "displaced": 0.2, "seed": 22 }, "erosion": 0.00012, "fuzz": 0.05 },
+        "scraped": { "blade": { "length": 0.28, "width": 0.036, "depth": 0.0007, "spread": 0.9 }, "erosion": 5e-5 },
+        "carved": { "blade": { "length": 0.052, "width": 0.024, "depth": 0.0028, "spread": 0.7, "angle": 0.12 } },
+        "fluted": { "blade": { "length": 0.6, "width": 0.045, "depth": 0.004, "spread": 0.9, "angle": 0.04 } },
+        "chiseled": { "blade": { "length": 0.078, "width": 0.032, "depth": 0.0045, "spread": 0.8, "angle": 0.08 } },
+        "hammered": { "blade": { "length": 0.012, "width": 0.012, "depth": 0.00045, "spread": 1.0 } }
+    },
+    "material_charring": {
+        "alligator": {
+            "cracks": {
+                "walls": { "amplitude": 0.0012, "reach": 0.012, "hurst": 0.8 },
+                "across": 0.075,
+                "along": 0.09,
+                "turn": 0.12,
+                "spread": 0.7,
+                "bend": 0.2,
+                "share": 1.0,
+                "aperture": 0.0022,
+                "aperture_spread": 0.4,
+                "scaling": 0.5,
+                "zone": 0.3,
+                "divisions": 6,
+                "division": 1.0,
+                "rounding": 0.04,
+                "ratio": 0.5,
+                "taper": 0.5,
+                "segment": 1.0,
+                "seed": 31
+            },
+            "motion": { "curl_reach": 0.01 },
+            "color": [0.012, 0.0115, 0.011],
+            "roughness": 0.55,
+            "depth": 0.0012,
+            "degree": 1.0,
+            "crown": 0.0011,
+            "reach": 0.004
+        },
+        "brushed": { "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0009, "degree": 0.62, "reach": 0.004 }
+    },
+    "material_greying": {
+        "silver": {
+            "source": "Color of spruce after a year outdoors, Maderas 19(2) 2017",
+            "checks": { "pitch": 0.05, "height": 0.019, "width": 0.0009, "spread": 1.0 },
+            "color": [0.239, 0.217, 0.193],
+            "roughness": 0.82,
+            "mildew": [0.045, 0.043, 0.04],
+            "mildew_share": 0.3,
+            "degree": 0.94,
+            "erosion": 0.0007,
+            "opening": 4.0,
+            "patch": 0.08,
+            "patch_length": 4.0,
+            "unevenness": 0.35
+        },
+        "fresh": {
+            "source": "Color of larch after a year outdoors, Maderas 19(2) 2017",
+            "checks": { "pitch": 0.1, "height": 0.018, "width": 0.0005, "spread": 1.0 },
+            "color": [0.197, 0.172, 0.155],
+            "roughness": 0.7,
+            "mildew": [0.06, 0.05, 0.04],
+            "mildew_share": 0.05,
+            "degree": 0.35,
+            "erosion": 0.00018,
+            "opening": 4.0,
+            "patch": 0.12,
+            "patch_length": 4.0,
+            "unevenness": 0.4
+        },
+        "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0, "patch": 0.1, "patch_length": 4.0 },
+        "sunned": { "color": [0.52, 0.26, 0.1], "roughness": 0.45, "degree": 0.4, "patch": 0.6, "patch_length": 3.0, "unevenness": 0.1 }
+    },
+    "material_oiling": {
+        "linseed": { "tint": [0.97, 0.86, 0.66], "uptake": 0.8, "deepening": 1.2, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0 },
+        "hardwax": { "tint": [0.99, 0.94, 0.83], "uptake": 0.55, "deepening": 0.9, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0 },
+        "limed": { "tint": [1.0, 0.98, 0.94], "filler": [0.72, 0.7, 0.66], "filling": 0.7, "uptake": 0.35, "deepening": 0.5, "roughness": 0.45, "haze": 0.83, "haze_spread": 1.0 },
+        "amber": { "tint": [0.97, 0.55, 0.22], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "honey": { "tint": [0.75, 0.68, 0.45], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "golden": { "tint": [0.98, 0.64, 0.28], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "ebonized": { "tint": [0.086, 0.076, 0.093], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "brown": { "tint": [0.52, 0.45, 0.37], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "smoked": { "tint": [0.12, 0.12, 0.13], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "red_brown": { "tint": [0.19, 0.1, 0.09], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "antique": { "tint": [0.12, 0.05, 0.018], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "whitened": { "tint": [0.97, 0.97, 0.96], "filler": [0.74, 0.72, 0.68], "filling": 0.5, "veil": 0.45, "uptake": 0.3, "deepening": 0.9, "roughness": 0.45, "haze": 0.75, "haze_spread": 1.0 },
+        "cerused": { "tint": [0.42, 0.45, 0.52], "filler": [0.62, 0.62, 0.62], "filling": 0.8, "veil": 0.6, "uptake": 0.6, "deepening": 0.9, "roughness": 0.5, "haze": 0.75, "haze_spread": 1.0 }
+    },
+    "material_face_wear": { "wire": { "erosion": 0.0006, "baring": 0.8, "fuzz": 0.1 }, "soles": { "erosion": 5e-5, "baring": 0.45, "proud": 0.8, "burnish": 0.4 } }
+}

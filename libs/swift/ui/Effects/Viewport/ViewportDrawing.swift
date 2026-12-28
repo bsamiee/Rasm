@@ -92,37 +92,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
 
 // --- [MESHES] --------------------------------------------------------------------------
 
-extension ViewportMeshVertex {
-    @MemberwiseInit(.public) public struct SectionMaterial: Sendable {
-        public let color: SIMD4<Float>
-        public let ink: SIMD4<Float>
-        public var spacing: Float = 8
-        public var angle: Float = .pi / 4
-        public var hatchWidth: Float = 1
-        public var cutWidth: Int = 2
-    }
-}
-
 extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
-    public func sectionCap(
-        cutBy plane: ViewportPlane, material: ViewportMeshVertex.SectionMaterial, surfaceBias: Float = 0, over positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture,
-        load: MTLLoadAction = .load, in graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        try validate(over: positions, into: target)
-        let winding = try graph.texture(.viewportPlane(like: target, format: .r32Float, usage: [.renderTarget, .shaderRead], storage: .private), label: "Viewport.Winding")
-        let settings = Pass.Argument.value(
-            shader_section_cut(
-                camera: try camera.view(of: target), plane: plane.uniforms, color: material.color, ink: material.ink, bias: max(0, surfaceBias), spacing: max(0, material.spacing),
-                angle: material.angle, hatch_width: max(0, material.hatchWidth), border: UInt32(min(max(0, material.cutWidth), 64))))
-        let crossings = Pass.RenderCommand.draw(
-            .viewport("viewport_mesh_vertex", "viewport_section_winding", blends: [.additive]), .primitives(.triangle, vertexCount: count), vertexBindings: [.buffer(1): .buffer(buffer)],
-            sharedBindings: [.buffer(0): settings])
-        let fill = Pass.RenderCommand.draw(
-            .viewport("viewport_fullscreen_vertex", "viewport_section_cap"), .primitives(.triangle, vertexCount: 3),
-            fragmentBindings: [.buffer(0): settings, .texture(0): .texture(winding), .texture(1): .texture(positions)])
-        return [.render(into: winding, label: "Viewport.Section.Winding") { crossings }, .render(into: target, load: load, label: "Viewport.Section.Fill") { fill }]
-    }
-
     public func xray(
         density: Float, rimExponent: Float = 2, minimumDensity: Float = 0, depthBias: Float = 0, focus: (object: UInt32, othersDensity: Float)? = nil, behind depth: any MTLTexture,
         camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load
@@ -131,6 +101,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
         descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
         descriptor.colorAttachments[1].loadAction = .clear
+        descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         descriptor.colorAttachments[1].storeAction = .dontCare
         let settings = shader_xray(
             camera: try camera.view(of: target), density: max(0, density), rim_exponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),

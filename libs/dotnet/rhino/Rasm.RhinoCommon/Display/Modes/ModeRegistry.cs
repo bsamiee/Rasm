@@ -184,8 +184,8 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
         HashMap<Guid, Guid> moved = moves.Filter(static (source, target) => source != target);
         return moved.IsEmpty ? unitIO :
             (from viewports in Viewports.Edit(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-                 viewport => DisplayModes.Shown(viewport).Bind(id => moved.Find(id)).Match(
-                     Some: target => DisplayModes.Select(viewport, target),
+                 row => Viewports.Mode(row.Viewport).Bind(id => moved.Find(id)).Match(
+                     Some: target => DisplayModes.Select(row.Viewport, target),
                      None: static () => unitIO),
                  new Redraw.AllViews(Deferred: true))
              from named in NamedViews.Reassigned(doc, moved)

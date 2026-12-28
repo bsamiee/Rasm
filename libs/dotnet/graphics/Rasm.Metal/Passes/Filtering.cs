@@ -8,7 +8,9 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -67,7 +69,7 @@ internal static class Filtering {
                 .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(sharpen.Working.Luminance)).Called(sharpen, taps: 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
-                 from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
+                 from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
                  from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
                  select dilated).Bracket()),
             ImageFilter.Crop { Region: var region } => Pass(target => target.Scope.Copy(target.Destination, [(target.Source, region, Point.Empty)]),
@@ -128,7 +130,6 @@ internal static class Filtering {
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
-            ImageFilter.Equalized equalized => Pass(target => LocalContrast.Equalized(target, equalized)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
             ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
@@ -267,7 +268,7 @@ internal static class Filtering {
                 let radius = sectors.Radius with { Value = sectors.Radius.Value * ratio }
                 from tensor in target.Scope.Scratch(reduced.Extent)
                 from structure in target.Scope.Scratch(reduced.Extent)
-                from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [reduced.Image], 9L)
+                from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [reduced.Image], 9L)
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
                 from side in IO.lift(Kuwahara.SectorWidth(radius, sectors.Eccentricity))
@@ -306,7 +307,7 @@ internal static class Filtering {
     internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)
         => from tensor in target.Scratch
            from structure in target.Scratch
-           from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
+           from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [target.Source], 9L)
            from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
            select structure;
 
@@ -338,7 +339,7 @@ internal static class Filtering {
                 from weight in weights.Traverse(image => Plane(image, grid)).As()
                 from guidance in Resampling.Bilinear(target.Scope, guide, grid)
                 from coefficients in target.Scope.Scratch(grid)
-                from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
+                from filter in use(() => new MPSImageGuidedFilter(target.Scope.Renderer.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
                 from regressed in IO.lift(() => filter.EncodeRegression(
                     Counted("guided_regression", grid, 32L), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
                 from full in Resampling.Bilinear(target.Scope, coefficients, extent)

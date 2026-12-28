@@ -1,13 +1,14 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/steps.h"
+#include "graphics/imaging/color/program.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -84,7 +85,7 @@ template <typename Table>
             const float2 toward(cloud.toward_light);
             const float shaded = cloud.shadow != 0.0F && metal::any(toward != 0.0F) ? metal::exp2(cloud.shadow * (density - density_at(toward))) : 1.0F;
             const float3 depth(cloud.extinction);
-            const float3 opacity = metal::select(shading::removed_share(metal::max(depth, 0.0F) * (thinned * ink.a)), float3(thinned * ink.a), depth < 0.0F);
+            const float3 opacity = metal::select(-expm1(-metal::max(depth, 0.0F) * (thinned * ink.a)), float3(thinned * ink.a), depth < 0.0F);
             const float3 passed = 1.0F - cloud.absorbed * opacity;
             return float4(color.rgb * passed + light * shaded * opacity, 1.0F - (1.0F - color.a) * metal::dot(passed, float3(1.0F / 3.0F)));
         };

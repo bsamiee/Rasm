@@ -1,195 +1,117 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/light/sources.h"
-#include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/lit_surface.h"
+#include "graphics/shading/textures.h"
+#include "lighting.h"
 #include "texel.h"
-
-namespace shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Tangent_plane {
-    float3 across;
-    float3 down;
-    float3 outward;
-
-    auto geometric_normal() const -> float3 {
-        const float3 normal = safe_normalize(metal::cross(down, across));
-        return metal::select(outward, metal::copysign(1.0F, metal::dot(normal, outward)) * normal, bool3(metal::any(normal != 0.0F)));
-    }
-
-    auto dual_basis(const float3 normal) const -> metal::float2x3 {
-        const float3 x = metal::cross(down, normal);
-        return metal::float2x3(x, metal::cross(normal, across)) * safe_div(1.0F, metal::dot(x, across));
-    }
-
-    auto tilted(const float2 slope) const -> float3 {
-        const float3 normal = geometric_normal();
-        return safe_normalize(normal - dual_basis(normal) * slope);
-    }
+struct Seen_texel {
+    material_texel texel;
+    float2 place;
 };
 
-template <uint Most = metal_most_lamps>
-struct Surroundings {
-    Environment environment;
-    Lamps<Most> lamps;
-    float3 point;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    template <typename Sparkle>
-    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        const float3 room = environment.reflected(lobe);
-        const float weight = sparkle(lobe.axis, lobe.slope());
-        const auto flashed = [&] { return room + (weight - 1.0F) * metal::fdim(room, M_1_PI_F * environment.irradiance(lobe.axis)); };
-        return (weight == 1.0F ? room : flashed()) + lamps.reflected(point, lobe, sparkle);
-    }
+// --- [ROWS]
 
-    auto irradiance(const float3 normal) const -> float3 { return environment.irradiance(normal) + lamps.irradiance(point, normal); }
-};
+static inline auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
+    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
+    const uint slice = material_row_slice(part.varying, row);
+    return (part.varying >> row & 1U) != 0U ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
+}
 
-template <typename Around>
-struct Sheltered_surroundings {
-    Around around;
-    float3 outward;
-    float3 open;
-    float seen;
-    float3 returned;
-    float3 softened;
-    float3 spreading;
+static inline auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
+    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
+    const auto gathered = [&] {
+        const uint slice = material_row_slice(part.varying, row);
+        const float2 uv = place / float2(part.extent);
+        const float2 t = metal::fract(uv * float2(texture_extent(part.rows)) - 0.5F);
+        const float4 weight = float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
+        const float4 x = part.rows.gather(tiled, uv, slice, int2(0), metal::component::y) - mean.x;
+        const float4 y = part.rows.gather(tiled, uv, slice, int2(0), metal::component::z) - mean.y;
+        const float xx = metal::dot(weight, x * x);
+        const float yy = metal::dot(weight, y * y);
+        return float3(xx + yy, xx - yy, 2.0F * metal::dot(weight, x * y));
+    };
+    return (part.varying >> row & 1U) != 0U ? gathered() : float3(0.0F);
+}
 
-    auto is_sheltered(const float3 direction) const -> bool { return seen < 1.0F && metal::dot(direction, outward) > 0.0F; }
+template <uint... Row>
+static inline auto texel_at(const device material_part& part, const float2 place, metal::integer_sequence<uint, Row...>) -> material_texel {
+    const metal::array<float4, material_texel_rows> rows{{row_at(part, place, Row)...}};
+    const auto& texel = reinterpret_cast<const thread material_texel&>(rows);
+    const float3 base = filter_slope_covariance(part, place, material_property_slope / 4U, texel.slope);
+    const float3 coat = filter_slope_covariance(part, place, material_property_coat_slope / 4U, texel.coat_slope);
+    const float4 covariance = row_at(part, place, material_property_slope_covariance / 4U);
+    return with<&material_texel::slope_variance, &material_texel::coat_slope_variance, &material_texel::slope_covariance, &material_texel::coat_slope_covariance>(
+        texel, texel.slope_variance + base.x, texel.coat_slope_variance + coat.x, covariance.xy + base.yz, covariance.zw + coat.yz);
+}
 
-    template <typename Sparkle>
-    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        const auto shared = [&] {
-            const float rim = metal::acos(metal::sqrt(1.0F - seen));
-            const float away = metal::acos(metal::clamp(metal::dot(lobe.axis, open), -1.0F, 1.0F));
-            const float spread = metal::atan(metal::max(lobe.slope(), Mirror_lobe::narrowest));
-            return metal::smoothstep(-spread, spread, rim - away);
-        };
-        const float share = is_sheltered(lobe.axis) ? shared() : 1.0F;
-        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(lobe, sparkle); });
-    }
-
-    auto arriving(const float3 normal) const -> float3 {
-        return is_sheltered(normal) ? safe_div(float3(seen), 1.0F - returned * (1.0F - seen)) * around.irradiance(safe_normalize(metal::mix(open, normal, seen))) : around.irradiance(normal);
-    }
-
-    auto irradiance(const float3 normal) const -> float3 {
-        const bool spreads = metal::any(spreading > 0.0F) && metal::dot(normal, outward) > 0.0F;
-        return spreads ? metal::mix(arriving(normal), arriving(softened), spreading) : arriving(normal);
-    }
-};
-
-struct Lit_texel {
-    metal_surface_properties surface;
-    metal::float3x3 frame;
-    metal::float3x3 coat_frame;
-    float3 outward;
-    float3 open;
-    float3 softened;
-    Glints glints;
-    float seen;
-    float3 base_slope_covariance;
-    float3 coat_slope_covariance;
-    bool front;
-
-    static constexpr constant float grazing_cosine = 0x1p-7F;
-    static constexpr constant float clearest_variance = 0x1p-13F;
-
-    [[gnu::always_inline]] static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const float2 footprint = float2(0.0F))
-        -> Lit_texel {
-        const float side = 1.0F - 2.0F * float(metal::dot(plane.outward, toward) < 0.0F);
-        const float3 outward = side * plane.outward;
-        const float3 geometric_normal = plane.geometric_normal();
-        const auto axes = plane.dual_basis(geometric_normal);
-        const float handedness = metal::copysign(1.0F, metal::dot(metal::cross(plane.across, plane.down), geometric_normal));
-        const float lowest = metal::min(metal::dot(outward, toward), grazing_cosine);
-        const auto tilted_by = [&](const float2 slope) { return side * plane.tilted(slope); };
-        const auto framed = [&](const float2 slope) {
-            const float3 tilted = tilted_by(slope);
-            const float3 normal = safe_normalize(tilted + metal::fdim(grazing_cosine, metal::dot(tilted, toward)) * toward);
-            const float3 mirrored = metal::reflect(-toward, normal);
-            const float rise = metal::dot(mirrored, outward);
-            const float3 raised = metal::sqrt(1.0F - lowest * lowest) * safe_normalize(mirrored - rise * outward) + lowest * outward;
-            return basis(rise < lowest ? safe_normalize(toward + raised) : normal, plane.across);
-        };
-        const auto detail = [&](const metal::float3x3 at, const float trace, const float2 directional) {
-            const metal::float2x2 slopes(float2(trace + directional.x, directional.y), float2(directional.y, trace - directional.x));
-            const auto chart = metal::float2x2(at[0] * axes, at[1] * axes) * metal::dot(geometric_normal, at[2]);
-            const auto local = metal::transpose(chart) * slopes * chart;
-            return float3(local[0].x, local[1].y, local[0].y);
-        };
-        const auto base = framed(float2(texel.slope));
-        const auto coat = framed(float2(texel.coat_slope));
+template <uint... Row>
+[[gnu::always_inline]] static inline auto texel_seen(
+    const device material_part& part, const shading::Tangent_plane plane, const float3 toward, const float2 place, const metal::integer_sequence<uint, Row...> rows) -> Seen_texel {
+    constexpr float smallest_shift = 0.25F;
+    const material_texel top = texel_at(part, place, rows);
+    const float depth = metal::fdim(top.coat_height, top.height);
+    const auto slide = [&] {
+        const float3 normal = plane.geometric_normal();
+        const float3 inside = shading::refracted(toward, plane.tilted(float2(top.coat_slope)), top.surface.coat_ior);
+        return inside * plane.dual_basis(normal) * (-top.surface.coat.a / metal::max(metal::dot(inside, normal), shading::Mirror_lobe::narrowest));
+    };
+    const bool covered = part.varying != 0U && top.surface.coat.a > 0.0F && depth > 0.0F && metal::dot(plane.outward, toward) > 0.0F;
+    const float2 shift = covered ? slide() : float2(0.0F);
+    const auto beneath = [&]() -> Seen_texel {
+        const float height = row_at(part, place + shift * depth, material_property_height / 4U)[material_property_height % 4U];
+        const float2 met = place + shift * metal::fdim(top.coat_height, height);
+        const material_texel body = texel_at(part, met, rows);
+        const auto surface = with<&metal_surface_properties::coat,
+            &metal_surface_properties::coat_roughness,
+            &metal_surface_properties::coat_ior,
+            &metal_surface_properties::coat_anisotropy,
+            &metal_surface_properties::coat_darkening,
+            &metal_surface_properties::coat_thickness,
+            &metal_surface_properties::fuzz,
+            &metal_surface_properties::fuzz_roughness,
+            &metal_surface_properties::opacity>(body.surface,
+            top.surface.coat,
+            top.surface.coat_roughness,
+            top.surface.coat_ior,
+            top.surface.coat_anisotropy,
+            top.surface.coat_darkening,
+            top.surface.coat_thickness,
+            top.surface.fuzz,
+            top.surface.fuzz_roughness,
+            top.surface.opacity);
         return {
-            .surface = resolve_surface(texel, float2(1.0F, side * handedness)),
-            .frame = base,
-            .coat_frame = coat,
-            .outward = outward,
-            .open = safe_normalize(basis(geometric_normal, plane.across) * (float3(1.0F, handedness, 1.0F) * float3(texel.sky))),
-            .softened = tilted_by(float2(texel.spread_slope)),
-            .glints = {place, footprint, texel.glint_density, texel.glint_roughness},
-            .seen = side > 0.0F && metal::any(float3(texel.sky) != 0.0F) ? metal::saturate(texel.visibility) : 1.0F,
-            .base_slope_covariance = detail(base, texel.slope_variance, float2(texel.slope_covariance)),
-            .coat_slope_covariance = detail(coat, texel.coat_slope_variance, float2(texel.coat_slope_covariance)),
-            .front = side > 0.0F,
+            with<&material_texel::surface, &material_texel::coat_height, &material_texel::coat_slope, &material_texel::coat_slope_variance, &material_texel::coat_slope_covariance>(
+                body, surface, top.coat_height, top.coat_slope, top.coat_slope_variance, top.coat_slope_covariance),
+            met
         };
-    }
+    };
+    const bool moves = covered && metal::any(metal::abs(shift * depth) * float2(texture_extent(part.rows)) > smallest_shift * float2(part.extent));
+    return moves ? beneath() : Seen_texel{top, place};
+}
 
-    // --- [OPTICS]
+// --- [SURFACES]
 
-    [[gnu::always_inline]] static auto resolve_surface(const thread material_texel& texel, const float2 upward) -> metal_surface_properties {
-        const auto& held = texel.surface;
-        const float depth = metal::fdim(texel.coat_height, texel.height);
-        const float pooled = held.coat_thickness > 0.0F && depth > 0.0F ? depth / held.coat_thickness : 1.0F;
-        return with<&metal_surface_properties::coat, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_anisotropy>(
-            held, float4(metal::powr(held.coat.rgb, float3(pooled)), held.coat.a), held.anisotropy * upward, held.coat_anisotropy * upward);
-    }
-
-    // --- [LIGHT]
-
-    auto agrees(const float3 direction) const -> bool { return metal::dot(direction, frame[2]) * metal::dot(direction, outward) > 0.0F; }
-
-    auto passage(const float3 toward, const float exterior_ior) const -> Passage {
-        return {.view = toward, .ior = exterior_ior, .within = !front && surface.thin_wall < 0.5F, .walked = front, .glints = glints};
-    }
-
-    auto variance() const -> float {
-        const float alpha = surface.roughness * surface.roughness;
-        return metal::saturate(metal::fma(alpha, alpha, 0.5F * (base_slope_covariance.x + base_slope_covariance.y)));
-    }
-
-    auto is_clear_pane() const -> bool {
-        const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze + surface.conductor.a;
-        return covered <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
-    }
-
-    auto spreading() const -> float3 {
-        const float3 beneath = surface.subsurface.rgb * surface.subsurface.a;
-        const float3 opaque = surface.base.rgb * surface.base.a * (1.0F - surface.subsurface.a);
-        const float3 radius = surface.subsurface_radius.rgb;
-        return (1.0F - surface.thin_wall) * safe_div(beneath, beneath + opaque) * safe_div(radius, float3(metal::max3(radius.x, radius.y, radius.z)));
-    }
-
-    template <typename Around>
-    auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> float3 {
-        const auto response = viewed(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), with<&Passage::walked>(passage(toward, exterior_ior), false));
-        const metal::float2x3 colors = reflectances();
-        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1]), softened, spreading()})
-               + safe_div(response.emitted(), float3(white_luminance));
-    }
-
-    auto reflectances() const -> metal::float2x3 {
-        const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
-        const float3 dielectric = normal_reflectance(surface.ior) * surface.specular.a * surface.specular.rgb;
-        return {
-            metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
-            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * normal_reflectance(surface.coat_ior)
-        };
-    }
-};
-
+[[gnu::always_inline]] static inline auto lit_surface(
+    const thread material_texel& texel, const shading::Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const metal::float2x2 footprint = metal::float2x2(0.0F))
+    -> shading::Lit_surface {
+    const auto& held = texel.surface;
+    const float depth = metal::fdim(texel.coat_height, texel.height);
+    const float pooled = held.coat_thickness > 0.0F && depth > 0.0F ? depth / held.coat_thickness : 1.0F;
+    const auto surface = with<&metal_surface_properties::coat>(held, float4(metal::powr(held.coat.rgb, float3(pooled)), held.coat.a));
+    const shading::Surface_relief relief{
+        .base = {float2(texel.slope), texel.slope_variance, float2(texel.slope_covariance)},
+        .coat = {float2(texel.coat_slope), texel.coat_slope_variance, float2(texel.coat_slope_covariance)},
+        .spread_slope = float2(texel.spread_slope),
+        .sky = float3(texel.sky),
+        .visibility = texel.visibility,
+    };
+    return shading::Lit_surface::facing(surface, relief, plane, toward, {place, footprint, texel.glint_density, texel.glint_roughness});
 }
 
 #endif

@@ -9,7 +9,6 @@ using Rasm.Benchmarking;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Canvases;

@@ -129,9 +129,9 @@ public sealed record DocumentView(string Markdown) : View.Component {
             Estimate = Some<Func<Key, float>>(key => parsed.Blocks.Find(key).Map(Estimated).IfNone(prose.LineHeight)),
             Anchor = section,
             Rows = StyleRole.Flex,
-            Style = Look.Styled(s_prose, ViewStyle.Unpainted with {
+            Style = ElementStyle.Styled(s_prose, ViewStyle.Unpainted with {
                 Face = new TextFace { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
-                Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Gap, Gap.Inner)],
+                Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
             Behavior = Behavior.None with { Part = section.Map<Part>(target => new Part.Choose(parsed.Keys) { Anchor = target }) },
         }).Grown();
@@ -179,8 +179,8 @@ public sealed record DocumentView(string Markdown) : View.Component {
                     _ => None,
                 }),
                 QuoteBlock quote => Quoted(quote, None),
-                FooterBlock footer => Stacked(footer) with { Style = new(StyleRole.Quiet) },
-                Figure or CustomContainer => Stacked((ContainerBlock)block) with { Style = new(StyleRole.Section) },
+                FooterBlock footer => Stacked(footer) with { Style = StyleRole.Quiet },
+                Figure or CustomContainer => Stacked((ContainerBlock)block) with { Style = StyleRole.Section },
                 DefinitionList definitions => new Flex(PhysicalAxis.Vertical, Children(definitions)) { Spoken = Accessible.Derived with { Role = AccessRole.List } },
                 DefinitionItem definition => Stacked(definition) with { Spoken = Accessible.Derived with { Role = AccessRole.ListItem } },
                 ListBlock list => new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => ListRow(list, item))) {
@@ -224,7 +224,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             return new Flex(PhysicalAxis.Horizontal, task.IsSome ? [Stacked(item)]
                 : [new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"), Stacked(item)]) {
                 Key = SourceKey(item),
-                Style = Look.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
+                Style = ElementStyle.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
                 Spoken = Accessible.Derived with { Role = task.IsSome ? AccessRole.CheckBox : AccessRole.ListItem },
             }.Stretched(PhysicalAxis.Horizontal);
         }
@@ -232,7 +232,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         Flex Code(CodeBlock block, Key key) {
             Option<string> language = block is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None;
             return new(PhysicalAxis.Vertical, CodeText(block, Lines(block).Map(line => Tokens(language, line)).Intersperse([new Span("\n")]).Flatten().Strict(), key)) {
-                Style = new(StyleRole.Section),
+                Style = StyleRole.Section,
                 Spoken = Accessible.Derived with { Help = language },
             };
         }
@@ -245,7 +245,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         Text Flowing(Block block, Seq<Span> spans, Key key) {
             int part = parsed.Leaves[block].Part;
             (Seq<Span> runs, StyleSheet painted) = SourceText.Marked(parsed.Flow.Parts[part], spans, Find, styles, culture);
-            Text text = new(runs) { Key = key, Style = Look.None with { Rules = painted } };
+            Text text = new(runs) { Key = key, Style = ElementStyle.None with { Rules = painted } };
             return Selection.Map(bound => parsed.Flow.Selectable(text, part, bound)).IfNone(text);
         }
 

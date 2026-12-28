@@ -134,25 +134,30 @@ extension TerminationStatus {
         }
     }
 
-    static func pendingNow(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
+    static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
 
-    static func pending(for child: ProcessIdentifier) async throws(Errno) -> Self {
-        switch try pendingNow(for: child) {
-        case let status?: return status
-        case nil:
-            let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
-            let exited = Deferred<Self, Errno>()
-            source.setEventHandler {
-                exited.resolve(with: Result { () throws(Errno) in
-                    switch try unreaped(child.value) {
-                    case let status?: status
-                    case nil: throw .noChildProcess
-                    }
-                })
-            }
-            source.activate()
-            defer { source.cancel() }
-            return try await (exited.outcome() ?? .failure(.canceled)).get()
+    static func observe(_ child: ProcessIdentifier, group: Bool, finishing pipes: [ChunkReader]) -> (group: Deferred<Self, Errno>?, end: @Sendable () -> Void)? {
+        let exit: Deferred<Self, Errno>?
+        switch (group, pipes.isEmpty) {
+        case (false, true): return nil
+        case (false, false): exit = nil
+        case (true, _): exit = Deferred()
         }
+        let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler {
+            let status = Result { () throws(Errno) -> Self in
+                switch try unreaped(child.value) {
+                case let status?: status
+                case nil: throw .noChildProcess
+                }
+            }
+            switch status {
+            case .success: pipes.forEach { pipe in pipe.finish() }
+            case .failure(let failure): pipes.forEach { pipe in pipe.finish(throwing: failure) }
+            }
+            exit?.resolve(with: status)
+        }
+        source.activate()
+        return (exit, { source.cancel() })
     }
 }

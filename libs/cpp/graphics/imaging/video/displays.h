@@ -108,9 +108,10 @@ PRESET Display_primaries display_primaries_p3 = {.red = {0.68F, 0.32F}, .green =
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -266,8 +267,8 @@ static inline auto emitted(const float3 energy, const float3 prior, const float3
         const float3 held = metal::clamp(light / peak - fall, duty, 1.0F);
         const float3 since = time - held;
         const float3 ended = metal::floor(since) + 1.0F;
-        const float3 started = begun ? 1.0F - metal::exp(-ended / fall) : float3(1.0F);
-        const float3 stored = metal::exp(-metal::fract(since) / fall) * started / (1.0F - metal::exp(-1.0F / fall));
+        const float3 started = begun ? -expm1(-ended / fall) : float3(1.0F);
+        const float3 stored = metal::exp(-metal::fract(since) / fall) * started / -expm1(-1.0F / fall);
         return light / (held + fall) * (held * metal::floor(time) + metal::min(float3(metal::fract(time)), held) + fall * (ended - stored));
     };
     const auto until = [&](const float time) {

@@ -1,5 +1,6 @@
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
@@ -18,6 +19,7 @@ public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content)
     public Sizing Height { get; init; } = Sizing.Content;
     public Sizing Width { get; init; } = Sizing.Content;
     public Option<Entrance> Entrance { get; init; }
+    public Option<Fraction> WhileHeld { get; init; }
     public bool Captured { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
 }
@@ -31,6 +33,7 @@ public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect
 public sealed record Mount {
     public Waits Waits { get; init; } = new();
     public Seq<MountedPane> Panes { get; private init; }
+    public Presentation Presentation { get; private init; } = Presentation.Empty;
 
     internal StageLayout Laid { get; init; }
     internal Pointers Pointers { get; init; } = Pointers.Idle;
@@ -218,7 +221,8 @@ public sealed record Mount {
         Seq<Seq<Key>> changed = toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid)))).Map(static state => state.Path)
             + (hovered == prior.Pointers.Hover.Head ? [] : Seq(hovered, prior.Pointers.Hover.Head).Somes());
         Mount relaid = Arranging(Laid.Relaid(changed.Choose(static path => path.Head).Distinct(), Live, hovered, now));
-        Mount faded = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
+        Mount toned = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
+        Mount faded = toned.Arranging(toned.Laid.Holding(prior.Laid, Pointers.Holding(toned.Laid.Map), now));
         StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map)
             && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions
             && Laid.Tweens.Transforms == faded.Laid.Tweens.Transforms
@@ -236,6 +240,7 @@ public sealed record Mount {
         Option<Seq<Key>> rested = Due(Timers.Rest);
         Option<Seq<Key>> repeated = Due(Timers.Repeats);
         Option<Seq<Key>> pressing = Due(Timers.Held);
+        Option<Seq<Key>> holding = Due(Timers.Holding);
         Mount ticked = (Arranging(Laid.Ticked(now)) with { Timers = Timers.Elapsed(now), Keys = Keys with { Pending = Keys.Pending.Filter(pending => pending.Due > now) } })
             .WithEffects(expired.Keys.ToSeq().Choose(path => map.Node(path).Bind(static layout => layout.View.Behavior.Expires)).Map(static expiry => expiry.Elapsed));
         Mount helped = rested.Bind(node => Pointers.Helped(Laid, node).Map(view => ticked with { Pointers = ticked.Pointers with { Help = Some((node, view)) } })).IfNone(ticked);
@@ -246,7 +251,10 @@ public sealed record Mount {
         Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
             Pointers = held.Pointers with { Capture = held.Pointers.Part.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
-        return (shown with { Laid = shown.Laid with { Openings = shown.Laid.Openings.OpenedByHover(opened) } }).Coasted(now);
+        Mount held = holding.Bind(_ => shown.Pointers.Part).Map(part => shown with {
+            Pointers = shown.Pointers with { Capture = part with { Rested = true } },
+        }).IfNone(shown);
+        return (held with { Laid = held.Laid with { Openings = held.Laid.Openings.OpenedByHover(opened) } }).Coasted(now);
 
         Option<Seq<Key>> Due(Option<(Seq<Key> Node, NodaTime.Duration Due)> timer) => timer.Filter(held => held.Due <= now).Map(static held => held.Node);
     }
@@ -258,12 +266,46 @@ public sealed record Mount {
         Seq<MountedPane> panes = Laid.Mounted(active, Keys.Focus, Pointers, Keys.Entering, now);
         CursorShape cursor = Pointers.Pointing(Laid);
         FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && Theme.Motion != MotionLevel.None
-            && (Laid.HasVisibleMotion || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
+            && (Laid.HasVisibleMotion || Laid.IsFading(now) || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
                 true => new FrameSchedule.Frame(),
                 false => Timers.Next(Keys),
             };
         Mount next = this with { Panes = panes, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty };
-        return (next, Dispatch.Notified(prior, next).Emitted(prior, next, schedule));
+        Dispatch turn = Dispatch.Notified(prior, next);
+        return (next with { Presentation = next.Presenting(prior, turn.Damaged, schedule is FrameSchedule.Frame) }, turn.Emitted(prior, next, schedule));
+    }
+
+    private Presentation Presenting(Mount prior, HashMap<Key, Damage> damaged, bool animates) {
+        bool shown = Stage.Activity != Activity.Hidden;
+        bool revealed = shown && prior.Stage.Activity == Activity.Hidden;
+        return new Presentation(Panes.Map(Presented).Strict()) {
+            Cursor = Pointers.Cursor,
+            Focused = Keys.Pane,
+            FocusedElement = Focused,
+            Entering = Keys.Entering,
+            Animates = animates,
+        };
+
+        PresentedPane Presented(MountedPane pane) {
+            Option<PresentedPane> was = prior.Presentation.Find(pane.Pane).Filter(held => held.Plane == pane.Plane);
+            Option<PaneTree> tree = Laid.Map.Sampled.Find(pane.Pane) | Laid.Trees.Find(pane.Pane);
+            Option<PaneTree> live = tree.Filter(_ => Laid.Content(pane.Pane).IsSome);
+            bool placed = live.Exists(laid => prior.Laid.Map.Presented(pane.Pane).Exists(before => ReferenceEquals(before, laid)));
+            Seq<SKRect> area = damaged.Find(pane.Pane).Bind(damage => tree.Map(laid => damage.Sampled(laid).Areas.Strict())).IfNone([]);
+            Option<Painting> held = was.Filter(_ => !revealed).Map(static before => before.Painting);
+            bool repaints = shown && !area.IsEmpty;
+            return new PresentedPane(pane.Pane, pane.Plane, pane.Frame, held.Filter(_ => !repaints).IfNone(pane.Painting)) {
+                Region = pane.Region,
+                Clip = pane.Clip,
+                Opacity = pane.Opacity,
+                Captured = pane.Captured,
+                Damage = held.Filter(_ => repaints).Map(since => (since, area)),
+                Backdrops = pane.Backdrops,
+                Touches = was.Filter(_ => placed).Map(static before => before.Touches).IfNone(() => live.Map(static laid => laid.Touching().Strict()).IfNone([])),
+                Controls = tree.Map(static laid => laid.Placed).IfNone([]),
+                Spoken = (Laid.Spoken.Find(pane.Pane) | was.Map(static before => before.Spoken)).IfNone(AccessibilityTree.Empty),
+            };
+        }
     }
 
     private HashSet<LiveState> Active(StageLayout laid) {

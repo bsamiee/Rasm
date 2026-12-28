@@ -1,6 +1,5 @@
-project(rasm-material-shaders-bench LANGUAGES CXX OBJCXX)
+project(rasm-materials-bench LANGUAGES CXX OBJCXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-add_executable(rasm-material-shaders-bench bake.mm)
-target_link_libraries(rasm-material-shaders-bench PRIVATE rasm-bench rasm-bench-metal rasm-test-material)
+add_metal_benchmark(${PROJECT_NAME} LIBRARIES rasm-test-materials)

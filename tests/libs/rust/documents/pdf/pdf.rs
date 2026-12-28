@@ -14,6 +14,7 @@ mod editing;
 mod errors;
 mod extraction;
 mod fixtures;
+mod geospatial;
 mod interactive;
 mod layout;
 mod layers;

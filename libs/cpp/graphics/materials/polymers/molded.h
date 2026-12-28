@@ -9,6 +9,18 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -372,7 +384,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
         const float worn = dulling * metal::mix(0.125F, stall.value * stall.value, seen.value);
-        return held.raised(relief * ripple).with<&Surface_state::surface>(matte(held.surface, metal::mix(held.surface.roughness, 1.0F, worn)));
+        return held.raised(relief * ripple).with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held.surface, metal::mix(held.surface.roughness, 1.0F, worn)));
     };
     const auto sunken = [&] {
         const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
@@ -468,7 +480,7 @@ inline auto material_clouding::operator()(const Surface_state held) const -> Sur
         const float bare = 1.0F - hiding;
         const auto covered = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission>(
             host, metal::mix(host.base, float4(float3(color), 1.0F), hiding), float4(host.subsurface.rgb, host.subsurface.a * bare), float4(host.transmission.rgb, host.transmission.a * bare));
-        return held.replaced(matte(covered, roughness), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
+        return held.replaced(with<&metal_surface_properties::roughness>(covered, roughness), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
     };
     return cover > 0.0F ? risen() : held;
 }

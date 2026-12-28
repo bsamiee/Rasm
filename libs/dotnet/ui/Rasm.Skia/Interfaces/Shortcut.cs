@@ -90,13 +90,17 @@ public closed record Shortcut(KeyName Key) {
     public string Spell(ModifierConvention? convention = null, CultureInfo? culture = null, Messages? messages = null) {
         ModifierConvention host = convention ?? ModifierConvention.Current;
         Messages catalog = messages ?? Messages.Of(typeof(Shortcut).Assembly);
-        bool localize = host.KeySign == ModifierConvention.Standard.KeySign || host.KeySign == ModifierConvention.Apple.KeySign;
         return string.Join(' ', Sequence.Map(stroke => host.Format(stroke.Modifiers) + Label(stroke.Key)));
 
-        string Label(KeyName key) {
-            string sign = host.KeySign(key);
-            return localize && sign.Any(char.IsLetter) && s_named.TryGetValue(key, out ConsoleKey named)
-                ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", sign) : sign;
-        }
+        string Label(KeyName key)
+            => host.KeySign(key).IfNone(() => {
+                string plain = key switch {
+                    char glyph => char.ToString(char.ToUpperInvariant(glyph)),
+                    ConsoleKey unsigned => unsigned.ToString(),
+                    null => "",
+                };
+                return s_named.TryGetValue(key, out ConsoleKey named)
+                    ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", plain) : plain;
+            });
     }
 }

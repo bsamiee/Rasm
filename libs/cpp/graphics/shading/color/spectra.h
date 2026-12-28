@@ -5,9 +5,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
+enum { metal_spectral_bands = 8, metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/iteration.h"
+
 #define SPECTRUM \
     auto operator()(const Wavelengths at) const->float4; \
     auto operator()(const Wavelengths at) const constant->float4 { \
@@ -88,6 +91,51 @@ struct Phasor {
 #pragma METAL fp math_mode(fast)
         return a * b.conjugate() * (1.0F / b.power());
     }
+};
+
+struct Band_spectrum {
+    float4 shorter;
+    float4 longer;
+
+    Band_spectrum(const float level = 0.0F)
+        : shorter(level), longer(level) {}
+
+    Band_spectrum(const float4 first, const float4 second)
+        : shorter(first), longer(second) {}
+
+    static auto reflecting(const float3 color) -> Band_spectrum;
+
+    template <typename Values>
+    static auto loaded(const Values values) -> Band_spectrum {
+        return {float4(values[0], values[1], values[2], values[3]), float4(values[4], values[5], values[6], values[7])};
+    }
+
+    template <typename Spectrum>
+    static auto sampled(const Spectrum& spectrum) -> Band_spectrum;
+
+    auto color(const Band_spectrum light = 1.0F) const -> float3;
+
+    auto total() const -> float { return metal::dot(shorter + longer, float4(1.0F)); }
+
+    template <typename Curve>
+    auto mapped(const Curve curve) const -> Band_spectrum {
+        return {curve(shorter), curve(longer)};
+    }
+
+    template <typename Curve>
+    auto mapped(const Band_spectrum other, const Curve curve) const -> Band_spectrum {
+        return {curve(shorter, other.shorter), curve(longer, other.longer)};
+    }
+
+    friend auto operator+(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum { return {a.shorter + b.shorter, a.longer + b.longer}; }
+
+    friend auto operator-(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum { return {a.shorter - b.shorter, a.longer - b.longer}; }
+
+    friend auto operator*(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum { return {a.shorter * b.shorter, a.longer * b.longer}; }
+
+    friend auto operator/(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum { return {a.shorter / b.shorter, a.longer / b.longer}; }
+
+    friend auto mix(const Band_spectrum a, const Band_spectrum b, const float share) -> Band_spectrum { return {metal::mix(a.shorter, b.shorter, share), metal::mix(a.longer, b.longer, share)}; }
 };
 
 #endif
@@ -335,6 +383,7 @@ constexpr constant float luminous_efficacy = 683.002F;
 constexpr constant float2 planck_radiation(1.191042972e+8F, 14387.76877F);
 constexpr constant float boltzmann_constant = 8.617333262e-5F;
 constexpr constant float photopic_wavelength = 0.55F;
+constexpr constant float4 band_centers[] = {float4(0.428F, 0.454F, 0.482F, 0.516F), float4(0.545F, 0.575F, 0.604F, 0.639F)};
 constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.4861327F);
 constexpr constant float color_span = 0.1F;
 constexpr constant float lobe_reach = 3.0F;
@@ -534,6 +583,24 @@ static inline auto seen_bundle(const Spectral_sample sample, const metal_working
     return {sample.at, {color(0), color(1), color(2), color(3)}};
 }
 
+// --- [LIGHT_THROUGH_AIR]
+
+constexpr constant float4 air_wavelengths(0.45F, 0.51F, 0.57F, 0.63F);
+constexpr constant float4 solar_irradiance(2034.7F, 1829.8F, 1834.5F, 1646.5F);
+constexpr constant float3 solar_illuminance(144002.0F, 130105.0F, 127601.0F);
+constexpr constant metal::float4x3 air_colors(
+    float3(6.45872F, -7.51652F, 68.7095F), float3(-36.8681F, 42.0228F, -5.09041F), float3(42.7799F, 42.0859F, 0.447858F), float3(72.7841F, -5.28439F, -2.25486F));
+constexpr constant metal::float3x4 air_lanes(
+    float4(0.00805814F, -0.204971F, 0.305504F, 0.885273F), float4(0.0628991F, 0.981047F, 0.728258F, 0.068445F), float4(0.929043F, 0.223924F, -0.033762F, 0.0462823F));
+
+static inline auto air_seen(const float4 light) -> float3 { return air_colors * light; }
+
+static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(solar_irradiance * share) / solar_illuminance); }
+
+static inline auto air_shares(const float3 color) -> float4 { return metal::max(air_lanes * color, 0.0F); }
+
+static inline auto air_emitted(const float3 light) -> float4 { return solar_irradiance * air_shares(light / solar_illuminance); }
+
 // --- [EMITTERS]
 
 inline auto metal_thermal_emitter::operator()(const Wavelengths at) const -> float4 {
@@ -548,6 +615,28 @@ inline auto metal_daylight::operator()(const Wavelengths at) const -> float4 {
     const float y = x * (2.870F - 3.000F * x) - 0.275F;
     const float3 shares(0.0241F + 0.2562F * x - 0.7341F * y, -1.3515F - 1.7703F * x + 5.9114F * y, 0.0300F - 31.4424F * x + 30.0717F * y);
     return shares * spectral_rows(daylight_components, daylight_grid, at) * (luminance / (luminous_efficacy * metal::dot(shares, daylight_luminosity)));
+}
+
+// --- [BANDS]
+
+inline auto Band_spectrum::reflecting(const float3 color) -> Band_spectrum {
+    constexpr metal::float3x4 shorter(float4(0.02075F, 0.024677F, 0.0F, 0.0F), float4(0.0F, 0.0F, 0.330869F, 0.980899F), float4(0.97925F, 0.975323F, 0.669131F, 0.019101F));
+    constexpr metal::float3x4 longer(float4(0.0F, 0.070863F, 0.865028F, 1.0F), float4(1.0F, 0.878856F, 0.132101F, 0.0F), float4(0.0F, 0.050281F, 0.002871F, 0.0F));
+    return {shorter * color, longer * color};
+}
+
+template <typename Spectrum>
+inline auto Band_spectrum::sampled(const Spectrum& spectrum) -> Band_spectrum {
+    return {spectrum(Wavelengths{band_centers[0], 0.0F}), spectrum(Wavelengths{band_centers[1], 0.0F})};
+}
+
+inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
+    constexpr metal::float4x3 blue(
+        float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
+    constexpr metal::float4x3 red(
+        float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
+    const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
+    return safe_div(received, blue * light.shorter + red * light.longer);
 }
 
 // --- [REFLECTANCES]

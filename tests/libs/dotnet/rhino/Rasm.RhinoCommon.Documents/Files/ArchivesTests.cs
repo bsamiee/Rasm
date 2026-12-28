@@ -50,7 +50,7 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         byte[] encoded = second.ToByteArray();
         byte[] framed = [.. prefix, .. encoded, 0xff];
 
-        Guid read = await RhinoHost.RunAsync(Archives.Use(new ArchiveSource.Buffered(framed.AsMemory(prefix.Length, encoded.Length)),
+        Guid read = await RhinoHost.RunAsync(Archives.Use((ReadOnlyMemory<byte>)framed.AsMemory(prefix.Length, encoded.Length),
             static archive => IO.lift(() => Assert.Single(archive.Model.Objects).Id)));
         Assert.Equal(marker, read);
     }

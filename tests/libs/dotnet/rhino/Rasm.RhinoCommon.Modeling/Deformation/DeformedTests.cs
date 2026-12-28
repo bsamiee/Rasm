@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rhino.FileIO;
 using Xunit;
@@ -33,20 +34,6 @@ public sealed class DeformedTests {
     }
 
     [Fact]
-    public async Task AnInPlaceMorphCannotOverwriteANewerObjectThatKeptTheSameId() {
-        Line revision = new(new Point3d(2, 3, 0), new Point3d(2, 11, 0));
-        (Guid original, Fin<Guid> result, Point3d start, Point3d end) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from id in IO.lift(() => doc.Objects.AddLine(new Line(Point3d.Origin, new Point3d(6, 0, 0))))
-            let replacement = new Lazy<bool>(() => doc.Objects.Replace(id, revision))
-            let move = new Morph.Function(point => replacement.Value ? point + Vector3d.ZAxis : Point3d.Unset)
-            from write in DeformedObjects.Apply(doc, ModelGrid.Model, id, move, rigid: true).Try().Run().As()
-            let surviving = Assert.IsType<Curve>(doc.Objects.FindGeometry(id), exactMatch: false)
-            select (id, write, surviving.PointAtStart, surviving.PointAtEnd)));
-        Assert.Equal(original, Assert.IsType<Guid>(Expect.FailedReason(result, RhinoReason.Mismatched).Subject));
-        Assert.Equal((revision.From, revision.To), (start, end));
-    }
-
-    [Fact]
     public async Task AnInPlaceDeformationKeepsTheExtrusionsIdentityGroupAndUserTextAfterReopening() {
         string path = await fixtures.PathAsync("column.3dm");
         using ArcCurve profile = new(new Circle(Plane.WorldXY, 2d));
@@ -58,9 +45,9 @@ public sealed class DeformedTests {
         (Guid original, Guid changed, int group) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddExtrusion(extrusion))
             from grouped in IO.lift(() => doc.Groups.Add([id]))
-            from written in DeformedObjects.Apply(doc, ModelGrid.Model, id, shift)
+            from written in ObjectEdits.Edit<GeometryBase>(doc, new ObjectTarget.Ids([id]), _ => [new Deformed<GeometryBase>(shift).Stepped(ModelGrid.Model)])
             from saved in RhinoHost.Write(doc, path)
-            select (id, written, grouped)));
+            select (id, Assert.Single(written), grouped)));
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
         File3dmObject column = Assert.Single(reopened.Objects);
         Assert.Equal(original, changed);
@@ -71,21 +58,6 @@ public sealed class DeformedTests {
         using VolumeMassProperties mass = Assert.IsType<VolumeMassProperties>(VolumeMassProperties.Compute(solid));
         RhinoHost.PointsClose(new Point3d(7, 0, 3), mass.Centroid, ModelGrid.Model.Absolute);
         Assert.Equal(double.Pi * 24d, mass.Volume, solid.GetArea() * ModelGrid.Model.Absolute);
-    }
-
-    [Fact]
-    public async Task CopyingARigidMorphKeepsBothIdentitiesAndMovesOnlyTheNewCurve() {
-        Line source = new(new Point3d(1, -3, 2), new Point3d(4, -3, 6));
-        Vector3d shift = new(-4, 9, 3);
-        (Guid original, Guid duplicate, Point3d start, Point3d end) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from id in IO.lift(() => doc.Objects.AddLine(source))
-            from copy in DeformedObjects.Apply(doc, ModelGrid.Model, id, new Morph.Function(point => point + shift), rigid: true, copy: true)
-            let before = Assert.IsType<Curve>(doc.Objects.FindGeometry(id), exactMatch: false)
-            let after = Assert.IsType<Curve>(doc.Objects.FindGeometry(copy), exactMatch: false)
-            select (id, copy, before.PointAtStart, after.PointAtEnd)));
-        Assert.NotEqual(original, duplicate);
-        RhinoHost.PointsClose(source.From, start, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(source.To + shift, end, ModelGrid.Model.Absolute);
     }
 
     [Fact]

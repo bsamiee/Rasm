@@ -73,8 +73,8 @@ public enum FrameWriteMode: Sendable {
     fileprivate var needsReadBack: Bool {
         switch self {
         case .failure(let error):
-            error.errors.contains { cause in
-                switch cause.cause {
+            error.errors.contains { failure in
+                switch failure.cause {
                 case .unansweredMayHaveRun, .recoveryPending: true
                 default: false
                 }

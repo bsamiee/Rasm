@@ -9,9 +9,9 @@
 #include <ranges>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 #include "surface.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/depth/reprojection.h"

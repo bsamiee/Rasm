@@ -130,10 +130,9 @@ public static class Links {
                     .Bracket())
                 .OnMainThread,
             LinkedModel.Stored { Path: var path } => Archives.Use(
-                new ArchiveSource.Located(path) {
-                    Filter = Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference)),
-                },
-                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions)))),
+                path,
+                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions))),
+                Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference))),
             LinkedModel.Missing { Definition: var id } => IO.fail<LinkReading>(Fault.Of(RhinoReason.Missing, id)),
         };
 
@@ -298,11 +297,10 @@ public static class Links {
     private static IO<Seq<Step<Layer>>> ResetSteps(RhinoDoc doc, ReferencedLayerState authored)
         => from linetype in authored.LinetypeName.Bind(LinetypeRef.FromName).Match(
                Some: reference => reference switch {
-                   LinetypeRef.Row row => Linetypes.Table.TryFind(doc, row.Address)
-                       .Map(found => found.Map(held => LayerSteps.Linetype(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(held.Id))))),
-                   LinetypeRef.Custom => IO.pure(Option<Step<Layer>>.None),
-                   LinetypeRef.Continuous or LinetypeRef.ByLayer or LinetypeRef.ByParent or LinetypeRef.Hidden or LinetypeRef.Dashed
-                       or LinetypeRef.DashDot or LinetypeRef.Center or LinetypeRef.Border or LinetypeRef.Dots => IO.pure(Some(LayerSteps.Linetype(doc, reference))),
+                   ComponentRef<Linetype> address => Linetypes.Table.TryFind(doc, address)
+                       .Map(found => found.Map(held => LayerSteps.Linetype(doc, new ComponentRef<Linetype>.ById(held.Id)))),
+                   BuiltInLinetype => IO.pure(Some(LayerSteps.Linetype(doc, reference))),
+                   Linetype => IO.pure(Option<Step<Layer>>.None),
                },
                None: () => IO.pure(authored.LinetypeIndex < 0 ? LinetypeRef.FromHost(authored.LinetypeIndex).Map(builtIn => LayerSteps.Linetype(doc, builtIn)) : None))
            from section in authored.SectionStyleName.Match(

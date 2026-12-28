@@ -1,13 +1,4 @@
 {
-    "material_medium": {
-        "clear_glass": { "absorption": [14.0, 4.5, 5.3], "ior": 1.5234, "dispersion": 0.0156 },
-        "low_iron_glass": { "absorption": [3.1, 1.0, 1.2], "ior": 1.5234, "dispersion": 0.0156 },
-        "bronze_glass": { "absorption": [73.4, 95.5, 121.1], "ior": 1.5234, "dispersion": 0.0156 },
-        "green_glass": { "absorption": [66.6, 25.6, 27.1], "ior": 1.5234, "dispersion": 0.0156 },
-        "ice": { "absorption": [0.209, 0.042, 0.001], "ior": 1.3098, "dispersion": 0.0188 },
-        "white_ice": { "absorption": [0.209, 0.042, 0.001], "scattering": [130.0, 130.0, 130.0], "ior": 1.3098, "dispersion": 0.0188 },
-        "water": { "absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179 }
-    },
     "material_face": {
         "poured": { "swell": { "height": 0.0007, "width": 0.045 }, "roughness": 0.3 },
         "buffed": { "swell": { "height": 0.0001, "width": 0.03 }, "roughness": 0.12 },

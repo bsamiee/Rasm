@@ -234,9 +234,9 @@ static inline auto ink_layer(const constant Print_ink& ink, const float thicknes
     const auto layered = [&](const float4 printed, const float4 sheet) {
         const float4 measured = metal::clamp(printed, FLT_MIN, 1.0F);
         const float4 stock = metal::clamp(sheet, FLT_MIN, 1.0F);
-        const float4 absorption = opaque ? absorption_ratio(measured) * scattering : metal::max(-0.5F * metal::log(measured / stock), 0.0F);
-        const float4 solid = opaque ? layer_reflectance(absorption, scattering, stock) : measured;
-        const float4 scattered = layer_reflectance(absorption, scattering, float4(0.0F));
+        const float4 absorption = opaque ? kubelka_munk_ratio(measured) * scattering : metal::max(-0.5F * metal::log(measured / stock), 0.0F);
+        const float4 solid = opaque ? kubelka_munk_reflectance(absorption, scattering, stock) : measured;
+        const float4 scattered = kubelka_munk_reflectance(absorption, scattering, float4(0.0F));
         const float4 brighter = metal::max(solid - stock, 0.0F);
         const float4 minimum = safe_div(brighter, (1.0F - stock) * (1.0F - stock) + stock * brighter);
         const float4 front = metal::clamp(scattered, metal::min(minimum, solid), solid);

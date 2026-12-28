@@ -33,14 +33,14 @@ const BINARY_MEDIA_TYPE: &[u8] = b"application/octet-stream";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Location<'document> {
     Name(String),
     Associated { object: ObjectId, path: Vec<Step<'document>>, property: &'document [u8] },
     Annotation { page: usize, index: usize },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Step<'document> {
     Key(&'document [u8]),
     Index(usize),
@@ -200,7 +200,9 @@ fn detach<'document>(previous: &'document lopdf::Document, structure: &mut lopdf
     });
     let keep = |file| resolved(previous, file).map(|file| !selected.contains(&ptr::from_ref(file)));
     let formerly_reachable = structure.traverse_objects(|_| {});
-    association::detach(previous, structure, owners, keep)?;
+    association::edit(previous, structure, owners.into_iter().map(|owner| (owner, &selected)), |removed, file, entry| {
+        (!removed.contains(&ptr::from_ref(file))).then(|| entry.clone())
+    })?;
     named.then(|| remove_names(previous, structure, keep)).transpose()?;
     remove_markers(previous, structure, &pages)?;
     remove_orphans(structure, formerly_reachable);
@@ -440,4 +442,4 @@ fn set_array(structure: &mut lopdf::Document, owner: ObjectId, key: &[u8], entri
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use association::{Association, associate};
-pub use revision::{Replacement, Revision, revise};
+pub use revision::{Binding, Replacement, Revision, revise};

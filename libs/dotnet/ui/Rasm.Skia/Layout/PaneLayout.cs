@@ -19,6 +19,7 @@ public sealed record Stage(SKRect Bounds, float Scale) {
     public Option<Key> ActiveRegion { get; init; }
     public HashMap<Key, SKPoint> Targets { get; init; }
     public bool Moving { get; init; }
+    public bool Holding { get; init; }
     public bool Window { get; init; }
     public Activity Activity { get; init; } = Activity.Active;
 

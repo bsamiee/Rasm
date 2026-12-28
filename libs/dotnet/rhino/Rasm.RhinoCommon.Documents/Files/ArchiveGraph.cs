@@ -53,13 +53,6 @@ public sealed record DanglingLink(Guid Source, RelationKind Kind, Either<int, Gu
 
 public sealed record DuplicateIndex(ModelComponentType Type, int Index, Guid Kept, Guid Duplicate);
 
-public sealed record ArchiveAssetLink(ComponentIdentity Owner, Option<string> FullPath, Option<string> RelativePath);
-
-public sealed record ArchiveViewSummary(
-    string Name, ViewType Type, Option<Guid> NamedViewId, Option<Guid> DisplayModeId, Option<string> Wallpaper, bool Named);
-
-public sealed record ArchiveSnapshotSummary(Guid Id, string Name, int Order);
-
 public sealed record ArchiveDiff(FrozenSet<ComponentIdentity> Added, FrozenSet<ComponentIdentity> Removed, FrozenSet<ComponentRelation> Linked, FrozenSet<ComponentRelation> Unlinked);
 
 public sealed record ArchiveGraph {
@@ -79,14 +72,6 @@ public sealed record ArchiveGraph {
 
     public Seq<DuplicateIndex> Duplicates { get; }
 
-    public Seq<ArchiveAssetLink> Assets { get; }
-
-    public Seq<ArchiveViewSummary> Views { get; }
-
-    public Seq<string> ConstructionPlanes { get; }
-
-    public Seq<ArchiveSnapshotSummary> Snapshots { get; }
-
     public ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> components, Seq<DanglingLink> dangling, HashMap<Guid, string> sources)
         : this(
             components.ToArrayBidirectionalGraph(),
@@ -95,10 +80,6 @@ public sealed record ArchiveGraph {
             [],
             dangling.Strict(),
             sources,
-            [],
-            [],
-            [],
-            [],
             []) { }
 
     private ArchiveGraph(
@@ -108,11 +89,7 @@ public sealed record ArchiveGraph {
         FrozenSet<ComponentIdentity> system,
         Seq<DanglingLink> dangling,
         HashMap<Guid, string> sources,
-        Seq<DuplicateIndex> duplicates,
-        Seq<ArchiveAssetLink> assets,
-        Seq<ArchiveViewSummary> views,
-        Seq<string> constructionPlanes,
-        Seq<ArchiveSnapshotSummary> snapshots) {
+        Seq<DuplicateIndex> duplicates) {
         Components = components;
         _vertices = vertices;
         _edges = edges;
@@ -120,10 +97,6 @@ public sealed record ArchiveGraph {
         Dangling = dangling;
         Sources = sources;
         Duplicates = duplicates;
-        Assets = assets;
-        Views = views;
-        ConstructionPlanes = constructionPlanes;
-        Snapshots = snapshots;
         _coverage = new(() => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind)));
         _unreferenced = new(() => toSeq(Components.Vertices.Where(vertex => !_system.Contains(vertex) && s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict());
     }
@@ -180,12 +153,8 @@ public sealed record ArchiveGraph {
             graph.ToArrayBidirectionalGraph(), vertices, edges.ToFrozenSet(), system,
             links.Filter(static row => row.Edge.IsNone).Map(static row => row.Link).Strict(),
             toHashMap(active.Choose(static item => item.Row is InstanceDefinitionGeometry { IsLinkedType: true } definition
-                ? References.LinkedPath(definition).Full.Map(path => (item.Identity.Id, path)) : None)),
-            duplicates.Strict(),
-            active.Bind(static item => AssetLinks(item.Identity, item.Row)).Strict(),
-            ViewSummaries(model.AllViews, named: false) + ViewSummaries(model.AllNamedViews, named: true),
-            Conversions.Rows(model.AllNamedConstructionPlanes).Map(static plane => plane.Name).Strict(),
-            Conversions.Rows(model.AllNamedSnapshots).Map(static snapshot => new ArchiveSnapshotSummary(snapshot.Id, snapshot.Name, snapshot.Order)).Strict());
+                ? Conversions.Present(definition.SourceArchive).Map(path => (item.Identity.Id, path)) : None)),
+            duplicates.Strict());
 
         Option<ComponentRelation> Resolve(ComponentIdentity origin, DanglingLink link)
             => from source in link.Kind == RelationKind.MemberOf ? Geometry(link.Source) : Some(origin)
@@ -199,13 +168,6 @@ public sealed record ArchiveGraph {
 
         Option<ComponentIdentity> Vertex(ComponentIdentity identity)
             => vertices.TryGetValue(identity, out ComponentIdentity? found) ? Some(found) : None;
-
-        static Seq<ArchiveViewSummary> ViewSummaries(IEnumerable<ViewInfo> source, bool named)
-            => Conversions.Rows(source).Map(view => {
-                using ViewInfo owned = view;
-                return new ArchiveViewSummary(owned.Name, owned.ViewType, Conversions.Present(owned.NamedViewId),
-                    Conversions.Present(owned.DisplayModeId), Conversions.Present(owned.WallpaperFilename), named);
-            }).Strict();
     }
 
     private static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component) {
@@ -264,14 +226,4 @@ public sealed record ArchiveGraph {
                 + Conversions.Rows(layers).Bind(index => Links((RelationKind.ClipsLayer, index)));
         }
     }
-
-    private static Seq<ArchiveAssetLink> AssetLinks(ComponentIdentity owner, ModelComponent row)
-        => (row switch {
-            Material material => References.MaterialPaths(material).Map(static path => (path.Full, path.Relative)),
-            InstanceDefinitionGeometry { IsLinkedType: true } definition => Seq(References.LinkedPath(definition)),
-            File3dmRenderTexture texture => Seq((Conversions.Present(texture.Filename), Option<string>.None)),
-            BitmapEntry bitmap => Seq((Conversions.Present(bitmap.FileName), Option<string>.None)),
-            File3dmEmbeddedFile embedded => Seq((Conversions.Present(embedded.Filename), Option<string>.None)),
-            _ => [],
-        }).Choose(path => Conversions.Present((path.Item1 || path.Item2).IsSome, new ArchiveAssetLink(owner, path.Item1, path.Item2))).Strict();
 }

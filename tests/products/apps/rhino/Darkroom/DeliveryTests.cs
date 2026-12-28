@@ -1,32 +1,33 @@
 using System.Drawing;
 using System.Globalization;
-using System.Text.Json.Nodes;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CommunityToolkit.HighPerformance;
 using Darkroom.Grading;
 using Darkroom.Looks;
+using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
-using Darkroom.Output;
+using Darkroom.Queue;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
-using Darkroom.Queue;
+using Rasm.Editing;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -88,8 +89,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             select pixels).OnMainThread);
 
         (QueuedRender _, Fin<Seq<FilePath>> written) = Assert.Single(await RhinoHost.RunAsync((
-            from settings in DarkroomSettings.Stored.Read
-            from undenoised in DarkroomSettings.Stored.Held(settings with { DenoiseCompleted = false })
+            from settings in PlugInSettings.Stored.Read
+            from undenoised in PlugInSettings.Stored.Held(settings with { DenoiseCompleted = false })
             from delivered in capture.Delivered(doc, library, None, EffectChain.Empty, [shot])
             select delivered).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
@@ -197,9 +198,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
             from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(1, 2, 3), new Point3d(-12, 20, 8)))
             let origin = viewport.CameraLocation
-            let state = DarkroomState.Of(doc)
+            let state = Workspace.Of(doc)
             from before in state.Read
-            let views = DarkroomState.ViewOf(doc)
+            let views = Workspace.ViewOf(doc)
             from read in atomIO(Option<OutputProof.Read>.None)
             from watching in HostEvent.Of(views.Changed).Within(_ => views.Read.Bind(held => read.SwapIO(_ =>
                 held.Head.Bind(static view => view.OutputProof).Bind(static proof => proof is OutputProof.Read done ? Some(done) : None))).Map(unit))
@@ -236,7 +237,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from reports in DeliveryReading.Of(doc).Read
             select (requested, sent, Assert.Single(reports))).OnMainThread);
 
-        Expect.FailedReason(result, DarkroomReason.MissingLook);
+        Expect.FailedReason(result, FinishingReason.MissingLook);
         PlannedFile refused = Assert.Single(plan.Files, file => file.Entry == Some(view.Id) && file.Target == Some(capture.Targets[0].Recipe));
         Assert.Equal(refused.Destination, Assert.Single(toSeq(report.Refused.Keys)));
         Assert.Equal(toHashSet(plan.Files.Filter(file => file != refused).Map(static file => file.Destination)), toHashSet(Assert.Single(report.Plan.ToSeq()).Files.Filter(static file => file.Receipt.IsSome).Map(static file => file.Destination)));
@@ -257,7 +258,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [first, missing, last]).OnMainThread);
 
         Assert.Equal(Seq(first.Id, missing.Id, last.Id), results.Map(static row => row.Print.Id));
-        Expect.FailedReason(results[1].Written, DarkroomReason.Missing);
+        Expect.FailedReason(results[1].Written, FinishingReason.Missing);
         Seq<FilePath> files = results[0].Written.ThrowIfFail() + results[2].Written.ThrowIfFail();
         Assert.Equal(4, files.Count);
         Assert.Distinct(files);
@@ -279,7 +280,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         OutputCapture capture = new([png], new OutputFolder.Absolute(root), new Stem.Literal(NamePart.Create("Model")), Overwrite: false) {
             ExportLut = true, ExportStMap = true,
         };
-        DarkroomState room = Studio.Room(doc);
+        Workspace workspace = Studio.Room(doc);
         RenderQueue queue = new([chosen, other], capture);
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         (DeliveryPlan plan, DeliveryReading report, Seq<(int Done, int Total)> progress) = await RhinoHost.RunAsync((
@@ -287,12 +288,12 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from moved in IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from journal in atomIO(Seq<(int Done, int Total)>())
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
-            from graded in StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => room.Stack))
+            from graded in StackEffect.Of<GradeEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => workspace.Stack))
             from index in KeptFrames.ReadIndex([chosen.Id, other.Id])
-            from planned in DeliveryPlan.Of(room with {
+            from planned in DeliveryPlan.Of(workspace with {
                 Queue = queue,
-                Run = room.Run with { Kept = index.Kept },
-                View = new DarkroomView { LeftOut = [other.Id] },
+                Run = workspace.Run with { Kept = index.Kept },
+                View = new WorkspaceView { LeftOut = [other.Id] },
             })
             from watching in HostEvent.Of(delivery.Changed).Within(_ =>
                 from read in delivery.Read
@@ -344,18 +345,18 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputCapture capture = OutputCapture.Default with { Folder = new OutputFolder.Absolute(root), Stem = new Stem.Literal(NamePart.Create("Floor")) };
-        DarkroomState room = Studio.Room(doc);
+        Workspace workspace = Studio.Room(doc);
         RenderQueue queue = new([missing, ready], capture);
         (DeliveryPlan plan, Fin<Unit> sent, DeliveryReading report) = await RhinoHost.RunAsync((
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare floors", _ => queue))
             from index in KeptFrames.ReadIndex([missing.Id, ready.Id])
-            from planned in DeliveryPlan.Of(room with { Queue = queue, Run = room.Run with { Kept = index.Kept } })
+            from planned in DeliveryPlan.Of(workspace with { Queue = queue, Run = workspace.Run with { Kept = index.Kept } })
             from lost in KeptFrames.Drop([missing.Id])
             from result in DeliveryReading.Deliver(doc, planned).Try().runFin.As()
             from status in DeliveryReading.Of(doc).Read
             select (planned, result, Assert.Single(status))).OnMainThread);
 
-        Expect.FailedReason(sent, DarkroomReason.Missing);
+        Expect.FailedReason(sent, FinishingReason.Missing);
         FilePath refused = Assert.Single(plan.Files, file => file.Entry == Some(missing.Id)).Destination;
         Assert.Equal(refused, Assert.Single(toSeq(report.Refused.Keys)));
         FilePath expected = Assert.Single(plan.Files, file => file.Entry == Some(ready.Id)).Destination;
@@ -363,7 +364,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(expected, Assert.Single(Assert.Single(report.Plan.ToSeq()).Files, static file => file.Receipt.IsSome).Destination);
         Assert.False(report.AllWritten(plan));
         Assert.True(report.Active.IsNone);
-        Expect.FailedReason(Fin.Fail<Unit>(Assert.Single(report.Failure.ToSeq())), DarkroomReason.Missing);
+        Expect.FailedReason(Fin.Fail<Unit>(Assert.Single(report.Failure.ToSeq())), FinishingReason.Missing);
     }
 
     [Fact]

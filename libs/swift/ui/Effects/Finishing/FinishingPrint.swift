@@ -29,9 +29,9 @@ extension FinishingEffect {
             return (
                 fields.tensor,
                 [
-                    Pass("structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
-                    Pass("structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
-                    Pass("structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
+                    Pass("imaging_structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
                 ]
             )
         }
@@ -49,21 +49,21 @@ extension FinishingEffect {
 
         public var authoredColors: Set<Color> { [ink, paper] }
 
-        public func encode(
-            source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try destination.requireExtent(of: [source])
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            try textures.destination.requireExtent(of: [source])
             try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
-            let (width, height) = (destination.width, destination.height)
-            let response = try session.resources(of: Coherent_lines.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            let (width, height) = (textures.destination.width, textures.destination.height)
+            let response = try textures.session.resources(of: Coherent_lines.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
             }
             let record = Pass.Argument.value(
                 Coherent_lines(
-                    ink: Self.light(ink, in: context, for: source.pixelFormat), paper: Self.light(paper, in: context, for: source.pixelFormat),
+                    ink: Self.light(ink, in: frame.context, for: source.pixelFormat), paper: Self.light(paper, in: frame.context, for: source.pixelFormat),
                     width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
-                let (tensor, preparation) = try structure.passes(source: input, session: session, in: graph)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let (tensor, preparation) = try structure.passes(source: input, session: textures.session, in: graph)
                 return preparation + [
                     Pass("line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .rendering),
                     Pass("coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .rendering)
@@ -105,20 +105,20 @@ extension FinishingEffect {
 
         public var authoredColors: Set<Color> { [ink, paper] }
 
-        public func encode(
-            source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try destination.requireExtent(of: [source])
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            try textures.destination.requireExtent(of: [source])
             let strength = orientationStrength.isFinite ? simd_clamp(orientationStrength, 0, 1) : 1
             let strokes = try layers.map { layer throws(RenderingError) in try layer.record() }
             try RenderingError.require(strokes.count <= Int(hatch_most_layers), .capacity(strokes.count, limit: Int(hatch_most_layers)))
             let record = ImagingLayout.Hatching(
-                ink: Contours.light(ink, in: context, for: source.pixelFormat), paper: Contours.light(paper, in: context, for: source.pixelFormat), luminance: .init(Gamut.sRGB.luminanceWeights),
-                angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
+                ink: Contours.light(ink, in: frame.context, for: source.pixelFormat), paper: Contours.light(paper, in: frame.context, for: source.pixelFormat),
+                luminance: .init(Gamut.sRGB.luminanceWeights), angle: fallbackAngle.turned, following: strength, layers: UInt32(strokes.count), seed: seed)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, graph throws(RenderingError) in
                 let (tensor, preparation): ((any MTLTexture)?, [Pass]) =
                     switch strength > 0 && !strokes.isEmpty {
-                    case true: try structure.passes(source: input, session: session, in: graph)
+                    case true: try structure.passes(source: input, session: textures.session, in: graph)
                     case false: (nil, [])
                     }
                 let layers = Pass.Argument.array(strokes.isEmpty ? [Hatch_layer()] : strokes)
@@ -176,13 +176,12 @@ extension FinishingEffect {
             }
         }
 
-        public func encode(
-            source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try destination.requireExtent(of: [source, regions].compactMap(\.self))
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            try textures.destination.requireExtent(of: [source, regions].compactMap(\.self))
             let (record, constants) = (Pass.Argument.value(try record()), try mask)
             let (width, height) = (source.width, source.height)
-            let planes = try session.resources(of: ImagingLayout.Watercolor.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            let planes = try textures.session.resources(of: ImagingLayout.Watercolor.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try ["Wash.0", "Wash.1", "Settled.0", "Settled.1", "Sheet", "Flat"].map { label throws(RenderingError) in
                     try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.Watercolor.\(label)")
                 }
@@ -190,7 +189,8 @@ extension FinishingEffect {
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], constants: FunctionConstants = [:]) -> Pass {
                 Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .rendering, constants: constants)
             }
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in
                 var flat = ImageKuwahara.flat(radius: 0.5 * flattenRadius)
                 flat.regions = regions
                 let flattened = flattenRadius > 0 ? try flat.passes(from: input, into: planes[5]) : []

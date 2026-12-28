@@ -100,14 +100,14 @@ public closed partial record Figure {
         public Option<Samples> Widths { get; init; }
         public Seq<Seq<Vector2>> Holes { get; init; }
 
-        public override Seq<(int Index, Vector2 Value)> Data => Vertices.Map(static (at, index) => (Index: index, Value: at));
+        public override Seq<DataPoint> Data => Vertices.Map(static (at, index) => new DataPoint(index, at));
 
         internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
 
         internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. Vertices.Map(along.Of)]);
 
-        private protected override Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
-            => ClosestDisplayed(Vertices, frame, local, along, admitted).Map(index => (index, Value: Vertices[index]));
+        private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+            => ClosestDisplayed(Vertices, frame, local, along, admitted).Map(index => new DataPoint(index, Vertices[index]));
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
@@ -139,7 +139,7 @@ public closed partial record Figure {
                 let runs = Samples.Runs(System.Array.ConvertAll(spine, static held => Placeable(held.First) && float.IsFinite(held.Second)), 0, spine.Length)
                 select runs.Filter(static run => run.End - run.Start >= 2).Bind(run => {
                     (SKPoint First, float Second)[] section = spine[run.Start..run.End];
-                    return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(System.Array.ConvertAll(section, static held => held.First.Coordinate)),
+                    return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(System.Array.ConvertAll(section, static held => new Coordinate(held.First.X, held.First.Y))),
                         System.Array.ConvertAll(section, static held => held.Second / 2d)).Paths.Bind(static ring => ring.Vertices.Cons(ring.Holes));
                 })).Match(
                 Some: ribbon => {
@@ -231,7 +231,7 @@ public closed partial record Figure {
 
         internal Samples Probed => s_probes.GetValue(this, static graph => new Samples(Generate.LinearSpacedMap(256, 0d, 1d, graph.Probe)));
 
-        public override Seq<(int Index, Vector2 Value)> Data => Probed.Data(Domain);
+        public override Seq<DataPoint> Data => Probed.Data(Domain);
 
         internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
 
@@ -256,12 +256,12 @@ public closed partial record Figure {
              });
         }
 
-        private protected override Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+        private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
             => along.Exists(static axis => axis == PhysicalAxis.Vertical) ? base.Closest(frame, local, along, reach, admitted)
                 : from at in frame.At(local)
                   where Domain.Contains(at.X)
                   let value = Function(at.X)
-                  let datum = (Index: 0, Value: new Vector2(at.X, value))
+                  let datum = new DataPoint(0, new Vector2(at.X, value))
                   where float.IsFinite(value) && admitted(datum.Value)
                   select datum;
     }

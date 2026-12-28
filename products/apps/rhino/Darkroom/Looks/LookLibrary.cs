@@ -1,11 +1,11 @@
 using System.Globalization;
 using Darkroom.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Editing;
 using Rasm.Traversals;
@@ -54,7 +54,7 @@ internal sealed record LookLibrary {
 
     public Fin<EffectChain> Resolve(Option<Guid> viewLook, EffectChain docStack)
         => viewLook.Match(
-            Some: id => FindStack(id).ToFin(Fault.Of(DarkroomReason.MissingLook, id)).Bind(look => look.On(docStack)),
+            Some: id => FindStack(id).ToFin(Fault.Of(FinishingReason.MissingLook, id)).Bind(look => look.On(docStack)),
             None: () => docStack);
 
     public IO<EffectChain> Resolve(RhinoDoc doc, Option<Guid> viewLook, EffectChain docStack)
@@ -67,40 +67,40 @@ internal sealed record LookLibrary {
         => IO.lift(Look.ReadableGrade(grade)) >> Ready(doc, grade.Needs);
 
     private static IO<Unit> Ready(RhinoDoc doc, EffectNeeds needs)
-        => when(!needs.Owners.IsEmpty, IO.lift(() => needs.Owners.Find(id => DarkroomWords.OwnerName(doc, id).IsNone)
-                .Match<Fin<Unit>>(Some: id => Fault.Of(DarkroomReason.LookOwner, id), None: static () => unit)).OnMainThread).As()
+        => when(!needs.Owners.IsEmpty, IO.lift(() => needs.Owners.Find(id => Wording.OwnerName(doc, id).IsNone)
+                .Match<Fin<Unit>>(Some: id => Fault.Of(FinishingReason.LookOwner, id), None: static () => unit)).OnMainThread).As()
             >> when(!needs.Images.IsEmpty || !needs.Luts.IsEmpty, new StackRun(Some(doc), EffectChain.Empty).Files.Check(needs)).As();
 
     public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
         => from graded in look.On(current)
            let absent = graded.Needs.Guides.Filter(guide => !frame.Channels.Exists(channel => channel == guide.Channel)).Strict()
-           from supported in Fault.Unless(absent.IsEmpty, DarkroomReason.LookChannels, absent)
+           from supported in Fault.Unless(absent.IsEmpty, FinishingReason.LookChannels, absent)
            select graded;
 
     public static Fin<LookLibrary> Validated(Seq<Look> looks, bool hasStudioFolder)
         => from included in looks.Traverse(static look => Fault.Unless(StandardLooks.Find(look.Id)
-               .Match(Some: stock => stock == look, None: () => look.Place.Writable), DarkroomReason.Included, look.Id)).As()
+               .Match(Some: stock => stock == look, None: () => look.Place.Writable), FinishingReason.Included, look.Id)).As()
            from named in looks.Filter(static look => look.Place.Writable).Traverse(static look =>
                Fault.Unless(!string.IsNullOrWhiteSpace(look.Name), RhinoReason.Unqualified, look.Name)).As()
-           from studio in Fault.Unless(hasStudioFolder || !looks.Exists(static look => look.Place == LookPlace.Studio), DarkroomReason.NoStudioFolder, LookPlace.Studio)
+           from studio in Fault.Unless(hasStudioFolder || !looks.Exists(static look => look.Place == LookPlace.Studio), FinishingReason.NoStudioFolder, LookPlace.Studio)
            from unique in toSeq(looks.CountBy(static look => look.Id)).Find(static count => count.Value > 1)
-               .Traverse(static count => Fin.Fail<Unit>(Fault.Of(DarkroomReason.Duplicate, count.Key))).As()
+               .Traverse(static count => Fin.Fail<Unit>(Fault.Of(FinishingReason.Duplicate, count.Key))).As()
            from names in NamedLooks(looks)
            select new LookLibrary(looks.Strict(), hasStudioFolder);
 
     internal static Fin<Unit> NamedLooks(Seq<Look> looks)
         => toSeq(looks.Filter(static look => look.Place.Writable).CountBy(static look => (look.Place, look.Name)))
             .Find(static count => count.Value > 1)
-            .Match<Fin<Unit>>(Some: static count => Fault.Of(DarkroomReason.Duplicate, count.Key), None: static () => unit);
+            .Match<Fin<Unit>>(Some: static count => Fault.Of(FinishingReason.Duplicate, count.Key), None: static () => unit);
 
     public Fin<LookLibrary> Applied(LookEdit edit) {
         Fin<Seq<Look>> changed = edit switch {
             LookEdit.Saved { Look: var look } =>
-                from allowed in Fault.Unless(look.Place.Writable && StandardLooks.Find(look.Id).IsNone, DarkroomReason.Included, look.Id)
+                from allowed in Fault.Unless(look.Place.Writable && StandardLooks.Find(look.Id).IsNone, FinishingReason.Included, look.Id)
                 select Looks.Filter(held => held.Id != look.Id).Add(look with { Name = look.Name.Trim() }),
             LookEdit.Updated { Look: var id, Effects: var effects } => Edited(id, held => held is Look.Stack target
                 ? Some<Look>(target with { Effects = effects })
-                : Fault.Of(DarkroomReason.MissingLook, id), DarkroomReason.MissingLook),
+                : Fault.Of(FinishingReason.MissingLook, id), FinishingReason.MissingLook),
             LookEdit.Renamed { Look: var id, Name: var name } => Edited(id, held => Some(held with { Name = name.Trim() })),
             LookEdit.Moved { Look: var id, Place: var place } => Edited(id, held => Some(held with { Place = place })),
             LookEdit.Deleted { Look: var id } => Edited(id, static _ => Option<Look>.None),
@@ -108,9 +108,9 @@ internal sealed record LookLibrary {
         return changed.Bind(looks => Validated(looks, HasStudioFolder));
     }
 
-    private Fin<Seq<Look>> Edited(Guid id, Func<Look, Fin<Option<Look>>> change, DarkroomReason? missing = null)
-        => from found in _byId.Find(id).ToFin(Fault.Of(missing ?? DarkroomReason.Missing, id))
-           from allowed in Fault.Unless(found.Place.Writable, DarkroomReason.Included, id)
+    private Fin<Seq<Look>> Edited(Guid id, Func<Look, Fin<Option<Look>>> change, FinishingReason? missing = null)
+        => from found in _byId.Find(id).ToFin(Fault.Of(missing ?? FinishingReason.Missing, id))
+           from allowed in Fault.Unless(found.Place.Writable, FinishingReason.Included, id)
            from replaced in change(found)
            select Looks.Choose(look => look.Id == id ? replaced : Some(look));
 
@@ -118,10 +118,10 @@ internal sealed record LookLibrary {
 
     public static IO<LookLibrary> Read(RhinoDoc doc) => LookStorage.Documented(doc).Bind(LookStorage.Collected);
 
-    internal static IO<(LookLibrary Looks, DarkroomSnapshot Grade)> ReadWithGrade(RhinoDoc doc)
+    internal static IO<(LookLibrary Looks, DocumentGrade Grade)> ReadWithGrade(RhinoDoc doc)
         => from current in RenderSettingsSource.Read(doc, static settings => {
             RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
-            return from grade in DarkroomSnapshot.Read(source)
+            return from grade in DocumentGrade.Read(source)
                    from documented in LookStorage.Documented(source)
                    select (Grade: grade, Documented: documented);
         })
@@ -141,10 +141,10 @@ internal sealed record LookLibrary {
                Look.Single => Ready(doc, look).Map(_ => (Look: look, Findings: Seq<string>())),
            }
            from written in (
-               LookStorage.OpenDocument(doc) >> DarkroomSnapshot.Of(doc).Write(new Commit<DarkroomSnapshot>(commitName, before => prepared.Look.On(before.Stack, target)
-                   .Map(stack => new DarkroomSnapshot(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))).OnMainThread
+               LookStorage.OpenDocument(doc) >> DocumentGrade.Of(doc).Write(new Commit<DocumentGrade>(commitName, before => prepared.Look.On(before.Stack, target)
+                   .Map(stack => new DocumentGrade(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))).OnMainThread
            from warned in when(!prepared.Findings.IsEmpty, IO.lift(() => prepared.Findings.Iter(resource =>
-               RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Notice.Look.Resource", ("resource", resource))))).OnMainThread).As()
+               RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Notice.Look.Resource", ("resource", resource))))).OnMainThread).As()
            select unit;
 
     private static IO<(Look Look, Seq<string> Findings)> Available(RhinoDoc doc, Look.Stack look)
@@ -152,7 +152,7 @@ internal sealed record LookLibrary {
            let needs = look.Needs
            let files = new StackRun(Some(doc), look.Effects).Files
            from owners in needs.Owners.IsEmpty ? IO.pure(Seq<Guid>()) :
-               IO.lift(() => needs.Owners.Distinct().Filter(id => DarkroomWords.OwnerName(doc, id).IsNone).Strict()).OnMainThread
+               IO.lift(() => needs.Owners.Distinct().Filter(id => Wording.OwnerName(doc, id).IsNone).Strict()).OnMainThread
            from images in Missing(needs.Images, path => files.Resolve(path).Bind(files.Images.Read).Map(unit))
            from luts in Missing(needs.Luts, path => files.Resolve(path).Bind(files.Luts.Read).Map(unit))
            let absent = new EffectNeeds { Owners = owners, Images = images, Luts = luts }

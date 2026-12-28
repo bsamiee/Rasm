@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/fields/scatter.h"

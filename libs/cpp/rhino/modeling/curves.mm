@@ -309,7 +309,7 @@ extern "C" rhino_status rhino_curve_symmetry_read(const void* curve, double tole
 
 namespace {
 
-auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_overlap& options, const auto& receiver) -> std::expected<void, values::Rhino_error> {
+auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_overlap& options, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const ON_SimpleArray<const ON_Geometry*> unlocked;
     const auto locked = values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(options.locked));
     values::Cancellation cancellation{options.cancellation};
@@ -354,19 +354,10 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_
         values::enumerator_of(options.mode).transform([](rhino_overlap_mode mode) static { return static_cast<RhinoOverlapMode>(mode); }));
 }
 
-auto read_overlaps(std::optional<const ON_SimpleArray<const ON_Geometry*>&> geometries, std::optional<const rhino_overlap&> options, const auto& receiver) noexcept -> rhino_status {
-    return values::boundary(
-        [](const auto& inputs, const rhino_overlap& request, const auto& out) static { return overlaps(inputs, request, out); }, geometries, options, values::receiver_of(receiver));
 }
 
-}
-
-extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_rows fates) noexcept {
-    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
-}
-
-extern "C" rhino_status rhino_overlaps_read_owned(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
-    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
+extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
+    return values::boundary(overlaps, values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), values::receiver_of(fates));
 }
 
 // --- [HIDDEN_LINES]

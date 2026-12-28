@@ -54,10 +54,17 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,12 +78,6 @@ static inline auto exceeding(const Dual<2> field, const float threshold, const f
     const float density = densest * metal::exp(-0.5F * beyond * beyond);
     const Dual<2> deviation(width, field.curvature * (field.slope / (12.0F * width)));
     return density > 0.0F ? ((field - threshold) / deviation).mapped(area, density, beyond * density) : Dual<2>(area);
-}
-
-static inline auto tinted(const float3 color, const float3 tint) -> float3 {
-    constexpr float palest = 0.98F;
-    const float3 held = metal::min(color, palest);
-    return deep_reflectance(absorption_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
 }
 
 // --- [SPOTS]

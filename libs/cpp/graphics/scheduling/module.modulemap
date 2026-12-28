@@ -1,0 +1,8 @@
+module SchedulingLayout {
+    use ShadingLayout
+    header "ordering.h"
+    header "pace.h"
+    header "plan.h"
+    header "status.h"
+    export *
+}

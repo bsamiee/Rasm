@@ -1,18 +1,18 @@
 using System.Globalization;
 using Darkroom.Grading;
-using Rasm.RhinoCommon.Display.Styles;
+using Rasm.RhinoCommon.Display.Modes;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rhino.Display;
 using Wacton.Unicolour;
 
@@ -59,14 +59,14 @@ internal static class ViewportStyleEditor {
         (PaintingTone.Vintage, "Style.Tone.Vintage"),
     ];
 
-    internal static Option<View> Body(DarkroomState room, (PhysicalAxis Axis, float Height) layout, Form<DarkroomState> form)
-        => from comparison in room.View.ViewportComparison
-           from active in comparison.Active(room)
-           select Drawn(room, comparison, active, layout.Axis, form);
+    internal static Option<View> Body(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form)
+        => from comparison in workspace.View.ViewportComparison
+           from active in comparison.Active(workspace)
+           select Drawn(workspace, comparison, active, layout.Axis, form);
 
-    private static View Drawn(DarkroomState room, ViewportComparison comparison, StyleVariation active, PhysicalAxis axis, Form<DarkroomState> form) {
+    private static View Drawn(Workspace workspace, ViewportComparison comparison, StyleVariation active, PhysicalAxis axis, Form<Workspace> form) {
         CultureInfo culture = form.State.Format.Culture;
-        Key scopeKey = DarkroomInterface.KeyOf(active.Id);
+        Key scopeKey = PanelInterface.KeyOf(active.Id);
         bool isTechnical = comparison.Styles.Find(held => held.Id == active.Source.Basis).Exists(static held => held.IsTechnical);
         bool saved = comparison.IsSaved(active.Id);
         StyleEdits shown = active.Display;
@@ -74,10 +74,10 @@ internal static class ViewportStyleEditor {
         StylePalette defaultPalette = active.Inherited.Palette.IfNone(static () => new StylePalette(new Unicolour("#FFFFFF"), new Unicolour("#24282E")));
         StyleShadow defaultShade = active.Inherited.Shade.IfNone(static () => new StyleShadow(45, 5d));
 
-        Option<StyleVariation> Draft(DarkroomState state)
+        Option<StyleVariation> Draft(Workspace state)
             => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id);
 
-        DarkroomState Mutated(DarkroomState state, Func<StyleEdits, StyleEdits> change)
+        Workspace Mutated(Workspace state, Func<StyleEdits, StyleEdits> change)
             => state with {
                 View = state.View with {
                     StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == active.Id)
@@ -86,26 +86,26 @@ internal static class ViewportStyleEditor {
                 },
             };
 
-        Option<(Command<DarkroomState>, Func<DarkroomState, bool>)> ResetField(Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset)
-            => Some<(Command<DarkroomState>, Func<DarkroomState, bool>)>((Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Style.FieldReset"), state => Mutated(state, reset)) with {
+        Option<(Command<Workspace>, Func<Workspace, bool>)> ResetField(Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset)
+            => Some<(Command<Workspace>, Func<Workspace, bool>)>((Row.Change<Workspace>(Wording.Write(culture, "Style.FieldReset"), state => Mutated(state, reset)) with {
                 Name = None,
-                Help = DarkroomWords.Write(culture, "Style.FieldReset"),
-                Icon = DarkroomPanes.IconFor("Undo"),
+                Help = Wording.Write(culture, "Style.FieldReset"),
+                Icon = Overlays.IconFor("Undo"),
                 Shown = state => Draft(state).Exists(draft => changed(draft.Edits)),
             }, static _ => false));
 
-        Property<DarkroomState, T> Prop<T>(string key, string labelKey, Func<StyleEdits, Option<T>> read,
+        Property<Workspace, T> Prop<T>(string key, string labelKey, Func<StyleEdits, Option<T>> read,
             Func<StyleEdits, T, StyleEdits> write, Func<Domain<T>> domain) where T : notnull
-            => new(new Key.Named(key).Under(scopeKey), DarkroomWords.Write(culture, labelKey),
+            => new(new Key.Named(key).Under(scopeKey), Wording.Write(culture, labelKey),
                 state => Draft(state).Bind(draft => read(draft.Display))) {
-                Write = Some<Func<DarkroomState, T, Fin<DarkroomState>>>((state, next) => Mutated(state, edits => write(edits, next))),
+                Write = Some<Func<Workspace, T, Fin<Workspace>>>((state, next) => Mutated(state, edits => write(edits, next))),
                 Domain = _ => domain(),
-                Default = Some<Func<DarkroomState, Option<T>>>(state => Draft(state).Bind(draft => read(draft.Inherited))),
+                Default = Some<Func<Workspace, Option<T>>>(state => Draft(state).Bind(draft => read(draft.Inherited))),
             };
 
-        Field<DarkroomState, T> Track<T>(string key, string labelKey, Scale scale, Func<StyleEdits, Option<T>> read,
+        Field<Workspace, T> Track<T>(string key, string labelKey, Scale scale, Func<StyleEdits, Option<T>> read,
             Func<StyleEdits, T, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<DarkroomState, bool>? visible = null) where T : notnull
+            Func<Workspace, bool>? visible = null) where T : notnull
             => new(Prop(key, labelKey, read, write, () => new Domain<T>.Measured(scale))) {
                 Arrangement = new Arrangement.List(),
                 Control = new FieldForm<T>.Drawn(static bound => GradeTrack.Of(bound, proof: false)),
@@ -113,31 +113,31 @@ internal static class ViewportStyleEditor {
                 Shown = visible ?? (static _ => true),
             };
 
-        Field<DarkroomState, Unicolour> Swatch(string key, string labelKey, Func<StyleEdits, Option<Unicolour>> read,
+        Field<Workspace, Unicolour> Swatch(string key, string labelKey, Func<StyleEdits, Option<Unicolour>> read,
             Func<StyleEdits, Unicolour, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<DarkroomState, bool>? visible = null)
+            Func<Workspace, bool>? visible = null)
             => new(Prop(key, labelKey, read, write, static () => new Domain<Unicolour>.Any())) {
                 Control = new FieldForm<Unicolour>.Drawn(static bound => new ColorBar(bound) { Alpha = false }),
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
             };
 
-        Field<DarkroomState, bool> Flag(string key, string labelKey, Func<StyleEdits, Option<bool>> read,
+        Field<Workspace, bool> Flag(string key, string labelKey, Func<StyleEdits, Option<bool>> read,
             Func<StyleEdits, bool, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<DarkroomState, bool>? visible = null)
+            Func<Workspace, bool>? visible = null)
             => new(Prop(key, labelKey, read, write, static () => new Domain<bool>.Any())) {
                 Control = ControlForm.Lever,
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
             };
 
-        Field<DarkroomState, T> Choice<T>(string key, string labelKey, Seq<(T Value, string Label)> options,
+        Field<Workspace, T> Choice<T>(string key, string labelKey, Seq<(T Value, string Label)> options,
             Func<StyleEdits, Option<T>> read, Func<StyleEdits, T, StyleEdits> write,
             Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<DarkroomState, bool>? visible = null) where T : notnull
+            Func<Workspace, bool>? visible = null) where T : notnull
             => new(Prop(key, labelKey, read, write, () => new Domain<T>.Offered(options.Map(static option => option.Value)))) {
                 Control = ControlForm.Menu,
-                Face = (_, item) => new Item<T>(Label(culture, options, item).IfNone(() => DarkroomWords.Write(culture, labelKey))),
+                Face = (_, item) => new Item<T>(Label(culture, options, item).IfNone(() => Wording.Write(culture, labelKey))),
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
             };
@@ -175,35 +175,35 @@ internal static class ViewportStyleEditor {
         StyleEdits WithPainting(StyleEdits edits, Func<StylePainting, StylePainting> change)
             => edits with { Painting = change(edits.Painting.IfNone(static () => new StylePainting())) };
 
-        bool UsesSurface(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool UsesSurface(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Face is { IsSome: true } face && face.Exists(static mode => mode is StyleFaceMode.Solid or StyleFaceMode.Material));
 
-        bool LinkedAmbient(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool LinkedAmbient(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Lighting.Bind(static light => light.LinkAmbient).IfNone(noneValue: false));
 
-        bool GridShown(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool GridShown(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Grid.Bind(static grid => grid.DrawGrid).IfNone(noneValue: false));
 
-        bool LockedGhosted(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool LockedGhosted(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Locked.Bind(static locked => locked.Ghost).IfNone(noneValue: false));
 
-        bool CustomWorkflow(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool CustomWorkflow(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Workflow.Bind(static workflow => workflow.Source)
                 .Exists(static source => source is DisplayPipelineAttributes.LinearWorkflowUsages.Custom));
 
-        bool PaintingOn(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool PaintingOn(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Painting.Bind(static paint => paint.Enabled).IfNone(noneValue: false));
 
-        bool PaintMedium(DarkroomState state, PaintingMedium medium) => PaintingOn(state) && Draft(state).Exists(draft =>
+        bool PaintMedium(Workspace state, PaintingMedium medium) => PaintingOn(state) && Draft(state).Exists(draft =>
             draft.Display.Painting.Bind(static paint => paint.Medium).IfNone(PaintingMedium.Watercolor) == medium);
 
-        bool ParallelOn(DarkroomState state) => Draft(state).Exists(static draft =>
+        bool ParallelOn(Workspace state) => Draft(state).Exists(static draft =>
             draft.Display.Parallel.Bind(static held => held.Enabled).IfNone(noneValue: false));
 
         bool HasPaletteChange(StyleEdits edits, Func<StylePalette, bool> predicate)
             => edits.Palette.Exists(predicate);
 
-        Group<DarkroomState> paletteGroup = new([
+        Group<Workspace> paletteGroup = new([
             Swatch("Paper", "Style.Field.Paper",
                 static edits => edits.Palette.Map(static palette => palette.Paper),
                 (edits, value) => WithPalette(edits, palette => palette with { Paper = value }),
@@ -241,11 +241,11 @@ internal static class ViewportStyleEditor {
                 edits => WithPalette(edits, palette => palette with { Accent = defaultPalette.Accent })),
         ]) {
             Key = new Key.Named("Palette").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Palette"),
+            Name = Wording.Write(culture, "Style.Section.Palette"),
             Folded = false,
         };
 
-        Group<DarkroomState> lineworkGroup = new([
+        Group<Workspace> lineworkGroup = new([
             Track("Pen", "Style.Field.Pen", Scale.Free.Within(0.25d, 6d) with { Step = 0.05d },
                 static edits => edits.Pen,
                 static (edits, value) => edits with { Pen = value },
@@ -278,11 +278,11 @@ internal static class ViewportStyleEditor {
                 static edits => edits with { ClippedGeometryCasts = None }),
         ]) {
             Key = new Key.Named("Linework").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Linework"),
+            Name = Wording.Write(culture, "Style.Section.Linework"),
             Folded = false,
         };
 
-        Group<DarkroomState> surfaceGroup = new([
+        Group<Workspace> surfaceGroup = new([
             Choice("Face", "Style.Field.Face", s_faces,
                 static edits => edits.Face,
                 static (edits, value) => edits with { Face = value },
@@ -320,11 +320,11 @@ internal static class ViewportStyleEditor {
                 static edits => edits with { Dither = None }),
         ]) {
             Key = new Key.Named("Surface").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Surface"),
+            Name = Wording.Write(culture, "Style.Section.Surface"),
             Folded = isTechnical,
         };
 
-        Group<DarkroomState> sectionGroup = new([
+        Group<Workspace> sectionGroup = new([
             Flag("SectionObjects", "Style.Field.SectionObjects",
                 static edits => edits.Section.Bind(static cut => cut.FromObjects),
                 (edits, value) => WithSection(edits, cut => cut with { FromObjects = value }),
@@ -347,11 +347,11 @@ internal static class ViewportStyleEditor {
                 edits => WithSection(edits, static cut => cut with { EdgePixels = None })),
         ]) {
             Key = new Key.Named("Section").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Section"),
+            Name = Wording.Write(culture, "Style.Section.Section"),
             Folded = true,
         };
 
-        Group<DarkroomState> lightingGroup = new([
+        Group<Workspace> lightingGroup = new([
             Choice("LightScheme", "Style.Field.LightScheme", s_lights,
                 static edits => edits.Lighting.Bind(static light => light.Scheme),
                 (edits, value) => WithLighting(edits, light => light with { Scheme = value }),
@@ -385,11 +385,11 @@ internal static class ViewportStyleEditor {
                 edits => WithGround(edits, static plane => plane with { ShadowOnly = None })),
         ]) {
             Key = new Key.Named("Lighting").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Lighting"),
+            Name = Wording.Write(culture, "Style.Section.Lighting"),
             Folded = true,
         };
 
-        Group<DarkroomState> contextGroup = new([
+        Group<Workspace> contextGroup = new([
             Flag("LockedGhost", "Style.Field.LockedGhost",
                 static edits => edits.Locked.Bind(static locked => locked.Ghost),
                 (edits, value) => WithLocked(edits, locked => locked with { Ghost = value }),
@@ -463,11 +463,11 @@ internal static class ViewportStyleEditor {
                 edits => WithScene(edits, static scene => scene with { PointCloudRadius = None })),
         ]) {
             Key = new Key.Named("Context").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Context"),
+            Name = Wording.Write(culture, "Style.Section.Context"),
             Folded = true,
         };
 
-        Group<DarkroomState> painterlyGroup = new([
+        Group<Workspace> painterlyGroup = new([
             Flag("PaintEnabled", "Style.Field.PaintEnabled",
                 static edits => edits.Painting.Bind(static paint => paint.Enabled),
                 (edits, value) => WithPainting(edits, paint => paint with { Enabled = value }),
@@ -594,14 +594,14 @@ internal static class ViewportStyleEditor {
                 ParallelOn),
         ]) {
             Key = new Key.Named("Painterly").Under(scopeKey),
-            Name = DarkroomWords.Write(culture, "Style.Section.Painterly"),
+            Name = Wording.Write(culture, "Style.Section.Painterly"),
             Folded = !profile.Painted && !profile.Halftone,
         };
 
-        View header = Header(room, comparison, active, shown, profile, saved, scopeKey, form);
-        Seq<Group<DarkroomState>> leftGroups = [paletteGroup, lineworkGroup, surfaceGroup];
-        Seq<Group<DarkroomState>> rightGroups = [sectionGroup, lightingGroup, contextGroup, painterlyGroup];
-        Seq<Group<DarkroomState>> allGroups = leftGroups + rightGroups;
+        View header = Header(workspace, comparison, active, shown, profile, saved, scopeKey, form);
+        Seq<Group<Workspace>> leftGroups = [paletteGroup, lineworkGroup, surfaceGroup];
+        Seq<Group<Workspace>> rightGroups = [sectionGroup, lightingGroup, contextGroup, painterlyGroup];
+        Seq<Group<Workspace>> allGroups = leftGroups + rightGroups;
         View narrow = Column([header, FormOf(allGroups)], Sizing.Fill);
         Sizing columnWidth = Sizing.Fill with { Limits = new(new Metric.Controls(7f), None) };
         View sideBySide = new View.Flex(PhysicalAxis.Horizontal,
@@ -610,25 +610,25 @@ internal static class ViewportStyleEditor {
         View wide = new View.Flex(PhysicalAxis.Vertical, header, sideBySide) { Gap = Gap.Group }.Grown();
         View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();
         View footer = new View.Flex(PhysicalAxis.Horizontal, [
-            Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"),
+            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"),
                 state => comparison.Cancel(state.Document)), form.State),
             new View.Layers().Stretched(PhysicalAxis.Horizontal),
             .. active.HasEdits
-                ? Seq(Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Reset"),
+                ? Seq(Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
                     state => ViewportComparison.Reset(state, active)), form.State))
                 : [],
-            Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Keep"),
+            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"),
                 state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }, form.State),
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Float,
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
-        return new View.Flex(PhysicalAxis.Vertical, content, DarkroomInterface.Rule(PhysicalAxis.Horizontal), footer) {
+        return new View.Flex(PhysicalAxis.Vertical, content, PanelInterface.Rule(PhysicalAxis.Horizontal), footer) {
             Gap = Gap.Row,
         }.Grown();
 
-        Form<DarkroomState> FormOf(Seq<Group<DarkroomState>> groups) => new(form.State, groups) {
+        Form<Workspace> FormOf(Seq<Group<Workspace>> groups) => new(form.State, groups) {
             Layout = form.Layout,
             Relaid = form.Relaid,
             Pictures = form.Pictures,
@@ -641,8 +641,8 @@ internal static class ViewportStyleEditor {
             };
     }
 
-    private static View.Flex Header(DarkroomState room, ViewportComparison comparison, StyleVariation active,
-        StyleEdits shown, StyleProfile profile, bool saved, Key scopeKey, Form<DarkroomState> form) {
+    private static View.Flex Header(Workspace workspace, ViewportComparison comparison, StyleVariation active,
+        StyleEdits shown, StyleProfile profile, bool saved, Key scopeKey, Form<Workspace> form) {
         CultureInfo culture = form.State.Format.Culture;
         Seq<Unicolour> swatches = shown.Palette.Map<Seq<Unicolour>>(static palette => [
             palette.Paper,
@@ -650,11 +650,11 @@ internal static class ViewportStyleEditor {
             .. palette.Surface.ToSeq(),
             palette.Ink,
             .. palette.Accent.ToSeq()]).IfNone([]);
-        Property<DarkroomState, string> nameProperty = new(new Key.Named(nameof(StyleEdits.Name)).Under(scopeKey),
-            DarkroomWords.Write(culture, "Style.Field.Name"),
+        Property<Workspace, string> nameProperty = new(new Key.Named(nameof(StyleEdits.Name)).Under(scopeKey),
+            Wording.Write(culture, "Style.Field.Name"),
             state => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id)
                 .Map(static draft => draft.Edits.Name)) {
-            Write = Some<Func<DarkroomState, string, Fin<DarkroomState>>>((state, next) => state with {
+            Write = Some<Func<Workspace, string, Fin<Workspace>>>((state, next) => state with {
                 View = state.View with {
                     StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == active.Id)
                         ? state.View.StyleVariations.Map(draft => draft.Id == active.Id ? draft.Revise(edits => edits with { Name = next }) : draft).Strict()
@@ -663,59 +663,59 @@ internal static class ViewportStyleEditor {
             }),
             Domain = _ => new Domain<string>.Text(new TextRules { Placeholder = active.Source.Name }),
         };
-        Seq<Row<DarkroomState>> actions = [
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Duplicate"), state => comparison.Duplicate(state, active)),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Export"), state => ViewportComparison.Export(state, active)),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Import"), state => comparison.Import(state)),
+        Seq<Row<Workspace>> actions = [
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Duplicate"), state => comparison.Duplicate(state, active)),
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Export"), state => ViewportComparison.Export(state, active)),
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Import"), state => comparison.Import(state)),
             .. active.HasEdits
-                ? Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Reset"),
+                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
                     state => ViewportComparison.Reset(state, active)))
                 : [],
             .. active.HasEdits || !saved
-                ? Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Discard"),
+                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"),
                     state => comparison.Discard(state, active)))
                 : [],
             .. saved
-                ? Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Style.Forget"),
+                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"),
                     state => comparison.Forget(state, active)))
                 : [],
         ];
-        string moreLabel = DarkroomWords.Write(culture, "Style.More");
+        string moreLabel = Wording.Write(culture, "Style.More");
         View menu = new View.Opening(
             new View.Flex(PhysicalAxis.Horizontal, [
-                .. DarkroomPanes.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
+                .. Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
             ]) {
-                Style = new(StyleRole.Button),
+                Style = StyleRole.Button,
                 Align = UnitPoint.Center,
-                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(28f), DarkroomInterface.Fixed(28f)),
+                BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = moreLabel },
             },
-            new Lazy<View>(() => new Menu<DarkroomState>(actions, form.State))) {
+            new Lazy<View>(() => new Menu<Workspace>(actions, form.State))) {
             Key = new Key.Named("StyleActions").Under(scopeKey),
             Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = moreLabel },
         };
         string summary = active.HasEdits
-            ? DarkroomWords.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
-            : DarkroomWords.Write(culture, "Style.Basis", ("basis", active.Source.Name));
+            ? Wording.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
+            : Wording.Write(culture, "Style.Basis", ("basis", active.Source.Name));
         Seq<string> facts = [
-            DarkroomWords.Write(culture, profile.Technical ? "Style.Cap.Technical" : "Style.Cap.Shaded"),
+            Wording.Write(culture, profile.Technical ? "Style.Cap.Technical" : "Style.Cap.Shaded"),
             .. shown.Face.Bind(face => Label(culture, s_faces, face)).ToSeq(),
             .. shown.Lighting.Bind(static light => light.Scheme).Bind(scheme => Label(culture, s_lights, scheme)).ToSeq(),
-            .. profile.Painted ? Seq(DarkroomWords.Write(culture, "Style.Cap.Painted")) : [],
-            .. profile.Halftone ? Seq(DarkroomWords.Write(culture, "Style.Cap.Halftone")) : [],
-            .. profile.DocumentSections ? Seq(DarkroomWords.Write(culture, "Style.Cap.DocSections")) : [],
-            .. profile.LockedGhost ? Seq(DarkroomWords.Write(culture, "Style.Cap.LockedGhost")) : [],
+            .. profile.Painted ? Seq(Wording.Write(culture, "Style.Cap.Painted")) : [],
+            .. profile.Halftone ? Seq(Wording.Write(culture, "Style.Cap.Halftone")) : [],
+            .. profile.DocumentSections ? Seq(Wording.Write(culture, "Style.Cap.DocSections")) : [],
+            .. profile.LockedGhost ? Seq(Wording.Write(culture, "Style.Cap.LockedGhost")) : [],
         ];
         string capabilities = string.Join(" · ", facts);
         return new View.Flex(PhysicalAxis.Vertical, [
             .. swatches.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, swatches.Map(static color =>
-                ColorBar.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(12f)) })) {
+                ColorBar.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
                 Gap = Gap.Inner,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             }),
             new View.Flex(PhysicalAxis.Horizontal,
                 new TextField(nameProperty.In(form.State)) {
-                    Submitted = Some<Func<string, IO<Unit>>>(text => comparison.Save(room, active.Revise(edits => edits with { Name = text }))),
+                    Submitted = Some<Func<string, IO<Unit>>>(text => comparison.Save(workspace, active.Revise(edits => edits with { Name = text }))),
                 }.Stretched(PhysicalAxis.Horizontal),
                 menu) {
                 Align = UnitPoint.Center,
@@ -724,7 +724,7 @@ internal static class ViewportStyleEditor {
             },
             new View.Text(summary) { Role = TypeRole.Note, MaxLines = 1 },
             new View.Text(capabilities) { Role = TypeRole.Note, MaxLines = 2 },
-            new View.Text(DarkroomWords.Write(culture, "Style.Distinction")) { Role = TypeRole.Note },
+            new View.Text(Wording.Write(culture, "Style.Distinction")) { Role = TypeRole.Note },
         ]) {
             Gap = Gap.Inner,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -732,5 +732,5 @@ internal static class ViewportStyleEditor {
     }
 
     private static Option<string> Label<T>(CultureInfo culture, Seq<(T Value, string Label)> options, T selected) where T : notnull
-        => options.Find(option => Equals(option.Value, selected)).Map(option => DarkroomWords.Write(culture, option.Label));
+        => options.Find(option => Equals(option.Value, selected)).Map(option => Wording.Write(culture, option.Label));
 }

@@ -399,7 +399,7 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
     const auto background = [&] {
         const float3 beyond = sight.at(receiver);
         const float4 ground = settings.ground;
-        const float4 behind = blend_normal_premul(ground.a < 1.0F ? metal::mix(pictures.first(at.uv), pictures.second(at.uv), at.progress) : float4(0.0F), premultiply(ground));
+        const float4 behind = source_over(ground.a < 1.0F ? metal::mix(pictures.first(at.uv), pictures.second(at.uv), at.progress) : float4(0.0F), premultiply(ground));
         const float4 stood = dimmed(behind, occluded(beyond, float2(INFINITY)));
         const auto reflected = [&] {
             const float3 flip(1.0F, -1.0F, 1.0F);
@@ -414,7 +414,7 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
                 return printed(at, perspective, source, picture);
             };
             const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), print); };
-            return image.hit.met() ? blend_normal_premul(stood, seen() * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
+            return image.hit.met() ? source_over(stood, seen() * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
         };
         return floored && beyond.z > heights.x ? reflected() : stood;
     };

@@ -149,8 +149,10 @@ fn selective_forms_flattening_keeps_other_widgets_and_prunes_only_empty_fields()
     assert_eq!(shipping.field.full_name, "shipping.city");
     assert_eq!(shipping.field.value, FieldValue::Text("Shipping".to_owned()));
     assert_eq!(shipping.widgets.len(), 1);
-    let text = rest.engine()?.extract_text(1)?;
-    assert!(text.contains("Billing") && !text.contains("Shipping"), "{text:?}");
+    assert!(rest.engine()?.extract_text(1)?.contains("Shipping"));
+    let changed = forms::fill(&rest, [("shipping.city", FormFieldValue::Text("New".to_owned()))], Finish::Interactive)?;
+    let text = changed.engine()?.extract_text(1)?;
+    assert!(text.contains("Billing") && text.contains("New") && !text.contains("Shipping"), "{text:?}");
     Ok(())
 }
 

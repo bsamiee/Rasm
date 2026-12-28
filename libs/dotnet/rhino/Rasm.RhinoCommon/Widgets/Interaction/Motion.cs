@@ -76,7 +76,7 @@ public closed record Motion {
 
     public Motion Times(Scalar factor)
         => factor is Scalar.Constant { Amount: 1d } ? this : this with {
-            Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Range.T0, To: (Scalar)row.Range.T1))).IfFail([]))
+            Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Finite.T0, To: (Scalar)row.Finite.T1))).IfFail([]))
                 .Map(span => (From: factor * span.From, To: factor * span.To)).Strict(),
         };
 
@@ -108,7 +108,7 @@ public closed record Motion {
     // --- [TRACKS]
 
     private Option<RailMapping> Map(ComponentRow row, int index)
-        => Spans.At(index).Map(span => new RailMapping(row.Scale.Curve, row.Range, span.From, span.To));
+        => Spans.At(index).Map(span => new RailMapping(row.Scale.Curve, row.Finite, span.From, span.To));
 
     internal Scalar Mapped(ComponentRow row, Scalar value, int index = 0)
         => Map(row, index).Map(mapping => mapping.Forward(value)).IfNone(value);
@@ -119,8 +119,8 @@ public closed record Motion {
     internal Scalar Pace
         => (from span in Spans.Head
             from row in By.Rows.ToOption().Bind(static rows => rows.Head)
-            where double.IsNormal(row.Range.Length)
-            let slope = (span.To - span.From) / row.Range.Length
+            where double.IsNormal(row.Finite.Length)
+            let slope = (span.To - span.From) / row.Finite.Length
             let pace = slope.Max(-slope)
             select (pace > 0d).Choose(pace, 1d)).IfNone(1d);
 

@@ -161,11 +161,11 @@ internal sealed record Tweens {
         bool full = layout.Style.Motion == MotionLevel.Full;
         View view = (full ? layout.View.Case<View.Plotted>().Bind(plot => Planes.Find(layout.Path).Map<View>(morph => plot with { Plane = morph.At(now) }))
             || layout.View.Case<View.Mark>().Bind(mark => Figures.Find(layout.Path).Map<View>(morph => mark with { Figure = morph.At(now) })) : None).IfNone(layout.View);
-        Look look = view.Style with {
+        ElementStyle style = view.Style with {
             Transform = full ? Transforms.Find(layout.Path).Map(morph => morph.At(now).SKMatrix) | view.Style.Transform : view.Style.Transform,
             Opacity = tween.Map(static value => value.Alpha).IfNone(view.Style.Opacity),
         };
-        return (full ? tween.Map(static value => value.Bounds()).IfNone(layout.Frame) : layout.Frame, look == view.Style ? view : view with { Style = look });
+        return (full ? tween.Map(static value => value.Bounds()).IfNone(layout.Frame) : layout.Frame, style == view.Style ? view : view with { Style = style });
     }
 
     internal Seq<Departure> Departures(Key pane, NodaTime.Duration now)

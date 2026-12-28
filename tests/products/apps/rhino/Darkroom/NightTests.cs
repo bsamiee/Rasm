@@ -3,27 +3,26 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Darkroom.Looks;
-using Darkroom.Output.Formats;
 using Darkroom.Output;
+using Darkroom.Output.Formats;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -73,7 +72,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from state in QueueRun.Reading.Read(doc)
             select (result, state)).OnMainThread);
 
-        Expect.FailedReason(start, DarkroomReason.NoActiveEntries);
+        Expect.FailedReason(start, FinishingReason.NoActiveEntries);
         Assert.True(refused.Work.IsNone);
     }
 

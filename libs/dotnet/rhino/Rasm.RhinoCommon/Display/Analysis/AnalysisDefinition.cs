@@ -1,4 +1,6 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
+using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
@@ -12,7 +14,8 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 public closed record AnalysisDefinition(LocalizeStringPair Name) {
     public sealed record FalseColor(
         LocalizeStringPair Name, Func<RhinoObject, int, Mesh, Fin<AnalysisSamples>> Sample, Func<AnalysisPalette> Palette) : AnalysisDefinition(Name) {
-        public Option<(AnalysisMeshCache Cache, Func<RhinoObject, string> Request)> Cache { get; init; }
+        public Option<Func<RhinoObject, string>> CacheKey { get; init; }
+        public int CachedObjects { get; init; } = 64;
         public Option<Action<RhinoObject, DisplayPipelineAttributes>> PrepareAttributes { get; init; }
     }
 
@@ -23,7 +26,6 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
         public Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> DrawGeometry { get; init; }
     }
 
-    public Option<ObjectType> SupportedTypes { get; init; }
     public Option<Func<RhinoObject, bool>> Supports { get; init; }
     public Option<bool> ShowIsoCurves { get; init; }
     public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }
@@ -37,9 +39,15 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
 }
 
 public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSelf : DefinedAnalysisMode<TSelf>, IDefined<AnalysisDefinition> {
+    private readonly record struct SampleKey(uint Object, uint Geometry, int Parts, int Vertices, LengthUnit Units, string Request);
+
     private readonly AnalysisDefinition _definition = TSelf.Definition;
-    private readonly Atom<Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<ColorLookup>> Lookup)>> _lookup =
-        Atom(Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<ColorLookup>> Lookup)>.None);
+    private readonly ClassicLru<SampleKey, ImmutableArray<double[]>> _samples;
+    private readonly Atom<Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<Func<double, Color>>> Colors)>> _colors =
+        Atom(Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<Func<double, Color>>> Colors)>.None);
+
+    protected DefinedAnalysisMode()
+        => _samples = new(int.Max(3, _definition is AnalysisDefinition.FalseColor { CachedObjects: var kept } ? kept : 0));
 
     public sealed override string Name => _definition.Name.Local;
     public sealed override AnalysisStyle Style => _definition.Style;
@@ -49,9 +57,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         => Contain(() => _definition.UserInterface.Iter(show => ignore(Session.StartAsync(show(on).OnMainThread, nameof(EnableUserInterface)))));
 
     public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj)
-        => Try.lift(() => obj is not null && _definition.SupportedTypes.Match(
-                Some: kinds => (obj.ObjectType & kinds) is not ObjectType.None && _definition.Supports.ForAll(accept => accept(obj)),
-                None: () => _definition.Supports.Match(Some: accept => accept(obj), None: () => base.ObjectSupportsAnalysisMode(obj))))
+        => Try.lift(() => obj is not null && _definition.Supports.Match(Some: accept => accept(obj), None: () => base.ObjectSupportsAnalysisMode(obj)))
             .Run().IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(anything: false));
 
     // --- [APPEARANCE]
@@ -74,18 +80,28 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
         Fin<Unit> Painted(AnalysisDefinition.FalseColor mode) {
             LengthUnit units = obj.Document?.ModelUnits ?? LengthUnit.None;
-            AnalysisPalette palette = mode.Palette();
-            Fin<AnalysisSamples> Sample(Mesh mesh, int index) => mode.Sample(obj, index, mesh);
-            Fin<ColorLookup> Compile() => palette.Compile(units);
+            Seq<Mesh> parts = toSeq(meshes);
+            Fin<ImmutableArray<double[]>> Measured()
+                => Calls.Each(parts, (mesh, index) => AnalysisField.Values(mesh, index, (part, at) => mode.Sample(obj, at, part), units))
+                    .Map(static samples => samples.ToImmutableArray());
 
-            return _lookup.Swap(held => held.Exists(row => row.Palette == palette && row.Units == units) ? held : Some((palette, units, new Lazy<Fin<ColorLookup>>(Compile))))
-                .Match(Some: static row => row.Lookup.Value, None: Compile)
-                .Bind(lookup => mode.Cache.Match(
-                    Some: row => row.Cache.PaintExisting(obj, meshes, row.Request(obj), Sample, lookup),
-                    None: () => Calls.Each(toSeq(meshes), (mesh, index) => AnalysisField.Values(mesh, index, Sample, units)
-                        .Bind(values => AnalysisMesh.Paint(mesh, values, lookup, index))).Map(static _ => unit)));
+            Fin<ImmutableArray<double[]>> Kept(string request) {
+                SampleKey key = new(obj.RuntimeSerialNumber, parts.Fold(obj.Geometry.DataCRC(0u), static (crc, mesh) => mesh.DataCRC(crc)),
+                    parts.Count, parts.Sum(static mesh => mesh.Vertices.Count), units, request);
+                return _samples.TryGet(key, out ImmutableArray<double[]> held) ? held : Measured().Map(fresh => _samples.GetOrAdd(key, _ => fresh));
+            }
+
+            return from colors in Tabulated(mode.Palette(), units)
+                   from samples in mode.CacheKey.Match(Some: request => Kept(request(obj)), None: Measured)
+                   from painted in AnalysisField.Paint(parts, samples, colors)
+                   select painted;
         }
     }
+
+    private Fin<Func<double, Color>> Tabulated(AnalysisPalette palette, LengthUnit units)
+        => _colors.Swap(held => held.Exists(row => row.Palette == palette && row.Units == units)
+                ? held : Some((palette, units, new Lazy<Fin<Func<double, Color>>>(() => palette.Tabulate(units)))))
+            .Match(Some: static row => row.Colors.Value, None: () => palette.Tabulate(units));
 
     // --- [DRAWING]
 

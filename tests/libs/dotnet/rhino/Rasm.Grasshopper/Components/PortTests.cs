@@ -11,8 +11,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Deformation;
@@ -114,7 +113,7 @@ public sealed class PortTests {
     public Task ADelegateRestrictsBothInputsToTextEvenWhenItsMethodAcceptsAnyObject()
         => RhinoHost.RunAsync((
             from graph in Definition.With<MatchingText>(Garden.TreeFromList(["A", "B"]), Garden.TreeFromList(["A", "b"]))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.All(graph.Component.Parameters.Inputs, static input => Assert.IsType<IParameter<string>>(input, exactMatch: false));
                 Assert.Equal([true, false], Definition.Output<bool>(graph.Component).AllItems);
@@ -134,7 +133,7 @@ public sealed class PortTests {
                         new DocumentEdit.Place(new ObjectSource.Instance(units), PointF.Empty),
                         new DocumentEdit.Assign(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(scale.System)])),
                         new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(units.InstanceId)))
-                    from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                    from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
                     select Assert.Single(Definition.Output<double>(graph.Component).AllItems)).Bracket());
                 Assert.Equal(litres, measured, precision: 9);
             });
@@ -146,7 +145,7 @@ public sealed class PortTests {
             Tree<int> values = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
             Tree<int> offsets = await RhinoHost.RunAsync((
                 from graph in Definition.With<Offsets>(values)
-                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
                 select Definition.Output<int>(graph.Component)).Bracket());
             Assert.Equal(values.Paths, offsets.Paths);
             Assert.Equal([0, rise], offsets.Twigs[0].NonNullItems);
@@ -161,7 +160,7 @@ public sealed class PortTests {
         => RhinoHost.RunAsync((
             from graph in Definition.With<Quantities>(Garden.TreeFromList([3], [new(("Piece", 17))]))
             from changed in IO.lift(() => Assert.IsType<AbstractParameter>(graph.Component.Parameters.Input(0), exactMatch: false).OverrideAccess(access)).OnMainThread
-            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Pear<int> pear = Assert.Single(Definition.Output<int>(graph.Component).NonNullPears);
                 Assert.True(pear.Meta.Get("Piece", out int piece));
@@ -176,7 +175,7 @@ public sealed class PortTests {
             from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(4), 0),
                 [[2], [0, -3]], [[MetaData.Empty], [MetaData.Empty, new(("Piece", 17))]], [[false], [true, false]]))
             from graph in Definition.With<Quantities>(source)
-            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let output = Definition.Output<int>(graph.Component)
             from observed in IO.lift(() => {
                 Assert.Equal(source.Paths, output.Paths);
@@ -196,7 +195,7 @@ public sealed class PortTests {
                 from graph in Definition.With<Reach>()
                 let target = Assert.Single(graph.Component.Parameters.Inputs.OfType<IParameter<Point3d>>())
                 from assigned in DocumentEdit.Apply(graph.Document, ("Set", "End"), new DocumentEdit.Assign(target, Garden.TreeFromList([point])))
-                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
                 let output = Assert.Single(graph.Component.Parameters.Outputs.OfType<IParameter<double>>())
                 let unused = Assert.Single(graph.Component.Parameters.Outputs.OfType<IParameter<Point3d>>())
                 from inspected in IO.lift(() => Assert.True(unused.State.Data.Tree() is null or { ItemCount: 0 }))
@@ -215,7 +214,7 @@ public sealed class PortTests {
             from assigned in DocumentEdit.Apply(graph.Document, ("Set", "Extent"),
                 new DocumentEdit.Assign(point, Garden.TreeFromList([new Point3d(3, 4, 0)])),
                 new DocumentEdit.Assign(length, Garden.TreeFromList([17d])))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             select solved).Bracket());
         Assert.Contains(RhinoReason.Repeated.Message, Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Error).Message.Text, StringComparison.Ordinal);
     }
@@ -230,19 +229,19 @@ public sealed class PortTests {
             let radians = Assert.Single(inputs.AllParameters.OfType<IParameter<double>>())
             let angle = chooser.Presets[nameof(BendExtent.Angle)].Value
             let spine = chooser.Presets[nameof(BendExtent.Spine)].Value
-            from chosen in Solutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Angle)),
+            from chosen in DocumentSolutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Angle)),
                 new DocumentEdit.Assign(chooser, Garden.TreeFromList([angle])),
                 new DocumentEdit.Assign(radians, Garden.TreeFromList([double.Pi / 3]))))
             let visible = inputs.IsVisible(inputs.IndexOf(radians))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let cosine = Assert.Single(Definition.Output<double>(graph.Component).AllItems)
-            from hidden in Solutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Spine)),
+            from hidden in DocumentSolutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Spine)),
                 new DocumentEdit.Assign(chooser, Garden.TreeFromList([spine]))))
             let concealed = !inputs.IsVisible(inputs.IndexOf(radians))
-            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from second in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let straight = Assert.Single(Definition.Output<double>(graph.Component).AllItems)
             from reversed in IO.lift(graph.Document.Undo.Undo).OnMainThread
-            from third in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from third in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.True(visible);
                 Assert.Equal(0.5, cosine, precision: 12);
@@ -258,7 +257,7 @@ public sealed class PortTests {
     public Task FailedListItemsLeaveNullHolesAndWarningsAtTheirOriginalIndices()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Reciprocal>(Garden.TreeFromList([0d, 4d, 0d, -2d]))
-            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let output = Assert.Single(Definition.Output<double>(graph.Component).AllTwigs)
             from observed in IO.lift(() => {
                 Assert.Equal([true, false, true, false], Enumerable.Range(0, output.LeafCount).Select(output.NullAt));
@@ -283,7 +282,7 @@ public sealed class PortTests {
     public Task ASequenceMemberCanDeclareRepeatedInputsWithoutChangingItsElementType()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Stack>(Garden.TreeFromList([13]), Garden.TreeFromList([-7]))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal([Access.Item, Access.Item], graph.Component.Parameters.Inputs.Select(static input => Assert.IsType<IParameter<int>>(input, exactMatch: false).Access));
                 Assert.Equal([13, -7], Assert.Single(Definition.Output<int>(graph.Component).AllTwigs).Items);
@@ -303,13 +302,13 @@ public sealed class PortTests {
                 new DocumentEdit.Sides(digits, new SideEdit.Create(Side.Input, 1)))
             from above in DocumentEdit.Apply(document, ("Append", "Digit"),
                 new DocumentEdit.Sides(digits, new SideEdit.Create(Side.Input, 3))).Try().Run().As()
-            from first in Solutions.Solve(document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(document, SolutionMode.Headless)
             let expanded = Assert.Single(Definition.Output<int>(digits).AllItems)
             from undo in IO.lift(document.Undo.Undo).OnMainThread
-            from second in Solutions.Solve(document, SolutionMode.Headless)
+            from second in DocumentSolutions.Solve(document, SolutionMode.Headless)
             let original = Assert.Single(Definition.Output<int>(digits).AllItems)
             from redo in IO.lift(document.Undo.Redo).OnMainThread
-            from third in Solutions.Solve(document, SolutionMode.Headless)
+            from third in DocumentSolutions.Solve(document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal((digits.InstanceId, Side.Input, 0), Expect.FailedReason(below, RhinoReason.Declined).Subject);
                 Assert.Equal((digits.InstanceId, Side.Input, 3), Expect.FailedReason(above, RhinoReason.Declined).Subject);

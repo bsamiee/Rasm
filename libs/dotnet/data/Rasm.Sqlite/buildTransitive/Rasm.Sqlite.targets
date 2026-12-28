@@ -1,11 +1,5 @@
 <Project>
 
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Native Assets">
-        <_SqliteNativeTargetsImported>true</_SqliteNativeTargetsImported>
-    </PropertyGroup>
-
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ResolveSqliteWindowsLibrary">

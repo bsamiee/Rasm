@@ -1,8 +1,9 @@
 #include <metal_stdlib>
 
+#include "aperture.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "point_spread.h"
 
@@ -19,8 +20,8 @@ template <typename Spread>
     output.write(inside ? spread(float2(at - point_spread_center(spread.block))) : float4(0.0F), position);
 }
 
-INSTANTIATE_KERNEL("eye_spread", point_spread, Eye_spread);
-INSTANTIATE_KERNEL("defocus_spread", point_spread, Defocus_spread);
+INSTANTIATE("eye_spread", kernel, point_spread, Eye_spread);
+INSTANTIATE("defocus_spread", kernel, point_spread, Defocus_spread);
 
 [[kernel]] void diffraction_spread(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     constant Diffraction_spread& record [[buffer(0)]],

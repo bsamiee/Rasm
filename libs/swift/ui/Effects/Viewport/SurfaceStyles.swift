@@ -3,6 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
+public import ViewportLayout
 internal import simd
 
 // --- [PRINT] ---------------------------------------------------------------------------
@@ -46,7 +47,29 @@ extension shader_isoline_band: ViewportRecord {
     }
 }
 
-extension shader_surface_angle: ViewportRecord { public static let function = "viewport_surface_angle" }
+extension viewport_measure: CameraRecord {
+    public static let function = "viewport_measured"
+
+    public static let standard = Self(
+        camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.02, reach: 0.01, faceted: 0)
+
+    public func pass(_ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        let direction = try viewportDirection(axis)
+        return try seen(from: camera, in: target).with { $0.axis = direction }.pass(into: target, reading: surface.textures, tables: [scene])
+    }
+}
+
+extension viewport_light: CameraRecord {
+    public static let function = "viewport_lit"
+
+    public static let standard = Self(camera: .init(), ground: packed_float3(x: 0, y: 0, z: 1), ambient: 0, aspect: 1, lamps: 0)
+
+    public func pass(_ surface: ViewportSurfaces, lamps lights: [metal_light], camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try RenderingError.require(1...Int(metal_most_lamps) ~= lights.count, .capacity(lights.count, limit: Int(metal_most_lamps)))
+        return try seen(from: camera, in: target).with { $0.lamps = UInt32(lights.count) }.pass(into: target, reading: surface.textures, arguments: [.array(lights)])
+    }
+}
+
 extension shader_angle_bands: ViewportRecord { public static let function = "viewport_angle_bands" }
 
 @MemberwiseInit(.public) public struct AngleMap: Sendable {
@@ -65,40 +88,62 @@ extension shader_angle_bands: ViewportRecord { public static let function = "vie
     public var bands: Int = 12
     public var isFaceted: Bool = false
 
-    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, camera: ViewportCamera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let up = try viewportDirection(axis)
-        let (north, offset, sense, period): (SIMD3<Float>, Float, Float, Float) =
+        let (reading, against, north, shift, period): (viewport_reading, SIMD3<Float>, SIMD3<Float>, Float, Float) =
             switch measure {
-            case .slope: (.zero, 0, 1, .infinity)
-            case .aspect(let north): (try viewportDirection(north - up * simd_dot(north, up)), 0, 1, 2 * .pi)
-            case .draft: (.zero, .pi / 2, -1, .infinity)
+            case .slope: (.angle, up, .zero, 0, .infinity)
+            case .aspect(let north): (.heading, up, try viewportDirection(north - up * simd_dot(north, up)), 0, 2 * .pi)
+            case .draft: (.angle, -up, .zero, .pi / 2, .infinity)
             }
-        let measured = shader_surface_angle(axis: up, north: north, offset: offset, sense: sense, faceted: isFaceted ? 1 : 0)
-        let colored = shader_angle_bands(lower: range.lowerBound, upper: max(range.lowerBound + 1e-6, range.upperBound), opacity: held(opacity, in: 0...1), bands: Float(max(2, bands)), period: period)
-        return [try measured.pass(into: angles, reading: surface.textures), try colored.pass(into: target, reading: [angles], tables: [palette])]
+        let measured = viewport_measure.standard.with { record in
+            record.reading = reading
+            record.axis = packed_float3(against)
+            record.north = packed_float3(north)
+            record.faceted = isFaceted ? 1 : 0
+        }
+        let (lowest, highest) = (range.lowerBound + shift, range.upperBound + shift)
+        let colored = shader_angle_bands(lower: lowest, upper: max(lowest + 1e-6, highest), opacity: held(opacity, in: 0...1), bands: Float(max(2, bands)), period: period)
+        return [try measured.pass(surface, camera: camera, into: angles), try colored.pass(into: target, reading: [angles], tables: [palette])]
     }
 }
 
 // --- [SHADING] -------------------------------------------------------------------------
 
-extension shader_material_capture: CameraRecord {
-    public static let function = "viewport_matcap_shade"
+extension viewport_tone_table: CameraRecord {
+    public static let function = "viewport_toned"
 
-    public static let standard = Self(camera: .init(), rotation: 0)
+    public static let captured = Self(
+        camera: .init(), across: .init(tone: .right, range: SIMD2(-1, 1)), down: .init(tone: .up, range: SIMD2(1, -1)), light: packed_float3(x: 0.4, y: 0.6, z: 0.7), turn: 0, material: 1,
+        highlight: 0, shininess: 32)
 
-    public func pass(_ surface: ViewportSurfaces, sphere: any MTLTexture, tint: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).pass(into: target, reading: surface.textures, tables: [sphere], masks: [tint])
+    public static let lit = Self.captured.with { table in
+        table.across = .init(tone: .light, range: SIMD2(-1, 1))
+        table.down = .init(tone: .depth, range: SIMD2(0, .infinity))
+        table.material = 0.4
+        table.highlight = 0.5
+    }
+
+    public func pass(
+        _ surface: ViewportSurfaces, table: any MTLTexture, object: (any MTLTexture)? = nil, measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        let direction = try viewportDirection(light)
+        return try seen(from: camera, in: target).with { $0.light = direction }.pass(into: target, reading: surface.textures, tables: [table, object, measure])
     }
 }
 
-extension shader_cool_warm: CameraRecord {
-    public static let function = "viewport_cool_warm_shade"
+extension viewport_relief: CameraRecord {
+    public static let function = "viewport_relieved"
 
-    public static let standard = Self(camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), highlight: 0.5, shininess: 32, material: 0.4)
+    public static let creased = Self(camera: .init(), ridge: 0.6, valley: 0.8, edge: 0, reach: 0.5, near_radius: 1, far_radius: 1, far_share: 0)
+    public static let edged = Self(camera: .init(), ridge: 0, valley: 0, edge: 1.4, reach: .infinity, near_radius: 2, far_radius: 8, far_share: 0.45)
 
-    public func pass(_ surface: ViewportSurfaces, material: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let direction = try viewportDirection(light)
-        return try seen(from: camera, in: target).with { $0.light = direction }.pass(into: target, reading: surface.textures + [material])
+    public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try seen(from: camera, in: target).pass(into: target, reading: [color] + surface.textures)
+    }
+
+    public func pass(depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try seen(from: camera, in: target).pass(into: target, reading: [color], tables: [nil, nil, depth])
     }
 }
 

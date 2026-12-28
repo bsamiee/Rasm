@@ -5,7 +5,7 @@ using Metal;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -21,14 +21,14 @@ public sealed class MaterialProgramTests : IDisposable {
     private static readonly MaterialBaking s_flat = new(new material_placement { texel = 0.001f });
 
     private readonly IMTLDevice _device = Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false);
-    private readonly PassEncoder _encoder;
+    private readonly MetalRenderer _renderer;
     private readonly MaterialLibrary _library;
 
-    public MaterialProgramTests() => (_encoder, _library) = (PassEncoder.For(_device).Run(), MaterialLibrary.Open(_device).Run());
+    public MaterialProgramTests() => (_renderer, _library) = (MetalRenderer.For(_device).Run(), MaterialLibrary.Open(_device).Run());
 
     public void Dispose() {
         _library.Dispose();
-        _encoder.Dispose();
+        _renderer.Dispose();
     }
 
     [Fact]
@@ -36,8 +36,8 @@ public sealed class MaterialProgramTests : IDisposable {
         PixelFrame picture = PixelFrame.Row([new Vector4(0.5f), new Vector4(0.5f)], new PixelContent.Values()).ThrowIfFail();
         MaterialSurface surface = MaterialSurface.Of(s_authored, MaterialSurface.Vary(static (ref material_texture stage) => ref stage.roughness, 0.25f, 0.75f, picture));
         CancellationToken token = TestContext.Current.CancellationToken;
-        using MaterialProgram program = await MaterialProgram.Compiled(_library, _encoder.Textures, surface).RunAsync(token);
-        MaterialMaps maps = await program.Read(_encoder, PixelExtent.Validated(8, 4).ThrowIfFail(), s_flat,
+        using MaterialProgram program = await MaterialProgram.Compiled(_library, _renderer.Textures, surface).RunAsync(token);
+        MaterialMaps maps = await program.Read(_renderer, PixelExtent.Validated(8, 4).ThrowIfFail(), s_flat,
             [material_property.conductor, material_property.roughness, material_property.ior, material_property.film_thickness, material_property.film_ior]).RunAsync(token);
         ImmutableArray<Vector4> sampled = await program.Sample(material_property.conductor, new[] { Vector3.Zero, Vector3.One }, UnitsNet.Length.FromMillimeters(1)).RunAsync(token);
         metal_surface_properties baked = maps.Sample(new(5, 2)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample))).surface;
@@ -50,8 +50,8 @@ public sealed class MaterialProgramTests : IDisposable {
     public async Task ABakeInTheCallersCommandBufferIsRefusedUntilTimedAndThenWritesTheSame() {
         CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        using MaterialProgram program = await MaterialProgram.Compiled(_library, _encoder.Textures, MaterialSurface.Of(s_authored)).RunAsync(token);
-        using TextureLease target = _encoder.Textures.Mapped(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)).ThrowIfFail();
+        using MaterialProgram program = await MaterialProgram.Compiled(_library, _renderer.Textures, MaterialSurface.Of(s_authored)).RunAsync(token);
+        using TextureLease target = _renderer.Textures.Mapped(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)).ThrowIfFail();
         MaterialBaking baking = s_flat with { Planes = [new(material_property.conductor, target.Texture)] };
         Vector4[] written = GC.AllocateArray<Vector4>(32 * 32, pinned: true);
         await Expect.FailReasonAsync(Encoded(program, baking), MetalReason.Invalid);
@@ -65,14 +65,14 @@ public sealed class MaterialProgramTests : IDisposable {
     }
 
     private IO<Unit> Encoded(MaterialProgram program, MaterialBaking baking)
-        => (from command in use(IO.lift(() => Optional(_encoder.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, nameof(_encoder.Queue)))))
+        => (from command in use(IO.lift(() => Optional(_renderer.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, nameof(_renderer.Queue)))))
             from encoded in program.Encode(command, baking)
-            from completed in PassEncoder.Completed(command)
+            from completed in MetalRenderer.Completed(command)
             select completed).Bracket();
 
     [Fact]
     public async Task ControlsOutsideTheirLimitsAreRefusedByName() {
-        Fault<MetalReason> refused = await Expect.FailReasonAsync(MaterialProgram.Compiled(_library, _encoder.Textures, MaterialSurface.Of(s_authored with { ior = 9f })), MetalReason.Invalid);
+        Fault<MetalReason> refused = await Expect.FailReasonAsync(MaterialProgram.Compiled(_library, _renderer.Textures, MaterialSurface.Of(s_authored with { ior = 9f })), MetalReason.Invalid);
 
         Assert.Contains(nameof(material_texture.ior), $"{refused.Inner}", StringComparison.Ordinal);
     }

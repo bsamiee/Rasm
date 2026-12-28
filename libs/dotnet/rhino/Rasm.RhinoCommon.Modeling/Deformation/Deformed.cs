@@ -1,11 +1,8 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
-using Rhino.DocObjects;
-using Rhino.DocObjects.Custom;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
@@ -37,48 +34,4 @@ public static class Transformed {
            let tolerance = conditions.Tolerances
            from scaled in Tolerances.Validated(tolerance.Absolute * factor, tolerance.Relative, tolerance.Angle)
            select (new Transformed<T>(new Transform(factor)), conditions with { Tolerances = scaled });
-}
-
-public static class DeformedObjects {
-    public static IO<Guid> Apply(RhinoDoc doc, Conditions conditions, Guid id, Morph morph, bool rigid = false, bool copy = false)
-        => (from subject in IO.lift(() => Editable(doc, id))
-            let serial = subject.RuntimeSerialNumber
-            from deformable in IO.lift(Fault.Unless(rigid || subject is not InstanceObject, RhinoReason.Unsupported, (subject.ObjectType, id)))
-            from operation in rigid
-                ? Moved(conditions, subject, morph).Map(transform => new Func<RhinoObject, IO<Guid>>(current =>
-                    IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, !copy)), subject: id))))
-                : Reshaped(conditions, subject.Geometry, morph).Map(geometry => copy
-                    ? new Func<RhinoObject, IO<Guid>>(current =>
-                        IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, current.Attributes)), subject: id)))
-                    : _ => ObjectEdits.Replace(doc, id, geometry, ObjectModes.Respected))
-            from token in cancelToken
-            from current in IO.lift(() => token.IsCancellationRequested ? Errors.Cancelled : Editable(doc, id, serial))
-            from written in operation(current)
-            select written).Bracket().OnMainThread;
-
-    private static IO<Transform> Moved(Conditions conditions, RhinoObject subject, Morph morph)
-        => from frame in IO.lift(() => subject.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) switch {
-            { IsValid: true } held => held,
-            _ => new Plane(subject.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis),
-        })
-           from moved in morph.Planes(conditions, [frame])
-           from target in IO.lift(moved.Head.Filter(static plane => plane.IsValid).ToFin(Fault.Of(RhinoReason.Invalid, subject.Id)))
-           select Transform.PlaneToPlane(frame, target);
-
-    private static IO<GeometryBase> Reshaped(Conditions conditions, GeometryBase source, Morph morph)
-        => from staged in source switch {
-            Extrusion extrusion => from brep in Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
-                                   from copied in IO.lift(() => UserData.Copy(extrusion, brep))
-                                   select brep,
-            var geometry => IO.pure(geometry),
-        }
-           let kept = morph with { PreserveStructure = morph.PreserveStructure && source is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
-           from geometry in Scopes.Acquired(new Deformed<GeometryBase>(kept).Single(conditions, staged))
-           select geometry;
-
-    private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default)
-        => from found in Conversions.Required(doc.Objects.FindId(id), subject: id)
-           from same in Fault.Unless(serial.ForAll(prior => prior == found.RuntimeSerialNumber), RhinoReason.Mismatched, id)
-           from editable in Fault.Unless(!found.IsReference && !found.IsLocked && doc.Layers[found.Attributes.LayerIndex] is { IsLocked: false }, RhinoReason.Declined, id)
-           select found;
 }
