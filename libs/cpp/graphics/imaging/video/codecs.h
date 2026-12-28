@@ -68,7 +68,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_unknown_m
 
 typedef struct SUBJECT(quality) imaging_codec_motion {
     motion_field field SUPPLIED("What its stored vectors mean, and how its picture lies on this one");
-    float pace SUPPLIED("Seconds of its clip that pass for each second shown, 0 where it stands and below 0 where it runs back");
+    float pace PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Seconds of its clip that pass for each second shown, 0 where it stands and below 0 where it runs back") USUAL(-2.0F, 2.0F);
     float known PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least confidence of a motion a block follows");
     imaging_codec_unknown_motion unknown MEANING("What a block does where no motion is known");
 } imaging_codec_motion;

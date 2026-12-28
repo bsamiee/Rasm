@@ -32,7 +32,7 @@ internal static class Videos {
            select drawn;
 
     internal static PlannedOperation Asked(PlayedFrame played, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
+        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), _ => Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
             Given(played), .. played.Drives.Map(static (_, index) => imaging_video_role.first_drive + (uint)index),
         ]);
 
@@ -68,13 +68,13 @@ internal static class Videos {
             select placed).Bracket();
 
     internal static PlannedOperation Asked(CodedFrame coded, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
+        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), _ => Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
 
     private static imaging_codec Stated(CodedFrame coded)
         => new() {
-            stream = coded.Settings.Parameters(
-                motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(motion_field)), motion_pace: 1f,
-                drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)), drag_pace: coded.Drag.Map(static held => held.Pace).IfNone(0f),
+            stream = (coded.Settings with { Drag = coded.Settings.Drag with { Pace = coded.Settings.Drag.Pace * coded.Drag.Map(static held => held.Pace).IfNone(0f) } }).Parameters(
+                motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(motion_field)),
+                drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)),
                 damage_seed: coded.Seed.Parameters(), interval: (float)Interval(coded), time: (float)coded.Time.TotalSeconds,
                 frame: (uint)coded.Number),
         };
