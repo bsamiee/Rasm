@@ -5,7 +5,6 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Design brick, stone, wood and other surfaces at real size, place them on a model, and export their texture maps</Description>
-        <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <PlugInId>25ff818a-4ae0-4bd6-9fb9-a967be5518f3</PlugInId>
         <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
     </PropertyGroup>
