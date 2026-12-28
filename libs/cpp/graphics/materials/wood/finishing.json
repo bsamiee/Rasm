@@ -144,7 +144,7 @@
             "wet": { "field": { "stage": "material_setting", "base": "air" }, "lane": "z" }
         },
         "fresh": {
-            "source": "Some months on resinous wood, which reddens before the rain bleaches it. Time estimated. Checks of fir, hemlock and spruce after six months near Vancouver: JMMP 2(4) 67 2018",
+            "source": "Months on resinous wood, which reddens before rain bleaches it, their number estimated. Checks after six near Vancouver: JMMP 2(4) 67 2018",
             "base": "silver",
             "checks": { "pitch": 0.04, "height": 0.02, "width": 0.0001 },
             "roughness": 0.7,
