@@ -12,8 +12,11 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#define PRECISE(function) metal::precise::function
 constexpr constant float math_tau = 2.0F * M_PI_F;
 constexpr constant float math_golden_angle = 2.39996323F;
+#else
+#define PRECISE(function) __builtin_##function##f
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
