@@ -1,12 +1,12 @@
 #pragma once
 
-#include "finish.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
+#include "slabs.h"
 #include "veins.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
