@@ -71,8 +71,7 @@ private let foils = reliefs.map { name, relief in
 private let finishes = [
     EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
-    EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
-    EffectCase(PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
+    EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil))
 ]
 
 // --- [OUTLINES]
@@ -86,7 +85,7 @@ private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
     SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
 }
 
-private let strokePositions: KeyValuePairs<String, shader_stroke_position> = ["inside": .inside, "center": .center, "outside": .outside]
+private let strokePositions: KeyValuePairs<String, AlphaOutline.Position> = ["inside": .inside, "center": .center, "outside": .outside]
 
 private let joints: [EffectCase] = {
     let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)

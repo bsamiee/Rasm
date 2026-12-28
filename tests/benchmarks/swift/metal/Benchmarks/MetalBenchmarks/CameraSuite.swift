@@ -14,7 +14,7 @@ private let focus = [
     EffectCase(answer: changes(detail: 0.05...0.8)) { surfaces throws(RenderingError) in
         try LensDefocus(
             depth: surfaces.depth(), focus: Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .init(x: 0, y: 0), curvature: 0), aperture: Aperture(blades: 6))
-    }, EffectCase(OpticsEffect.DiffractionPSF(), answer: changes(light: 0.85...1.2, detail: 0.01...0.9))
+    }, EffectCase(Diffraction(), answer: changes(light: 0.93...1.03, detail: 0.1...0.8))
 ]
 
 private let motion = [
@@ -32,13 +32,14 @@ private let motion = [
     }
 ]
 
-private let spreadLight = [
-    EffectCase(LightingEffect.Bloom(), answer: changes(light: 0.9...1.15, detail: 0.7...1, balance: 0.7...1.1)),
-    EffectCase(LightingEffect.Halation(), answer: changes(light: 1.0005...1.3, detail: 0.9...1.1, touched: 0.05...1)),
-    EffectCase(LightingEffect.LensFlare(), answer: changes(light: 1.0005...2, detail: 0.9...1.6, touched: 0.005...1, balance: nil)),
-    EffectCase(LightingEffect.GodRays(), answer: changes(light: 1.01...3, detail: 0.9...1.6))
+private let light = [
+    EffectCase(Glare(), ["cause": "halo"], answer: changes(light: 0.93...1.02, detail: 0.8...0.96, balance: 0.8...1.05)),
+    EffectCase(Glare.halation, ["cause": "soft"], answer: changes(light: 0.95...1.02, detail: 0.85...1.02, touched: 0.02...1, balance: 0.85...1.05)),
+    EffectCase(LensFlare(), ["preset": "lensFlare"], answer: changes(light: 1.0005...2, detail: 0.95...1.6, touched: 0.005...1, balance: nil)),
+    EffectCase(LensFlare.pointGlare(), ["preset": "pointGlare"], answer: changes(light: 1.0001...1.2, detail: 0.95...1.2, touched: 0.001...0.4)),
+    EffectCase(LightShafts(), answer: changes(light: 1.001...3, detail: 0.9...1.6))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerCamera() { registerEffects(focus + motion + spreadLight) }
+internal func registerCamera() { registerEffects(focus + motion + light) }
