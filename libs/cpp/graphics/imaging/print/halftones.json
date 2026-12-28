@@ -19,7 +19,7 @@
         "spatter": { "title": "Spatter", "source": "Drops of the lithograph below, Cleveland Museum of Art 2023.145, flicked over a stone until they make the tone. Most of their ink lies in drops of 176 um, which the ruling states", "synonyms": ["splatter", "flicked ink"], "ruling": 144.7, "drops": "flicked_brush" },
         "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" },
         "engraving": { "source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line" },
-        "pulled": { "source": "The mesh of screen print with round dots. Let the brush move the full distance of each stroke", "base": "screen_print", "mark": "round", "bend": 1.0 },
+        "pulled": { "source": "Round dots follow the full brush displacement", "base": "screen_print", "mark": "round", "bend": 1.0 },
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
         "lines_along_form": { "source": "Estimated", "base": "dots_along_form", "mark": "line" },
         "engraved_along_form": { "source": "Goltzius and Mellan hold their spacing and let the width carry the tone", "base": "engraving", "angle": 0.0, "relief": 0.0, "layout": "form", "mark": "crossed_lines" },

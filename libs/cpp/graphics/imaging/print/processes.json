@@ -195,9 +195,9 @@
         }
     },
     "imaging_ink_wash": {
-        "even": { "source": "An unbroken film has zero pools", "share": 0.0 },
+        "even": { "share": 0.0 },
         "receding": {
-            "source": "Studio estimate for a hand wash. An 80 mm pool covers half the sheet, four drying stages fall by a twentieth of the pool width. A half-millimeter line carries six films where the pool is deep, with half a film of variation across it",
+            "source": "Estimated tide lines on a hand wash.",
             "share": 0.5,
             "size": 0.08,
             "layers": 4,
