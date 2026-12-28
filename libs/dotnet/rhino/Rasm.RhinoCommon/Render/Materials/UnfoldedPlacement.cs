@@ -16,6 +16,8 @@ namespace Rasm.RhinoCommon.Render.Materials;
 public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
     public Unfolding Folds { get; init; } = new();
 
+    public override bool JoinsShapes => true;
+
     public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => (from units in DocumentUnits.Read(doc)
             let tolerance = units.Tolerances.Absolute

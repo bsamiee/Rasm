@@ -19,6 +19,8 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
     public Option<UnitsNet.Length> Height { get; init; }
     public Option<int> Channel { get; init; }
 
+    public virtual bool JoinsShapes => false;
+
     public bool IsMeasured => Shape is TextureMappingType.PlaneMapping or TextureMappingType.BoxMapping or TextureMappingType.OcsMapping
         or TextureMappingType.CylinderMapping or TextureMappingType.SphereMapping or TextureMappingType.MeshMappingPrimitive;
 
