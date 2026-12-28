@@ -285,16 +285,29 @@
 
         # --- [PYTHON]
 
-        blender-host = lib.optionalAttrs (isLinux && isx86_64) {
-          packages = [ pkgs.local.blender-daily-linux ];
-          variables.BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
-        };
+        python-tools =
+          let
+            inherit (pkgs.local) blender-daily blender-ext;
+            bundled = lib.meta.availableOn pkgs.stdenv.hostPlatform blender-daily;
+          in
+          {
+            requires = [ "native-build" ];
+            packages = [
+              blender-ext
+              pkgs.local.ruff
+              pkgs.local.ty
+            ]
+            ++ lib.optional bundled blender-daily;
+            variables = {
+              BLENDER_BUILD_HASH = blender-ext.buildHash;
+            }
+            // lib.optionalAttrs bundled { BLENDER_BIN = lib.getExe blender-daily; };
+          };
 
         python = {
           requires = [
-            "native-build"
+            "python-tools"
             "fonts"
-            "blender-host"
           ];
           python = pythonBuild // {
             nativeLibs =
@@ -313,29 +326,17 @@
                 pkgs.openssl
               ];
           };
-          packages = [
-            pkgs.local.blender-ext
-            pkgs.local.ruff
-            pkgs.local.ty
-          ]
-          ++ lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
+          packages = lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
         };
 
         blender = {
           requires = [
-            "native-build"
+            "python-tools"
             "dotnet"
-            "blender-host"
           ];
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          packages = [
-            pkgs.local.blender-ext
-            pkgs.local.ruff
-            pkgs.local.ty
-          ];
-          variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
         };
 
         # --- [WEB]

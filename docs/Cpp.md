@@ -18,7 +18,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, file set installation, SBOM, CPack |
 |  [09]   | `.config/cmake/digest.cmake`                   | Interface digest of a header set                                           |
 |  [10]   | `.config/cmake/Find<package>.cmake`            | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components |
-|  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Reference Windows libraries, Mac link stubs, and Xcode settings            |
+|  [11]   | `assets/sdks/rhino/cpp/`                       | McNeel SDK, Mac link stubs, Xcode settings, scripts and samples            |
 |  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Targets, file sets, and links of one member                                |
 |  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it               |
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                      |

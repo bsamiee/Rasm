@@ -131,8 +131,9 @@ Projects inherit versions and settings from their ecosystem root:
 
 Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
-- Forge packages RhinoCommon and Grasshopper from a pinned Windows installer for use on both Windows and macOS
-- Forge pins the Mac app separately. Choose a nightly that meets the [host requirements](#06-testing)
+- The [Forge pin manifest](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/packages/_manifest.nix) selects Blender’s shared main alpha and Rhino’s Mac daily, Windows SDKs and Linux host
+- `nix flake update platform` selects those tools for [the shells](.config/nix/shells.nix). Update [Rhino’s package range and locks](docs/DotNet.md) and [Blender’s Python dependencies](docs/Python.md) with the pin
+- A Mac switch installs the pinned apps and regenerates `assets/sdks/{blender,rhino}`. Each `sources.tsv` records the inputs. Commit those reference changes in Rasm-Assets
 - Metal shaders compile and pack only on macOS, and C# beside them compiles on every OS
 - Platform-limited projects record supported OSes in `metadata.platforms`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
