@@ -106,6 +106,25 @@ PRESET effect_layer_style effect_layer_style_rim = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
+
+MEANING(
+    "Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in points")
+
+static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
+    const float steepest = 4.0F;
+    const bool distant = lamp.shape == metal_light_shape_distant;
+    const float left = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x));
+    const float right = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x + bounds.z));
+    const float top = __builtin_fabsf(lamp.center.y + (distant ? 0.0F : bounds.y));
+    const float bottom = __builtin_fabsf(lamp.center.y + (distant ? 0.0F : bounds.y + bounds.w));
+    const float beside = __builtin_hypotf(left > right ? left : right, top > bottom ? top : bottom);
+    const float across = __builtin_hypotf(__builtin_hypotf(lamp.across.x, lamp.across.y), lamp.across.z);
+    const float slope = beside / lamp.center.z;
+    const float breadth = distant ? __builtin_tanf(lamp.angular_radius) * __builtin_hypotf(1.0F, slope) : across / lamp.center.z;
+    const float lean = slope + 0.5F * effect_layer_style_deviations * breadth;
+    return lamp.center.z <= 0.0F ? 0.0F : lean < steepest ? lean : steepest;
+}
+
 static inline float effect_layer_style_reach(const effect_layer_style style, const effect_layer_line line, const float lean) {
     const float across = __builtin_fabsf(style.offset.x);
     const float down = __builtin_fabsf(style.offset.y);
