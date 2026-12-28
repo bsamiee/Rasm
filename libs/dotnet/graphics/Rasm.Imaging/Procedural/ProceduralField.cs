@@ -83,9 +83,9 @@ public closed record ProceduralField {
 
     public sealed record Slice(PixelPass Table, int Index) : ProceduralField;
 
-    public sealed record SkyProfile(PixelPass Input, float Band = 0.14f) : ProceduralField;
+    public sealed record SkyProfile(PixelPass Input, float Band = 0.14f, Option<PixelPass> Matte = default) : ProceduralField;
 
-    public sealed record SkyKey(PixelPass Input, PixelPass Profile, float ReachRetention = 0.8f) : ProceduralField;
+    public sealed record SkyKey(PixelPass Input, PixelPass Profile, float ReachRetention = 0.8f, Option<PixelPass> Matte = default) : ProceduralField;
 
     public sealed record LevelKey(PixelPass Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
 

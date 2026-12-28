@@ -101,6 +101,9 @@ constexpr constant float2 trace_ramp(0.02F, 0.18F);
 constexpr constant float2 gate_ramp(0.18F, 0.52F);
 constexpr constant float2 departure_ramp(0.28F, 0.68F);
 constexpr constant float2 sampled_ramp(0.01F, 0.12F);
+constexpr constant float2 certain_ramp(0.80F, 0.98F);
+constexpr constant float2 possible_ramp(0.02F, 0.25F);
+constexpr constant float marked_samples = 16.0F;
 constexpr constant float2 contrast_ramp(0.0004F, 0.0025F);
 
 constexpr constant uint certain_rings = 2U;
@@ -124,6 +127,19 @@ constexpr constant float likely_sky = 0.45F;
 inline auto risen(const float2 ramp, const float level) -> float { return smootherstep(ramp.x, ramp.y, level); }
 
 inline auto shows(const Appearance form, const float3 lab, const float gradient) -> bool { return gradient < form.gradient && metal::all(lab >= form.low && lab <= form.high); }
+
+// --- [MATTES]
+
+inline auto marked(const metal::texture2d<float> matte, const float2 share) -> float {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    return metal::is_null_texture(matte) ? NAN : metal::saturate(matte.sample(linear, share).r);
+}
+
+inline auto decided(const float likeness, const float marking) -> float2 {
+    const float certain = metal::isnan(marking) ? 0.0F : risen(certain_ramp, marking);
+    const float possible = metal::isnan(marking) ? 1.0F : risen(possible_ramp, marking);
+    return float2(metal::clamp(likeness, certain, possible), certain);
+}
 
 // --- [REGIONS]
 
@@ -207,6 +223,7 @@ struct Sky_mode {
 
 [[kernel, required_threads_per_threadgroup(sky_profile_threads, 1, 1)]] void sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
+    metal::texture2d<float> matte [[texture(2)]],
     constant Sky_profile& settings [[buffer(0)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
@@ -238,15 +255,19 @@ struct Sky_mode {
     };
     const float brightest = percentile(0U, bright_share);
     const float brightest_below = percentile(1U, bright_ground_share);
+    const bool matted = !metal::is_null_texture(matte);
     const auto classified = [&](const uint sample) __attribute__((always_inline)) {
-        const uint2 at = place(site(sample) * float2(1.0F, settings.band));
+        const float2 share = site(sample) * float2(1.0F, matted ? 1.0F : settings.band);
+        const uint2 at = place(share);
         const float3 rgb = sky_color(frame.read(at));
         const float3 lab = sky_lab(rgb);
+        const auto stated = [&] { return !present(lab) || marked(matte, share) < certain_ramp.x ? 0.0F : shows(blue_night, lab, 0.0F) || shows(black_night, lab, 0.0F) ? -1.0F : 1.0F; };
         const bool foliage = rgb.g > foliage_excess * metal::max(rgb.r, rgb.b) && lab.y < foliage_green;
         const float gradient = present(lab) && !foliage ? local_gradient(frame, int2(at), lab, step) : NAN;
         const bool overcast = shows(overcast_day, lab, gradient) && lab.x >= brightest - overcast_margin && lab.x - brightest_below >= overcast_margin;
         const bool sunset = shows(warm_sunset, lab, gradient) && metal::length(lab.yz) >= sunset_chroma;
-        const float kind = shows(clear_day, lab, gradient) || overcast || sunset ? 1.0F : -float(shows(blue_night, lab, gradient) || shows(black_night, lab, gradient));
+        const float seen = shows(clear_day, lab, gradient) || overcast || sunset ? 1.0F : -float(shows(blue_night, lab, gradient) || shows(black_night, lab, gradient));
+        const float kind = matted ? stated() : seen;
         return kind != 0.0F ? float4(lab, kind) : float4(0.0F);
     };
     const metal::array<float4, profile_samples> samples{{classified(0U), classified(1U), classified(2U), classified(3U)}};
@@ -283,7 +304,8 @@ struct Sky_mode {
     const metal::float2x4 variance = bimodal ? moments(centers[0], centers[1], true) : metal::float2x4(0.0F);
     each_share<sky_modes>(sky_modes, {index, threads}, [&](const uint mode) {
         const float3 reach = bimodal ? spread(variance[int(mode)], mode_deviation) : deviation;
-        const float2 noted = mode == 0U ? float2(risen(presence_ramp, chosen.w / float(profile_samples * threads)), float(night)) : float2(float(bimodal), brightest);
+        const float presence = matted ? float(chosen.w >= marked_samples) : risen(presence_ramp, chosen.w / float(profile_samples * threads));
+        const float2 noted = mode == 0U ? float2(presence, float(night)) : float2(float(bimodal), brightest);
         output.write(float4(bimodal ? centers[int(mode)] : mean, reach.x), uint2(2U * mode, 0U));
         output.write(float4(reach.yz, noted), uint2(2U * mode + 1U, 0U));
     });
@@ -291,8 +313,10 @@ struct Sky_mode {
 
 [[kernel]] void sky_key(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
-    metal::texture2d<float, metal::access::read> profile [[texture(2)]]) {
+    metal::texture2d<float, metal::access::read> profile [[texture(2)]],
+    metal::texture2d<float> matte [[texture(3)]]) {
     const uint2 position = grid_position();
+    const float marking = marked(matte, shading::sample_position(position) / float2(texture_extent(frame)));
     const Sky_mode first = Sky_mode::of(profile, 0);
     const bool night = first.noted.y > 0.5F;
     const float3 rgb = sky_color(frame.read(position));
@@ -302,9 +326,9 @@ struct Sky_mode {
         const auto distance_to = [&](const Sky_mode mode) { return mode.distance_squared(lab, (float(position.y) + 0.5F) / float(frame.get_height()), night); };
         const float nearest = second.noted.x > 0.5F && second.known() ? metal::min(distance_to(first), distance_to(second)) : distance_to(first);
         const float foliage = risen(leaf_excess_ramp, safe_div(rgb.g, metal::max(rgb.r, rgb.b))) * risen(leaf_green_ramp, lab.y);
-        return float4(first.noted.x * risen(likeness_ramp, metal::sqrt(nearest)) * (1.0F - foliage), lab.x, float(!night && shows(blue_pocket, lab, 0.0F)), 1.0F);
+        return float4(decided(first.noted.x * risen(likeness_ramp, metal::sqrt(nearest)) * (1.0F - foliage), marking), float(!night && shows(blue_pocket, lab, 0.0F)), 1.0F);
     };
-    output.write(present(rgb) && first.known() ? keyed() : float4(0.0F, 0.0F, 0.0F, 1.0F), position);
+    output.write(!present(rgb) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : first.known() ? keyed() : float4(decided(0.0F, marking), 0.0F, 1.0F), position);
 }
 
 [[kernel]] void sky_coarse(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> key [[texture(1)]]) {
@@ -313,16 +337,17 @@ struct Sky_mode {
     const Pixel_region region = coarse_bounds(int2(position), int2(texture_extent(key)), 1);
     const uint2 span = uint2(metal::max(region.end - region.first, int2(0)));
     const uint pairs = (span.x + 1U) / 2U;
-    const float3 sums = fold(Steps<widest * widest / 2U>(pairs * span.y), float3(0.0F), [&](const uint tap, const float3 held) {
+    const float4 sums = fold(Steps<widest * widest / 2U>(pairs * span.y), float4(0.0F), [&](const uint tap, const float4 held) {
         const int2 at = region.first + int2(uint2(2U * (tap % pairs), tap / pairs));
         const auto [left, right] = clamped_pair<2, 1>(key, at);
-        const float2 stored(left.r, at.x + 1 < region.end.x ? right.r : 0.0F);
+        const bool paired = at.x + 1 < region.end.x;
+        const float2 stored(left.r, paired ? right.r : 0.0F);
         const float2 likeness = metal::select(float2(0.0F), stored, metal::isfinite(stored));
         const float2 likely = float2(likeness > likely_sky);
-        return held + float3(likeness.x + likeness.y, metal::dot(likeness, likely), likely.x + likely.y);
+        return held + float4(likeness.x + likeness.y, metal::dot(likeness, likely), likely.x + likely.y, left.g + (paired ? right.g : 0.0F));
     });
     const float area = float(span.x * span.y);
-    output.write(float4(risen(coarse_ramp, safe_div(sums.z, area)) * safe_div(sums.y, sums.z), safe_div(sums.x, area), 0.0F, 1.0F), position);
+    output.write(float4(risen(coarse_ramp, safe_div(sums.z, area)) * safe_div(sums.y, sums.z), safe_div(sums.x, area), safe_div(sums.w, area), 1.0F), position);
 }
 
 [[kernel]] void sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
