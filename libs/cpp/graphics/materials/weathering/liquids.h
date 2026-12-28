@@ -265,7 +265,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
         const material_constituent matter = body.solved();
         const float3 own = matter.over(float3(0.0F), depth.value) * (1.0F - matter.transmitted(2.0F * depth.value).a);
-        const float met = 1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F));
+        const float met = metal::saturate(1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F)));
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
             phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * metal::mix(1.0F, met, cover));
         return foam(wet, standing);
