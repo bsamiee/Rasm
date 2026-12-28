@@ -26,7 +26,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { stripes_constant_stage = 0, stripes_rounds = 2 };
+CONSTANT uint32_t stripes_constant_stage = 0U;
+CONSTANT uint32_t stripes_rounds = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -198,7 +199,7 @@ inline auto stripes(scheduling::Plan& plan,
                              : scheduling::Resource::none;
     const auto settled =
         std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
-            return std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(stripes_rounds)),
+            return std::ranges::fold_left(std::views::indices(stripes_rounds),
                 staged(stripes_stage_descent, level, scheduling::Resource::none, {waves, above, carried}),
                 [&](scheduling::Resource held, std::uint32_t) { return staged(stripes_stage_round, level, scheduling::Resource::none, {waves, held, carried}); });
         });
