@@ -64,7 +64,17 @@
         "garnet": { "body": { "free_path": [0.0004, 0.0001, 0.0001], "ior": 1.8, "roughness": 0.05, "hardness": 0.72 }, "grain": { "mottle": 0.6, "pitch": 0.0009, "hurst": 0.6, "length": 1.0, "strings": -0.6, "width": 0.12 }, "spread": 0.35, "rim": -0.5, "rim_width": 0.00025 },
         "groundmass": { "body": { "free_path": [0.00015, 6e-5, 6e-5], "ior": 1.56, "roughness": 0.05, "hardness": 0.62 }, "spread": 0.35 }
     },
-    "material_layering": { "gneiss": {"source": "Folds by the law of Biot 1961 for layers of 10 and 40 mm, 50 times as stiff as their host. Layers of a few millimeters as in the gneiss of Nason Ridge, scielo.org.co S1794-61902008000200007. How they pinch and lean is designed", "folds": [{"name": "major", "amplitude": 0.0153, "wavelength": 0.127, "hinge": 0.382, "persistence": 0.127, "vergence": 0.8, "roughness": 0.45, "octaves": 3}, {"name": "minor", "amplitude": 0.061, "wavelength": 0.51, "hinge": 1.53, "persistence": 0.51, "bearing": 0.4, "vergence": 0.6, "roughness": 0.4, "octaves": 2}], "beds": {"thickness": 1.0, "extent": 1.0}, "laminae": {"thickness": 0.004, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1}} },
+    "material_layering": {
+        "gneiss": {
+            "source": "Folds by the law of Biot 1961 for layers of 10 and 40 mm, 50 times as stiff as their host. Layers of a few millimeters as in the gneiss of Nason Ridge, scielo.org.co S1794-61902008000200007. How they pinch and lean is designed",
+            "folds": [
+                { "name": "major", "amplitude": 0.0153, "wavelength": 0.127, "hinge": 0.382, "persistence": 0.127, "vergence": 0.8, "roughness": 0.45, "octaves": 3 },
+                { "name": "minor", "amplitude": 0.061, "wavelength": 0.51, "hinge": 1.53, "persistence": 0.51, "bearing": 0.4, "vergence": 0.6, "roughness": 0.4, "octaves": 2 }
+            ],
+            "beds": { "thickness": 1.0, "extent": 1.0 },
+            "laminae": { "thickness": 0.004, "variation": 1.0, "correlation": 0.3, "extent": 24.0, "pinching": 1.0, "gradation": 0.35, "doublings": 6, "seed": 1 }
+        }
+    },
     "material_granite": {
         "bianco_sardo": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
@@ -86,7 +96,8 @@
                     "mineral": { "base": "quartz", "body": { "color": [0.2, 0.19, 0.19] }, "core": [0.29, 0.2755, 0.2755], "zoning": 0.4, "spread": 0.38 }
                 }
             ],
-            "growth": { "domain": 0.007, "clustering": 0.7, "merging": 0.00015, "confluent": 1, "seed": 11 }, "synonyms": ["Sardinian granite", "grigio sardo"]
+            "growth": { "domain": 0.007, "clustering": 0.7, "merging": 0.00015, "confluent": 1, "seed": 11 },
+            "synonyms": ["Sardinian granite", "grigio sardo"]
         },
         "rosa_porrino": {
             "source": "studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock: K-feldspar 43 %, 2 to 15 mm, quartz 35, 0.5 to 5, plagioclase 15, 1 to 10, biotite 3, 0.1 to 0.6, others 4 (Crystals 16, 671). Colors and crystal shapes are estimates",
@@ -114,7 +125,8 @@
                     "mineral": { "base": "quartz", "body": { "color": [0.14, 0.13, 0.13] }, "core": [0.203, 0.1885, 0.1885], "zoning": 0.4, "spread": 0.4 }
                 }
             ],
-            "growth": { "domain": 0.04, "clustering": 0.7, "merging": 0.0003, "confluent": 1, "seed": 5 }, "synonyms": ["Rosa Porriño", "pink Porriño"]
+            "growth": { "domain": 0.04, "clustering": 0.7, "merging": 0.0003, "confluent": 1, "seed": 5 },
+            "synonyms": ["Rosa Porriño", "pink Porriño"]
         },
         "baltic_brown": {
             "source": "studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock, wiborgite: round feldspars 10 to 100 mm, mean 20 to 40, in two sizes with plagioclase rims of 1 to 5 mm, the matrix between them 25 to 30 % (Estonian Journal of Earth Sciences 2008, 57, 135). Colors and crystal shapes are estimates",
@@ -151,7 +163,8 @@
                     "mineral": { "base": "mica", "body": { "color": [0.01, 0.01, 0.008] } }
                 }
             ],
-            "growth": { "domain": 0.009, "clustering": 0.8, "merging": 0.00012, "confluent": 1, "seed": 3 }, "synonyms": ["wiborgite", "rapakivi granite", "Baltic Braun"]
+            "growth": { "domain": 0.009, "clustering": 0.8, "merging": 0.00012, "confluent": 1, "seed": 3 },
+            "synonyms": ["wiborgite", "rapakivi granite", "Baltic Braun"]
         },
         "blue_pearl": {
             "source": "studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock, light larvikite: feldspar 78.5 %, the largest 10 to 60 mm, pyroxene, amphibole and olivine 12, biotite 3, opaque 3.5 (Eurolithos, Heldal et al.). The play of color and crystal shapes are estimates",
@@ -175,7 +188,8 @@
                     "mineral": { "base": "larvikite", "body": { "color": [0.032, 0.025, 0.021] }, "core": [0.0512, 0.04, 0.0336], "zoning": 0.4, "luster": { "rim": [0.42, 0.34, 0.26], "core": [0.72, 0.84, 0.86], "zoning": 0.6 }, "glance": 0.35 }
                 }
             ],
-            "growth": { "attitude": "along_face", "domain": 0.04, "clustering": 0.7, "swing": 1.4, "merging": 0.0001, "confluent": 1, "seed": 7 }, "synonyms": ["light larvikite", "labrador granite"]
+            "growth": { "attitude": "along_face", "domain": 0.04, "clustering": 0.7, "swing": 1.4, "merging": 0.0001, "confluent": 1, "seed": 7 },
+            "synonyms": ["light larvikite", "labrador granite"]
         },
         "kashmir_white": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
@@ -231,7 +245,8 @@
                 },
                 { "name": "pyroxene", "growth": { "habit": { "size": 0.001, "spread": 0.35, "nucleation": 0.7, "width": 0.9, "thickness": 0.8, "faceting": 0.2, "raggedness": 0.3 }, "population": { "share": 0.47 }, "generation": 2 }, "mineral": { "base": "pyroxene", "body": { "color": [0.0055, 0.0058, 0.006] } } }
             ],
-            "growth": { "confluent": 1, "seed": 13 }, "synonyms": ["black dolerite", "nero assoluto", "Zimbabwe black"]
+            "growth": { "confluent": 1, "seed": 13 },
+            "synonyms": ["black dolerite", "nero assoluto", "Zimbabwe black"]
         },
         "black_galaxy": {
             "source": "Bronzite flakes in a black gabbro. No measured fabric was found, so shares, sizes and colors are estimates",
@@ -257,7 +272,8 @@
                 },
                 { "growth": { "habit": { "size": 0.0015, "spread": 0.4, "nucleation": 0.7, "width": 0.9, "thickness": 0.8, "faceting": 0.2, "raggedness": 0.3 }, "population": { "share": 0.4 }, "generation": 2 }, "mineral": { "base": "pyroxene", "body": { "color": [0.005, 0.0048, 0.0045] } }, "name": "pyroxene" }
             ],
-            "growth": { "confluent": 1, "seed": 17 }, "synonyms": ["star galaxy", "black gabbro"]
+            "growth": { "confluent": 1, "seed": 17 },
+            "synonyms": ["star galaxy", "black gabbro"]
         },
         "imperial_porphyry": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
@@ -270,7 +286,8 @@
                 },
                 { "name": "groundmass", "growth": { "habit": { "size": 0.00022, "spread": 0.35, "nucleation": 0.7, "width": 0.9, "thickness": 0.8, "faceting": 0.2, "raggedness": 0.3 }, "population": { "share": 0.75 }, "generation": 2 }, "mineral": { "base": "groundmass", "body": { "color": [0.1, 0.022, 0.024] } } }
             ],
-            "growth": { "confluent": 1, "seed": 19 }, "synonyms": ["porfido rosso antico", "lapis porphyrites"]
+            "growth": { "confluent": 1, "seed": 19 },
+            "synonyms": ["porfido rosso antico", "lapis porphyrites"]
         },
         "quartz_porphyry": {
             "source": "No measured fabric was found, so shares, sizes and colors are estimates",
@@ -323,7 +340,8 @@
             "growth": { "domain": 0.02, "clustering": 0.3, "confluent": 1, "seed": 23 },
             "layering": { "base": "gneiss", "attitude": { "strike": -0.2508, "lean": 0.1208 }, "seed": 6 },
             "foliation": { "contrast": 0.95, "coherence": 0.3 },
-            "banding": 1.0, "synonyms": ["gray gneiss"]
+            "banding": 1.0,
+            "synonyms": ["gray gneiss"]
         },
         "migmatite": {
             "source": "Veins of melt 2 to 5 cm thick between dark seams of mica of up to 5 mm, geusbulletin.org 7703, their crystals under 2 mm in gray veins and up to 2 cm in pale ones, Frontiers in Earth Science 2020. Colors from USGS splib06a, a little hematite in the potash feldspar, the mica as in charcoal_gneiss. Shares, garnet and directions are designed",
@@ -417,7 +435,8 @@
                 { "name": "pyroxene", "growth": { "habit": { "size": 0.0009, "spread": 0.4, "nucleation": 0.2, "width": 0.8, "thickness": 0.6, "faceting": 1.0, "raggedness": 0.12 }, "population": { "share": 0.02 }, "generation": 1 }, "mineral": { "base": "pyroxene", "body": { "color": [0.03, 0.03, 0.03] } } },
                 { "name": "groundmass", "growth": { "habit": { "size": 0.0001, "spread": 0.3, "nucleation": 0.7, "width": 0.9, "thickness": 0.8, "faceting": 0.2, "raggedness": 0.3 }, "population": { "share": 0.48 }, "generation": 2 }, "mineral": { "base": "groundmass", "body": { "color": [0.7, 0.69, 0.66] } } }
             ],
-            "growth": { "confluent": 1, "seed": 41 }, "synonyms": ["quartz composite", "agglomerated stone"]
+            "growth": { "confluent": 1, "seed": 41 },
+            "synonyms": ["quartz composite", "agglomerated stone"]
         },
         "alvand": {
             "base": "bianco_sardo",
@@ -428,7 +447,8 @@
                 "orthoclase": { "growth": { "habit": { "size": 0.013, "spread": 0.7, "faceting": 0.9, "raggedness": 0.12, "width": 0.5, "thickness": 0.4 }, "population": { "share": 0.57 } }, "mineral": { "body": { "color": [0.56, 0.54, 0.5] }, "core": [0.62, 0.6, 0.57] } },
                 "quartz": { "growth": { "habit": { "size": 0.0034 }, "population": { "share": 0.28 } } }
             },
-            "growth": { "domain": 0.02, "seed": 43 }, "synonyms": ["Hamadan granite", "گرانیت الوند"]
+            "growth": { "domain": 0.02, "seed": 43 },
+            "synonyms": ["Hamadan granite", "گرانیت الوند"]
         },
         "khajehmourad": {
             "base": "bianco_sardo",
@@ -439,7 +459,8 @@
                 "orthoclase": { "growth": { "habit": { "size": 0.0062 }, "population": { "share": 0.39 } }, "mineral": { "body": { "color": [0.56, 0.5, 0.42] }, "core": [0.6, 0.56, 0.49] } },
                 "quartz": { "growth": { "population": { "share": 0.38 } } }
             },
-            "growth": { "seed": 47 }, "synonyms": ["Mashhad granite", "گرانیت خواجه مراد"]
+            "growth": { "seed": 47 },
+            "synonyms": ["Mashhad granite", "گرانیت خواجه مراد"]
         },
         "natanz": {
             "base": "bianco_sardo",
@@ -455,7 +476,8 @@
                 { "name": "orthoclase", "growth": { "habit": { "size": 0.0036 }, "population": { "share": 0.1 } } },
                 { "name": "quartz", "growth": { "habit": { "size": 0.0024 }, "population": { "share": 0.2 } } }
             ],
-            "growth": { "domain": 0.012, "clustering": 0.5, "seed": 53 }, "synonyms": ["Natanz granite", "گرانیت نطنز"]
+            "growth": { "domain": 0.012, "clustering": 0.5, "seed": 53 },
+            "synonyms": ["Natanz granite", "گرانیت نطنز"]
         },
         "basalt": {
             "source": "Laths of plagioclase and grains of pyroxene and ore in a groundmass too fine to see, with a few larger crystals. No measured fabric was found, so shares, sizes and colors are estimates",

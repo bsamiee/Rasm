@@ -196,11 +196,10 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
             [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn.surface);
                 const Crystal_section most = share.value > 0.5F ? next : before;
-                return share.value < 1.0F ? with<&Crystal_section::surface, &Crystal_section::hardness, &Crystal_section::flakes>(most,
-                                                phase_mixed(before.surface, next.surface, share.value),
-                                                metal::mix(before.hardness, next.hardness, share.value),
-                                                before.flakes.mixed(next.flakes, share.value))
-                                          : next;
+                return share.value < 1.0F
+                           ? with<&Crystal_section::surface, &Crystal_section::hardness, &Crystal_section::flakes>(
+                                 most, phase_mixed(before.surface, next.surface, share.value), metal::mix(before.hardness, next.hardness, share.value), before.flakes.mixed(next.flakes, share.value))
+                           : next;
             });
     };
     const auto beneath = [&] {

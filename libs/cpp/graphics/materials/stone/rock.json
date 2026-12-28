@@ -2029,16 +2029,29 @@
                 { "stage": "material_abrasion", "base": "honed" },
                 { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "spared": [1.0, 1.0, 0.0, 1.0], "shoulder": 0.002 } }
             ]
-        }, "worn_doorstep": {
-    "width": 2.4,
-    "source": "Seven hundred years of feet at the rate material_abrasion/worn_threshold assumes, deepest along the way they took. The way and its width are designed",
-    "synonyms": ["worn threshold", "hollowed step", "trodden sill"],
-    "fields": { "feet": { "stage": "material_wheel_paths", "lanes": { "spacing": 2.4, "share": 1.0, "wander": 0.25, "seed": 31 }, "width": 0.4 } },
-    "stages": [
-        { "stage": "material_rock", "base": "persepolis_gray" },
-        { "stage": "material_dressing", "base": "tooled" },
-        { "stage": "material_abrasion", "base": "worn_threshold", "load": { "field": "feet", "knots": [[0.0, 0.08], [1.0, 1.0]], "blend": "linear" }, "years": 700.0 }
-    ]
-}
+        },
+        "worn_doorstep": {
+            "width": 2.4,
+            "source": "Seven hundred years of feet at the rate material_abrasion/worn_threshold assumes, deepest along the way they took. The way and its width are designed",
+            "synonyms": ["worn threshold", "hollowed step", "trodden sill"],
+            "fields": { "feet": { "stage": "material_wheel_paths", "lanes": { "spacing": 2.4, "share": 1.0, "wander": 0.25, "seed": 31 }, "width": 0.4 } },
+            "stages": [
+                { "stage": "material_rock", "base": "persepolis_gray" },
+                { "stage": "material_dressing", "base": "tooled" },
+                {
+                    "stage": "material_abrasion",
+                    "base": "worn_threshold",
+                    "load": {
+                        "field": "feet",
+                        "knots": [
+                            [0.0, 0.08],
+                            [1.0, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "years": 700.0
+                }
+            ]
+        }
     }
 }
