@@ -25,11 +25,14 @@ namespace graphics::effects {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -163,7 +166,7 @@ auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame fram
 
     auto kept_drops = buffer(std::uint64_t{frame.held_drops} * sizeof(effect_drop));
     kept_drops.role = effect_drops_role_drops;
-    auto kept_film = scheduling::plane(scheduling_format_rg16_float, across_film(frame.size.x), across_film(frame.size.y));
+    auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(frame.size.x), across_film(frame.size.y)));
     kept_film.role = effect_drops_role_film;
     const auto drops = plan.kept(drops_pair, kept_drops);
     const auto film = plan.kept(film_pair, kept_film);
@@ -202,8 +205,9 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto frame = frame_of(scene, request, wide);
         const auto form = plan.holds(effect_drops_role_form) ? plan.supplied(effect_drops_role_form) : formed(plan, scene, frame);
         const auto picture = plan.supplied(effect_drops_role_scene);
-        const auto light = wide ? plan.supplied(effect_drops_role_whole) : picture != Resource::none ? softened(plan, picture) : Resource::none;
-        plan.output({.function = "effect_drops_drawn"}, as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)), {.resources = {picture, light, form}, .records = {Record{frame}}});
+        plan.output({.function = "effect_drops_drawn"},
+            as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = {picture, seen_light(plan, picture, effect_drops_role_whole, wide), form}, .records = {Record{frame}}, .reach = {Reach{}, everywhere, around(effect_drops_beside)}});
         return plan;
     });
 }

@@ -57,7 +57,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
-    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same"),
+    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
     effect_water_role_ripples
     MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them")
 } effect_water_role;

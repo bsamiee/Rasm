@@ -27,9 +27,11 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::Handle;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -238,7 +240,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto populations = populations_of(scene, camera, spells);
         const auto frame = frame_of(scene, spells, seen, populations.size());
         const std::vector<Handle> handles{
-            {.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = plan.supplied(effect_precipitation_role_surroundings)}
+            {.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
         };
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);
@@ -254,9 +256,10 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{air}}}) : Resource::none;
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
             as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), plan.supplied(effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
+            {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), given_whole(plan, effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
                 .records = {Record{frame}, Record{populations}, Record{borrowed(scene.lamps, scene.lamp_count)}},
-                .handles = handles});
+                .handles = handles,
+                .reach = {Reach{}, Reach{}, Reach{}, Reach{}, everywhere}});
         return plan;
     });
 }
