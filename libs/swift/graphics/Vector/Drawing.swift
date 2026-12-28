@@ -139,7 +139,7 @@ struct VectorRows {
 
     init(inks: UInt32 = 0) {
         self.inks = inks
-        extraRows = max(Int(min(inks, UInt32(vector_drawing.inkLimit))) - 1, 0) / 3
+        extraRows = max(Int(min(inks, UInt32(vector_drawing.ink_limit))) - 1, 0) / 3
     }
 
     private static func push<Row>(_ row: Row, onto rows: inout [Row]) -> UInt32 {
@@ -170,7 +170,7 @@ struct VectorRows {
         blank.tint = SIMD4(0, 0, 0, blank.tint.w)
         paints += supplied
         paints += repeatElement(blank, count: extraRows - supplied.count)
-        let stroke = shape.stroke.map { stroke in append(stroke) } ?? vector_shape.absent
+        let stroke = shape.stroke.map { stroke in append(stroke) } ?? UInt32(vector_shape.absent_index)
         let path = append(shape.path)
         return Self.push(
             vector_shape(path: path, stroke: stroke, paint: paint, overprint: shape.overprint, fill_rule: shape.fillRule, paint_space: shape.paintSpace), onto: &shapes)
@@ -183,7 +183,7 @@ struct VectorRows {
         let masking = UInt32(nodes.count - first)
         inside.forEach { node in append(node) }
         var record = vector_group()
-        record.clip = group.clip.map { clip in append(clip) } ?? vector_shape.absent
+        record.clip = group.clip.map { clip in append(clip) } ?? UInt32(vector_shape.absent_index)
         (record.clip_rule, record.knockout) = (group.clipRule, group.knockout)
         (record.isolated, record.opacity_is_shape) = (group.isIsolated ? 1 : 0, group.opacityIsShape ? 1 : 0)
         (record.mask_source, record.mask_count, record.mask_backdrop) = (mask.source, masking, mask.backdrop)
@@ -272,5 +272,3 @@ extension vector_change {
 }
 
 extension VectorPath { var record: vector_path { vector_path(verb_count: UInt32(verbs.count), sample_count: 0, seed: seed) } }
-
-extension vector_shape { static let absent = UInt32(absentIndex) }

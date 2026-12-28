@@ -216,7 +216,7 @@ auto same_plate_geometry(const vector_paint& first, const vector_paint& next, co
     const auto alike = [](const auto& a, const auto& b) static { return std::ranges::equal(std::as_bytes(std::span{&a, 1UZ}), std::as_bytes(std::span{&b, 1UZ})); };
     const auto aligned = [&](const auto& points) {
         const auto shape = [](auto point) static {
-            point.color = {0.0F, 0.0F, 0.0F, point.color.w};
+            point.color = packed_float4{0.0F, 0.0F, 0.0F, point.color.w};
             return point;
         };
         return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, shape, shape);
@@ -373,8 +373,11 @@ public:
             paint.source = 0U;
             inks_.push_back(look_of(paint, mixed));
         });
-        std::ranges::for_each(rows_.nodes,
-            [this](const vector_node& node) { mixing_.push_back(mixing_.back() + (node.blend_mode != shading_blend_mode_normal && node.blend_mode != shading_blend_mode_dissolve ? 1U : 0U)); });
+        std::ranges::for_each(rows_.nodes, [this](const vector_node& node) {
+            const bool blends = node.blend_mode != shading_blend_mode_normal && node.blend_mode != shading_blend_mode_dissolve;
+            const bool overprints = rows_.inks != 0U && node.kind == vector_node_kind_shape && rows_.shapes[node.item].overprint != 0U;
+            mixing_.push_back(mixing_.back() + (blends || overprints ? 1U : 0U));
+        });
     }
 
     auto run() -> std::expected<void, scheduling_refusal> {

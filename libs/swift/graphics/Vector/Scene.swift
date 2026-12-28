@@ -153,7 +153,7 @@ public final class VectorScene: Sendable {
             let query = vector_query(view: UInt32(clamping: view), point_count: UInt32(clamping: points.count), hit_count: UInt32(clamping: count), reach: reach)
             let results = try await points.isEmpty ? nil : scene.plan(over: tables, asking: query, at: points, using: library).run(label: "VectorQuery", on: ring)
             let found = results?[vector_picture_role.hits]?.buffer?.rows(of: vector_hit.self) ?? []
-            return found.chunks(ofCount: max(count, 1)).map { hits in Array(hits.prefix { hit in hit.copy != vector_shape.absent }) }
+            return found.chunks(ofCount: max(count, 1)).map { hits in Array(hits.prefix { hit in hit.copy != UInt32(vector_shape.absent_index) }) }
         }
     }
 
