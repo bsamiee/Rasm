@@ -146,6 +146,7 @@ struct Surface_surroundings {
     float narrowest MEANING("Radius their convexity is held at from the first, each after it 4 times as wide") = 0.0F;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it. A texel is formed apart for its marks and for the face between them, so this is what went at one place");
+    float narrowed MEANING("What those events left of the span between the shallowest and the deepest place within a texel, 1 where they took as much everywhere") = 1.0F;
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
@@ -239,7 +240,7 @@ struct Surface_pieces {
         return piece.depth > 0.0F ? with<&Surface_pieces::within>(*this, within.parted(piece, reach)) : with<&Surface_pieces::through>(*this, through.parted(piece, INFINITY));
     }
 
-    auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
+    [[gnu::always_inline]] auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
     [[gnu::always_inline]] auto cracked(const Surface_wall wall) const -> Surface_pieces { return with<&Surface_pieces::crack>(*this, crack.nearer(wall)); }
 
@@ -324,6 +325,7 @@ struct Surface_state {
     Differential ice
         MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground, and below 0 where a later thaw left none of it"){};
     Differential overburden MEANING("Meters laid over ice, or over or into loose matter, since it came to lie, as grit on a frozen puddle and leaves on snow or between two falls of it"){};
+    float lying MEANING("Share of a texel the layer on that ground lies on, below 1 where a thaw bared the rest") = 1.0F;
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
@@ -497,9 +499,10 @@ struct Surface_loss {
     Dual<2> depth MEANING("Meters of matter gone below the face the event met, as the mean over a texel");
     float struck MEANING("Share of the texel the event touched, 1 where it works the whole face, however deep it goes from place to place");
     Surface_location site MEANING("Place on the finished wall the matter now in view was formed at, where the event moved it");
+    float narrowed MEANING("Span from the shallowest place left within a texel to the deepest, over the one the event met, 1 where it took as much everywhere");
 
-    [[gnu::always_inline]] Surface_loss(const Dual<2> gone, const float share = 1.0F, const Surface_location place = {})
-        : depth(gone), struck(share), site(place) {}
+    [[gnu::always_inline]] Surface_loss(const Dual<2> gone, const float share = 1.0F, const Surface_location place = {}, const float left = 1.0F)
+        : depth(gone), struck(share), site(place), narrowed(left) {}
 };
 
 template <typename Recipe, auto... Stage>

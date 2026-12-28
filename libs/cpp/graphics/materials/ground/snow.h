@@ -76,27 +76,60 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
 #ifdef __METAL_VERSION__
 
 struct Uneven_depth {
-    Dual<2> mean MEANING("Mean depth of snow over ground whose relief a texel hides");
-    float span MEANING("Meters from the shallowest place to the deepest, every depth between them as common");
+    struct Left {
+        Dual<2> mean MEANING("Mean depth left, 0 in bare places");
+        float share MEANING("Part of the texel it still lies on") = 0.0F;
+    };
 
-    static auto of(const Dual<2> depth, const float variance, const float blend = 0.0F) -> Uneven_depth {
-        return {depth, metal::min(metal::sqrt(metal::length_squared(depth.slope) + 12.0F * variance + blend * blend), 2.0F * metal::max(depth.value, 0.0F))};
+    Dual<2> middle MEANING("Depth halfway from the shallowest place to the deepest, the mean where snow lies everywhere");
+    float span MEANING("Meters from the shallowest place to the deepest, every depth between them as common. A depth below 0 is a bare place");
+
+    MEANING("Depths of a fall, which lies everywhere, once later thaws narrowed them") static auto of(const Dual<2> depth, const float variance, const float blend = 0.0F, const float narrowed = 1.0F)
+        -> Uneven_depth {
+        return {depth, narrowed * metal::min(metal::sqrt(metal::length_squared(depth.slope) + 12.0F * variance + blend * blend), 2.0F * metal::max(depth.value, 0.0F))};
+    }
+
+    MEANING("Depths of snow that lies on that share of a texel, by its mean depth over the whole of it") static auto met(const Dual<2> depth, const float variance, const float share) -> Uneven_depth {
+        const auto bared = [&]() -> Uneven_depth {
+            const float deepest = 2.0F * depth.value / share;
+            const float whole = deepest / share;
+            return {depth.mapped(deepest - 0.5F * whole, 1.0F / share), whole};
+        };
+        return share > 0.0F && share < 1.0F ? bared() : of(depth, variance);
     }
 
     MEANING("Mean depth left once that much is gone wherever so much lay") auto after(const Dual<2> gone) const -> Dual<2> {
-        const Dual<2> middle = mean - gone;
-        const float deepest = metal::max(middle.value + 0.5F * span, 0.0F);
+        const Dual<2> lower = middle - gone;
+        const float deepest = metal::max(lower.value + 0.5F * span, 0.0F);
         const float share = safe_div(deepest, span, 1.0F);
-        return deepest < span ? middle.mapped(0.5F * deepest * share, share, deepest > 0.0F ? 1.0F / span : 0.0F) : middle;
+        return deepest < span ? lower.mapped(0.5F * deepest * share, share, deepest > 0.0F ? 1.0F / span : 0.0F) : lower;
     }
 
-    MEANING("Mean depth left where more goes from the deep places than from the shallow, told by the distance of a place from that mean") template <typename Gone>
-    [[gnu::always_inline]] auto unevenly(const uint parts, const Gone gone) const -> Dual<2> {
-        const float part = span / float(parts);
-        return fold(Steps<8U>(parts), Dual<2>(), [&](const uint index, const Dual<2> held) {
-            const float apart = part * (float(index) + 0.5F) - 0.5F * span;
-            return held + max(Uneven_depth{mean + apart, part}.after(gone(apart)), 0.0F) / float(parts);
+    MEANING("What is left where more goes from some depths than from others. The loss is told by the distance from the middle, and runs straight from one turn to the next") template <typename Gone>
+    [[gnu::always_inline]] auto thawed(const float2 turns, const Gone gone) const -> Left {
+        const float farthest = 0.5F * span;
+        const metal::array<float, 4> edges{{-farthest, metal::clamp(turns.x, -farthest, farthest), metal::clamp(turns.y, -farthest, farthest), farthest}};
+        const auto kept = [&](const uint edge) __attribute__((always_inline)) { return (middle + edges[edge] - gone(edges[edge])).without_unresolved_variance(); };
+        return fold(Steps<3U>(), Left{}, [&](const uint part, const Left held) __attribute__((always_inline)) -> Left {
+            const Dual<2> one = kept(part);
+            const Dual<2> other = kept(part + 1U);
+            const Dual<2> low = min(one, other);
+            const Dual<2> high = max(one, other);
+            const float width = safe_div(edges[part + 1U] - edges[part], span, float(part == 0U));
+            const auto crossing = [&]() -> Left {
+                const Dual<2> lies = high / (high - low);
+                return {0.5F * high * lies, lies.value};
+            };
+            const auto lain = [&]() -> Left { return low.value < 0.0F ? crossing() : Left{0.5F * (low + high), 1.0F}; };
+            const Left own = high.value > 0.0F ? lain() : Left{};
+            return {held.mean + own.mean * width, held.share + own.share * width};
         });
+    }
+
+    MEANING("Span of the depths left over this one, which gives back both the share that lies and its mean depth") auto narrowing(const Left left) const -> float {
+        constexpr float whole = 1.0F - 0x1p-16F;
+        const float mean = metal::max(left.mean.value, 0.0F);
+        return safe_div(left.share < whole ? safe_div(2.0F * mean, left.share * left.share, span) : metal::min(span, 2.0F * mean), span, 1.0F);
     }
 
     MEANING("Share of the texel it still lies on where that mean depth is left") auto lying(const Dual<2> left) const -> Dual<2> {
@@ -169,7 +202,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
                 Dual<2>(), Dual<2>(), older.pressed, Dual<2>(), 0.0F, Surface_pieces{}, age);
         const Surface_state face = snow.formed(bare).surface();
         const Dual<2> standing = left + face.height;
-        const Dual<2> seen_on = Uneven_depth::of(thickness, thickness.variance, metal::min(2.0F * seam, thickness.value)).lying(standing);
+        const Dual<2> seen_on = Uneven_depth::of(thickness, thickness.variance, metal::min(2.0F * seam, thickness.value), around.narrowed).lying(standing);
         const float depth = metal::max(safe_div(standing.value, seen_on.value), 0.0F);
         const float gathered = metal::clamp(thickness.value / metal::max(depth, finest), 1.0F, dirtiest);
         const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * gathered;
@@ -197,7 +230,10 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
                 host.overburden,
                 firm + face.height,
                 added(ground.coat, thickness, -1.0F) + face.height);
-        return standing.value > Snowpack::thinnest ? covered(host, skin, seen_on) : host;
+        const auto lain = [&]() __attribute__((always_inline)) {
+            return covered(host, skin, seen_on).with<&Surface_state::ice, &Surface_state::lying>(skin.ice, snowed ? metal::max(ground.lying, seen_on.value) : seen_on.value);
+        };
+        return standing.value > Snowpack::thinnest ? lain() : host;
     };
     return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > -snow.crest() ? covering() : host;
 }
@@ -207,18 +243,22 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
 [[gnu::always_inline]] inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss {
     constexpr float water_of_ice = 0.917F;
     const Snowpack snow = Snowpack::of(held, held.coat);
-    const auto melted = [&] {
+    const auto melted = [&]() -> Surface_loss {
         const Dual<2> bowls = metal::all(float2(cups.pitch) > 0.0F) ? max(-cups(held.site, seed), 0.0F) : Dual<2>();
         const Dual<2> even = (1.0F - snow.ice * holding) * melt / (snow.ice * water_of_ice);
-        const auto thawed = [&](const float apart) {
-            const Dual<2> soaked = max(held.moisture.field(), gathering > 0.0F ? metal::saturate((hollow + apart) / gathering) : 0.0F);
-            return (1.0F + soaked * ripening) * even + bowls;
+        const Dual<2> wet = held.moisture.field();
+        const Uneven_depth lain = Uneven_depth::met(snow.depth, snow.unevenness, held.lying);
+        const auto gone_by = [&](const Dual<2> soaked) { return (1.0F + soaked * ripening) * even + bowls; };
+        const auto gathered = [&]() __attribute__((always_inline)) {
+            const float2 turns = gathering * float2(metal::saturate(wet.value), 1.0F) - hollow;
+            return lain.thawed(turns, [&](const float apart) __attribute__((always_inline)) { return gone_by(max(wet, metal::saturate((hollow + apart) / gathering))); });
         };
-        const Dual<2> left = Uneven_depth::of(snow.depth, snow.unevenness).unevenly(gathering > 0.0F ? 4U : 1U, thawed);
-        const Dual<2> gone = snow.depth - max(left, finest_relief).without_unresolved_variance();
-        return gone.value > 0.0F ? gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field() : Dual<2>();
+        const Uneven_depth::Left left = gathering > 0.0F ? gathered() : Uneven_depth::Left{lain.after(gone_by(wet)), 1.0F};
+        const Dual<2> gone = snow.depth - max(left.mean, finest_relief).without_unresolved_variance();
+        const auto lowered_by = [&]() -> Surface_loss { return {gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field(), 1.0F, {}, gathering > 0.0F ? lain.narrowing(left) : 1.0F}; };
+        return gone.value > 0.0F ? lowered_by() : Surface_loss(0.0F);
     };
-    return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Dual<2>();
+    return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Surface_loss(0.0F);
 }
 
 [[gnu::always_inline]] inline auto material_thaw::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
@@ -236,6 +276,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
             &Surface_state::bed,
             &Surface_state::ice,
             &Surface_state::overburden,
+            &Surface_state::lying,
             &Surface_state::height,
             &Surface_state::coat,
             &Surface_state::recess>(with<&Surface_surroundings::loose>(held.surroundings, max(held.surroundings.loose - (lies ? gone : taken - laid), 0.0F)),
@@ -243,6 +284,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
             lay ? held.bed : Dual<2>(-INFINITY),
             lay ? held.ice : Differential(),
             lay ? held.overburden : Differential(),
+            lay ? held.lying : 1.0F,
             lies ? min(held.height + taken.without_unresolved_variance(), held.coat + rise) : held.height + rise,
             held.coat + rise,
             lies ? held.recess * left / snow.depth : held.recess);

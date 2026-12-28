@@ -36,14 +36,14 @@
 
 [[kernel]] void material_sampled(constant uint& count [[buffer(1)]],
     constant material_region& region [[buffer(2)]],
-    const device Differential* worn [[buffer(4)]],
+    const device material_worn_depth* worn [[buffer(4)]],
     const device float* risen [[buffer(6)]],
     device material_sampled_depth* sampled [[buffer(7)]]) {
     const uint texel = Bake_pixel{region}.index;
     const uint texels = region.stride * region.stride;
     each(Steps<material_readings_limit>(count), [&](const uint row) {
         const uint entry = row * texels + texel;
-        const float depth = worn[entry].value;
+        const float depth = worn[entry].depth.x;
         metal::atomic_fetch_min_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].least), as_type<uint>(depth), metal::memory_order_relaxed);
         metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].risen), depth > 0.0F ? as_type<uint>(risen[entry]) : 0U, metal::memory_order_relaxed);
     });
@@ -53,7 +53,7 @@
     constant uint& count [[buffer(1)]],
     constant material_region& region [[buffer(2)]],
     const device Differential* depths [[buffer(3)]],
-    device Differential* worn [[buffer(4)]],
+    device material_worn_depth* worn [[buffer(4)]],
     device float* reached [[buffer(5)]],
     const device material_stored_loss* losses [[buffer(6)]],
     constant float* sunk [[buffer(7)]],
@@ -95,18 +95,21 @@
         const material_loss_reading surface = readings[index];
         const material_stored_loss loss = loss_at(index);
         const uint own = place_of(loss);
-        const auto below = [&]() -> Dual<2> {
-            const uint reader = surface.reader - 1U;
-            const Dual<2> later = worn[reader * texels + texel].field();
-            const Dual<2> laid = top(readings[reader].top) - top(surface.top) + loss.field();
+        const auto below = [&]() -> material_worn_depth {
+            const material_worn_depth above = worn[(surface.reader - 1U) * texels + texel];
+            const Dual<2> later = above.field();
+            const Dual<2> laid = top(readings[surface.reader - 1U].top) - top(surface.top) + loss.field();
             const Dual<2> gone = own > place ? Dual<2>() : own < place ? loss.field() : loss.field() * safe_div(1.0F, share);
-            return (surface.flags & material_loss_reading_second) != 0U ? later : max(gone + max(later - max(laid, 0.0F), 0.0F), 0.0F);
+            const Dual<2> through = max(later - max(laid, 0.0F), 0.0F);
+            const float narrowed = (gone.value > 0.0F ? loss.narrowed : 1.0F) * (through.value > 0.0F ? above.narrowed : 1.0F);
+            return (surface.flags & material_loss_reading_second) != 0U ? above : material_worn_depth::of(max(gone + through, 0.0F), narrowed);
         };
-        const Dual<2> reach = surface.reader != 0U ? below() : Dual<2>();
-        worn[index * texels + texel] = Differential(reach);
+        const material_worn_depth beneath = surface.reader != 0U ? below() : material_worn_depth::of(0.0F, 1.0F);
+        const Dual<2> reach = beneath.field();
+        worn[index * texels + texel] = beneath;
         const float formed = sunk[surface.node];
         const bool fresh = (surface.flags & material_loss_reading_fresh) != 0U;
-        const bool strays = metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
+        const bool strays = beneath.narrowed != 1.0F || metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
         return {held.taken || (fresh && loss.depth.x > 0.0F), held.marked || (!fresh && own > 0U), held.worn || (formed > 0.0F ? strays : fresh && reach.value > 0.0F)};
     });
     reached[texel] = place > 0U ? share * float(changes.taken) : float(changes.worn || (changes.taken && changes.marked));

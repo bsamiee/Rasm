@@ -35,6 +35,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto depth_size = sizeof(packed_float3);
+constexpr auto worn_size = sizeof(material_worn_depth);
 constexpr Texels sample_size{.x = 64, .y = 64};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -148,7 +149,7 @@ struct Stages::Tile_run {
 
     auto places() const -> id<MTLBuffer> _Nullable { return held.history[2] != nil ? held.history[2] : scratch("places", stages.most(&Forming_plan::places), stages.place_size); }
 
-    auto worn() const -> id<MTLBuffer> _Nullable { return scratch("worn", stages.most(&Forming_plan::rows), depth_size); }
+    auto worn() const -> id<MTLBuffer> _Nullable { return scratch("worn", stages.most(&Forming_plan::rows), worn_size); }
 
     auto reached() const -> id<MTLBuffer> _Nullable { return scratch("reached", stages.most(&Forming_plan::rows) != 0U ? 1U : 0U, sizeof(float)); }
 
@@ -195,7 +196,7 @@ struct Stages::Tile_run {
 
     auto below(const Forming_step& step) const -> material_history {
         material_history history{};
-        history.worn = address(worn(), step.worn, depth_size);
+        history.worn = address(worn(), step.worn, worn_size);
         history.reached = address(reached(), step.worn != 0U ? 1U : 0U, sizeof(float));
         history.sunk = sunk(step);
         return history;
@@ -443,8 +444,8 @@ auto Stages::tile_bytes() const -> std::size_t {
     const auto states = most(&Forming_plan::states) * library.state_size;
     const auto copies = domain.bounds.overlap > 0.0F ? 3U * states / parts : 0U;
     const auto exposure = std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage) ? library.state_size : 0U;
-    const auto kept = history_bytes(most(&Forming_plan::rows) + most(&Forming_plan::depths), most(&Forming_plan::losses), most(&Forming_plan::places));
-    const auto history = std::ranges::fold_left(kept, losing ? sizeof(float) : 0UZ, std::plus{});
+    const auto kept = history_bytes(most(&Forming_plan::depths), most(&Forming_plan::losses), most(&Forming_plan::places));
+    const auto history = std::ranges::fold_left(kept, most(&Forming_plan::rows) * worn_size + (losing ? sizeof(float) : 0UZ), std::plus{});
     return std::max(states + copies + exposure + history + evaluations.texel_bytes(), 1UZ);
 }
 

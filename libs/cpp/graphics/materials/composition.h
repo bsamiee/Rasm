@@ -476,8 +476,8 @@ MEANING("One property stated without a second surface, an identity by its name")
         const Surface_state whole = second.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(second.surface, 1.0F));
         const auto lying = [&]() __attribute__((always_inline)) {
             const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
-            return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
-                around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden);
+            return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::lying>(
+                around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden, held.lying);
         };
         const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
         return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
