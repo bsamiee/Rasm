@@ -97,7 +97,7 @@ public class DesignForming {
 
     // --- [OBJECTS]
 
-    [Description("Each piece that did not change on this machine is read back")]
+    [Description("Maps of a finish on one object, with what stands around it, at the sizes its Extent gives. Each piece that did not change is read back from this machine")]
     public IO<FinishMaps> Maps(LaidObject surface) {
         return surface.Finish.Design.Identity.Map(design => new FinishMaps(On(design, surface.Digest), (extent, properties) => (
             from library in Library(surface.Finish.Design)

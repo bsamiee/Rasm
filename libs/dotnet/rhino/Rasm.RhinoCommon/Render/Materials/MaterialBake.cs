@@ -76,11 +76,13 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
 
     [Description("Forms a finish by the version of the library in hand. DesignMaterial.Baked answers the maps a material of the model shows")]
-    public static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document = default)
+    public static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document = default) => Of(finish, document, static (_, _) => None);
+
+    internal static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document, Func<FinishMaps, PixelExtent, Option<MaterialBake>> standing)
         => from gamma in Decoding(document)
            from maps in finish.Maps(document)
            from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-           from bake in Of(maps, finish, extent, gamma)
+           from bake in standing(maps, extent).Match(Some: held => held.Coded(gamma), None: () => Of(maps, finish, extent, gamma))
            select bake;
 
     internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, PixelExtent extent, float gamma)
