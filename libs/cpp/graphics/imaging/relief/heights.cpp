@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -19,11 +20,13 @@
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/imaging/potentials/gradients.h"
 #include "graphics/imaging/potentials/gradients.hxx"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "padding.h"
 #include "sky_view.h"
 
 using graphics::imaging::Nearest_sites;
@@ -32,6 +35,7 @@ using graphics::imaging::region_extent;
 using graphics::imaging::region_of;
 using graphics::imaging::texels_above;
 using graphics::scheduling::as_role;
+using graphics::scheduling::buffer;
 using graphics::scheduling::every;
 using graphics::scheduling::includes;
 using graphics::scheduling::Plan;
@@ -58,6 +62,7 @@ auto accepted(const imaging_relief& asked, const scheduling_request& request) ->
     return every(sized(request, imaging_relief_side),
         within_limits(asked, asked.domain, asked.cycles, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
         within("cycles", asked.cycles, 0U, integrates && std::max(request.width, request.height) > shading_grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
+        within("continuations", asked.continuations, 0U, request.width * request.height),
         within("region.left", left, 0.0, right - 1.0),
         within("region.top", top, 0.0, bottom - 1.0),
         within("region.right", right, 1.0, request.width),
@@ -72,7 +77,8 @@ constexpr auto edge_of(shading_texture_wrap wrap) -> imaging_poisson_edge { retu
 auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_request& request) -> Resource {
     constexpr auto opacity = 3U;
     const auto normals = plan.supplied(imaging_relief_role_normals);
-    const auto charts = plan.supplied(imaging_relief_role_mesh_charts);
+    const auto count = asked.continuations;
+    const auto charts = count > 0U ? plan.required(imaging_relief_role_mesh_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_relief_role_mesh_charts);
     const auto sites = asked.complete != 0U ? Resource::none : Nearest_sites::of(plan, texels_above(opacity), normals, request.width, request.height).storage;
     const auto slopes = plan.scratch(plan.picture(scheduling_format_rg32_float));
     const auto joints = sites == Resource::none && charts == Resource::none ? Resource::none : plan.scratch(plan.picture(scheduling_format_rg16_float));
@@ -85,7 +91,31 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
         .slopes = slopes,
         .joints = joints
     };
-    return risen.solved(plan, as_role(imaging_relief_role_heights, plan.picture(scheduling_format_r32_float)));
+    const auto heights = risen.solved(plan, as_role(imaging_relief_role_heights, plan.picture(scheduling_format_r32_float)));
+    std::ranges::for_each(count > 0U ? std::optional{count} : std::nullopt, [&](std::uint32_t rows) {
+        const auto links = plan.required(imaging_relief_role_continuations, buffer(rows * sizeof(imaging_continuation)));
+        const auto used = plan.scratch(graphics::scheduling::counts(rows));
+        const auto borders = plan.scratch(buffer(sizeof(std::uint32_t) * rows * imaging_relief_border_words));
+        plan.add({.function = "imaging_relief_borders", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x},
+            {texture(0U, heights), texture(1U, charts), storage(0U, links), storage(1U, sites), storage(2U, used, scheduling_access_written), storage(3U, borders, scheduling_access_written)});
+        const auto sums = graphics::scheduling::summed(plan, used, rows);
+        const auto selected = graphics::scheduling::kept(plan, sums, rows);
+        const auto total = storage(0U, sums, scheduling_access_read, rows * sizeof(std::uint32_t));
+        const auto entries = std::uint64_t{2U} * rows + 1U;
+        const auto index = plan.scratch(buffer(sizeof(std::uint32_t) * entries, true));
+        const auto pairs = plan.scratch(buffer(sizeof(std::uint32_t) * entries, true));
+        const auto offsets = plan.scratch(buffer(sizeof(std::uint32_t) * entries * imaging_relief_chart_words, true));
+        plan.add({.function = "imaging_relief_offsets", .grid = {1U, 1U, 1U}, .weight = static_cast<float>(rows)},
+            {total,
+                storage(1U, borders, scheduling_access_updated),
+                storage(2U, pairs, scheduling_access_updated),
+                storage(3U, index, scheduling_access_updated),
+                storage(4U, offsets, scheduling_access_updated),
+                storage(5U, selected)});
+        plan.add({.function = "imaging_relief_aligned", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+            {texture(0U, heights, scheduling_access_updated), texture(1U, charts), total, storage(1U, sites), storage(2U, index), storage(3U, offsets)});
+    });
+    return heights;
 }
 
 // --- [LEVELS]

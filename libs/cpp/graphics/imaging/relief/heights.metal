@@ -4,10 +4,89 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "heights.h"
 #include "padding.h"
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Border_height {
+    uint first;
+    uint second;
+    float difference;
+    uint samples;
+};
+
+struct Chart_height {
+    uint name;
+    float offset;
+    float gradient;
+    float direction;
+};
+
+static_assert(sizeof(Border_height) == imaging_relief_border_words * sizeof(uint));
+static_assert(sizeof(Chart_height) == imaging_relief_chart_words * sizeof(uint));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Matches>
+auto slot_of(const device uint* const entries, const uint count, const uint key, const Matches matches) -> uint {
+    const uint capacity = 2U * count + 1U;
+    return fold(
+        Steps<UINT_MAX>(capacity),
+        shading_mixed_word(key) % capacity,
+        [&](const uint, const uint slot) { return slot + 1U == capacity ? 0U : slot + 1U; },
+        [&](const uint slot) { return entries[slot] != 0U && !matches(entries[slot]); });
+}
+
+auto chart_slot(const device uint* const entries, const uint count, const device Chart_height* const charts, const uint name) -> uint {
+    return slot_of(entries, count, name, [&](const uint entry) { return charts[entry].name == name; });
+}
+
+MEANING("Conjugate gradients on the differences of neighboring chart heights. Every step sums to zero in each connected set of charts") auto fit_heights(
+    device Border_height* const borders, const uint pairs, device Chart_height* const charts, const uint size) -> void {
+    const Steps<UINT_MAX> edges(pairs);
+    const Steps<UINT_MAX> nodes(size);
+    const auto slope = [&](const Border_height edge) { return charts[edge.first].direction - charts[edge.second].direction; };
+    const auto gradient = [&] {
+        each(nodes, [&](const uint at) { charts[at + 1U].gradient = 0.0F; });
+        each(edges, [&](const uint at) {
+            const Border_height edge = borders[at];
+            charts[edge.first].gradient += edge.difference;
+            charts[edge.second].gradient -= edge.difference;
+        });
+        return fold(nodes, 0.0F, [&](const uint at, const float sum) {
+            const float value = charts[at + 1U].gradient;
+            return metal::fma(value, value, sum);
+        });
+    };
+    const float initial = gradient();
+    const auto advance = [&](const uint, const float2 state) {
+        each(nodes, [&](const uint at) {
+            device Chart_height& chart = charts[at + 1U];
+            chart.direction = metal::fma(state.y, chart.direction, chart.gradient);
+        });
+        const float curvature = fold(edges, 0.0F, [&](const uint at, const float sum) {
+            const float rate = slope(borders[at]);
+            return metal::fma(rate, rate, sum);
+        });
+        const float step = safe_div(state.x, curvature);
+        each(nodes, [&](const uint at) {
+            device Chart_height& chart = charts[at + 1U];
+            chart.offset = metal::fma(step, chart.direction, chart.offset);
+        });
+        each(edges, [&](const uint at) { borders[at].difference -= step * slope(borders[at]); });
+        const float next = gradient();
+        return float2(next, next / state.x);
+    };
+    fold(nodes, float2(initial, 0.0F), advance, [&](const float2 state) { return state.x > initial * FLT_EPSILON * FLT_EPSILON; });
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -140,6 +219,93 @@
     };
     slopes.write(float4(metal::select(float2(0.0F), found, metal::isfinite(found)), 0.0F, 1.0F), pixel);
     metal::is_null_texture(joints) ? void() : joints.write(float4(joint(int2(1, 0)), joint(int2(0, 1)), 0.0F, 1.0F), pixel);
+}
+
+// --- [CHARTS]
+
+[[kernel]] void imaging_relief_borders(metal::texture2d<float, metal::access::read> heights [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
+    const device imaging_continuation* rows [[buffer(0)]],
+    const device packed_ushort2* sites [[buffer(1)]],
+    device uint* used [[buffer(2)]],
+    device Border_height* borders [[buffer(3)]]) {
+    const uint index = grid_position().x;
+    const imaging_continuation row = rows[index];
+    const uint2 past(row.at.x, row.at.y);
+    const Covered_sites covered{sites, texture_extent(heights)};
+    const auto measured = [&] {
+        const uint2 site = covered.nearest(past);
+        const uint first = charts.read(site).x;
+        const Covered_texels there = covered.beyond(row);
+        const auto crossed = [&] {
+            const uint second = charts.read(there.closest()).x;
+            const auto difference = [&] {
+                const Covered_texels far = Covered_texels::around(float2(row.texel) - 0.5F, covered.extent, [&](const uint2 at) { return covered.covers(at) && charts.read(at).x == second; });
+                const float gap = far.sum(heights).x / far.total() - heights.read(past).x;
+                return !present(gap) ? Border_height{} : first < second ? Border_height{first, second, gap, 1U} : Border_height{second, first, -gap, 1U};
+            };
+            return second != 0U && first != second ? difference() : Border_height{};
+        };
+        const bool beside = metal::length_squared(float2(int2(site) - int2(past))) <= 2.0F;
+        const uint own = charts.read(past).x;
+        return beside && first != 0U && (own == 0U || own == first) && there.total() > 0.0F ? crossed() : Border_height{};
+    };
+    const Border_height found = metal::all(past < covered.extent) ? measured() : Border_height{};
+    used[index] = found.samples;
+    borders[index] = found;
+}
+
+[[kernel]] void imaging_relief_offsets(const device uint& count [[buffer(0)]],
+    device Border_height* borders [[buffer(1)]],
+    device uint* pairs [[buffer(2)]],
+    device uint* entries [[buffer(3)]],
+    device Chart_height* charts [[buffer(4)]],
+    const device uint* selected [[buffer(5)]]) {
+    const auto gathered = [&](const uint at, const uint size) {
+        const Border_height sample = borders[selected[at]];
+        const uint slot = slot_of(pairs, count, shading_mixed_word(sample.first) ^ sample.second, [&](const uint entry) {
+            const Border_height held = borders[entry - 1U];
+            return held.first == sample.first && held.second == sample.second;
+        });
+        const uint entry = pairs[slot];
+        const auto inserted = [&] {
+            pairs[slot] = size + 1U;
+            borders[size] = sample;
+            return size + 1U;
+        };
+        const auto included = [&] {
+            device Border_height& edge = borders[entry - 1U];
+            edge.samples += 1U;
+            edge.difference += (sample.difference - edge.difference) / float(edge.samples);
+            return size;
+        };
+        return entry == 0U ? inserted() : included();
+    };
+    const uint edges = fold(Steps<UINT_MAX>(count), 0U, gathered);
+    const auto named = [&](const uint at, const uint size) {
+        const auto number = [&](device uint& name, const uint held) {
+            const uint slot = chart_slot(entries, count, charts, name);
+            const uint next = held + uint(entries[slot] == 0U);
+            entries[slot] = entries[slot] == 0U ? next : entries[slot];
+            charts[entries[slot]].name = name;
+            name = entries[slot];
+            return next;
+        };
+        return number(borders[at].second, number(borders[at].first, size));
+    };
+    fit_heights(borders, edges, charts, fold(Steps<UINT_MAX>(edges), 0U, named));
+}
+
+[[kernel]] void imaging_relief_aligned(metal::texture2d<float, metal::access::read_write> heights [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
+    const device uint& count [[buffer(0)]],
+    const device packed_ushort2* sites [[buffer(1)]],
+    const device uint* entries [[buffer(2)]],
+    const device Chart_height* offsets [[buffer(3)]]) {
+    const uint2 pixel = grid_position();
+    const uint2 site = Covered_sites{sites, texture_extent(heights)}.nearest(pixel);
+    const uint entry = entries[chart_slot(entries, count, offsets, charts.read(site).x)];
+    entry != 0U ? heights.write(heights.read(pixel) + float4(offsets[entry].offset, 0.0F, 0.0F, 0.0F), pixel) : void();
 }
 
 // --- [TRANSPORT]

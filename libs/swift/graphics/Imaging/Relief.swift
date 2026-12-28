@@ -19,11 +19,14 @@ extension imaging_relief {
 
     public func plan(
         of pictures: [imaging_relief_role: any MTLTexture], carrying planes: [any MTLTexture] = [], into measures: [imaging_relief_role: any MTLTexture] = [:], carried: [any MTLTexture] = [],
-        making: Set<imaging_relief_role> = []
+        continuing rows: [imaging_continuation] = [], making: Set<imaging_relief_role> = []
     ) throws(RenderingError) -> Pass.Plan {
-        let reading = try imaging_relief_role.planes.resources(following: planes, beside: pictures, limit: Int(imaging_relief_planes))
+        var reading = try imaging_relief_role.planes.resources(following: planes, beside: pictures, limit: Int(imaging_relief_planes))
+        reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         let writing = try imaging_relief_role.carried.resources(following: carried, beside: measures, limit: Int(imaging_relief_planes))
-        return Pass.Plan(unsafe imaging_relief_plan, self, reading: reading, writing: writing, making: making, library: .imaging)
+        var record = self
+        record.continuations = UInt32(rows.count)
+        return Pass.Plan(unsafe imaging_relief_plan, record, reading: reading, writing: writing, making: making, library: .imaging)
     }
 }
 

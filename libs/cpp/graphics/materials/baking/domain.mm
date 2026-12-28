@@ -103,18 +103,25 @@ auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& 
     };
 }
 
+auto same_raster(const Domain& domain, id<MTLTexture> normals) -> bool {
+    return normals.width == static_cast<NSUInteger>(domain.extent.x) && normals.height == static_cast<NSUInteger>(domain.extent.y);
+}
+
 auto rising(const Domain& domain, id<MTLTexture> normals, const Environment& environment) -> imaging_relief {
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
     return {
         .domain = {.texel_size = domain.size() / extent, .across = domain.relief.across, .down = domain.relief.down},
         .cycles = environment.cycles.value_or(usual_cycles),
-        .complete = domain.bounds.positions == nullptr ? 1U : 0U
+        .complete = domain.bounds.positions == nullptr ? 1U : 0U,
+        .continuations = same_raster(domain, normals) && domain.bounds.charts != nullptr ? domain.continued() : 0U
     };
 }
 
 auto shaded_by(const Domain& domain, id<MTLTexture> normals) -> std::map<std::uint32_t, id<MTLResource> _Nullable> {
-    const bool alike = normals.width == static_cast<NSUInteger>(domain.extent.x) && normals.height == static_cast<NSUInteger>(domain.extent.y);
-    return {{imaging_relief_role_normals, normals}, {imaging_relief_role_mesh_charts, alike ? borrowed(domain.bounds.charts) : nil}};
+    const bool alike = same_raster(domain, normals);
+    return {
+        {imaging_relief_role_normals, normals}, {imaging_relief_role_mesh_charts, alike ? borrowed(domain.bounds.charts) : nil}, {imaging_relief_role_continuations, alike ? domain.continuations : nil}
+    };
 }
 
 // --- [SUPPLIES]

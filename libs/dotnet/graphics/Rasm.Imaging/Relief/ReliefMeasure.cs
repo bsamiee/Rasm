@@ -35,7 +35,7 @@ public sealed record ReliefMesh(
     [Description("Unit normal, and unit tangent with the sign of its bitangent in alpha, 0 where it has none. Normals of a relief stand in the frame they make")]
     public Option<(Picture Normals, Picture Tangents)> Axes { get; init; }
 
-    [Description("Rows of imaging_continuation, one for each texel past a chart, which say where the surface goes on, as MaterialAtlas.Continuations holds them. Stones, distances, water and padding end at the border without them")]
+    [Description("Rows of imaging_continuation from MaterialAtlas.Continuations. They align heights found from normals and carry stones, distances, water and padding across chart borders")]
     public Option<KernelRows> Continuations { get; init; }
 }
 
@@ -98,7 +98,7 @@ public closed record ReliefMeasure {
 [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
 public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
     public ReliefSource Source { get; init; } = new ReliefSource.Heights();
-    [Description("Mesh the picture lies on. Sky, curvature and the way downhill then count in meters of its surface, each chart by its own texels, normals stand in its frame, and heights found from them keep each chart apart")]
+    [Description("Mesh the picture lies on. Sky, curvature and the way downhill use meters of its surface. Normals stand in its frame and the heights found from them agree across joined charts")]
     public Option<ReliefMesh> Mesh { get; init; }
 }
 

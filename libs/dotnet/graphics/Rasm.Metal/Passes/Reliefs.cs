@@ -29,6 +29,7 @@ internal static class Reliefs {
         imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
         imaging_relief asked = Asked(relief.Grid, relief.Source is ReliefSource.Heights heights ? heights.Channel : 0, relief.Source is ReliefSource.Heights && Complete(input)) with {
             cycles = relief.Source is ReliefSource.Normals normals ? (uint)normals.Cycles : 0u,
+            continuations = Rows(relief.Mesh),
         };
         Option<(Picture Normals, Picture Tangents)> axes = relief.Mesh.Bind(static mesh => mesh.Axes);
         Seq<(imaging_relief_role Role, PlannedSource Source)> framed = [(imaging_relief_role.mesh_normals, axes.Map(static held => held.Normals)), (imaging_relief_role.mesh_tangents, axes.Map(static held => held.Tangents))];
@@ -43,7 +44,7 @@ internal static class Reliefs {
             ReliefMeasure.Carried carried => Carried(carried),
             ReliefMeasure.EdgeDistance distance => PlannedOperation.Of(nameof(Planners.imaging_distance_plan), new imaging_distance_transform {
                 threshold = distance.Level, first = 1u << (int)asked.channel, second = 1u << (int)asked.channel, complement = 1, across = asked.domain.across, down = asked.domain.down,
-                texel_size = asked.domain.texel_size, antialiased = 1, continuations = Rows(relief.Mesh),
+                texel_size = asked.domain.texel_size, antialiased = 1, continuations = asked.continuations,
             }, imaging_distance_role.field, [
                 (imaging_distance_role.mask, input), (imaging_distance_role.positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_distance_role.charts, relief.Mesh.Map(static mesh => mesh.Charts)),
                 .. Continued(relief.Mesh, imaging_distance_role.continuations),
@@ -53,7 +54,8 @@ internal static class Reliefs {
         Fin<PlannedOperation> Measured(imaging_relief_role role, imaging_relief stated, Seq<(imaging_relief_role Role, PlannedSource Source)> beside = default)
             => Fault.Unless(role != source, ImagingReason.Unsupported, relief.Measure)
                 .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relief_plan), stated, role, [
-                    (source, input), (imaging_relief_role.mesh_positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_relief_role.mesh_charts, relief.Mesh.Map(static mesh => mesh.Charts)), .. beside,
+                    (source, input), (imaging_relief_role.mesh_positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_relief_role.mesh_charts, relief.Mesh.Map(static mesh => mesh.Charts)),
+                    .. Continued(relief.Mesh, imaging_relief_role.continuations), .. beside,
                 ]));
 
         Fin<PlannedOperation> Carried(ReliefMeasure.Carried carried) {

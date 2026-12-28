@@ -18,6 +18,10 @@
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_relief_border_words = 4, imaging_relief_chart_words = 4 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MEASURES]
@@ -49,8 +53,8 @@ typedef struct imaging_relief_transport {
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uint32_t {
     imaging_relief_role_heights MEANING("Heights in meters, NaN where the picture has none. A caller without them holds normals or levels") = 0U,
-    imaging_relief_role_normals MEANING("Unit normals of those heights, y up, and 1 in alpha where there is a height. A caller without heights holds these, and the plan finds the heights: past a "
-                                        "chart by the closest slope, which counts so little that no chart follows it, and each chart at a level of its own") = 1U,
+    imaging_relief_role_normals MEANING("Unit normals, y up, and 1 in alpha where there is a height. Without heights the plan finds them from these, taking the closest slope past each chart "
+                                        "and matching the levels of charts joined by continuations") = 1U,
     imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it. Holes count for nothing and are filled from the level above, so what is "
                                        "measured beside one sees no edge. A caller who wants them and holds neither heights nor normals has the heights in their first level already, and the plan "
                                        "makes the others below it") = 2U,
@@ -70,7 +74,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
     imaging_relief_role_planes MEANING("First of 8 planes to carry along the flow, the others in the roles after it. The first is needed for any of them, and ranks texels where the highest or lowest "
                                        "value is kept") = 13U,
     imaging_relief_role_carried MEANING("First of the 8 carried planes, in the order of their sources") = imaging_relief_role_planes + imaging_relief_planes,
-    imaging_relief_role_count = imaging_relief_role_carried + imaging_relief_planes
+    imaging_relief_role_continuations MEANING("Rows of imaging_continuation that join charts of this raster when finding heights from normals") = imaging_relief_role_carried + imaging_relief_planes,
+    imaging_relief_role_count
 } imaging_relief_role;
 
 typedef struct SUBJECT(relief) imaging_relief {
@@ -89,11 +94,12 @@ typedef struct SUBJECT(relief) imaging_relief {
         MEANING("Texels to measure, all 0 for every one, as where a brush has changed the heights. The heights around them still count, and the texels outside keep what they held. Mip levels are "
                 "made whole");
     uint32_t complete MEANING("1 where every texel holds a height, or a normal it is found from, which spares the passes that fill holes, 0 where some may be missing");
+    uint32_t continuations MEANING("Rows joining mesh charts, 0 for none. Each joined chart moves by one height to minimize the mean steps between pairs of charts. Unjoined charts stay put");
 } imaging_relief;
 
 static_assert(sizeof(imaging_relief_curvature) == 4U && sizeof(imaging_relief_downslope) == 16U && sizeof(imaging_relief_transport) == 24U);
 static_assert(__builtin_offsetof(imaging_relief_downslope, radius) == 8U && __builtin_offsetof(imaging_relief_transport, steps) == 12U);
-static_assert(sizeof(imaging_relief) == 100U && alignof(imaging_relief) == 4U);
+static_assert(sizeof(imaging_relief) == 104U && alignof(imaging_relief) == 4U && __builtin_offsetof(imaging_relief, continuations) == 100U);
 static_assert(__builtin_offsetof(imaging_relief, curvature) == 32U && __builtin_offsetof(imaging_relief, transport) == 52U && __builtin_offsetof(imaging_relief, region) == 80U);
 
 #ifndef __METAL_VERSION__
