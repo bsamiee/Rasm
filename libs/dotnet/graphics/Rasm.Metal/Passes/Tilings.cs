@@ -8,6 +8,7 @@ using CoreGraphics;
 using Foundation;
 using MetalPerformanceShaders;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;

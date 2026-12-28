@@ -9,6 +9,7 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;

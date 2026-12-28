@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;

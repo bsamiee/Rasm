@@ -10,6 +10,7 @@ using CoreFoundation;
 using Foundation;
 using Metal;
 using ObjCRuntime;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;

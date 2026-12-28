@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -17,7 +18,6 @@ using Rasm.Metal.Passes;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
-using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pipelines;
 

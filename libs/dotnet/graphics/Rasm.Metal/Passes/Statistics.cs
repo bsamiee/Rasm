@@ -7,6 +7,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;

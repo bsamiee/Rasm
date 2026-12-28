@@ -137,7 +137,7 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
 
     // --- [PAINTING]
 
-    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, (int)step.Drawing)))
+    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, step.Drawing)))
         .Map((spray, index) => Steps.Exists(step => step.Drawing == index + 1) ? Some(spray) : None);
 
     public EffectNeeds Needs => Drawings.Somes().Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),

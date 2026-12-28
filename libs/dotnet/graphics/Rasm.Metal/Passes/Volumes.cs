@@ -4,6 +4,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;

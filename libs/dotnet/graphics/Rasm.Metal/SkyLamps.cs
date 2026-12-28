@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;

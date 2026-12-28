@@ -41,10 +41,6 @@
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Usings">
-        <Using Include="Rasm.Imaging.Shading" />
-    </ItemGroup>
-
     <ItemGroup Label="Metal">
         <MetalSource Include="$(NativeSources)effects/**/*.metal;$(NativeSources)imaging/**/*.metal;$(NativeSources)reconstruction/*.metal;$(NativeSources)viewport/*.metal;$(NativeSources)charts/*.metal" />
         <InterfaceHeader Include="$(NativeSources)effects/**/*.h;$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)session/*.h;$(NativeIncludeRoot)data/parameters/**/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)vector/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/*.h" />

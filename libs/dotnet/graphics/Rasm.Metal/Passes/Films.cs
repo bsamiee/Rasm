@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;

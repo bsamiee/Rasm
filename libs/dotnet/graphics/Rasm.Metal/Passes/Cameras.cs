@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Filters;
