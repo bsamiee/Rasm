@@ -34,7 +34,7 @@ typedef struct ROLE(finish, 0.1F) material_embedded_fibers {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_embedded_fibers::bared(const Surface_state held, const Strand_guide path, const Dual<2> depth) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_embedded_fibers::bared(const Surface_state held, const Strand_guide path, const Dual<2> depth) const -> Surface_state {
     constexpr float sharpness = 8.0F;
     const auto lying = [&] {
         const Strand_sample fiber = strands.drawn<material_strand_tooled>(path);
