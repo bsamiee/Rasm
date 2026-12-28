@@ -1,11 +1,11 @@
 public import CoreGraphics
-internal import ParametersLayout
-public import SimulationLayout
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
+public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,18 +43,19 @@ public import ShadingLayout
         let grid = try space.grid(in: frame)
         let counts = grid.domain.cells(near: cell / length)
         let spawn = SIMD4(Float(region.minX), Float(region.minY), Float(region.width), Float(region.height)) * SIMD4(grid.size.x, grid.size.y, grid.size.x, grid.size.y)
-        var scene = unsafe simulation_liquid_step()
-        unsafe scene.frame = simulation_liquid_frame(
+        let scene = simulation_liquid_frame(
             domain: grid.domain, cells: grid.with(cells: counts).counts, matter: liquid.held, start: .init(x: spawn.x, y: spawn.y, z: 0),
             span: .init(x: spawn.z, y: spawn.w, z: grid.size.z), interval: 0, time: 0, before: 0, scale: length, seed: seed,
             count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps), cycles: 2)
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
-            var moving = unsafe scene
-            unsafe moving.frame.interval = Float(step.seconds)
-            unsafe moving.frame.time = Float(step.time)
             let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in .texture(walls) }]
-            return Pass.Plan(
-                unsafe simulation_liquid_plan, moving, size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) {
+                request, storage, bytes, refusal in
+                var moving = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
+                unsafe moving.frame.interval = Float(step.seconds)
+                unsafe moving.frame.time = Float(step.time)
+                return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
+            }
         }
         let session = try textures.session.solver(Self.self, as: id, of: (count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, clock), in: graph)
         let poured = try session.evolve(
@@ -69,10 +70,14 @@ public import ShadingLayout
         let particles = poured.state.states(of: simulation_liquid_role.particles, at: poured.last.index).current
         let slopes = poured.state.states(of: simulation_liquid_role.affine, at: poured.last.index).current
         let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
-        var drawn = unsafe scene
-        unsafe drawn.frame.before = Float((1 - poured.share) * poured.last.seconds)
-        try graph.encode(
-            Pass.Plan(unsafe simulation_liquid_plan, drawn, reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)))
+        let before = Float((1 - poured.share) * poured.last.seconds)
+        let outline = Pass.Plan(reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)) {
+            request, storage, bytes, refusal in
+            var drawn = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
+            unsafe drawn.frame.before = before
+            return unsafe simulation_liquid_plan(&drawn, request, storage, bytes, refusal)
+        }
+        try graph.encode(outline)
         try body.with { body in body.outline = body.outline.drawn(by: .texture(contour)) }.encode(textures, in: frame.inClip, into: &graph)
     }
 }
