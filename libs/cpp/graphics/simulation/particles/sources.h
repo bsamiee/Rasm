@@ -89,7 +89,7 @@ static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_p
 
 PRESET simulation_particle_emission simulation_particle_emission_steady = {.rate = 200.0F, .length = INFINITY};
 
-PRESET simulation_particle_emission simulation_particle_emission_burst = {.burst = 400U, .length = INFINITY};
+PRESET simulation_particle_emission simulation_particle_emission_puff = {.burst = 400U, .length = INFINITY};
 
 PRESET simulation_particle_emission simulation_particle_emission_pulsed = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
