@@ -239,7 +239,7 @@ public static unsafe class Native {
         where TValue : unmanaged where TRow : unmanaged where TExtraRow : unmanaged {
         using RowReceiver<Seq<T>> rows = RowReceiver.Of(subject, read);
         using RowReceiver<Seq<TExtra>> extra = RowReceiver.Of(subject, readExtra);
-        Fin<TValue> called = Value<TValue>(subject, value => entry(value, rows.Rows, extra.Rows), held);
+        Fin<TValue> called = extra.Explained(Value<TValue>(subject, value => entry(value, rows.Rows, extra.Rows), held));
         return from primary in rows.Take(called)
                from additional in extra.Take(called)
                from value in called
