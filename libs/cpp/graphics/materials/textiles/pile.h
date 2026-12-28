@@ -64,7 +64,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, until the cloth it stands on lies bare. None leaves it whole");
     float matted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far feet have pressed the pile to its trodden length and tangled its strands");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water held between the fibers, which draws the tips of a tuft into points");
+    float following PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the relief of its ground the pile rises and falls with: 0 for tufts bound between its threads, 1 for fibers raised from the face of them");
     uint32_t seed SEED("Draw of the pile");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto ridged() const -> bool { return wale.pitch.x > 0.0F && wale.depth != 0.0F; }
 
@@ -361,7 +364,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const float beyond = metal::smoothstep(0.75F, 1.0F, searched(center, width).breadth);
     const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond);
     const Dual<2> area = saturate(Dual<2>(pile.cover, held.stock.differential(float3(pile.edge, 0.0F))));
-    const Dual<2> foot = mix(held.height, metal::isfinite(held.bed.value) ? held.bed : held.height, area);
+    const Dual<2> foot = metal::isfinite(held.bed.value) ? mix(held.height, mix(held.bed, held.height, following), area) : held.height;
     const float bald = rubbed ? metal::saturate(rubbed_off(held.stock).value / (longest * tallest)) : 0.0F;
     const float standing = 1.0F - bald;
     const Surface_state napped = with<&material_hairs::fuzz>(hairs, hairs.fuzz * standing)(pile.bedded(held.with<&Surface_state::height, &Surface_state::coat>(foot, foot)));
