@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Vectors;
 
 [Description("Drawing another one shows through")]
 public sealed record VectorMask(VectorDrawing Drawing) {
-    [Description("What of the drawing lets the other show")] public MaskKey Key { get; init; } = new MaskKey.Alpha();
+    [Description("What of the drawing lets the other show")] public MaskKey Key { get; init; } = MaskKey.Alpha;
     public bool Inverted { get; init; }
 
     public static VectorMask Clip(VectorPath outline, VectorFillRule rule = VectorFillRule.NonZero)

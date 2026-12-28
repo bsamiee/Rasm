@@ -158,7 +158,7 @@ public sealed class PictureTests {
         Picture input = TextureSamples.Pass(pixels, extent);
         Picture mask = TextureSamples.Pass([Vector4.UnitW, Vector4.UnitW, Vector4.One], extent);
         Picture graded = BlendingMode.Normal.Mixed(input, input.Exposed(2f), 1f,
-            [new Mask(MaskOperation.Multiply, new MaskKey.Lightness(Gamut.StandardRgb), Some(mask), Inverted: false)]).IfNone(input);
+            [new Mask(MaskOperation.Multiply, MaskKey.Lightness(Gamut.StandardRgb), Some(mask), Inverted: false)]).IfNone(input);
 
         Expect.Close([pixels[0], pixels[1], new Vector4(4f, 4f, 4f, 1f)], TestHost.Renderer.Rendered(graded, extent).Run().View.Span.GetRowSpan(0), 1e-5f);
     }
@@ -168,7 +168,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         Picture half = TextureSamples.Pass([new Vector4(0.5f, 0.5f, 0.5f, 1f)], extent);
         Picture quarter = TextureSamples.Pass([new Vector4(0.25f, 0.25f, 0.25f, 1f)], extent);
-        MaskKey.Lightness key = new(Gamut.StandardRgb);
+        MaskKey key = MaskKey.Lightness(Gamut.StandardRgb);
         Picture result = BlendingMode.Normal.Composite(quarter, TextureSamples.Pass([Vector4.One], extent), 1f, [
             new Mask(MaskOperation.Multiply, key, Some(half), Inverted: false),
             new Mask(MaskOperation.Subtract, key, Some(quarter), Inverted: false),
@@ -185,7 +185,7 @@ public sealed class PictureTests {
         Picture white = TextureSamples.Pass([Vector4.One, Vector4.One], extent);
         Vector4 dark = new(0.25f, 0.25f, 0.25f, 1f);
         Vector4 bright = new(0.75f, 0.75f, 0.75f, 1f);
-        MaskKey.Lightness key = new(Gamut.StandardRgb);
+        MaskKey key = MaskKey.Lightness(Gamut.StandardRgb);
         Picture result = BlendingMode.Normal.Composite(black, white, 1f, [
             new Mask(MaskOperation.Add, key, Some(TextureSamples.Pass([dark, bright], extent)), Inverted: false),
             new Mask(MaskOperation.Add, key, Some(TextureSamples.Pass([dark, bright], extent)), Inverted: true),

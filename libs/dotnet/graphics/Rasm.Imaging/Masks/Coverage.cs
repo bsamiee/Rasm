@@ -136,7 +136,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
               from combined in placement.IsEmpty ? strength
                   : strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply) ? placement + strength
                   : Plane(strength, context.Extent).Map(plane => placement +
-                      plane.Map(matte => new Mask(MaskOperation.Multiply, new MaskKey.Lightness(context.Working), Some(matte), Inverted: false)).ToSeq())
+                      plane.Map(matte => new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working), Some(matte), Inverted: false)).ToSeq())
               select combined;
 
     public Fin<Option<Picture>> Plane(Picture input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
@@ -163,7 +163,7 @@ public sealed record CoverageLayer(CoverageSource Source) {
     internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
         => from found in Source.Plane(input, context with { Stream = s_stream })
            from shaped in found.Traverse(plane => Response == ResponseCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
-           select shaped.Map(plane => new Mask(Operation, new MaskKey.Lightness(context.Working), Some(plane), Inverted));
+           select shaped.Map(plane => new Mask(Operation, MaskKey.Lightness(context.Working), Some(plane), Inverted));
 
     private Fin<ColorTransform.ChannelCurve> Curve
         => Lut1D.From(Fraction.Partition(257).Map(at => (float)Response.At(at)).Bind(static level => Seq(level, level, level)).ToArray(), Vector3.Zero, Vector3.One)

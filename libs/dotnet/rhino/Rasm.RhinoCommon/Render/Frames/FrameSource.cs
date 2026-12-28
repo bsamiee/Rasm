@@ -299,7 +299,7 @@ public sealed class FrameSource : IRenderedFrame {
         float[] weights = [.. Enumerable.Range(0, steps + 1).Select(inset => 0.5f * (1f - float.CosPi((float)inset / feather)))
             .SelectMany(static weight => Enumerable.Repeat(weight, 3))];
         return Lut1D.From(weights, Vector3.Zero, new Vector3((float)steps / feather)).Map(curve =>
-            new Mask(MaskOperation.Multiply, new MaskKey.Lightness(Gamut.StandardRgb),
+            new Mask(MaskOperation.Multiply, MaskKey.Lightness(Gamut.StandardRgb),
                 Some<Picture>(new Picture.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
     }
 

@@ -134,21 +134,23 @@ internal static class PixelKernels {
             transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
             opacity = composited.Opacity, alpha = composited.Alpha.Code(), terms = (uint)composited.Masks.Count, seed = composited.Seed,
         }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => new Selection_term {
-            key = (mask.Key switch {
-                MaskKey.Alpha => new Selection_key { measure = Selection_measure.coverage, answer = Selection_answer.value },
-                MaskKey.Lightness lightness => new Selection_key {
-                    measure = Selection_measure.covering_level, answer = Selection_answer.value, axis = lightness.Working.Luminance,
-                },
-                MaskKey.Luminance luminance => new Selection_key {
-                    measure = Selection_measure.level, low = luminance.Levels.Low, high = luminance.Levels.High, axis = luminance.Working.Luminance,
-                },
-                MaskKey.Clipping clipping => new Selection_key {
-                    measure = Selection_measure.channels, answer = Selection_answer.outside, low = clipping.Levels.Low, high = float.BitDecrement(clipping.Levels.High),
-                },
-            }) with { picture = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)) },
+            key = mask.Key.Levels.Fold(new Selection_key {
+                picture = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
+                measure = Measured(mask.Key.Measure), answer = Selection_answer.value, axis = mask.Key.Axis, softness = mask.Key.Softness,
+            }, (held, levels) => held with {
+                answer = mask.Key.Outside ? Selection_answer.outside : Selection_answer.window, low = levels.Low, high = levels.High,
+            }),
             join = mask.Operation.Map(add: Selection_join.add, subtract: Selection_join.subtract, multiply: Selection_join.intersect),
             inverted = mask.Inverted.Flag, share = 1f,
         }))).Called("imaging_layer", 1L + composited.Masks.Count);
+
+    private static Selection_measure Measured(MaskMeasure measure)
+        => measure.Map(
+            coverage: Selection_measure.coverage, value: Selection_measure.value, level: Selection_measure.level, coveringLevel: Selection_measure.covering_level,
+            light: Selection_measure.light, meanLight: Selection_measure.mean_light, peakLight: Selection_measure.peak_light, channels: Selection_measure.channels,
+            hue: Selection_measure.hue, saturation: Selection_measure.saturation, colorfulness: Selection_measure.colorfulness,
+            relativeColorfulness: Selection_measure.relative_colorfulness, perceivedHue: Selection_measure.perceived_hue, perceivedChroma: Selection_measure.perceived_chroma,
+            perceivedLightness: Selection_measure.perceived_lightness, distance: Selection_measure.distance, height: Selection_measure.height, facing: Selection_measure.facing);
 
     private static metal_noise_window NoiseWindow(Option<(PixelExtent Extent, Point Origin)> window)
         => window.Map(static region => new metal_noise_window {

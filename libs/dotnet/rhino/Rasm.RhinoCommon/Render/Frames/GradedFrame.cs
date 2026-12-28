@@ -239,16 +239,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             from mask in IO.lift(key switch {
                 FrameKey.Light { Stops: var stops } => new Mask(
                     MaskOperation.Multiply,
-                    new MaskKey.Luminance(_run.Working, new LevelRange(Metering.MiddleGray * float.Exp2(stops), float.PositiveInfinity)),
+                    MaskKey.Luminance(_run.Working, new LevelRange(Metering.MiddleGray * float.Exp2(stops), float.PositiveInfinity)),
                     Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Sampling.Lanczos)), Inverted: false),
                 FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == GuideRole.Depth)
                     .ToFin(Fault.Of(RhinoReason.Missing, GuideRole.Depth)).Map(role => new Mask(
                     MaskOperation.Multiply,
-                    new MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
+                    MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
                     Some(StackRun.Scaled(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
                         Extent, extent, Sampling.Nearest)),
                     Inverted: false)),
-                FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(Halved(across, extent)), Inverted: false),
+                FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(Halved(across, extent)), Inverted: false),
             })
             from backdrop in under.Traverse(picture => Pictured(frame, picture, extent, Some(linear))).As()
             let combined = backdrop.Match<Picture>(
