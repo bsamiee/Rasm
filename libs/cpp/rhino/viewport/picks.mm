@@ -305,14 +305,9 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
 }
 
 extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids) noexcept {
-    return values::boundary(
-        [view, region](const rhino_rows& receiver) {
-            return values::require_main_thread()
-                .and_then([view] { return values::view_of(view); })
-                .and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); })
-                .transform([&receiver](const std::vector<rhino_uuid>& found) { values::deliver(receiver, found); });
-        },
-        values::receiver_of(ids));
+    return values::boundary(ids, [view, region] {
+        return values::require_main_thread().and_then([view] { return values::view_of(view); }).and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); });
+    });
 }
 
 extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count) noexcept {

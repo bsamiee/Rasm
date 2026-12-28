@@ -420,7 +420,8 @@ auto realigned(CRhinoGumballFrame frame, std::span<const CRhinoObjRef> subjects,
 
 extern "C" rhino_status rhino_gumball_frames_read(const rhino_gumball_placement* placement, rhino_rows frames) noexcept {
     return values::boundary(
-        [frames](const rhino_gumball_placement& requested) {
+        frames,
+        [](const rhino_gumball_placement& requested) static {
             const auto laid_out = [&](const CRhinoDoc& document, std::optional<const CRhinoViewport&> viewport, std::span<const CRhinoObjRef> subjects) {
                 return space_of(document, viewport, subjects).and_then([&](ON::active_space space) {
                     const auto tolerance = tolerance_in(document, space);
@@ -428,15 +429,12 @@ extern "C" rhino_status rhino_gumball_frames_read(const rhino_gumball_placement*
                     const auto resolve = [&](std::span<const CRhinoObjRef> group) {
                         return frame_for(requested, viewport, group, reference ? reference : group.size() == 1U ? std::optional<const CRhinoObjRef&>{group.front()} : std::nullopt, tolerance);
                     };
-                    return requested.individual
-                               ? traverse(subjects, [&](const CRhinoObjRef& subject) { return resolve(std::span{&subject, 1U}); }).transform([&](const std::vector<rhino_gumball_placed_frame>& rows) {
-                                     values::deliver(frames, rows);
-                                 })
-                               : resolve(subjects).transform([&](const rhino_gumball_placed_frame& row) { values::deliver(frames, std::span{&row, 1U}); });
+                    return requested.individual ? traverse(subjects, [&](const CRhinoObjRef& subject) { return resolve(std::span{&subject, 1U}); })
+                                                : resolve(subjects).transform([](const rhino_gumball_placed_frame& row) static { return std::vector{row}; });
                 });
             };
             return values::require_main_thread().and_then([&] { return values::document_of(requested.document); }).and_then([&](const CRhinoDoc& document) {
-                return require(values::receiver_of(frames).has_value() && requested.scale_axes <= all_axes && vector_of(requested.scale_distance).IsValid()
+                return require(requested.scale_axes <= all_axes && vector_of(requested.scale_distance).IsValid()
                                    && (requested.scale_mode == nullptr || (*requested.scale_mode >= 0 && *requested.scale_mode <= axes + 1))
                                    && (requested.reference_index == nullptr || *requested.reference_index < requested.subject_count),
                     values::Rhino_error::invalid)
